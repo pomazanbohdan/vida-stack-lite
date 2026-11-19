@@ -2,6 +2,14 @@
 
 ## 2026-11-19
 
+* **D-S8-4 owner deferral.** The owner chose “Відкласти живі сесії й
+  другий хост”. Live OpenCode, Pi and Codex session checks and
+  second-host/OS evidence are deferred. The dated portable, OpenCode,
+  Pi and Codex-local install-target/CLI receipts on one Windows host
+  retain their original scope. Native decision
+  `.tmp/d-s8-4-owner-deferral/owner-decision.json` SHA-256 `4641194a…`.
+  A new owner scope decision is required to resume.
+
 * **D-S8-5 frozen package verification closed** on commit `8a4947a7`.
   The formal receipt `.tmp/d-s8-5-frozen-8a4947a7/final-documentation/receipt.json`
   (SHA-256 `352ec1c4…`) binds the 491-resource catalog, strict
