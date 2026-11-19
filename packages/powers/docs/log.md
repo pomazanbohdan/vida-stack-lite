@@ -2,6 +2,18 @@
 
 ## 2026-11-19
 
+* **D-S8-5 frozen package verification closed** on commit `8a4947a7`.
+  The formal receipt `.tmp/d-s8-5-frozen-8a4947a7/final-documentation/receipt.json`
+  (SHA-256 `352ec1c4…`) binds the 491-resource catalog, strict
+  pinned Knip, 1,152 pass / 5 skip / 0 fail, 100% line and function
+  coverage and 9,400 checked outputs for the six approved D-S8-1
+  targets. Typecheck, format, corpus/vector, OKF, doc links and diff
+  checks passed. The replay bound the original ownership ledger and two
+  historical documentation artifacts by hash. Explicit Git binding and
+  rehashing all 5,512 files confirmed the isolated snapshot
+  (`worktree-recheck.json` SHA-256 `fcf702ca…`). D-S8-3 publication,
+  D-S8-4 live host evidence and Runtime acceptance remain separate.
+
 * **H3-R palette wave-6 apply + docs-only closeout (apply
   evidence; docs only beyond the 19 data paths):**
   `docs/next-actions.md` revision 63 and
