@@ -326,6 +326,28 @@
   acceptance/sidecar/archive change, no H3-M apply, no commit and no
   Runtime claim.
 
+* **Source-task documentation refresh (docs only; no
+  source/catalog/map change, no approval):**
+  `docs/next-actions.md` revision 66 and
+  `docs/task-plan-step-h.md` revision 11 record the measured state
+  from the read-only audit
+  `packages/powers/.tmp/source-task-refresh-adfe7566/inventory.json`
+  (SHA-256 `fddc75ac…`): 10 pinned snapshots (8 methodology donors
+  incl. `uupm`, `wondelai-skills` candidate,
+  `open-knowledge-format` format reference) plus `vida-runtime`
+  not cloned; catalog rev 8,073 / 2,402 instructions / 491 typed
+  resources, map rev 5,792. H2 stays owner-accepted (1,434 rows =
+  1,414 admitted / 20 rejected / 0 deferred; svelte L53 admitted
+  KEEP_ATOMIC via VECTOR batch 48); H3 is complete through H3-R with
+  all five admitted CSVs fully dispositioned (app-interface 32 /
+  colors 192 / icons 105 / styles 88 / typography 74); AC-52
+  evidence runs through R. Six unmapped UUPM CSVs (2,394 rows) and
+  unpinned `poteto-plugins` stay owner-gated. Four companion JSON
+  files at the UUPM pin support source assessment. The queue now separates evidence
+  prep/read-only, owner decisions, bounded-scope engineering
+  follow-ups, conditional and Agent-owned tracks from retained
+  closed/deferred evidence. Runtime acceptance remains separate.
+
 ## 2026-11-17
 
 * **Task-queue refresh (docs only; no approval):** `docs/next-actions.md`
