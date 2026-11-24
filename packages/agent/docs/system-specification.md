@@ -210,6 +210,16 @@ child execution and pre-commit expansion do not block the current bug delivery.
 Acceptance covers conditional producer reachability, required inputs and joins,
 restart, child admission and parent results, loop exit/no-progress/exhaustion,
 model restrictions and fallback, known-failed correction and UNKNOWN no-reissue.
+
+The workflow YAML declares stage identifiers and labels, role/profile bindings,
+entry and terminal nodes, forward and correction targets, and the predicates
+and parameters that select transitions. The runtime evaluates registered typed
+predicates against admitted metadata and verified outcomes. It resolves stage
+references through the frozen plan and applies Host/Cedar checks before each
+effect. Internal Host lifecycle phases and their legal transitions enforce
+authorization, evidence and recovery separately from the workflow graph.
+See the [Execution Catalog decision](decisions/configuration/execution-catalog-and-teams.md#конфігурація-графа-й-умов-у-yaml).
+
 Actual test execution evidence is assessed separately from a tester's report.
 Audit F04 effective reachability and F05 acceptance remain validation questions;
 the audit alone does not establish reproduced defects. No additional UI, provider
@@ -687,9 +697,14 @@ canonical direct readback of the owned annotated tag, claim, non-draft release a
 exact assets consumes that SemVer even when predecessor local assurance or
 closeout failed or is UNKNOWN. `published_version_baseline` establishes version
 consumption only, not CI, Code, formation, assurance or Runtime PASS. The explicit
-Source-only `--prepare-after-publication OP` selects the default next PATCH via
-the existing intent and CAS, preserves predecessor journal, evidence and debt,
-and binds current patched Source separately from the historical publication.
+Source-only `--prepare-after-publication OP BASE_COMMIT` selects the default
+next PATCH via the existing intent and CAS. It stores the committed Source
+recipe with the manifest beforeimage, version-only afterimage and expected
+final Source digest. The base commit must descend from the verified publication
+commit. Preparation leaves the working manifest intact and preserves the
+predecessor journal, evidence and debt. The successor's native pair requires
+the intact preparation receipt and recipe. The final commit must descend from
+the base and match the expected Source and manifest afterimage.
 New release CI gates remain unchanged. User JSON receipts confer no authority;
 this route creates no new ledger or database initialization.
 
@@ -718,6 +733,13 @@ Linux and Windows requests before dispatch. The native delivery workflow remains
 the single workflow. Build-only dispatch retains its existing behavior. Explicit
 `publish: true` requires both native producers and gives `contents: write` only
 to its publisher job; publication runs serialize under one concurrency group.
+
+Native pair issuance takes the full Git commit SHA and derives the Source
+binding from the maintained inventory of committed bytes. Release admission
+binds the commit, package version, Source digest and both request identities
+before creating either request. Exact retry reuses that selection and verifies
+the retained request bytes. Existing requests without a matching selection
+remain fenced. The commit and digest must match the selected CI checkout.
 
 The publisher checks the actual completed successful native jobs and required
 steps, exact Source/workflow, producer run attempt, artifact identity and creation
@@ -960,6 +982,14 @@ preparation apply only to `reported_complete`. A terminal `reported_failed`
 delivery observation uses the ordinary observation and CAS path, persists the
 blocked Journal result, and grants no delivery instruction, authority or
 acceptance.
+
+Explicit continuation may release the exact expired predecessor owner when its
+only current issue is a persisted failed delivery preparation and its preceding
+Source result, validators and tester succeeded. The release binds the original
+work, configuration and issue identities, the evolved Journal and current
+Work, Ledger and maintenance versions. It preserves the Journal, assurance,
+lifecycle phase and later queued rights. Successor admission still checks its
+own scope and authority.
 
 Legacy `UnverifiedSourceSnapshot/v1` candidates retain their
 `StoppedSourceCaptureReceipt/v1` encoding. New stopped-source candidates may use

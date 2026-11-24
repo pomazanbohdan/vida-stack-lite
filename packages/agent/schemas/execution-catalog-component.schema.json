@@ -87,20 +87,44 @@
         "allowed_work_kinds": { "$ref": "#/$defs/stringList" }, "allowed_projects": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "oneOf": [{ "const": "*" }, { "$ref": "#/$defs/id" }] } }, "description": { "type": "string" }
       }
     },
-    "stage": {
-      "type": "object", "additionalProperties": false, "required": ["id", "kind", "mode", "assignments", "consumes", "produces", "required_after", "context_source_ids", "context_skill_refs", "risk_flags"],
+    "predicate": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["type", "intent"], "properties": { "type": { "const": "intent_is" }, "intent": { "enum": ["information_research", "implementation_new", "implementation_change", "bug_fix", "task_execution"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "risk"], "properties": { "type": { "const": "risk_at_least" }, "risk": { "enum": ["low", "medium", "high"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "flag"], "properties": { "type": { "const": "flag_present" }, "flag": { "enum": ["low", "medium", "high", "public_contract", "shared_boundary", "security", "data_loss", "migration", "destructive", "dirty_overlap", "unknown_dependency"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "stage_id", "artifact_schema", "decision"], "properties": { "type": { "const": "decision_equals" }, "stage_id": { "$ref": "#/$defs/id" }, "artifact_schema": { "type": "string", "minLength": 1 }, "decision": { "enum": ["pass", "fail", "approved", "accepted", "feedback", "rejected", "unknown"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["type", "stage_id", "artifact_schema"], "properties": { "type": { "const": "verified_artifact_available" }, "stage_id": { "$ref": "#/$defs/id" }, "artifact_schema": { "type": "string", "minLength": 1 } } }
+      ]
+    },
+    "branch": {
+      "type": "object", "additionalProperties": false, "required": ["to"],
+      "properties": { "to": { "$ref": "#/$defs/id" }, "when": { "$ref": "#/$defs/predicate" } }
+    },
+    "transition": {
+      "type": "object", "additionalProperties": false, "required": ["from", "outcome", "mode", "branches"],
       "properties": {
-        "id": { "$ref": "#/$defs/id" }, "kind": { "enum": ["research", "synthesize", "develop", "validate", "test", "deliver"] }, "mode": { "enum": ["single", "parallel"] },
+        "from": { "$ref": "#/$defs/id" }, "outcome": { "enum": ["success", "failed"] }, "mode": { "enum": ["single_choice", "fan_out"] },
+        "branches": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/branch" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "outcome": { "const": "failed" } }, "required": ["outcome"] }, "then": { "properties": { "mode": { "const": "single_choice" } } } }
+      ]
+    },
+    "stage": {
+      "type": "object", "additionalProperties": false, "required": ["id", "label", "kind", "mode", "assignments", "consumes", "produces", "context_source_ids", "context_skill_refs", "risk_flags"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "label": { "type": "string", "minLength": 1, "pattern": "\\S" }, "kind": { "enum": ["research", "synthesize", "develop", "validate", "test", "deliver"] }, "mode": { "enum": ["single", "parallel"] }, "join": { "enum": ["all_success"] },
         "assignments": { "type": "array", "minItems": 1, "items": { "type": "object", "additionalProperties": false, "required": ["task", "role", "profile"], "properties": { "task": { "$ref": "#/$defs/ref" }, "role": { "$ref": "#/$defs/ref" }, "profile": { "$ref": "#/$defs/ref" }, "contour": { "type": "string" }, "risk_flags": { "$ref": "#/$defs/stringList" } } } },
-        "consumes": { "$ref": "#/$defs/stringList" }, "produces": { "$ref": "#/$defs/stringList" }, "required_after": { "$ref": "#/$defs/stringList" }, "context_source_ids": { "$ref": "#/$defs/stringList" }, "context_skill_refs": { "$ref": "#/$defs/stringList" }, "risk_flags": { "$ref": "#/$defs/stringList" }
+        "consumes": { "$ref": "#/$defs/stringList" }, "produces": { "$ref": "#/$defs/stringList" }, "context_source_ids": { "$ref": "#/$defs/stringList" }, "context_skill_refs": { "$ref": "#/$defs/stringList" }, "risk_flags": { "$ref": "#/$defs/stringList" }
       }
     },
     "workflow": {
-      "type": "object", "additionalProperties": false, "required": ["scope", "assurance_profile", "max_attempts", "entry_stage", "terminal_stages", "stages", "edges"],
+      "type": "object", "additionalProperties": false, "required": ["scope", "assurance_profile", "max_attempts", "entry_stage", "terminal_stages", "stages", "transitions"],
       "properties": {
         "scope": { "$ref": "#/$defs/scope" }, "assurance_profile": { "enum": ["research_light", "code_full", "bug_focused", "task_focused"] }, "max_attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
-        "entry_stage": { "$ref": "#/$defs/id" }, "terminal_stages": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }, "stages": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/stage" } },
-        "edges": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/id" } } }
+        "entry_stage": { "$ref": "#/$defs/id" }, "terminal_stages": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "stages": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/stage" } },
+        "transitions": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/transition" } }
       }
     }
   }

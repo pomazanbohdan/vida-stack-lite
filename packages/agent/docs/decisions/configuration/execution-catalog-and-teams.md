@@ -101,6 +101,22 @@ Source права, delivery і Runtime acceptance не надані.
   Це всі configure/init/repair operations і bound archives: inspection має
   дати no_pending після supported disposition; інакше cutover заборонений.
 
+## Конфігурація графа й умов у YAML
+
+Користувач уточнив, що ідентифікатори й назви етапів, склад ролей, граф,
+умови прямих переходів і цілі повернення належать YAML. Це вимога до
+generic, фіксованого VIDA і custom flow. Фіксований VIDA постачається як
+незмінний пакетний YAML, а локальна зміна йде через чинний custom fork.
+[Уточнення користувача](t3-thread://v2/383ee45b-bfd9-4c4b-b0db-b9af51ceae7e/6a7d66bd-c930-43a3-b7f1-6dc32ba48e87#message:63f9cb58-5bca-419d-a4d5-52fb11348cbd).
+
+Рушій виконує зареєстровані типи умов над перевіреними даними. Host і
+Cedar зберігають перевірку повноважень, версій стану, незалежності
+виконавців і невідомих наслідків. Назва вузла чи ролі не надає права.
+Для повернення YAML визначає дозволену ціль та умову, а Host
+перевіряє допустимість і реєструє нову спробу корекції.
+[Цільова поведінка](../../system-specification.md#dynamic-engine-requirements)
+та [задача рефакторингу](../../plans/execution-catalog-and-teams.md#yaml-workflow-transition-refactor).
+
 ## Targeted re-check та Root correction
 
 SWE-2 Flash/V3 і DeepSeek 4.1 Flash/V2 завершили перевірку frozen R3;

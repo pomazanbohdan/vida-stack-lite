@@ -5,7 +5,11 @@ title: Execution catalog and teams
 
 # Execution catalog and teams implementation plan
 
-> **For agentic workers:** use superpowers:executing-plans for Root implementation task-by-task. Independent research/review/test agents receive bounded read-only scopes. Steps use checkboxes; this plan issues no Source rights.
+Root owns architecture, scope, orchestration and integration. Devin
+(`acpRegistry_devin`, `swe-2-flash-medium`) implements each admitted Source
+packet. Luna independently validates prewrite, the resulting diff and evidence.
+The configured VIDA lifecycle binds each assignment and observation to its
+current attempt. This plan records acceptance and sequence.
 
 **Goal:** initialize one editable local execution catalog and run one generic research-to-delivery chain through three team compositions, plus one fixed VIDA chain.
 
@@ -15,7 +19,35 @@ title: Execution catalog and teams
 
 **Spec:** [approved architecture](../research/configuration/execution-catalog-and-teams.md), [decisions](../decisions/configuration/execution-catalog-and-teams.md), [system behavior](../system-specification.md#dynamic-engine-requirements). This plan is derived; changes to observable intent return to those owners.
 
-Status: implementation NOT_RUN. User approved the split/origin/metadata/product-routing revision on 2026-11-10 and requested implementation through repository init preserving current settings. User selected Devin/swe-2-flash-medium for development and Codex/gpt-6-luna at max for validations. Previous frozen-plan PASS binds the earlier layout only. Requested SWE-2 Flash and DeepSeek 4.1 Flash split reviews completed APPROVE_WITH_CHANGES; Root corrected three Important. Those corrections are not a new independent PASS. Historical reports/inputs retained.
+Pure catalog parsing, routing, obligation derivation, the finite structural
+checker and TestPlan binding exist in Source. The latest structural packet's
+independent run passed 38 tests and the workflow reached success at journal
+33. Final assurance stayed blocked. The supported owner released that lease
+with the journal and assurance retained. Final security/correctness
+reconciliation, package closure, selected-scope coverage and the reviewed
+current-Source CRAP budget remain open. The final YAML transition declaration
+is the next distinct packet within Task 1.
+
+The earlier journal-6 prewrite GAP and its diagnostic of 7/7 functions, 32/32
+lines, 35/39 statements and 15/19 branches remain scoped to that preimage.
+The [current delivery cycle](../next-actions.md#current-delivery-cycle) owns
+the Bun and expired-owner repair gates that precede Task 1 resumption.
+
+## Current execution queue
+
+| Task | Next accepted result | Inputs and verification |
+| --- | --- | --- |
+| 0 | Freeze the current claimant, scope, Source hashes, semantic gates and named cases. Repeat before each Source packet. | Start after the current delivery cycle. Bind approval to the exact intent and payload and check current Host readback before issue. |
+| 1 | Close structural assurance on the current checker. Reject a Source writer assignment that grants `test_execute` and retain the separate tester assignment. Then validate the final YAML transition declaration as pure catalog input. | Task 0 and the retained structural evidence. Verify the writer effect refusal and the passing independent tester case with opaque assignment IDs. Check exact schemas, resource closure, scoped coverage and reviewed CRAP. The next packet tests valid and invalid transition values independently of live readers. |
+| 2 | Merge package/custom entries with stable provenance and explicit local enablement. | Task 1 contracts. Check disabled entries across update, fork identity, drift, conflicts and no-effect rejection. |
+| 3 | Separate document coordinates from physical storage. | Catalog and project identity from Tasks 1–2. Verify the three mappings, existing DB paths, byte preservation and state identity. |
+| 4 | Qualify the temporary atomic repair and recovery checkpoint. | The final catalog/layout from Tasks 1–3 and the declared cohort. Check inventory/CAS, interruption, replay, beforeimages and UNKNOWN refusal. |
+| 5 | Bind authenticated actors and capabilities to immutable Work and plan values. | Final catalog and configured policy. Reject foreign actor, project, effect, digest, lease and generation before issuance. |
+| 6 | Exercise the three generic team compositions and fixed VIDA with configured transitions. | Task 1 transition values, Task 2 effective catalog and Task 5 actor binding. Check reachability, joins, known-failure correction, exhaustion, restart and lost acknowledgement on disposable Mastra/Host state. |
+| 7 | Execute and verify the selected delivery target through its registered owner. | Tasks 5–6 effect and workflow bindings. Check exact operation identity, target evidence and lost acknowledgement recovery. |
+| 8 | Qualify the final config, diagnostics and package surfaces. | Catalog and layout from Tasks 1–3. Check public help, strict parsing, resources and applicable SDK/native parity in disposable fixtures. |
+| 9 | Activate the final reader and migrate live callers together. | Task 4 repair, qualified Tasks 5–8 and terminal/no-pending cohort. Verify adoption, caller equivalence and removal of the superseded reader and temporary repair. |
+| 10 | Independently verify the delivered full chain. | Task 9 on the exact delivered runtime. Exercise all four flows, record target readback and track attributable user Runtime acceptance separately. |
 
 ## Runtime-first delivery cycles
 
@@ -87,12 +119,35 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 - [ ] Inspect current queue: disposition demonstrated causal P0 bugs before P1 optimizations before P2 catalog; unrelated/global proof debt is not invented as a new catalog dependency.
 - [ ] Resolve installed lifecycle/allocation owner, actual work/admission, approved intent and exact Source issuance route; preserve existing active rights/UNKNOWN. Obtain independent plan/policy checks required by risk before each writer issue.
 - [ ] Expand Vex usages/imports/schema/resource consumers to the full affected closure. The formation query showed 293 AgentRuntimeConfig usages with a 50-result display limit; that output is NOT an exhaustive map. Freeze actual paths, roles and package/Cedar resources before editing.
+- [ ] Classify every literal workflow/stage/role/profile dependency across configuration, compiler, packet/dispatch, prewrite, writer admission, Host, journal/snapshot, correction, rebind, suspension and recovery. Map the active guard to a typed rule and its test. Mark immutable historical evidence and the temporary repair separately.
 - [ ] Bind each retained callable to its reviewed successor/removal and unchanged ceiling; new callables use the existing new-function rule. Record every unpaired/over-cap role honestly. No inferred baseline or numeric PASS.
 - [ ] Record the declared adoption cohort, config/DB identities and supported old-bundle recovery checkpoint; read operational state only through its owner. Unknown/unreadable state blocks dependent activation.
 
 **Done:** exact prewrite packet and independent plan/policy result accepted, actual Source issue exists; otherwise keep implementation NOT_RUN and report the precise gate.
 
 ## Task 1 — Typed final contracts and finite compiler obligations
+
+**Resume gate.** Reuse the journal-33 Source and tester evidence while its
+fingerprint, scope, configuration and schemas still match. Reconcile the
+recorded security FAIL and correctness report rejection against the maintained
+role and report contracts. Keep developer tests and the independent tester as
+distinct obligations. Retain the recorded outcomes and use fresh ordinary
+admission for any necessary changed packet. Close the applicable schema,
+resource, coverage and CRAP checks before advancing to the YAML codec packet.
+
+**First Source packet.** Own only `src/orchestration/workflow-obligations.ts`
+and `tests/execution-catalog-compiler.test.ts`. Validate effective graph
+values using stage kind, assignment class, capability, effect, output and
+ancestry. Stage, role and profile IDs are opaque references. Use one develop
+node and one compatible Source writer. Require a unique source-plan producer
+upstream of the writer. Its actor must differ from the packet/plan author and
+writer. Require separate downstream correctness, requirements and tester
+producers. They cannot satisfy each other's contracts. At high risk, require
+security prewrite upstream and separate focused security downstream. Test each
+missing, wrong-contract, wrong-order and same-actor substitution. Test renamed
+IDs and distinct actors using the same model. Preserve existing callers and the
+trusted obligation derivation. The final YAML declaration follows with its own
+exact schema/codec scope inside Task 1.
 
 **Files:** prospective new src/config/execution-catalog.ts, execution-routing.ts, src/orchestration/workflow-obligations.ts, test-plan.ts; final project-manifest/component/enablement/routing/TestPlan schemas and focused tests. Register the five schema resources in the existing package.json files inventory and check SDK/native resource closure; preserve every pre-existing package value, including the protected Source version. No SDK index export is included in this cycle. Exact paths/preimages remain subject to Task 0 issuance. workflow-plan.ts, mastra-boundary.ts, runtime-config.ts, workflow-session-reservation-contract.ts and local-work-admission.ts retain their live contracts until Task 9.
 
@@ -109,7 +164,8 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 - [ ] Add split/metadata/routing cases: all 12 refs pinned/no aliases; qualified namespace duplicates/shadowing; stable file identity/revision/timestamps vs digest; all five route tiers; product default beats global kind; selected disabled/missing target refuses; whole-route no field merge; unknown kind/product; multi-product route conflict; scope/class checks and immutable resolved route/level/team digest on restart.
 - [ ] Test pure final routing values for same product/kind with new-vs-change intent, different labels and raw risk flags: same route/workflow without explicit route, but distinct context bindings and high-risk obligations preserved. Unknown intent and caller team/team_id refuse under the final admission contract; update live selection/admission callers together at Task 9, not here.
 - [ ] Add a pure final-value packet/TestPlan binding case: TestPlan binds immutable draft task_contract_digest; final packet value binds TestPlan ref without a digest cycle. Actual packet admission and Source-issue refusal are Task 9 integration checks.
-- [ ] Implement pure finite obligation checks and record prospective old-guard correspondence: source-flow IDs→source effect obligation; prewrite IDs→capability/output/domination; developer IDs→authenticated class; producer count/order→unique authoritative output. Existing live guards/ordinary readers stay unchanged until qualified cutover.
+- [ ] Qualify the implemented pure finite obligation checks and record prospective old-guard correspondence: source-flow IDs→source effect obligation; prewrite IDs→capability/output/domination; developer IDs→authenticated class; producer count/order→unique authoritative output. Existing live guards/ordinary readers stay unchanged until qualified cutover.
+- [ ] Define the final YAML transition declaration and validate its shape using the existing catalog codec. Resolve endpoint, role/profile and predicate references as pure values. Refuse duplicate or unknown references, unsupported condition types or operands, malformed disabled definitions, and invalid forward graphs. Task 6 exercises execution and conditional reachability.
 - [ ] Run `bun bin/bun.ts test --timeout 5000 tests/execution-catalog-contract.test.ts tests/execution-catalog-compiler.test.ts tests/workflow-plan-contract.test.ts`; require behavior-specific RED then GREEN and retained controls.
 - [ ] Verify strict final project-manifest validation, including missing/extra/duplicate component references and identity/provenance mismatches. Check all five schema files are uniquely selected by the existing SDK and standalone inventories, and that the packaged artifact can resolve every schema used by this slice. Run the existing focused SDK compatibility/resource controls; no release/installation claim follows from Source checks.
 
@@ -151,6 +207,7 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 
 - [ ] Bind final operation to exact repository/workspace/physical DB identities, bundle/schema/catalog, before bytes/presence, target bytes/receipt, CAS, consent and native maintenance token. Generation is minted/advanced by the existing Host maintenance owner under exclusive admission; retain that generation for exact replay, never caller override or a new counter store.
 - [ ] Add native disposable-Host RED cases for missing token, open connection, nonquiescent writer, foreign DB/root, stale CAS/config/consent and changed target. Refusal preserves bytes/rights/history.
+- [ ] Convert legacy paired edges and `required_after` only after validating their equivalence. Carry confirmed condition, outcome and correction rules into the final YAML with old-to-new behavior fixtures. Refuse ambiguous or unmapped behavior before publication and preserve issued and historical records byte for byte.
 - [ ] Add interrupted-write matrix at every component/receipt boundary; intent precedes effect, pending fence hides partial publication. Same exact operation resumes before/target states; a third state remains UNKNOWN. Lost ack inspects persisted result before any invocation.
 - [ ] Before old reader removal require old-owner inspection no_pending on every target. Test configuration_pending, legacy_initialization_pending, unknown_pending, and unresolved bound archive refs as refusals; only the original owner may disposition and retire pending slot, then inspection must be no_pending. Do not unlink an unknown journal.
 - [ ] Add exact already-complete archive replay and foreign generation/plan rejection. Apply the same lookup/fence rule to temporary repair and any separately authorized restore: no automatic reset, rollback or downgrade.
@@ -181,7 +238,7 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 
 **Interfaces:** existing compiler returns one graph plus stable symbolic actor slots. Teams generic-compact/generic-standard/generic-extended/vida-fixed provide complete task_assignments/assurance_roles and explicit allowed kinds/projects. Actual actor/history binds at issue; missing roster/capability refuses.
 
-- [ ] Add reachable 14-step graph cases for every preset/risk. Assert delivery_plan/current manifest dominates final_assurance, then execute/verify/closeout; missing manifest refuses. For source_only/artifact test an explicit supported N/A target contract, never a silent deployment downgrade.
+- [ ] Add reachable 14-step default graph cases for every package preset/risk. Assert delivery_plan/current manifest dominates final_assurance, then execute/verify/closeout; missing manifest refuses. For source_only/artifact test an explicit supported N/A target contract, never a silent deployment downgrade.
 - [ ] Assert conditional example expansions: low Compact 11, medium Standard 12, high Extended 17 LLM instances when specified final-assurance obligations apply. Root/adapter/reverse actions are not additional actors. Compact/Standard delivery_prepare maps to delivery-agent/delivery.
 - [ ] Enforce test designer ≠ executor; independent focused reviewers; final three excluded from writer/focused actors, reverse actions bound back to the same three. No generic legacy sharing exception.
 - [ ] Add finite branch and all_success join cases: multiple true single-choice rejects; required missing/skipped/partial blocks; failed gives bounded FailureArtifact correction; unknown fences; max_attempts exhaustion suspends. No nested child scheduler or new loop framework.
@@ -189,7 +246,32 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 - [ ] Close/reopen Mastra+Host fixtures: same frozen bundle/graph recompile has same digest; changed catalog/component/slot/actor/generation refuses before issue; lost acknowledgement does not duplicate action. Preserve same human request attribution across parallel Works.
 - [ ] Run `bun bin/bun.ts test --timeout 5000 tests/execution-catalog-compiler.test.ts tests/workflow-plan-contract.test.ts tests/session-bridge-contract.test.ts`; run scoped current configured-workflow/final-assurance controls, without weakening bounds or empty selectors.
 
-**Done:** three team compositions and the fixed VIDA graph pass disposable contract checks against one prospective compiler contract. Live engine wiring and native proof occur at Task 9/10; existing ownership semantics remain in force.
+### YAML workflow transition refactor
+
+The [user decision](../decisions/configuration/execution-catalog-and-teams.md#конфігурація-графа-й-умов-у-yaml)
+and [system behavior](../system-specification.md#dynamic-engine-requirements)
+are the target. The [research](../research/configuration/execution-catalog-and-teams.md#межі-рефакторингу-yaml-переходів)
+maps current callers and existing library capabilities.
+
+This update defines the scope of future implementation. Task 0 must freeze the
+new preimages and caller closure before any new Source issue. Existing Work and
+research evidence retain their original scope and result.
+
+- [ ] Put stage IDs and labels, role/profile assignments, entry and terminal nodes, forward and correction targets, predicates and their parameters in the existing final `workflows.yaml` layout or its referenced catalog definitions. Derive forward dependencies from declared transitions. Keep bounded correction outside the forward DAG. Ship fixed VIDA as package YAML and apply the existing explicit custom fork/rebind rules for custom copies.
+- [ ] Compile typed references, required artifact producers, authenticated actor slots and transition rules into the existing plan. Every reachable branch must satisfy mandatory input, effect, prewrite and independent review obligations before issuance. Freeze the plan digest and persist each evaluated transition with its observed evidence in the existing journal/state. Restart reuses the bound decision and checks the same input identities.
+- [ ] Reuse Mastra 1.85.0/LibSQL 1.31.1 for execution and snapshot. Evaluate declared, registered condition types against admitted facts and authoritative outcomes. Qualify `@mastra/core/predicate` as the evaluator with an allowlist of facts and operands. The dependency probe found that `notExists` can match an absent fact. Check required facts and exclusive target count before dispatch, then preserve the choice through restart. Delta storage and background recovery require their own persistence and lost-ack proof.
+- [ ] Route a confirmed failure through the declared, permitted prior or alternative stage and the existing Host correction owner. Validate the cause and target against the frozen graph, acquire the required authorization, keep the original outcome and rerun the affected checks with fresh evidence. Enforce the configured attempt bound and keep UNKNOWN fenced. Validate known read-only prewrite failure separately from post-write correction.
+
+| Acceptance case | Observable result |
+| --- | --- |
+| Rename all workflow, stage, role and profile IDs in a valid fresh graph and fix YAML references | The same authorized actions, dependencies and outcomes are selected under the renamed plan. The new identity binds a new digest. |
+| Change a valid predicate parameter or correction target in YAML alone | A new Work selects the declared path. A previously issued Work remains bound to its original plan and rejects stale or foreign results. |
+| Attempt one required choice with zero or several eligible targets | Stop before issuing any branch effect. An explicit fan-out can select several targets, and its required join waits for every required success. |
+| Report a confirmed failure, incomplete evidence, UNKNOWN or attempt exhaustion | A valid known failure follows its permitted correction target. Missing or partial required proof blocks. UNKNOWN retains its fence and the same operation is inspected. Exhaustion suspends the Work. |
+| Try to route around policy or submit a changed plan, stale CAS, expired lease or incorrect actor | Refuse before dispatch/effect. A branch and its return cannot bypass prewrite, effect authorization or independent checks. |
+| Restart after a committed choice or lose its acknowledgement | Resume from the recorded graph and decision. Lookup returns the same result without repeating an issued effect. |
+
+**Done:** three team compositions and the fixed VIDA graph pass disposable contract checks against one prospective compiler contract, including the acceptance cases above. Live engine wiring and native proof occur at Task 9/10.
 
 ## Task 7 — Registered actual delivery and target verification
 
@@ -228,6 +310,7 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 - [ ] Before final target activation require Task 4 exact target/receipt/currentness and no_pending/terminal archive disposition at every declared cohort target; old executable attempts and unknown effects block. Installer lost-ack remains with its own supported reconciliation owner.
 - [ ] Migrate every actual config/packet/role/profile/operation caller and fixture in the frozen map to final contracts; no false V1 overload, cast-based compatibility shim or guessed mapping. New current records use final discriminator; historical immutable blobs remain byte-identical.
 - [ ] In the same qualified cutover wire current selectWorkflow/compile, WorkItemSelection/workflowWorkItemSchema, admission/packet and every affected caller to the final pure routing/obligation contracts; switch CLI/init to the final config reader. Retire the legacy selector and old packet/admission shapes without retaining a compatibility fallback.
+- [ ] Move dispatch, prewrite, Host, journal/snapshot, correction, rebind and recovery to the same bound YAML-derived plan. Remove live comparisons that assign meaning to literal workflow/stage/role/profile IDs. Retain typed Host lifecycle phases and effect, permission and evidence checks. Prove the renamed and YAML-only transition cases at the actual CLI/Host boundary.
 - [ ] Remove old parser/schema/dispatch exports and their normal caller branches, fallback/WeakMap layout routing, five legacy workflow selectors, temporary repair code and package resources. Preserve the hash-bound repair checkpoint as recovery evidence outside final runtime. Unneeded temporary tests are retired with their evidence; final tests prove absent old imports/exports and denied old-format activation.
 - [ ] Run independent negative AST/import/resource checks for every removed family; assert unknown old consumers refuse, no default fallback and no leftover legacy entry. Retained budgets map removed callables to explicit removal dispositions, not new identities to reset ceilings.
 - [ ] Run final statics/normal hooks and applicable existing tests on final bytes once; retain failures/UNKNOWN and resolve causal defects through their owner. Do not turn this task into unrelated whole-repo cleanup.
@@ -254,4 +337,7 @@ Root owns exact preimage/head/index captures and each integration boundary. Befo
 
 Coverage: catalog/local/custom/enable (Tasks 1/2/8); complete chain/three teams/fixed (1/6/7/10); actor/Cedar/parallel state (5/6); one-state repair/removal (3/4/9); package provenance/currentness (2/4/8); actual delivery/lost-ack (7/10). Five review-focus classes have named tests in their owner tasks. No gate is replaced by a model verdict.
 
-This plan is a dependency-ordered single feature, not independent subsystem projects. Root implements through the existing governed Source route after the independent plan check; role research/review/test lanes stay bounded. No user choice of harness or routine plan command is needed. Initial state: every implementation checkbox NOT_RUN; Source issuance, release and Runtime acceptance absent.
+Root orchestrates the dependency-ordered feature through the governed Source
+route after the independent plan check. Admission, implementation and evidence
+milestones are recorded on their exact attempts. Continue at the current
+delivery cycle and the Task 1 resume gate.

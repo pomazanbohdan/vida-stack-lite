@@ -223,33 +223,92 @@ function team(level: string): Record<string, unknown> {
   });
 }
 
+function stage(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    label: 'Stage ' + id,
+    kind: 'develop',
+    mode: 'single',
+    assignments: [
+      {
+        task: 'package:task/implementation-task',
+        role: 'package:role/developer',
+        profile: 'package:profile/standard-profile',
+      },
+    ],
+    consumes: [],
+    produces: [],
+    context_source_ids: [],
+    context_skill_refs: [],
+    risk_flags: [],
+    ...overrides,
+  };
+}
+
+function branch(to: string, when?: Record<string, unknown>): Record<string, unknown> {
+  return when === undefined ? { to } : { to, when };
+}
+
+function group(
+  from: string,
+  outcome: string,
+  branches: Record<string, unknown>[],
+  mode = 'single_choice',
+): Record<string, unknown> {
+  return { from, outcome, mode, branches };
+}
+
 function workflow(): Record<string, unknown> {
   return scoped({
     assurance_profile: 'task_focused',
     max_attempts: 2,
     entry_stage: 'implement',
     terminal_stages: ['implement'],
+    stages: [stage('implement', { produces: ['ImplementationResult/v1'] })],
+    transitions: [],
+  });
+}
+
+function setWorkflow(input: CatalogInput, body: Record<string, unknown>): void {
+  input.components.package.workflows.entries['generic-flow'] = body;
+}
+
+function linearWorkflow(): Record<string, unknown> {
+  return scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'plan',
+    terminal_stages: ['ship'],
     stages: [
-      {
-        id: 'implement',
-        kind: 'develop',
-        mode: 'single',
-        assignments: [
-          {
-            task: 'package:task/implementation-task',
-            role: 'package:role/developer',
-            profile: 'package:profile/standard-profile',
-          },
-        ],
-        consumes: ['WorkItem/v1'],
-        produces: ['ImplementationResult/v1'],
-        required_after: [],
-        context_source_ids: [],
-        context_skill_refs: [],
-        risk_flags: [],
-      },
+      stage('plan', { kind: 'research', produces: ['WorkItem/v1'] }),
+      stage('build', { produces: ['ImplementationResult/v1'] }),
+      stage('ship', { kind: 'deliver' }),
     ],
-    edges: [],
+    transitions: [
+      group('plan', 'success', [branch('build')]),
+      group('build', 'success', [branch('ship', { type: 'intent_is', intent: 'task_execution' })]),
+    ],
+  });
+}
+
+function diamondWorkflow(join = true): Record<string, unknown> {
+  const joinStage = join ? { join: 'all_success' } : {};
+  return scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'start',
+    terminal_stages: ['end'],
+    stages: [
+      stage('start', { kind: 'research' }),
+      stage('left', { kind: 'synthesize' }),
+      stage('right', { kind: 'develop' }),
+      stage('end', { kind: 'validate', ...joinStage }),
+    ],
+    transitions: [
+      group('start', 'success', [branch('left'), branch('right')], 'fan_out'),
+      group('left', 'success', [branch('end')]),
+      group('right', 'success', [branch('end')]),
+    ],
   });
 }
 
@@ -757,5 +816,776 @@ test('catalog-t01-bind-five-schemas-in-sdk-standalone-and-package', () => {
     expect(sdk.files.filter((entry) => entry === `dist/schemas/${name}`)).toHaveLength(1);
     expect(standalone.filter((entry) => entry === `schemas/${name}`)).toHaveLength(1);
     expect(readFileSync(path.join(packageRoot, 'schemas', name), 'utf8')).toContain('"$schema"');
+  }
+});
+
+function flowInput(body: Record<string, unknown> = linearWorkflow()): CatalogInput {
+  const input = makeInput();
+  setWorkflow(input, body);
+  return input;
+}
+
+test('catalog-t01-yaml-accept-linear-transitions', () => {
+  const catalog = parsed(flowInput());
+  const entries = catalog.components.package.workflows.entries as Record<string, { stages: unknown[] }>;
+  expect(entries['generic-flow']!.stages).toHaveLength(3);
+});
+
+test('catalog-t01-yaml-refuse-terminal-with-forward-transition', () => {
+  const body = linearWorkflow();
+  body.terminal_stages = ['build', 'ship'];
+  expect(() => parsed(flowInput(body))).toThrow(/terminal stage has a forward transition/);
+});
+
+test('catalog-t01-yaml-preserve-renamed-ids-and-stage-modes', () => {
+  const body = linearWorkflow();
+  const stages = body.stages as Record<string, unknown>[];
+  stages[0]!.id = 'alpha-intake';
+  stages[0]!.label = 'Alpha intake';
+  stages[1]!.id = 'beta-build';
+  stages[1]!.mode = 'parallel';
+  stages[2]!.id = 'gamma-ship';
+  body.entry_stage = 'alpha-intake';
+  body.terminal_stages = ['gamma-ship'];
+  body.transitions = [
+    group('alpha-intake', 'success', [branch('beta-build')]),
+    group('beta-build', 'success', [branch('gamma-ship', { type: 'intent_is', intent: 'task_execution' })]),
+  ];
+  const catalog = parsed(flowInput(body));
+  const entries = catalog.components.package.workflows.entries as Record<
+    string,
+    { stages: { id: string; mode: string; label: string }[] }
+  >;
+  const parsedStages = entries['generic-flow']!.stages;
+  expect(parsedStages.map((item) => item.id)).toEqual(['alpha-intake', 'beta-build', 'gamma-ship']);
+  expect(parsedStages.map((item) => item.mode)).toEqual(['single', 'parallel', 'single']);
+  expect(parsedStages[0]!.label).toBe('Alpha intake');
+});
+
+test('catalog-t01-yaml-refuse-legacy-graph-field', () => {
+  const edges = flowInput();
+  (edges.components.package.workflows.entries['generic-flow'] as Record<string, unknown>).edges = [];
+  expect(() => parsed(edges)).toThrow(/strict schema/);
+  const requiredAfter = flowInput();
+  const stages = (requiredAfter.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .stages as Record<string, unknown>[];
+  stages[0]!.required_after = [];
+  expect(() => parsed(requiredAfter)).toThrow(/strict schema/);
+});
+
+test('catalog-t01-yaml-refuse-invalid-stage-label', () => {
+  for (const label of [undefined, '', '   ']) {
+    const body = linearWorkflow();
+    const stages = body.stages as Record<string, unknown>[];
+    if (label === undefined) delete stages[0]!.label;
+    else stages[0]!.label = label;
+    expect(() => parsed(flowInput(body))).toThrow(/strict schema/);
+  }
+});
+
+test('catalog-t01-yaml-refuse-invalid-transition-shape', () => {
+  const badMode = flowInput();
+  const groups = (badMode.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .transitions as Record<string, unknown>[];
+  groups[0]!.mode = 'bogus';
+  expect(() => parsed(badMode)).toThrow(/strict schema/);
+  const badOutcome = flowInput();
+  const groups2 = (badOutcome.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .transitions as Record<string, unknown>[];
+  groups2[0]!.outcome = 'maybe';
+  expect(() => parsed(badOutcome)).toThrow(/strict schema/);
+  const extraBranch = flowInput();
+  const groups3 = (extraBranch.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .transitions as Record<string, unknown>[];
+  (groups3[0]!.branches as Record<string, unknown>[])[0]!.branch_id = 'x';
+  expect(() => parsed(extraBranch)).toThrow(/strict schema/);
+});
+
+function disabledFlowInput(body?: Record<string, unknown>): CatalogInput {
+  const input = flowInput(body);
+  refreshDigests(input);
+  input.enabled.enabled['package:workflow/generic-flow'] = false;
+  input.project.catalog_components.enablement.sha256 = canonicalJsonDigest(input.enabled);
+  input.file_digests['.vida/catalog/enabled.yaml'] = canonicalJsonDigest(input.enabled);
+  input.file_digests['.vida/project.yaml'] = canonicalJsonDigest(input.project);
+  return input;
+}
+
+test('catalog-t01-yaml-validate-disabled-workflow', () => {
+  const catalog = parseExecutionCatalog(disabledFlowInput());
+  expect(catalog.enabled['package:workflow/generic-flow']).toBe(false);
+  const malformed = disabledFlowInput();
+  const stages = (malformed.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .stages as Record<string, unknown>[];
+  stages.push(structuredClone(stages[0]!));
+  refreshDigests(malformed);
+  malformed.enabled.enabled['package:workflow/generic-flow'] = false;
+  malformed.project.catalog_components.enablement.sha256 = canonicalJsonDigest(malformed.enabled);
+  malformed.file_digests['.vida/catalog/enabled.yaml'] = canonicalJsonDigest(malformed.enabled);
+  malformed.file_digests['.vida/project.yaml'] = canonicalJsonDigest(malformed.project);
+  expect(() => parseExecutionCatalog(malformed)).toThrow(/duplicate stage/);
+});
+
+test('catalog-t01-yaml-refuse-duplicate-stage', () => {
+  const input = flowInput();
+  const stages = (input.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .stages as Record<string, unknown>[];
+  stages.push(structuredClone(stages[0]!));
+  expect(() => parsed(input)).toThrow(/duplicate stage/);
+});
+
+test('catalog-t01-yaml-refuse-duplicate-transition-group', () => {
+  const body = linearWorkflow();
+  (body.transitions as Record<string, unknown>[]).push(group('plan', 'success', [branch('ship')]));
+  expect(() => parsed(flowInput(body))).toThrow(/duplicate transition group/);
+});
+
+test('catalog-t01-yaml-refuse-duplicate-branch-destination', () => {
+  const body = linearWorkflow();
+  (body.transitions as Record<string, unknown>[])[0] = group('plan', 'success', [branch('build'), branch('build')]);
+  expect(() => parsed(flowInput(body))).toThrow(/duplicate branch destination/);
+});
+
+test('catalog-t01-yaml-refuse-unknown-stage-reference', () => {
+  const cases: [string, (body: Record<string, unknown>) => void][] = [
+    ['entry', (body) => (body.entry_stage = 'ghost')],
+    ['terminal', (body) => (body.terminal_stages = ['ghost'])],
+    ['origin', (body) => ((body.transitions as Record<string, unknown>[])[0]!.from = 'ghost')],
+    [
+      'destination',
+      (body) =>
+        (((body.transitions as Record<string, unknown>[])[0]!.branches as Record<string, unknown>[])[0]!.to = 'ghost'),
+    ],
+  ];
+  for (const [name, mutate] of cases) {
+    const body = linearWorkflow();
+    mutate(body);
+    expect(() => parsed(flowInput(body)), name).toThrow();
+  }
+});
+
+test('catalog-t01-yaml-bind-typed-assignment-refs', () => {
+  const catalog = parsed(flowInput());
+  const entries = catalog.components.package.workflows.entries as Record<
+    string,
+    { stages: { assignments: { task: string; role: string; profile: string }[] }[] }
+  >;
+  expect(entries['generic-flow']!.stages[0]!.assignments[0]).toEqual({
+    task: 'package:task/implementation-task',
+    role: 'package:role/developer',
+    profile: 'package:profile/standard-profile',
+  });
+});
+
+test('catalog-t01-yaml-refuse-invalid-assignment-ref', () => {
+  const cases: [string, string, string, RegExp][] = [
+    ['task-unknown', 'task', 'package:task/absent', /^Workflow assignment references an unknown task\.$/],
+    ['task-wrong-kind', 'task', 'package:role/developer', /^Workflow assignment must bind a catalog task reference\.$/],
+    ['role-unknown', 'role', 'package:role/absent', /^Workflow assignment references an unknown role\.$/],
+    [
+      'role-wrong-kind',
+      'role',
+      'package:task/implementation-task',
+      /^Workflow assignment must bind a catalog role reference\.$/,
+    ],
+    ['profile-unknown', 'profile', 'package:profile/absent', /^Workflow assignment references an unknown profile\.$/],
+    [
+      'profile-wrong-kind',
+      'profile',
+      'package:task/implementation-task',
+      /^Workflow assignment must bind a catalog profile reference\.$/,
+    ],
+  ];
+  for (const [name, field, ref, message] of cases) {
+    const input = flowInput();
+    const stages = (input.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+      .stages as Record<string, unknown>[];
+    (stages[0]!.assignments as Record<string, unknown>[])[0]![field] = ref;
+    expect(() => parsed(input), name).toThrow(message);
+  }
+  const nonstring = flowInput();
+  const nonstringStages = (nonstring.components.package.workflows.entries['generic-flow'] as Record<string, unknown>)
+    .stages as Record<string, unknown>[];
+  (nonstringStages[0]!.assignments as Record<string, unknown>[])[0]!.task = 42;
+  expect(() => parsed(nonstring)).toThrow(/strict schema/);
+});
+
+test('catalog-t01-yaml-refuse-invalid-forward-topology', () => {
+  const cases: [string, (body: Record<string, unknown>) => void][] = [
+    [
+      'self-loop',
+      (body) => {
+        body.transitions = [group('plan', 'success', [branch('plan')])];
+        body.stages = [(body.stages as Record<string, unknown>[])[0]!];
+        body.entry_stage = 'plan';
+        body.terminal_stages = ['plan'];
+      },
+    ],
+    [
+      'cycle',
+      (body) => {
+        body.transitions = [
+          group('plan', 'success', [branch('build')]),
+          group('build', 'success', [branch('plan')]),
+          group('ship', 'failed', [branch('plan')]),
+        ];
+        body.terminal_stages = ['ship'];
+      },
+    ],
+    [
+      'disconnected',
+      (body) => {
+        (body.stages as Record<string, unknown>[]).push(stage('island'));
+      },
+    ],
+    [
+      'unreachable-terminal',
+      (body) => {
+        (body.stages as Record<string, unknown>[]).push(stage('lost', { kind: 'validate' }));
+        body.terminal_stages = ['ship', 'lost'];
+      },
+    ],
+    [
+      'dead-end',
+      (body) => {
+        (body.stages as Record<string, unknown>[]).push(stage('stuck', { kind: 'validate' }));
+        (body.transitions as Record<string, unknown>[])[1] = group('build', 'success', [
+          branch('ship'),
+          branch('stuck'),
+        ]);
+      },
+    ],
+  ];
+  for (const [name, mutate] of cases) {
+    const body = linearWorkflow();
+    mutate(body);
+    expect(() => parsed(flowInput(body)), name).toThrow();
+  }
+});
+
+test('catalog-t01-yaml-accept-conditional-fan-out-and-forward-join', () => {
+  const catalog = parsed(flowInput(diamondWorkflow()));
+  const entries = catalog.components.package.workflows.entries as Record<
+    string,
+    { stages: { id: string; join?: string }[] }
+  >;
+  expect(entries['generic-flow']!.stages.find((item) => item.id === 'end')!.join).toBe('all_success');
+});
+
+test('catalog-t01-yaml-refuse-missing-forward-join', () => {
+  expect(() => parsed(flowInput(diamondWorkflow(false)))).toThrow(/join all_success/);
+});
+
+test('catalog-t01-yaml-allow-single-forward-parent-with-correction', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['c'],
+    stages: [stage('a', { kind: 'research' }), stage('b'), stage('c', { kind: 'validate' })],
+    transitions: [
+      group('a', 'success', [branch('b')]),
+      group('b', 'success', [branch('c')]),
+      group('c', 'failed', [branch('b')]),
+    ],
+  });
+  parsed(flowInput(body));
+});
+
+test('catalog-t01-yaml-accept-correction-to-forward-predecessor', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['c'],
+    stages: [stage('a', { kind: 'research' }), stage('b'), stage('c', { kind: 'validate' })],
+    transitions: [
+      group('a', 'success', [branch('b')]),
+      group('b', 'success', [branch('c', { type: 'risk_at_least', risk: 'high' })]),
+      group('c', 'failed', [branch('b', { type: 'flag_present', flag: 'security' })]),
+    ],
+  });
+  parsed(flowInput(body));
+});
+
+test('catalog-t01-yaml-refuse-fan-out-correction', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['b'],
+    stages: [stage('a', { kind: 'research' }), stage('b', { kind: 'validate' })],
+    transitions: [group('a', 'success', [branch('b')]), group('b', 'failed', [branch('a'), branch('a')], 'fan_out')],
+  });
+  expect(() => parsed(flowInput(body))).toThrow(/strict schema/);
+});
+
+test('catalog-t01-yaml-refuse-correction-only-reachability', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['b'],
+    stages: [stage('a', { kind: 'research' }), stage('b', { kind: 'validate' }), stage('fix', { kind: 'develop' })],
+    transitions: [group('a', 'success', [branch('b')]), group('b', 'failed', [branch('fix')])],
+  });
+  expect(() => parsed(flowInput(body))).toThrow(/reachable/);
+});
+
+test('catalog-t01-yaml-accept-strict-predicate-declarations', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['z'],
+    stages: [
+      stage('a', { kind: 'research', produces: ['WorkItem/v1'] }),
+      stage('p1', { produces: ['ImplementationResult/v1'] }),
+      stage('p2'),
+      stage('p3'),
+      stage('p4'),
+      stage('p5'),
+      stage('z', { kind: 'validate', join: 'all_success' }),
+    ],
+    transitions: [
+      group(
+        'a',
+        'success',
+        [
+          branch('p1', { type: 'intent_is', intent: 'implementation_new' }),
+          branch('p2', { type: 'risk_at_least', risk: 'medium' }),
+          branch('p3', { type: 'flag_present', flag: 'public_contract' }),
+          branch('p4'),
+          branch('p5'),
+        ],
+        'fan_out',
+      ),
+      group('p1', 'success', [
+        branch('z', {
+          type: 'decision_equals',
+          stage_id: 'a',
+          artifact_schema: 'WorkItem/v1',
+          decision: 'accepted',
+        }),
+      ]),
+      group('p2', 'success', [
+        branch('z', { type: 'verified_artifact_available', stage_id: 'a', artifact_schema: 'WorkItem/v1' }),
+      ]),
+      group('p3', 'success', [branch('z', { type: 'risk_at_least', risk: 'low' })]),
+      group('p4', 'success', [branch('z', { type: 'flag_present', flag: 'security' })]),
+      group('p5', 'success', [branch('z', { type: 'intent_is', intent: 'bug_fix' })]),
+      group('z', 'failed', [
+        branch('a', {
+          type: 'verified_artifact_available',
+          stage_id: 'p1',
+          artifact_schema: 'ImplementationResult/v1',
+        }),
+      ]),
+    ],
+  });
+  parsed(flowInput(body));
+});
+
+test('catalog-t01-yaml-refuse-invalid-predicate', () => {
+  const cases: [string, Record<string, unknown>][] = [
+    ['type', { type: 'unknown_kind' }],
+    ['missing-operand', { type: 'intent_is' }],
+    ['extra-field', { type: 'intent_is', intent: 'bug_fix', extra: 1 }],
+    ['intent', { type: 'intent_is', intent: 'not_an_intent' }],
+    ['risk', { type: 'risk_at_least', risk: 'severe' }],
+    ['flag-star', { type: 'flag_present', flag: '*' }],
+    ['flag-unknown', { type: 'flag_present', flag: 'not_a_flag' }],
+    ['decision', { type: 'decision_equals', stage_id: 'a', artifact_schema: 'WorkItem/v1', decision: 'maybe' }],
+  ];
+  for (const [name, when] of cases) {
+    const body = linearWorkflow();
+    (body.transitions as Record<string, unknown>[])[0]!.branches = [branch('build', when)];
+    expect(() => parsed(flowInput(body)), name).toThrow(/strict schema/);
+  }
+});
+
+test('catalog-t01-yaml-bind-origin-and-ancestor-artifact-producers', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['d'],
+    stages: [
+      stage('a', { kind: 'research', produces: ['WorkItem/v1'] }),
+      stage('b', { produces: ['ImplementationResult/v1'] }),
+      stage('c', { produces: ['ValidationReceipt/v1'] }),
+      stage('d', { kind: 'validate' }),
+    ],
+    transitions: [
+      group('a', 'success', [branch('b')]),
+      group('b', 'success', [
+        branch('c', {
+          type: 'verified_artifact_available',
+          stage_id: 'a',
+          artifact_schema: 'WorkItem/v1',
+        }),
+      ]),
+      group('c', 'success', [
+        branch('d', {
+          type: 'decision_equals',
+          stage_id: 'b',
+          artifact_schema: 'ImplementationResult/v1',
+          decision: 'pass',
+        }),
+      ]),
+      group('d', 'failed', [
+        branch('b', {
+          type: 'verified_artifact_available',
+          stage_id: 'c',
+          artifact_schema: 'ValidationReceipt/v1',
+        }),
+      ]),
+    ],
+  });
+  parsed(flowInput(body));
+});
+
+test('catalog-t01-yaml-refuse-invalid-artifact-producer', () => {
+  const base = (): Record<string, unknown> =>
+    scoped({
+      assurance_profile: 'task_focused',
+      max_attempts: 2,
+      entry_stage: 'a',
+      terminal_stages: ['d'],
+      stages: [
+        stage('a', { kind: 'research' }),
+        stage('b', { produces: ['ImplementationResult/v1'] }),
+        stage('c', { kind: 'synthesize' }),
+        stage('d', { kind: 'validate', join: 'all_success' }),
+      ],
+      transitions: [
+        group('a', 'success', [branch('b'), branch('c')], 'fan_out'),
+        group('b', 'success', [
+          branch('d', {
+            type: 'verified_artifact_available',
+            stage_id: 'b',
+            artifact_schema: 'ImplementationResult/v1',
+          }),
+        ]),
+        group('c', 'success', [branch('d')]),
+      ],
+    });
+  const withPredicate = (mutate: (when: Record<string, unknown>) => void): Record<string, unknown> => {
+    const body = base();
+    const when: Record<string, unknown> = {
+      type: 'verified_artifact_available',
+      stage_id: 'b',
+      artifact_schema: 'ImplementationResult/v1',
+    };
+    mutate(when);
+    (body.transitions as Record<string, unknown>[])[1]!.branches = [branch('d', when)];
+    return body;
+  };
+  const cases: [string, Record<string, unknown>][] = [
+    ['unknown-schema', withPredicate((when) => (when.artifact_schema = 'NotAContract/v9'))],
+    ['undeclared-output', withPredicate((when) => (when.artifact_schema = 'WorkItem/v1'))],
+    ['unknown-stage', withPredicate((when) => (when.stage_id = 'ghost'))],
+    ['sibling-producer', withPredicate((when) => (when.stage_id = 'c'))],
+  ];
+  for (const [name, body] of cases) expect(() => parsed(flowInput(body)), name).toThrow();
+  const correctionOnly = base();
+  (correctionOnly.transitions as Record<string, unknown>[]).push(group('c', 'failed', [branch('b')]));
+  (correctionOnly.transitions as Record<string, unknown>[])[1]!.branches = [
+    branch('d', {
+      type: 'verified_artifact_available',
+      stage_id: 'c',
+      artifact_schema: 'ImplementationResult/v1',
+    }),
+  ];
+  expect(() => parsed(flowInput(correctionOnly))).toThrow(/forward ancestor/);
+});
+
+test('catalog-t01-yaml-accept-64-stage-chain', () => {
+  const stages: Record<string, unknown>[] = [];
+  const transitions: Record<string, unknown>[] = [];
+  for (let index = 0; index < 64; index += 1) {
+    stages.push(stage('s' + String(index).padStart(2, '0'), index === 63 ? { kind: 'deliver' } : {}));
+    if (index < 63)
+      transitions.push(
+        group('s' + String(index).padStart(2, '0'), 'success', [branch('s' + String(index + 1).padStart(2, '0'))]),
+      );
+  }
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 's00',
+    terminal_stages: ['s63'],
+    stages,
+    transitions,
+  });
+  parsed(flowInput(body));
+});
+
+test('catalog-t01-yaml-refuse-oversized-graph', () => {
+  const stages65: Record<string, unknown>[] = [];
+  for (let index = 0; index < 65; index += 1) stages65.push(stage('s' + index));
+  const body65 = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 's0',
+    terminal_stages: ['s0'],
+    stages: stages65,
+    transitions: [],
+  });
+  expect(() => parsed(flowInput(body65))).toThrow(/strict schema/);
+  const groups129 = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 's0',
+    terminal_stages: ['s0'],
+    stages: [stage('s0')],
+    transitions: Array.from({ length: 129 }, () => group('s0', 'success', [branch('s0')])),
+  });
+  expect(() => parsed(flowInput(groups129))).toThrow(/strict schema/);
+  const branches65 = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 's0',
+    terminal_stages: ['s0'],
+    stages: [stage('s0')],
+    transitions: [
+      group(
+        's0',
+        'success',
+        Array.from({ length: 65 }, () => branch('s0')),
+      ),
+    ],
+  });
+  expect(() => parsed(flowInput(branches65))).toThrow(/strict schema/);
+  const failedBranches65 = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 's0',
+    terminal_stages: ['s0'],
+    stages: [stage('s0'), stage('s1')],
+    transitions: [
+      group('s0', 'success', [branch('s1')]),
+      group(
+        's1',
+        'failed',
+        Array.from({ length: 65 }, () => branch('s0')),
+      ),
+    ],
+  });
+  expect(() => parsed(flowInput(failedBranches65))).toThrow(/strict schema/);
+  const disabled65 = disabledFlowInput(body65);
+  expect(disabled65.enabled.enabled['package:workflow/generic-flow']).toBe(false);
+  expect(() => parseExecutionCatalog(disabled65)).toThrow(
+    /\/entries\/generic-flow\/stages must NOT have more than 64 items/,
+  );
+});
+
+test('catalog-t01-yaml-admit-multiple-groups-over-64-aggregate-branches', () => {
+  const ids = Array.from({ length: 12 }, (_, index) => 's' + index);
+  const stages = ids.map((id, index) => stage(id, index < 2 ? {} : { join: 'all_success' }));
+  const transitions = ids.slice(0, -1).map((id, index) =>
+    group(
+      id,
+      'success',
+      ids.slice(index + 1).map((to) => branch(to)),
+      'fan_out',
+    ),
+  );
+  const workflow = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: ids[0],
+    terminal_stages: [ids.at(-1)],
+    stages,
+    transitions,
+  });
+  const check = parseExecutionCatalog(disabledFlowInput(workflow));
+  expect(check.enabled['package:workflow/generic-flow']).toBe(false);
+  const entries = check.components.package.workflows.entries as Record<
+    string,
+    { transitions: { branches: unknown[] }[] }
+  >;
+  expect(entries['generic-flow']!.transitions.reduce((count, item) => count + item.branches.length, 0)).toBe(66);
+});
+
+test('catalog-t01-yaml-refuse-non-object-root-and-file-digest-binding', () => {
+  expect(() => parseExecutionCatalog([])).toThrow(/plain object/);
+  const wrongDigest = makeInput();
+  const actual = wrongDigest.file_digests['.vida/project.yaml']!;
+  wrongDigest.file_digests['.vida/project.yaml'] = actual.slice(0, 63) + (actual.endsWith('0') ? '1' : '0');
+  expect(() => parseExecutionCatalog(wrongDigest)).toThrow(/does not bind exact document/);
+  const malformed = makeInput();
+  malformed.file_digests['.vida/project.yaml'] = 'not-a-digest';
+  expect(() => parseExecutionCatalog(malformed)).toThrow(/digest is malformed/);
+});
+
+test('catalog-t01-yaml-refuse-duplicate-product-and-unknown-scope-product', () => {
+  const duplicate = makeInput();
+  duplicate.project.projects.push(structuredClone(duplicate.project.projects[0]!));
+  refreshDigests(duplicate);
+  expect(() => parseExecutionCatalog(duplicate)).toThrow(/identities must be unique/);
+  const unknownScope = makeInput();
+  unknownScope.components.package.roles.entries.developer!.scope = { product_ids: ['foreign-product'] };
+  refreshDigests(unknownScope);
+  expect(() => parseExecutionCatalog(unknownScope)).toThrow(/unknown product/);
+});
+
+test('catalog-t01-yaml-refuse-package-source-drift-and-slot-identity', () => {
+  const drifted = makeInput();
+  (drifted.components.package.roles.meta.source as Record<string, unknown>).source_id = 'other-source';
+  refreshDigests(drifted);
+  expect(() => parseExecutionCatalog(drifted)).toThrow(/provenance source is inconsistent/);
+  const wrongSlot = makeInput();
+  wrongSlot.components.custom.roles = wrongSlot.components.package.roles;
+  refreshDigests(wrongSlot);
+  expect(() => parseExecutionCatalog(wrongSlot)).toThrow(/manifest slot/);
+});
+
+test('catalog-t01-yaml-refuse-pinned-identity-alias-and-auxiliary-drift', () => {
+  const aliasId = makeInput();
+  aliasId.components.custom.roles.meta.file_id = 'package-roles';
+  refreshDigests(aliasId);
+  expect(() => parseExecutionCatalog(aliasId)).toThrow(/aliases are forbidden/);
+  const auxDrift = makeInput();
+  const pin = auxDrift.project.catalog_components.enablement;
+  pin.sha256 = pin.sha256.slice(0, 63) + (pin.sha256.endsWith('0') ? '1' : '0');
+  expect(() => parseExecutionCatalog(auxDrift)).toThrow(/auxiliary file pin/);
+  const enablementMismatch = makeInput();
+  delete enablementMismatch.enabled.enabled['package:role/developer'];
+  enablementMismatch.project.catalog_components.enablement.sha256 = canonicalJsonDigest(enablementMismatch.enabled);
+  enablementMismatch.file_digests['.vida/catalog/enabled.yaml'] = canonicalJsonDigest(enablementMismatch.enabled);
+  enablementMismatch.file_digests['.vida/project.yaml'] = canonicalJsonDigest(enablementMismatch.project);
+  expect(() => parseExecutionCatalog(enablementMismatch)).toThrow(/exactly one switch/);
+});
+
+test('catalog-t01-yaml-refuse-provenance-ref-and-body-drift', () => {
+  const foreignDerived = makeInput();
+  foreignDerived.components.custom.roles.entries.forked = role();
+  refreshDigests(foreignDerived);
+  foreignDerived.project.catalog_provenance.custom.roles.forked!.derived_from = {
+    ref: 'package:role/absent',
+    base_body_digest: 'f'.repeat(64),
+  };
+  foreignDerived.file_digests['.vida/project.yaml'] = canonicalJsonDigest(foreignDerived.project);
+  expect(() => parseExecutionCatalog(foreignDerived)).toThrow(/foreign identity/);
+  const staleBody = makeInput();
+  const proof = staleBody.project.catalog_provenance.package.roles.developer!;
+  proof.body_digest = proof.body_digest.slice(0, 63) + (proof.body_digest.endsWith('0') ? '1' : '0');
+  staleBody.file_digests['.vida/project.yaml'] = canonicalJsonDigest(staleBody.project);
+  expect(() => parseExecutionCatalog(staleBody)).toThrow(/does not bind its component and body/);
+});
+
+test('catalog-t01-yaml-refuse-unknown-route-kind-and-product', () => {
+  const foreignKind = makeInput();
+  foreignKind.routing.global.by_kind = { 'not-a-kind': 'standard' };
+  refreshDigests(foreignKind);
+  expect(() => parseExecutionCatalog(foreignKind)).toThrow(/unknown work kind/);
+  const foreignProduct = makeInput();
+  foreignProduct.routing.products = { 'foreign-product': { default_route: 'standard' } };
+  refreshDigests(foreignProduct);
+  expect(() => parseExecutionCatalog(foreignProduct)).toThrow(/unknown product/);
+});
+
+test('catalog-t01-yaml-refuse-join-without-multiple-forward-inputs', () => {
+  const body = linearWorkflow();
+  (body.stages as Record<string, unknown>[])[1]!.join = 'all_success';
+  expect(() => parsed(flowInput(body))).toThrow(/join without multiple forward inputs/);
+});
+
+test('catalog-t01-yaml-bind-shared-artifact-predicate-origin', () => {
+  const body = scoped({
+    assurance_profile: 'task_focused',
+    max_attempts: 2,
+    entry_stage: 'a',
+    terminal_stages: ['z'],
+    stages: [
+      stage('a', { kind: 'research', produces: ['WorkItem/v1'] }),
+      stage('b'),
+      stage('c'),
+      stage('z', { kind: 'validate', join: 'all_success' }),
+    ],
+    transitions: [
+      group(
+        'a',
+        'success',
+        [
+          branch('b', { type: 'verified_artifact_available', stage_id: 'a', artifact_schema: 'WorkItem/v1' }),
+          branch('c', { type: 'verified_artifact_available', stage_id: 'a', artifact_schema: 'WorkItem/v1' }),
+        ],
+        'fan_out',
+      ),
+      group('b', 'success', [branch('z')]),
+      group('c', 'success', [branch('z')]),
+    ],
+  });
+  parsed(flowInput(body));
+  const ineligible = structuredClone(body);
+  for (const item of (ineligible.transitions as Record<string, unknown>[])[0]!.branches as Record<string, unknown>[])
+    (item.when as Record<string, unknown>).stage_id = 'b';
+  expect(() => parsed(flowInput(ineligible))).toThrow(/forward ancestor/);
+});
+
+test('catalog-t01-yaml-accept-routing-as-serialized-text', () => {
+  const objectInput = makeInput();
+  const textInput = makeInput();
+  (textInput as { routing: unknown }).routing = JSON.stringify(objectInput.routing);
+  const fromText = parseExecutionCatalog(textInput);
+  const fromObject = parseExecutionCatalog(objectInput);
+  expect(fromText.input_digest).toBe(fromObject.input_digest);
+  expect(fromText.routing).toEqual(fromObject.routing);
+});
+
+test('catalog-t01-yaml-admit-acyclic-derived-provenance', () => {
+  const input = flowInput();
+  const roles = input.components.custom.roles.entries;
+  roles.forked = role();
+  roles.successor = role();
+  refreshDigests(input);
+  const proofs = input.project.catalog_provenance.custom.roles;
+  proofs.forked!.derived_from = {
+    ref: 'package:role/developer',
+    base_body_digest: canonicalJsonDigest(input.components.package.roles.entries.developer),
+  };
+  proofs.successor!.derived_from = {
+    ref: 'custom:role/forked',
+    base_body_digest: canonicalJsonDigest(roles.forked),
+  };
+  input.file_digests['.vida/project.yaml'] = canonicalJsonDigest(input.project);
+
+  expect(parseExecutionCatalog(input).project.catalog_provenance).toEqual(input.project.catalog_provenance);
+});
+
+test('catalog-t01-yaml-preserve-terminal-join-refusal-order', () => {
+  const earlierJoin = linearWorkflow();
+  (earlierJoin.stages as Record<string, unknown>[])[0]!.join = 'all_success';
+  earlierJoin.terminal_stages = ['build', 'ship'];
+  expect(() => parsed(flowInput(earlierJoin))).toThrow(/declares join without multiple forward inputs/);
+
+  const sameStage = linearWorkflow();
+  (sameStage.stages as Record<string, unknown>[])[0]!.join = 'all_success';
+  sameStage.terminal_stages = ['plan', 'ship'];
+  expect(() => parsed(flowInput(sameStage))).toThrow(/terminal stage has a forward transition/);
+});
+
+test('catalog-t01-yaml-preserve-artifact-producer-refusal-order', () => {
+  const cases: [string, string, RegExp][] = [
+    ['unknown-stage', 'Unregistered/v1', /artifact predicate names an unknown stage/],
+    ['ship', 'Unregistered/v1', /artifact producer must be the transition origin or a forward ancestor/],
+    ['plan', 'Unregistered/v1', /artifact predicate names an unregistered artifact schema/],
+    ['plan', 'ImplementationResult/v1', /artifact producer does not declare the artifact schema/],
+  ];
+  for (const [producer, schema, error] of cases) {
+    const body = linearWorkflow();
+    body.transitions = [
+      group('plan', 'success', [branch('build')]),
+      group('build', 'success', [
+        branch('ship', {
+          type: 'verified_artifact_available',
+          stage_id: producer,
+          artifact_schema: schema,
+        }),
+      ]),
+    ];
+    expect(() => parsed(flowInput(body)), producer + ' / ' + schema).toThrow(error);
   }
 });

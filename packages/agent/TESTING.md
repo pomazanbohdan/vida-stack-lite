@@ -2979,6 +2979,14 @@ Keep aggregate process budgets separate and preserve their cleanup/report
 allowance. The product operation target remains 2 seconds; neither test defaults
 nor exceptions change it. Do not shorten protocol quarantine to fit a test.
 
+The exact case `sealed native pair stage-observe binds the committed Source
+and ignores working-tree WIP` in `tests/release-retarget-state.test.ts` has a
+30,000 ms isolated integration ceiling. It covers a provider-response drift
+refusal, complete dual-target archive staging and retarget, and terminal
+readback through both release CLI commands. It includes real local archive
+operations with in-memory provider responses. The default applies to the
+separate intake refusals and retained-selection tests.
+
 The exact case `v2 preparation adopts exact preserved bytes into the fresh
 initialization receipt` in `tests/prepared-initialization-admission.test.ts`
 has a prospective 30,000ms component-fixture ceiling. Its monotonic clock starts

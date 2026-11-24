@@ -94,7 +94,7 @@ import { prepareLifecycleForCorrection } from '../src/orchestration/final-assura
 import { inspectLocalSession } from '../src/orchestration/inspect-local-session.ts';
 import { expectCorrectiveAuthorizationMetadata, observeMetadataReads } from './helpers/ledger-cache-observer.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
-import { runSourcePrewriterPublicActions } from './helpers/public-prewriter-fixture.ts';
+import { runPrewriterFixtureInProcess } from './helpers/public-prewriter-fixture.ts';
 import { requireLiveLocalSessionAdmission } from '../src/runtime-kernel.ts';
 import { validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
@@ -2448,6 +2448,7 @@ test('admission rejects forged foreign implementation paths before source snapsh
     const foreignProject = {
       ...structuredClone(project),
       project_id: 'foreign',
+      prefix: 'FOREIGN',
       title: 'foreign',
       delivery_group: 'foreign',
       project_root: 'products/foreign',
@@ -3806,15 +3807,18 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           });
           await bridge.resume(suspendedStepId, suspendedObservations, fixtureSource);
           journal = sync();
-          journal = await runSourcePrewriterPublicActions({
-            args,
-            publicRun: runFixture,
-            sync,
-            repositoryRoot: f.root,
-            workId: id,
-            attempt: input.context.attempt,
-            work,
-          });
+          journal = await runPrewriterFixtureInProcess(
+            {
+              args,
+              publicRun: runFixture,
+              sync,
+              repositoryRoot: f.root,
+              workId: id,
+              attempt: input.context.attempt,
+              work,
+            },
+            { ledger, bridge, source: fixtureSource },
+          );
           const issuedWriter = requireUnknownRecord(
             await runFixture([
               ...args,

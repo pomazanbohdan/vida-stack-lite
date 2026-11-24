@@ -37,7 +37,7 @@ SWE/V3 і DeepSeek/V2 re-check також завершено з APPROVE_WITH_CHA
   epic `EPIC-CONFIGURABLE-AGENT-SYSTEM-001`, визначає typed blocks,
   dependencies/joins, gates, child identity, loops, allowlisted routing,
   persisted decisions, restart та UNKNOWN/no-reissue.
-- [Збережений backlog](../../../../../.agent/work/vida-013-planning-20261002/BACKLOG-PRIORITIES-20261006.md#accepted-p2-boundaries)
+- [Архівний backlog](../../../../../.agent-archive-20261113/work/vida-013-planning-20261002/BACKLOG-PRIORITIES-20261006.md#accepted-p2-boundaries)
   містить ті самі core/flow/child/routing контури. Це відновлені записи;
   дослівний первісний чат про три конкретні склади не знайдено.
 - Чинні roles/profiles/teams/workflows та їхні owners описані в
@@ -953,6 +953,39 @@ downgrade deployment→source_only заборонений. Acceptance цього
 має deployment-приклад для всіх трьох levels і fixed VIDA graph. Release
 permission, target acceptance та attributable user Runtime acceptance окремі.
 
+### Межі рефакторингу YAML-переходів
+
+Цільову вимогу зафіксовано в
+[рішенні про YAML](../../decisions/configuration/execution-catalog-and-teams.md#конфігурація-графа-й-умов-у-yaml).
+Чинна [схема флоу](../../../schemas/execution-catalog-component.schema.json)
+вимагає парні `edges` і дублювальні `required_after`. Умови переходу й
+ціль корекції в ній ще не виражені. Прямі хвилі компілює
+[workflow-plan](../../../src/orchestration/workflow-plan.ts). Після підтвердженого
+провалу чинний [Host](../../../src/host-state.ts) шукає завершений
+`develop` серед предків невдалої перевірки й обчислює залежні повторні перевірки.
+
+| Контур | Що змінюється |
+| --- | --- |
+| Каталог і компілятор | Один опис переходів у `workflows.yaml`. Він задає вихідний і цільовий вузли, спостережений результат, типізовану умову та режим розгалуження або приєднання. Компілятор виводить залежності прямих переходів із цього опису, а корекційні переходи обробляє окремо від прямого ациклічного графа. |
+| Запуск і допуск | [Парсер](../../../src/config/runtime-config.ts), [передзаписна перевірка](../../../src/orchestration/source-preflight-operations.ts), видача дій, журнал і власники відновлення споживають один зв'язаний план. Вони визначають призначення за автентифікованим класом учасника, ефектом, можливістю, контрактом результату та залежністю. У чинних викликах потрібно прибрати перевірки за ID, зокрема legacy виняток `task_execution` / `validate_focused`. |
+| Міграція і докази | Тимчасовий repair переносить підтверджену поведінку старого YAML. Версія плану і вже видані дії прив'язані до попередньої конфігурації. Непогоджена відповідність, активна стара спроба або `UNKNOWN` блокують перемикання. |
+
+**Бібліотеки, які використовуємо**
+
+| Чинний компонент | Для чого використати |
+| --- | --- |
+| `yaml` і Ajv | Повторно використати строгий YAML-завантажувач та [валідацію схеми каталогу](../../../src/config/execution-catalog.ts). Схема перевіряє поля й типи. Семантична перевірка VidaAgent звіряє посилання, досяжність, цикли та обов'язкові результати на кожному виконуваному шляху. |
+| Zod і канонічний JSON | Використати [контракти запиту й результату](../../../src/orchestration/mastra-session-bridge-contract.ts) для спостережених фактів, а наявне [канонічне хешування](../../../src/contracts/canonical-json-core.ts) для прив'язки нормалізованого графа, параметрів умов і призначень. |
+| Mastra і LibSQL | Зберегти [виконання хвиль, suspend/resume і snapshot](../../../src/orchestration/mastra-session-bridge.ts). У [закріпленій Mastra 1.85.0 і LibSQL 1.31.1](../../../package.json) можна оцінювати серіалізовані предикати через `@mastra/core/predicate`. Перед видачею дій VIDA має перевірити наявність обов'язкових фактів і рівно одну дозволену ціль для виключної гілки. Оцінка предиката не надає повноважень Host. |
+| HostState, Cedar і реєстр операцій | Використати чинну [перевірку прав](../../../src/authorization/cedar-boundary.ts), оренду, CAS, журнал і механізм корекції. YAML посилається на зареєстровану операцію. Host перевіряє її ефект і повноваження та зберігає рішення про перехід у чинному стані. |
+| Bun і наявні засоби якості | Повторно використати [правила перевірки](../../../TESTING.md), цільові тести графа, журналу й Cedar, інвентар функцій та покриття. Перевірку роботи бібліотек на перезапуску виконує Task 6. |
+
+Контракти, міграція, прив'язка учасників, переходи й перемикання мають
+власників у [чинній задачі](../../plans/execution-catalog-and-teams.md#yaml-workflow-transition-refactor).
+Джерела цього уточнення перевірено читанням коду, схеми й локально
+встановлених типів бібліотек. Готовність нових переходів потребує реалізації
+та доказів приймання.
+
 ### Послідовність реалізації
 
 0. Спочатку causal P0 bugs і P1 optimizations із current queue; каталог — P2.
@@ -1002,7 +1035,7 @@ config-activation/lost-ack зауваження, яке ця ревізія яв
 Cross-model Round 1: 4 SWE-2 Flash + 4 DeepSeek 4.1 Flash, усі
 APPROVE_WITH_CHANGES; його frozen input — design-input-r1.md, не поточна
 ревізія. 6 Critical/11 Important themes з агрегату disposition-овані у
-[work record](../../../../../.agent/work/runtime-execution-catalog-design-20261109/WORK.md).
+[archived work record](../../../../../.agent-archive-20261113/work/runtime-execution-catalog-design-20261109/WORK.md).
 10 рішень погоджено користувачем із final-state-only умовою. Targeted V3/V2
 перевірив frozen R3; 4 Important виправлено Root у current document, а не
 приписано рецензентам як повторний PASS. Independent frozen implementation-plan

@@ -87,7 +87,7 @@ function assertSchema(value: unknown, schema: keyof NonNullable<typeof validator
     fail(
       label +
         ' does not match its strict schema: ' +
-        (validate.errors ?? []).map((error) => error.instancePath + ' ' + error.message).join('; '),
+        validate.errors!.map((error) => error.instancePath + ' ' + error.message).join('; '),
     );
 }
 
@@ -127,33 +127,24 @@ function assertFileDigest(digests: Record<string, unknown>, path: string, value:
 }
 
 function productIds(project: Record<string, unknown>): Set<string> {
-  const rows = project.projects;
-  if (!Array.isArray(rows)) fail('Project manifest must declare its validated product set.');
   const ids = new Set<string>();
-  for (const row of rows) {
-    if (!isPlainRecord(row)) fail('Project manifest contains an invalid product.');
-    const id = typeof row.project_id === 'string' ? row.project_id : row.id;
-    if (typeof id !== 'string' || ids.has(id)) fail('Project manifest product identities must be unique.');
-    ids.add(id);
+  for (const row of project.projects as { project_id: string }[]) {
+    if (ids.has(row.project_id)) fail('Project manifest product identities must be unique.');
+    ids.add(row.project_id);
   }
   return ids;
 }
 
 function assertScope(scope: unknown, knownProducts: Set<string>): void {
   const value = asRecord(scope, 'Component scope');
-  if (value.repository === true && Object.keys(value).length === 1) return;
-  const selected = value.product_ids;
-  if (!Array.isArray(selected) || selected.length === 0 || new Set(selected).size !== selected.length)
-    fail('Component scope must be repository-wide or contain unique product ids.');
-  for (const id of selected)
-    if (typeof id !== 'string' || !knownProducts.has(id)) fail('Component scope names an unknown product.');
+  if (value.repository === true) return;
+  for (const id of value.product_ids as string[])
+    if (!knownProducts.has(id)) fail('Component scope names an unknown product.');
 }
 
 function assertTimestamps(meta: Record<string, unknown>, label: string): void {
-  const created = meta.created_at;
-  const updated = meta.updated_at;
-  const createdTime = typeof created === 'string' ? Date.parse(created) : Number.NaN;
-  const updatedTime = typeof updated === 'string' ? Date.parse(updated) : Number.NaN;
+  const createdTime = Date.parse(meta.created_at as string);
+  const updatedTime = Date.parse(meta.updated_at as string);
   if (!Number.isFinite(createdTime) || !Number.isFinite(updatedTime) || createdTime > updatedTime)
     fail(label + ' timestamps are invalid or out of order.');
 }
@@ -328,8 +319,7 @@ function assertDerivedProvenance(
   if (!match || !refs.has(ref)) fail('Derived catalog provenance references a foreign identity.');
   if (ref === currentRef) fail('Catalog entry provenance cannot derive from itself.');
   const origin = match[1] as CatalogOrigin;
-  const kind = CATALOG_KINDS.find((candidate) => KIND_SINGULAR[candidate] === match[2]);
-  if (kind === undefined) fail('Derived catalog provenance references a foreign identity.');
+  const kind = CATALOG_KINDS.find((candidate) => KIND_SINGULAR[candidate] === match[2])!;
   const catalog = asRecord(documents[origin][kind]!.entries, 'Catalog entries');
   const base = catalog[match[3]!];
   if (base === undefined || source.base_body_digest !== canonicalJsonDigest(base))
@@ -362,7 +352,7 @@ function assertProvenanceComponent(
   refs: Set<string>,
   documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
   derivations: Map<string, string>,
-): number {
+): void {
   const meta = asRecord(component.meta, 'Catalog metadata');
   const bodies = asRecord(component.entries, 'Catalog entries');
   for (const [id, body] of Object.entries(bodies))
@@ -378,7 +368,6 @@ function assertProvenanceComponent(
     );
   for (const id of Object.keys(entries))
     if (!Object.hasOwn(bodies, id)) fail('Catalog provenance contains a foreign identity.');
-  return Object.keys(bodies).length;
 }
 
 function assertNoProvenanceCycles(derivations: Map<string, string>): void {
@@ -402,15 +391,13 @@ function assertProvenance(
 ): void {
   const root = provenanceRecords(project);
   const derivations = new Map<string, string>();
-  let count = 0;
   for (const origin of ['package', 'custom'] as const) {
     const originMap = asRecord(root[origin], 'Catalog provenance origin');
     for (const kind of KINDS_BY_ORIGIN) {
       const entries = asRecord(originMap[kind], 'Catalog provenance kind');
-      count += assertProvenanceComponent(origin, kind, documents[origin][kind]!, entries, refs, documents, derivations);
+      assertProvenanceComponent(origin, kind, documents[origin][kind]!, entries, refs, documents, derivations);
     }
   }
-  if (count !== refs.size) fail('Catalog provenance closure is incomplete.');
   assertNoProvenanceCycles(derivations);
 }
 
@@ -430,7 +417,7 @@ function assertReferences(value: unknown, refs: Set<string>): void {
 }
 
 function assertRouteTargetExists(target: unknown, routes: Record<string, unknown>): void {
-  if (typeof target !== 'string' || !Object.hasOwn(routes, target))
+  if (!Object.hasOwn(routes, target as string))
     fail('Execution routing references a route target that does not exist.');
 }
 
@@ -466,6 +453,315 @@ function assertRoutingClosure(
     const product = asRecord(productValue, 'Product execution route rules');
     if (product.default_route !== undefined) assertRouteTargetExists(product.default_route, routes);
     if (product.by_kind !== undefined) assertRouteRules(product.by_kind, routes, knownKinds);
+  }
+}
+
+const ASSIGNMENT_KIND_REF: Readonly<Record<string, CatalogKind>> = Object.freeze({
+  task: 'tasks',
+  role: 'roles',
+  profile: 'profiles',
+});
+type CatalogDocuments = Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>;
+type ArtifactPredicateUse = { origin: string; stage_id: unknown; artifact_schema: unknown };
+
+function catalogEntryExists(
+  documents: CatalogDocuments,
+  origin: CatalogOrigin,
+  kind: CatalogKind,
+  id: string,
+): boolean {
+  const entries = asRecord(documents[origin][kind]!.entries, 'Catalog entries');
+  return Object.hasOwn(entries, id);
+}
+
+function assertAssignmentRef(
+  assignment: Record<string, unknown>,
+  field: 'task' | 'role' | 'profile',
+  documents: CatalogDocuments,
+): void {
+  const ref = assignment[field] as string;
+  const match = REF_PATTERN.exec(ref);
+  if (match === null || match[2] !== field) fail('Workflow assignment must bind a catalog ' + field + ' reference.');
+  if (!catalogEntryExists(documents, match[1] as CatalogOrigin, ASSIGNMENT_KIND_REF[field]!, match[3]!))
+    fail('Workflow assignment references an unknown ' + field + '.');
+}
+
+function assertWorkflowAssignments(stage: Record<string, unknown>, documents: CatalogDocuments): void {
+  for (const value of stage.assignments as unknown[]) {
+    const assignment = asRecord(value, 'Workflow stage assignment');
+    assertAssignmentRef(assignment, 'task', documents);
+    assertAssignmentRef(assignment, 'role', documents);
+    assertAssignmentRef(assignment, 'profile', documents);
+  }
+}
+
+function workflowStageIndex(
+  stagesValue: unknown,
+  label: string,
+  documents: CatalogDocuments,
+): Map<string, Record<string, unknown>> {
+  const index = new Map<string, Record<string, unknown>>();
+  for (const value of stagesValue as unknown[]) {
+    const stage = asRecord(value, label + ' stage');
+    const id = stage.id as string;
+    if (index.has(id)) fail(label + ' declares a duplicate stage id.');
+    index.set(id, stage);
+    assertWorkflowAssignments(stage, documents);
+  }
+  return index;
+}
+
+function assertWorkflowEndpoints(
+  workflow: Record<string, unknown>,
+  stageIds: ReadonlySet<string>,
+  label: string,
+): Set<string> {
+  const entry = workflow.entry_stage as string;
+  if (!stageIds.has(entry)) fail(label + ' entry stage is not declared.');
+  const terminals = new Set<string>();
+  for (const value of workflow.terminal_stages as string[]) {
+    if (!stageIds.has(value)) fail(label + ' terminal stage is not declared.');
+    terminals.add(value);
+  }
+  return terminals;
+}
+
+function projectPredicateUse(
+  branch: Record<string, unknown>,
+  from: string,
+  artifactUses: ArtifactPredicateUse[],
+  label: string,
+): void {
+  const when = branch.when;
+  if (when === undefined) return;
+  const predicate = asRecord(when, label + ' transition predicate');
+  if (predicate.type === 'decision_equals' || predicate.type === 'verified_artifact_available')
+    artifactUses.push({ origin: from, stage_id: predicate.stage_id, artifact_schema: predicate.artifact_schema });
+}
+
+function assertTransitionBranch(
+  branchValue: unknown,
+  from: string,
+  outcome: unknown,
+  stageIds: ReadonlySet<string>,
+  destinations: Set<string>,
+  forward: Map<string, Set<string>>,
+  predecessors: Map<string, Set<string>>,
+  artifactUses: ArtifactPredicateUse[],
+  label: string,
+): void {
+  const branch = asRecord(branchValue, label + ' transition branch');
+  const to = branch.to as string;
+  if (!stageIds.has(to)) fail(label + ' transition destination is not a declared stage.');
+  if (destinations.has(to)) fail(label + ' declares a duplicate branch destination.');
+  destinations.add(to);
+  if (outcome === 'success') {
+    forward.get(from)!.add(to);
+    predecessors.get(to)!.add(from);
+  }
+  projectPredicateUse(branch, from, artifactUses, label);
+}
+
+function assertTransitionGroup(
+  groupValue: unknown,
+  stageIds: ReadonlySet<string>,
+  groups: Set<string>,
+  forward: Map<string, Set<string>>,
+  predecessors: Map<string, Set<string>>,
+  artifactUses: ArtifactPredicateUse[],
+  label: string,
+): void {
+  const group = asRecord(groupValue, label + ' transition group');
+  const from = group.from as string;
+  const outcome = group.outcome as string;
+  if (!stageIds.has(from)) fail(label + ' transition origin is not a declared stage.');
+  const key = from + '\u0000' + outcome;
+  if (groups.has(key)) fail(label + ' declares a duplicate transition group.');
+  groups.add(key);
+  const destinations = new Set<string>();
+  for (const branch of group.branches as unknown[])
+    assertTransitionBranch(branch, from, outcome, stageIds, destinations, forward, predecessors, artifactUses, label);
+}
+
+function completeAdjacencyIndex(
+  stageIds: ReadonlySet<string>,
+  forward: Map<string, Set<string>>,
+  predecessors: Map<string, Set<string>>,
+): void {
+  for (const id of stageIds) {
+    forward.set(id, new Set<string>());
+    predecessors.set(id, new Set<string>());
+  }
+}
+
+function collectTransitions(
+  workflow: Record<string, unknown>,
+  stageIds: ReadonlySet<string>,
+  label: string,
+): { forward: Map<string, Set<string>>; predecessors: Map<string, Set<string>>; artifactUses: ArtifactPredicateUse[] } {
+  const forward = new Map<string, Set<string>>();
+  const predecessors = new Map<string, Set<string>>();
+  const groups = new Set<string>();
+  const artifactUses: ArtifactPredicateUse[] = [];
+  completeAdjacencyIndex(stageIds, forward, predecessors);
+  for (const group of workflow.transitions as unknown[])
+    assertTransitionGroup(group, stageIds, groups, forward, predecessors, artifactUses, label);
+  return { forward, predecessors, artifactUses };
+}
+
+function assertAcyclicForward(
+  stageIds: ReadonlySet<string>,
+  forward: ReadonlyMap<string, ReadonlySet<string>>,
+  predecessors: ReadonlyMap<string, ReadonlySet<string>>,
+  label: string,
+): void {
+  const pending = new Map<string, number>();
+  for (const id of stageIds) pending.set(id, predecessors.get(id)!.size);
+  const queue = [...stageIds].filter((id) => pending.get(id)! === 0);
+  let visited = 0;
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    visited += 1;
+    for (const next of forward.get(current)!) {
+      const remaining = pending.get(next)! - 1;
+      pending.set(next, remaining);
+      if (remaining === 0) queue.push(next);
+    }
+  }
+  if (visited !== stageIds.size) fail(label + ' forward transitions must form an acyclic graph.');
+}
+
+function directedClosure(origin: string, adjacency: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
+  const reached = new Set<string>([origin]);
+  const stack = [origin];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const next of adjacency.get(current)!) {
+      if (!reached.has(next)) {
+        reached.add(next);
+        stack.push(next);
+      }
+    }
+  }
+  return reached;
+}
+
+function assertForwardReachable(
+  entry: string,
+  stageIds: ReadonlySet<string>,
+  forward: ReadonlyMap<string, ReadonlySet<string>>,
+  label: string,
+): void {
+  const reached = directedClosure(entry, forward);
+  for (const id of stageIds) if (!reached.has(id)) fail(label + ' stage is not reachable through forward transitions.');
+}
+
+function assertStageJoin(stage: Record<string, unknown>, parents: number, label: string): void {
+  const multiple = parents >= 2;
+  if (multiple ? stage.join !== 'all_success' : stage.join !== undefined)
+    fail(
+      label +
+        (multiple
+          ? ' stage with multiple forward inputs must declare join all_success.'
+          : ' stage declares join without multiple forward inputs.'),
+    );
+}
+
+function assertForwardTerminalShape(
+  stageIndex: ReadonlyMap<string, Record<string, unknown>>,
+  terminals: ReadonlySet<string>,
+  forward: ReadonlyMap<string, ReadonlySet<string>>,
+  predecessors: ReadonlyMap<string, ReadonlySet<string>>,
+  label: string,
+): void {
+  for (const [id, stage] of stageIndex) {
+    const hasForward = forward.get(id)!.size > 0;
+    if (terminals.has(id) === hasForward)
+      fail(
+        label +
+          (hasForward ? ' terminal stage has a forward transition.' : ' non-terminal stage has no forward transition.'),
+      );
+    assertStageJoin(stage, predecessors.get(id)!.size, label);
+  }
+}
+
+function forwardAncestorSet(
+  origin: string,
+  predecessors: ReadonlyMap<string, ReadonlySet<string>>,
+  cache: Map<string, Set<string>>,
+): Set<string> {
+  const cached = cache.get(origin);
+  if (cached !== undefined) return cached;
+  const ancestors = directedClosure(origin, predecessors);
+  cache.set(origin, ancestors);
+  return ancestors;
+}
+
+function verifiedArtifactProducer(
+  use: ArtifactPredicateUse,
+  stageIndex: ReadonlyMap<string, Record<string, unknown>>,
+  ancestors: ReadonlySet<string>,
+  label: string,
+): Record<string, unknown> {
+  const producerId = use.stage_id as string;
+  if (!stageIndex.has(producerId)) fail(label + ' artifact predicate names an unknown stage.');
+  if (!ancestors.has(producerId))
+    fail(label + ' artifact producer must be the transition origin or a forward ancestor.');
+  return stageIndex.get(producerId)!;
+}
+
+function assertArtifactPredicateUse(
+  use: ArtifactPredicateUse,
+  stageIndex: ReadonlyMap<string, Record<string, unknown>>,
+  ancestors: ReadonlySet<string>,
+  contracts: Record<string, unknown>,
+  label: string,
+): void {
+  const producer = verifiedArtifactProducer(use, stageIndex, ancestors, label);
+  const schemaName = use.artifact_schema as string;
+  if (!Object.hasOwn(contracts, schemaName)) fail(label + ' artifact predicate names an unregistered artifact schema.');
+  const produces = producer.produces as string[];
+  if (!produces.includes(schemaName)) fail(label + ' artifact producer does not declare the artifact schema.');
+}
+
+function assertArtifactPredicates(
+  artifactUses: readonly ArtifactPredicateUse[],
+  stageIndex: ReadonlyMap<string, Record<string, unknown>>,
+  predecessors: ReadonlyMap<string, ReadonlySet<string>>,
+  project: Record<string, unknown>,
+  label: string,
+): void {
+  if (artifactUses.length === 0) return;
+  const contracts = asRecord(project.artifact_contracts, 'Project artifact contracts');
+  const ancestorCache = new Map<string, Set<string>>();
+  for (const use of artifactUses) {
+    const ancestors = forwardAncestorSet(use.origin, predecessors, ancestorCache);
+    assertArtifactPredicateUse(use, stageIndex, ancestors, contracts, label);
+  }
+}
+
+function assertWorkflowGraph(
+  workflowValue: unknown,
+  label: string,
+  documents: CatalogDocuments,
+  project: Record<string, unknown>,
+): void {
+  const workflow = asRecord(workflowValue, label);
+  const stageIndex = workflowStageIndex(workflow.stages, label, documents);
+  const stageIds = new Set(stageIndex.keys());
+  const terminals = assertWorkflowEndpoints(workflow, stageIds, label);
+  const { forward, predecessors, artifactUses } = collectTransitions(workflow, stageIds, label);
+  assertAcyclicForward(stageIds, forward, predecessors, label);
+  assertForwardReachable(workflow.entry_stage as string, stageIds, forward, label);
+  assertForwardTerminalShape(stageIndex, terminals, forward, predecessors, label);
+  assertArtifactPredicates(artifactUses, stageIndex, predecessors, project, label);
+}
+
+function assertWorkflowGraphs(documents: CatalogDocuments, project: Record<string, unknown>): void {
+  for (const origin of ['package', 'custom'] as const) {
+    const entries = asRecord(documents[origin].workflows.entries, 'Workflow entries');
+    for (const [id, value] of Object.entries(entries))
+      assertWorkflowGraph(value, origin + ' workflow ' + id, documents, project);
   }
 }
 
@@ -518,6 +814,7 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
   const workItems = asRecord(manifest.work_items, 'Project work item catalog');
   const knownKinds = new Set(Object.keys(asRecord(workItems.types, 'Project work item types')));
   assertRoutingClosure(routing, refs, knownProducts, knownKinds);
+  assertWorkflowGraphs(documents, manifest);
   assertProvenance(manifest, documents, refs);
   assertReferences(documents, refs);
   const digests = assertCatalogFileClosure(captured.file_digests, project, documents, enabledValue, routing);

@@ -194,7 +194,7 @@ projects:
 agents:
   profiles:
     executor:
-      model: gpt-6-luna
+      model: swe-2-flash-medium
       reasoning: max
       execution_mode: standard
       mutation_scope: repository_source

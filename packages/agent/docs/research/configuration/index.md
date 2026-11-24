@@ -8,6 +8,7 @@
 
 ## Каталог та виконання
 
+- [Повторне використання бібліотек у VIDA Agent](library-reuse.md) — версії, поведінка Mastra та кандидати на скорочення коду.
 - [Каталог виконання і три склади команд](execution-catalog-and-teams.md) — узгоджена архітектура: ролі, профілі, робочі завдання, generic/fixed workflow та повний research-to-delivery цикл; final-state-only, 8/8 reviews, targeted re-check pending.
 
 ## Шляхи
