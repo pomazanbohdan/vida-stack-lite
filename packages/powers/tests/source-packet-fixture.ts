@@ -9,15 +9,20 @@ export function fixtureSpec(index: number): InstructionSpec {
 }
 export const fixtureCatalog = { schema: 'VPCatalog/v1', catalog_id: 'vida-powers', revision: 1, source_revision: 'seed-v1', updated_at: '2026-01-01T00:00:00Z', tag_dictionary: { capability: { 'release-note': 'Release note' }, pattern: { 'delivery-review': 'Delivery review' } }, tag_aliases: {}, tag_exemptions: [], instructions: [] };
 
-export async function fixtureEligibility(root: string, spec: InstructionSpec, index: number, options: { carrierPath?: string; sharedSpec?: ArtifactRef; authority?: 'human' | 'delegated'; delegationState?: 'active' | 'revoked'; committeeStatus?: 'panel-admitted' | 'panel-reviewed-not-admitted' | 'rejected'; committeeDuplicate?: boolean; committeeDuplicateKind?: 'skill' | 'decisions' | 'selection'; committeeDecisionsMismatch?: boolean; missingDelegation?: boolean; modelRights?: boolean; rightsAttributionState?: 'HOLD' | 'CLEARED'; algorithmName?: string; aggregation?: string; protocols?: string[]; reviewers?: string[] } = {}): Promise<EligibleSource> {
+type FixtureOptions = { carrierPath?: string; sharedSpec?: ArtifactRef; authority?: 'human' | 'delegated'; delegationState?: 'active' | 'revoked'; committeeStatus?: 'panel-admitted' | 'panel-reviewed-not-admitted' | 'rejected'; committeeDuplicate?: boolean; committeeDuplicateKind?: 'skill' | 'decisions' | 'selection'; committeeDecisionsMismatch?: boolean; missingDelegation?: boolean; modelRights?: boolean; rightsAttributionState?: 'HOLD' | 'CLEARED'; algorithmName?: string; aggregation?: string; protocols?: string[]; reviewers?: string[]; oneOffRows?: readonly ('rule' | 'support')[] };
+
+export async function fixtureAdmission(root: string, spec: InstructionSpec, index: number, options: FixtureOptions = {}) {
   const prefix = `p${index}`;
   const path = options.carrierPath ?? spec.provenance[0]?.path;
   if (!path) throw new Error('Fixture needs provenance');
-  await writeFile(join(root, path), 'Keep.\n');
-  const source = { donor: 'fixture-donor', pinnedRevision: 'a'.repeat(40), canonicalCarrierPath: path, rawSha256: createHash('sha256').update('Keep.\n').digest('hex'), rawBytes: 6 };
+  const rows = options.oneOffRows ?? ['held'];
+  const body = 'Keep.\n'.repeat(rows.length);
+  await writeFile(join(root, path), body);
+  const source = { donor: options.oneOffRows ? 'wondelai-skills' : 'fixture-donor', pinnedRevision: 'a'.repeat(40), canonicalCarrierPath: path, rawSha256: createHash('sha256').update(body).digest('hex'), rawBytes: Buffer.byteLength(body) };
   const captured = await capturePacket(source, root);
   const capture = await sealArtifact(root, `${prefix}/capture.json`, captured);
-  const decisions = await sealArtifact(root, `${prefix}/decisions.json`, { schema: 'scratch-markdown-decisions/v1', sourceSha256: source.rawSha256, admission: false, canonicalIds: null, rightsLineage: 'HOLD', units: [{ id: 'u1', tier: 'H1', meaning: 'Keep.', conditions: [], alternatives: [], note: 'Fixture, not human authority.' }], spans: [{ line: 1, start: 0, end: 5, role: 'held', unitIds: ['u1'], reason: 'Fixture.' }] });
+  const spans = rows.map((role, index) => ({ line: index + 1, start: 0, end: 5, role, unitIds: role === 'support' ? [] : ['u1'], reason: 'Fixture.' }));
+  const decisions = await sealArtifact(root, `${prefix}/decisions.json`, { schema: 'scratch-markdown-decisions/v1', sourceSha256: source.rawSha256, admission: false, canonicalIds: null, rightsLineage: 'HOLD', units: [{ id: 'u1', tier: 'H1', meaning: 'Keep.', conditions: [], alternatives: [], note: 'Fixture, not human authority.' }], spans });
   const scope = await sealArtifact(root, `${prefix}/scope.json`, { synthetic: true });
   const checker = await sealArtifact(root, `${prefix}/checker.json`, { synthetic: true });
   const configuration = await sealArtifact(root, `${prefix}/configuration.json`, { synthetic: true });
@@ -39,7 +44,7 @@ export async function fixtureEligibility(root: string, spec: InstructionSpec, in
           schema: 'VPAlgorithmDelegation/v1',
           owner: 'human:fixture-owner',
           decisionType: 'H1-source-admission',
-          scope: { donor: 'fixture-donor', pinnedRevision: 'a'.repeat(40), pilot: 'h1-pilot-25', files: 25 },
+          scope: { donor: source.donor, pinnedRevision: source.pinnedRevision, pilot: 'h1-pilot-25', files: 25 },
           algorithm: {
             name: options.algorithmName ?? 'D18-blind-three-protocol',
             protocols: options.protocols ?? ['V3-delphi', 'V2-adversarial', 'V4-party-chat'],
@@ -68,8 +73,8 @@ export async function fixtureEligibility(root: string, spec: InstructionSpec, in
     if (options.committeeDecisionsMismatch) committeeFiles[0]!.decisions = await sealArtifact(root, `${prefix}/stale-committee-decisions.json`, { stale: true });
     const committee = await sealArtifact(root, `${prefix}/committee.json`, {
       schema: 'H1PanelDecisions/v1',
-      donor: 'fixture-donor',
-      pinnedRevision: 'a'.repeat(40),
+      donor: source.donor,
+      pinnedRevision: source.pinnedRevision,
       status: options.committeeStatus ?? 'panel-admitted',
       totals: { files: 25, finalUnits: 25, rejectedUnits: 0 },
       files: committeeFiles,
@@ -108,7 +113,12 @@ export async function fixtureEligibility(root: string, spec: InstructionSpec, in
     gates = { fidelity: await gate('fidelity', 'human-approved'), rights: await gate('rights', 'cleared'), admission: await gate('admission', 'owner-admitted') };
     authority = { mode: 'human' };
   }
-  const assessment = await evaluateAdmission(await verifyPreparedPacket(packet, context), gates, authority);
+  return { candidate: await verifyPreparedPacket(packet, context), gates, authority };
+}
+
+export async function fixtureEligibility(root: string, spec: InstructionSpec, index: number, options: FixtureOptions = {}): Promise<EligibleSource> {
+  const { candidate, gates, authority } = await fixtureAdmission(root, spec, index, options);
+  const assessment = await evaluateAdmission(candidate, gates, authority);
   if (assessment.kind === 'assessment-blocked') throw new Error(assessment.reasons.join('; '));
   const eligibility = await reconcileAdmissionAtRoot(assessment, async request => ({ kind: 'observed', actor: request.actor, pointer: request.pointer }));
   if (eligibility.kind !== 'eligible') throw new Error(eligibility.reasons.join('; '));

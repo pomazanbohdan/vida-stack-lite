@@ -110,6 +110,11 @@ type AlgorithmDecisionIdentity = Readonly<{ decisionId: string; decisionType: st
 export type AlgorithmDecisionVerification =
   | Readonly<{ kind: 'verified'; record: AlgorithmDecisionRecord; basis: AlgorithmDecisionOffer | StandingPreference }>
   | Readonly<{ kind: 'rejected'; reasons: readonly string[] }>;
+type H1Outcome = 'accept' | 'amend' | 'reject';
+export type OneOffH1DecisionVerification =
+  | Readonly<{ kind: 'verified'; record: AlgorithmDecisionRecord; basis: AlgorithmDecisionOffer; outcome: H1Outcome; observations: readonly Readonly<{ record: ArtifactRef; actor: string; pointer: string }>[] }>
+  | Readonly<{ kind: 'rejected'; reasons: readonly string[] }>;
+type H1Adjudication = Readonly<{ schema: 'VPH1SourceAdjudication/v1'; sourceSha256: string; unitId: string; requiredLines: readonly number[]; agreement: boolean; reason: string }>;
 export type AlgorithmDispatchEvaluation =
   | Readonly<{ kind: 'dispatch'; decisionType: string; scope: string; basis: 'offer' | 'standing-preference' }>
   | Readonly<{ kind: 'owner-action'; decisionType: string; scope: string; reason: string }>;
@@ -225,6 +230,14 @@ const aggregateEvidenceSchema = objectSchema({
   protocols: { type: 'array', minItems: 3, maxItems: 3, uniqueItems: true, items: d18ProtocolEvidenceSchema },
   aggregator: reviewerIdentitySchema,
   result: decisionResultSchema,
+});
+const h1AdjudicationSchema = objectSchema({
+  schema: { const: 'VPH1SourceAdjudication/v1' },
+  sourceSha256: shaSchema,
+  unitId: textSchema,
+  requiredLines: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1 } },
+  agreement: { type: 'boolean' },
+  reason: textSchema,
 });
 const algorithmDecisionOfferSchema = objectSchema({
   schema: { const: 'VPAlgorithmDecisionOffer/v1' },
@@ -603,7 +616,7 @@ export async function readAlgorithmDecision(root: string, ref: ArtifactRef): Pro
   return parseAlgorithmDecision(await readArtifactValue(root, ref));
 }
 
-export async function verifyAlgorithmDecision(root: string, ref: ArtifactRef, expected: AlgorithmDecisionExpected): Promise<AlgorithmDecisionVerification> {
+async function verifyDecision(root: string, ref: ArtifactRef, expected: AlgorithmDecisionExpected, h1?: Readonly<{ sourceSha256: string; unitId: string; requiredLines: readonly number[] }>): Promise<AlgorithmDecisionVerification | OneOffH1DecisionVerification> {
   try {
     const record = await readAlgorithmDecision(root, ref);
     const mismatches: string[] = [];
@@ -615,9 +628,16 @@ export async function verifyAlgorithmDecision(root: string, ref: ArtifactRef, ex
     if (!sameBasis(record.basis, expected.basis)) mismatches.push('basis');
     check(mismatches.length === 0, `decision binding mismatch: ${mismatches.join(', ')}`);
     const basis = await readAlgorithmBasis(root, record, record.basis);
+    if (h1) {
+      check(record.decisionType === 'H1-source-admission', 'H1 decision type is not allowlisted');
+      check(record.basis.kind === 'offer' && basis.schema === 'VPAlgorithmDecisionOffer/v1' && basis.answer === 'delegated-once', 'H1 requires a delegated-once offer');
+    }
     for (const sourceRef of record.sourceRefs) await verifyArtifact(root, sourceRef);
     const reviewers = new Set<string>();
     let expectedResult: DecisionResultValue | null = null;
+    const outcomes: string[] = [];
+    const observations: { record: ArtifactRef; actor: string; pointer: string }[] = [];
+    const actors = new Set<string>();
     for (const protocol of record.protocols) {
       const payload = parseProtocolEvidence(await readArtifactValue(root, protocol.report));
       check(payload.protocol === protocol.protocol, `D18 ${protocol.protocol} report is mislabeled`);
@@ -626,7 +646,15 @@ export async function verifyAlgorithmDecision(root: string, ref: ArtifactRef, ex
       const resultValue = payload.result.value;
       check(resultValue !== null, `D18 ${protocol.protocol} result is unresolved or missing`);
       if (expectedResult === null) expectedResult = resultValue;
-      else check(sameDecisionResultValue(expectedResult, resultValue), `D18 ${protocol.protocol} result disagrees`);
+      else if (!h1) check(sameDecisionResultValue(expectedResult, resultValue), `D18 ${protocol.protocol} result disagrees`);
+      if (h1) {
+        check(['accept', 'amend', 'reject'].includes(resultValue.outcome), 'invalid H1 protocol outcome');
+        check(!actors.has(payload.reviewer.actor), 'D18 protocol reviewer actor is not distinct');
+        actors.add(payload.reviewer.actor);
+        for (const resultRef of resultValue.refs) await verifyArtifact(root, resultRef);
+        outcomes.push(resultValue.outcome);
+        observations.push({ record: protocol.report, actor: payload.reviewer.actor, pointer: payload.reviewer.session });
+      }
       const reviewerKey = `${payload.reviewer.actor}\u0000${payload.reviewer.session}`;
       check(!reviewers.has(reviewerKey), 'D18 protocol reviewer identity is not distinct');
       reviewers.add(reviewerKey);
@@ -637,9 +665,40 @@ export async function verifyAlgorithmDecision(root: string, ref: ArtifactRef, ex
     check(sameArtifactRefs(aggregation.sourceRefs, record.sourceRefs), 'D18 aggregation source refs mismatch');
     check(sameProtocolBindings(aggregation.protocols, record.protocols), 'D18 aggregation protocol refs mismatch');
     const aggregateResult = aggregation.result.value;
-    check(aggregateResult !== null && sameDecisionResultValue(expectedResult, aggregateResult), 'D18 aggregation result disagrees');
+    check(aggregateResult !== null, 'D18 aggregation result is unresolved or missing');
+    if (h1) {
+      check(basis.schema === 'VPAlgorithmDecisionOffer/v1' && basis.answer === 'delegated-once', 'H1 requires a delegated-once offer');
+      const outcome = aggregateResult.outcome;
+      check(outcome === 'accept' || outcome === 'amend' || outcome === 'reject', 'invalid H1 aggregation outcome');
+      check(aggregateResult.refs.length === 1, 'H1 aggregation requires exactly one adjudication');
+      const adjudicationRef = aggregateResult.refs[0];
+      check(adjudicationRef !== undefined, 'H1 adjudication is missing');
+      const value = await readArtifactValue(root, adjudicationRef);
+      validate(value, h1AdjudicationSchema);
+      const adjudication = value as H1Adjudication;
+      const validLines = (lines: readonly number[]) => lines.length > 0 && lines.every((line, index) => Number.isSafeInteger(line) && line > 0 && (index === 0 || line > lines[index - 1]!));
+      check(validLines(h1.requiredLines) && validLines(adjudication.requiredLines), 'H1 required lines must be unique sorted positive safe integers');
+      check(adjudication.sourceSha256 === h1.sourceSha256 && adjudication.unitId === h1.unitId && adjudication.requiredLines.length === h1.requiredLines.length && adjudication.requiredLines.every((line, index) => line === h1.requiredLines[index]), 'H1 adjudication source, unit or lines mismatch');
+      check(adjudication.reason.trim().length > 0, 'H1 adjudication reason is blank');
+      const agreement = outcomes.every(item => item === outcomes[0]);
+      check(adjudication.agreement === agreement, 'H1 adjudication agreement mismatch');
+      check(!agreement || outcome === outcomes[0], 'H1 aggregation result disagrees');
+      observations.push({ record: record.aggregation, actor: aggregation.aggregator.actor, pointer: aggregation.aggregator.session });
+      return Object.freeze({ kind: 'verified', record, basis, outcome, observations: Object.freeze(observations) });
+    }
+    check(sameDecisionResultValue(expectedResult, aggregateResult), 'D18 aggregation result disagrees');
     return Object.freeze({ kind: 'verified', record, basis });
   } catch (error) {
     return Object.freeze({ kind: 'rejected', reasons: Object.freeze([error instanceof Error ? error.message : String(error)]) });
   }
+}
+
+export async function verifyAlgorithmDecision(root: string, ref: ArtifactRef, expected: AlgorithmDecisionExpected): Promise<AlgorithmDecisionVerification> {
+  return verifyDecision(root, ref, expected);
+}
+
+export async function verifyOneOffH1Decision(root: string, ref: ArtifactRef, expected: AlgorithmDecisionExpected, adjudication: Readonly<{ sourceSha256: string; unitId: string; requiredLines: readonly number[] }>): Promise<OneOffH1DecisionVerification> {
+  const result = await verifyDecision(root, ref, expected, adjudication);
+  if (result.kind === 'rejected' || 'outcome' in result) return result;
+  return { kind: 'rejected', reasons: ['H1 verification did not produce an outcome'] };
 }

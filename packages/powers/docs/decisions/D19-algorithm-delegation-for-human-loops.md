@@ -136,6 +136,23 @@ not a permission, a legal clearance or a Runtime acceptance.
 
 ## Implementation boundary
 
+### First H1 decision gate
+
+The owner approved an initial gate for one selected unit within the existing
+H1 pilot. Root observes a `delegated-once` answer bound to the decision ID,
+algorithm identity, exact source packet and the required normative lines. The
+three protocol results retain their distinct identities and outcomes. When
+they disagree, the aggregate records how the adjudicator resolved the
+disagreement using the cited source, as required by D18.
+
+Each required normative line must have a `rule` span linked to the selected
+unit in the verified decisions. The gate checks the exact source digest and
+line bindings. The attributable adjudication supplies the semantic judgment.
+Missing, stale or contradictory evidence blocks eligibility. Preparation and
+pre-publication revalidation use the same decision and authority bindings.
+
+### Offer and preference implementation
+
 This decision defines the product policy. The offer/preference
 mechanism is implemented and independently validated (2026-11-16):
 `scripts/algorithm-delegation.ts` provides the decision-type
@@ -144,11 +161,10 @@ delegable types require the canonical registry — an owner
 decision), exact decision-type+scope matching, sealed
 `VPStandingPreference/v1` and `VPAlgorithmOffer/v1` artifacts and
 SHA-verified preference loading; Luna review returned READY with
-0 findings. Still unimplemented by design: wiring the offer into
-skill instructions/human-loop call sites, actual algorithm
-execution, notification and escalation, and per-decision
-source SHA-256 binding. For decision types outside H1, existing
-human gates remain in force until those call sites land. The D18
+0 findings. Offer presentation in human-loop call sites, actual
+algorithm execution, notification and escalation remain open.
+The first H1 gate binds the exact source SHA-256 to its one-off
+decision. Other decision types continue to use their human gates. The D18
 delegated gate for H1 source publication is implemented, tested
 and independently reviewed by T3 Codex/Luna (READY,
 0 Critical / 0 Important / 0 Minor).

@@ -1,5 +1,13 @@
 # Directory Update Log
 
+## 2026-11-25
+
+* **D19 H1 one-off decision gate.** Source admission verifies a Root-observed
+  one-off answer for one selected H1 pilot unit, the three protocol reports,
+  the adjudication, and the selected-unit rule spans on the bound source
+  lines. Preparation and pre-publication revalidate the decision. See
+  [D19](decisions/D19-algorithm-delegation-for-human-loops.md#first-h1-decision-gate).
+
 ## 2026-11-19
 
 * **D-S8-4 owner deferral.** The owner chose “Відкласти живі сесії й

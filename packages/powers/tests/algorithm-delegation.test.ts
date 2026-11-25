@@ -23,6 +23,7 @@ import {
   sealStandingPreference,
   validateDecisionTypeRegistry,
   verifyAlgorithmDecision,
+  verifyOneOffH1Decision,
   type AlgorithmDecisionOffer,
   type AlgorithmDecisionRecord,
   type AlgorithmIdentity,
@@ -687,4 +688,51 @@ test('decision offer authorizes only its own decisionId and legacy offers cannot
   const refLegacy = await sealAlgorithmDecision(root, 'decisions/legacy.json', recordLegacy);
   const verifiedLegacy = await verifyAlgorithmDecision(root, refLegacy, expectedDecision(recordLegacy));
   expect(verifiedLegacy.kind).toBe('rejected');
+});
+
+test('one-off H1 verifies adjudication, outcomes and observed identities', async () => {
+  const root = await tempRoot('vp-h1-adjudication-');
+  const offer = decisionOfferRecord('h1-decision-1', { kind: 'offer', decisionType, scope, matchReason: 'no-standing-preference', matches: [] }, { answer: 'delegated-once', answeredBy: 'human:owner', answeredAt: '2026-11-18T01:00:00Z', standingPreference: null });
+  const offerRef = await sealAlgorithmDecisionOffer(root, 'offers/h1.json', offer);
+  const sourceRefs = (await decisionArtifacts(root)).sourceRefs;
+  const expectedAdjudication = { sourceSha256: 'a'.repeat(64), unitId: 'unit-1', requiredLines: [1, 3] };
+  let sequence = 0;
+  async function verify(options: { outcomes?: string[]; aggregate?: string; adjudication?: Record<string, unknown>; duplicateActor?: boolean; basis?: AlgorithmDecisionRecord['basis']; resultStatus?: string; expected?: typeof expectedAdjudication } = {}) {
+    const id = ++sequence;
+    const protocols: { protocol: ProtocolId; report: ArtifactRef }[] = [];
+    for (const [index, protocol] of d18Protocols.entries()) {
+      const result = { status: options.resultStatus ?? 'resolved', value: { outcome: options.outcomes?.[index] ?? 'accept', refs: sourceRefs } };
+      const reviewer = { actor: options.duplicateActor ? 'model:same' : `model:${protocol}`, session: `session:${protocol}` };
+      protocols.push({ protocol, report: await sealArtifact(root, `h1/${id}/${protocol}.json`, protocolEvidence('h1-decision-1', protocol, sourceRefs, { result, reviewer })) });
+    }
+    const adjudication = await sealArtifact(root, `h1/${id}/adjudication.json`, { schema: 'VPH1SourceAdjudication/v1', ...expectedAdjudication, agreement: true, reason: 'checked', ...options.adjudication });
+    const aggregation = await sealArtifact(root, `h1/${id}/aggregate.json`, aggregateEvidence('h1-decision-1', sourceRefs, protocols, { result: { status: 'resolved', value: { outcome: options.aggregate ?? 'accept', refs: [adjudication] } } }));
+    const record = decisionRecord({ sourceRefs, protocols, aggregation }, options.basis ?? { kind: 'offer', ref: offerRef });
+    const ref = await sealAlgorithmDecision(root, `h1/${id}/decision.json`, record);
+    return verifyOneOffH1Decision(root, ref, expectedDecision(record), options.expected ?? expectedAdjudication);
+  }
+  const accepted = await verify();
+  expect(accepted.kind).toBe('verified');
+  if (accepted.kind === 'verified') {
+    expect(accepted.outcome).toBe('accept');
+    expect(accepted.basis).toEqual(offer);
+    expect(accepted.observations).toHaveLength(4);
+    expect(accepted.observations[3]).toMatchObject({ actor: 'orchestrator', pointer: 'aggregate:h1-decision-1' });
+  }
+  expect((await verify({ outcomes: ['accept', 'amend', 'reject'], aggregate: 'amend', adjudication: { agreement: false } })).kind).toBe('verified');
+  for (const options of [
+    { outcomes: ['accept', 'amend', 'reject'] },
+    { aggregate: 'reject' },
+    { adjudication: { sourceSha256: 'b'.repeat(64) } },
+    { adjudication: { unitId: 'other' } },
+    { adjudication: { requiredLines: [1, 4] } },
+    { adjudication: { requiredLines: [3, 1] } },
+    { adjudication: { reason: '  ' } },
+    { adjudication: { extra: true } },
+    { duplicateActor: true },
+    { resultStatus: 'unresolved' },
+    { outcomes: ['accept', 'admit', 'reject'] },
+  ]) expect((await verify(options)).kind).toBe('rejected');
+  const standing = await preferenceRef(root, preferenceRecord(), 'h1/standing.json');
+  expect((await verify({ basis: { kind: 'standing-preference', ref: standing } })).kind).toBe('rejected');
 });

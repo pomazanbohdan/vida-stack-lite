@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainstSchema, type Schema } from '../skills/vp-mode/scripts/schema.ts';
 
+import { verifyOneOffH1Decision, type AlgorithmIdentity } from './algorithm-delegation.ts';
 import { verifyArtifact, type ArtifactRef } from './artifacts.ts';
 export { resolveArtifactPath, sealArtifact, verifyArtifact, type ArtifactRef } from './artifacts.ts';
 export type SourceRef = Readonly<{ donor: string; pinnedRevision: string; canonicalCarrierPath: string; rawSha256: string; rawBytes: number }>;
@@ -148,9 +149,19 @@ type Committee = {
   files: Array<{ batch: string; skill: string; units: number; rejected: number; decisions: ArtifactRef; selection: ArtifactRef; check: unknown }>;
 };
 type AnyGate = Gate | DelegatedGate;
+type OneOffH1Authority = Readonly<{
+  mode: 'delegated-once';
+  delegation: ArtifactRef;
+  committee: ArtifactRef;
+  offer: ArtifactRef;
+  decision: ArtifactRef;
+  algorithm: AlgorithmIdentity;
+  requiredLines: readonly number[];
+}>;
 export type AdmissionAuthority =
   | Readonly<{ mode: 'human' }>
-  | Readonly<{ mode: 'delegated'; delegation: ArtifactRef; committee: ArtifactRef }>;
+  | Readonly<{ mode: 'delegated'; delegation: ArtifactRef; committee: ArtifactRef }>
+  | OneOffH1Authority;
 export type CandidateSource = Readonly<{ kind: 'candidate'; source: SourceRef; evidence: ArtifactRef }>;
 export type AdmissionAssessment = Readonly<{ kind: 'assessed'; candidate: CandidateSource }> | Readonly<{ kind: 'assessment-blocked'; candidate: CandidateSource; reasons: readonly string[] }>;
 export type EligibleSource = Readonly<{ kind: 'eligible'; source: SourceRef; evidence: ArtifactRef }>;
@@ -272,18 +283,87 @@ export async function verifyPreparedPacket(ref: ArtifactRef, inputContext: Packe
   candidates.set(candidate, { packet, context, capture, selection });
   return candidate;
 }
+
+/** The exact type, scope and input refs for a one-off H1 offer. */
+export function describeOneOffH1Decision(candidate: CandidateSource, requiredLines: readonly number[]) {
+  const state = candidates.get(candidate);
+  check(state, 'candidate lacks verified packet');
+  const [unitId] = state.selection.unitIds;
+  check(state.capture.source.donor === 'wondelai-skills' && state.selection.unitIds.length === 1 && unitId,
+    'one-off H1 requires one selected Wondelai unit');
+  const lines = Object.freeze([...requiredLines].sort((a, b) => a - b));
+  check(lines.length > 0 && new Set(lines).size === lines.length && lines.every(line =>
+    Number.isSafeInteger(line) && line > 0 && state.capture.input.source.lines[line - 1]?.text.trim()),
+  'one-off H1 normative lines must be unique nonblank source lines');
+  const sourceRefs = Object.freeze([candidate.evidence, state.packet.capture, state.packet.decisions, state.context.scope]
+    .map(ref => Object.freeze({ ...ref })));
+  const decisionType = 'H1-source-admission';
+  const scope = JSON.stringify({ pilot: 'h1-pilot-25', source: state.capture.source, sourceRefs, unitId, requiredLines: lines });
+  return Object.freeze({
+    decisionType, scope, decisionId: `${decisionType}:${sha(scope)}`, sourceRefs,
+    adjudication: Object.freeze({ sourceSha256: state.capture.source.rawSha256, unitId, requiredLines: lines }),
+  });
+}
+
+function snapshotOneOffH1Authority(authority: OneOffH1Authority): OneOffH1Authority {
+  return Object.freeze({
+    ...authority,
+    delegation: Object.freeze({ ...authority.delegation }),
+    committee: Object.freeze({ ...authority.committee }),
+    offer: Object.freeze({ ...authority.offer }),
+    decision: Object.freeze({ ...authority.decision }),
+    algorithm: Object.freeze({ ...authority.algorithm }),
+    requiredLines: Object.freeze([...authority.requiredLines]),
+  });
+}
+
+async function checkOneOffH1(
+  candidate: CandidateSource,
+  state: CandidateState,
+  authority: OneOffH1Authority,
+  delegation: Delegation,
+) {
+  check(delegation.scope.pilot === 'h1-pilot-25' && delegation.scope.files === 25, 'one-off H1 pilot binding');
+  const { adjudication, ...identity } = describeOneOffH1Decision(candidate, authority.requiredLines);
+  const root = state.context.evidenceRoot;
+  const decisions = await readValue(root, state.packet.decisions, decisionsSchema) as Decisions;
+  check(decisions.units.some(unit => unit.id === adjudication.unitId && unit.tier === 'H1'), 'one-off H1 unit tier');
+  const ruleLines = new Set(decisions.spans
+    .filter(span => span.role === 'rule' && span.unitIds.includes(adjudication.unitId))
+    .map(span => span.line));
+  check(adjudication.requiredLines.every(line => ruleLines.has(line)), 'one-off H1 normative row lacks a selected-unit rule span');
+  const verified = await verifyOneOffH1Decision(root, authority.decision, {
+    ...identity, algorithm: authority.algorithm, basis: { kind: 'offer', ref: authority.offer },
+  }, adjudication);
+  check(verified.kind === 'verified', verified.kind === 'rejected' ? verified.reasons.join('; ') : '');
+  check(verified.basis.answeredBy === delegation.owner, 'one-off H1 answer owner differs from delegation');
+  for (const observation of verified.observations) {
+    const protocol = verified.record.protocols.find(binding => sameRef(binding.report, observation.record));
+    const actor = protocol
+      ? delegation.algorithm.reviewers[delegation.algorithm.protocols.indexOf(protocol.protocol)]
+      : delegation.algorithm.aggregation;
+    check(observation.actor === actor, 'one-off H1 evidence actor differs from delegation');
+  }
+  check(verified.outcome === 'accept' || verified.outcome === 'amend', 'one-off H1 adjudication rejects the selected unit');
+  return [
+    { record: authority.offer, actor: delegation.owner, pointer: verified.basis.pointer },
+    ...verified.observations,
+  ];
+}
+
 export async function evaluateAdmission(candidate: CandidateSource, refs: HumanGateRefs, authority: AdmissionAuthority = { mode: 'human' }): Promise<AdmissionAssessment> {
   const state = candidates.get(candidate);
   check(state !== undefined, 'candidate lacks verified packet');
   const root = state.context.evidenceRoot;
   try {
+    if (authority.mode === 'delegated-once') authority = snapshotOneOffH1Authority(authority);
     check(state.selection.disposition === 'selected' && state.selection.exclusion === 'none', 'source remains excluded or pending');
     const records: Partial<Record<GateKind, AnyGate>> = {};
     const snapshots: Partial<Record<GateKind, ArtifactRef>> = {};
     let delegation: Delegation | undefined;
     let committee: Committee | undefined;
     let rightsAttribution: SourceAttribution | undefined;
-    if (authority.mode === 'delegated') {
+    if (authority.mode !== 'human') {
       delegation = await readValue(root, authority.delegation, delegationSchema) as Delegation;
       committee = await readValue(root, authority.committee, committeeSchema) as Committee;
       check(/^human:.+/u.test(delegation.owner), 'delegation owner is not human');
@@ -304,16 +384,17 @@ export async function evaluateAdmission(candidate: CandidateSource, refs: HumanG
       check(new Set(committee.files.map(file => file.selection.sha256)).size === committee.files.length, 'committee duplicate selections');
       const entry = committee.files.find(file => sameRef(file.decisions, state.packet.decisions));
       check(entry !== undefined && sameRef(entry.selection, state.packet.selection), 'committee packet binding');
+      if (authority.mode === 'delegated-once') await checkOneOffH1(candidate, state, authority, delegation);
     }
     for (const kind of ['fidelity', 'rights', 'admission'] as const) {
       const ref = refs[kind];
-      if (authority.mode === 'delegated' && kind === 'rights') {
+      if (authority.mode !== 'human' && kind === 'rights') {
         rightsAttribution = await readValue(root, ref, attributionSchema) as SourceAttribution;
         check(sourceKey(rightsAttribution.source) === sourceKey(state.capture.source) && rightsAttribution.rightsLineage === 'HOLD' && rightsAttribution.license.trim().length > 0 && rightsAttribution.locator.trim().length > 0, 'rights attribution binding');
         snapshots[kind] = Object.freeze({ ...ref });
         continue;
       }
-      if (authority.mode === 'delegated' && kind !== 'rights') {
+      if (authority.mode !== 'human' && kind !== 'rights') {
         const gate = await readValue(root, ref, delegatedGateSchema) as DelegatedGate;
         const verdict = kind === 'fidelity' ? 'model-approved' : 'delegated-admitted';
         check(gate.kind === kind && gate.verdict === verdict && /^model:.+/u.test(gate.actor), `invalid delegated ${kind} attribution`);
@@ -330,7 +411,7 @@ export async function evaluateAdmission(candidate: CandidateSource, refs: HumanG
         records[kind] = gate; snapshots[kind] = Object.freeze({ ...ref });
       }
     }
-    check(records.fidelity && records.admission && snapshots.fidelity && snapshots.rights && snapshots.admission && (authority.mode === 'delegated' ? rightsAttribution !== undefined : records.rights !== undefined), 'incomplete admission gates');
+    check(records.fidelity && records.admission && snapshots.fidelity && snapshots.rights && snapshots.admission && (authority.mode !== 'human' ? rightsAttribution !== undefined : records.rights !== undefined), 'incomplete admission gates');
     const assessment: AdmissionAssessment = Object.freeze({ kind: 'assessed', candidate });
     const nextState: AssessmentState = {
       candidate,
@@ -355,7 +436,7 @@ export async function reconcileAdmissionAtRoot(assessment: AdmissionAssessment, 
   const root = candidate.context.evidenceRoot;
   try {
     await verifyPreparedPacket(state.candidate.evidence, candidate.context);
-    if (state.authority.mode === 'delegated') {
+    if (state.authority.mode !== 'human') {
       const delegation = state.delegation;
       const committee = state.committee;
       const rightsAttribution = state.rightsAttribution;
@@ -366,13 +447,27 @@ export async function reconcileAdmissionAtRoot(assessment: AdmissionAssessment, 
       await verifyArtifact(root, state.refs.rights);
       const observation = await observer(Object.freeze({ kind: 'admission', record: state.authority.delegation, actor: delegation.owner, pointer: delegation.pointer }));
       check(observation.kind === 'observed' && observation.actor === delegation.owner && observation.pointer === delegation.pointer, 'Root has not observed delegation authority');
+      if (state.authority.mode === 'delegated-once') {
+        const required = await checkOneOffH1(state.candidate, candidate, state.authority, delegation);
+        for (const item of required) {
+          const record = Object.freeze({ ...item.record });
+          const observed = await observer(Object.freeze({ kind: 'admission', ...item, record }));
+          check(observed.kind === 'observed' && observed.actor === item.actor && observed.pointer === item.pointer,
+            'Root has not observed one-off H1 evidence');
+        }
+      }
     }
-    const kinds = state.authority.mode === 'delegated' ? ['fidelity', 'admission'] as const : ['fidelity', 'rights', 'admission'] as const;
+    const kinds = state.authority.mode !== 'human' ? ['fidelity', 'admission'] as const : ['fidelity', 'rights', 'admission'] as const;
     for (const kind of kinds) {
       await verifyArtifact(root, state.refs[kind]);
       const record = state.records[kind];
       const observation = await observer(Object.freeze({ kind, record: state.refs[kind], actor: record.actor, pointer: record.pointer }));
       check(observation.kind === 'observed' && observation.actor === record.actor && observation.pointer === record.pointer, `Root has not observed ${kind} authority`);
+    }
+    if (state.authority.mode === 'delegated-once') {
+      const current = await verifyPreparedPacket(state.candidate.evidence, candidate.context);
+      const refreshed = await evaluateAdmission(current, state.refs, state.authority);
+      if (refreshed.kind === 'assessment-blocked') return Object.freeze({ kind: 'blocked', reasons: refreshed.reasons });
     }
     const source: EligibleSource = Object.freeze({ kind: 'eligible', source: state.candidate.source, evidence: state.candidate.evidence });
     eligible.set(source, { assessment: state, observer, authority: state.authority });

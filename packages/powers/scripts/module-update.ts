@@ -152,7 +152,7 @@ async function prepareUpdate(options: { root: string; moduleId: string; atomsDir
   const codePaths = [
     'config/vpinstructionmodule.v1.schema.json', 'config/vpcatalog.v1.schema.json',
     'scripts/module-update.ts', 'scripts/module-migration.ts', 'scripts/convert.ts',
-    'scripts/source-packets.ts', 'scripts/artifacts.ts', 'skills/vp-mode/scripts/modules.ts', 'skills/vp-mode/scripts/catalog.ts',
+    'scripts/source-packets.ts', 'scripts/artifacts.ts', 'scripts/algorithm-delegation.ts', 'skills/vp-mode/scripts/modules.ts', 'skills/vp-mode/scripts/catalog.ts',
     'skills/vp-mode/scripts/frontmatter.ts', 'skills/vp-mode/scripts/schema.ts',
   ];
   const context = [

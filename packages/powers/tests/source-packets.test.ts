@@ -4,8 +4,9 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { capturePacket, checkDecomposition, locateSpan, sourceInputDigest, verifyArtifact, sealArtifact, verifyPreparedPacket, evaluateAdmission, reconcileAdmissionAtRoot, readEligibleSource, type PacketContext } from '../scripts/source-packets.ts';
-import { fixtureEligibility, fixtureSpec } from './source-packet-fixture.ts';
+import { createAlgorithmDecisionOffer, sealAlgorithmDecision, sealAlgorithmDecisionOffer } from '../scripts/algorithm-delegation.ts';
+import { capturePacket, checkDecomposition, describeOneOffH1Decision, locateSpan, sourceInputDigest, verifyArtifact, sealArtifact, verifyPreparedPacket, evaluateAdmission, reconcileAdmissionAtRoot, readEligibleSource, type PacketContext } from '../scripts/source-packets.ts';
+import { fixtureAdmission, fixtureEligibility, fixtureSpec } from './source-packet-fixture.ts';
 
 const roots: string[] = [];
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -77,7 +78,7 @@ async function preparedFixture(captureFn = capturePacket) {
 }
 test('prepared packet refuses extracted artifact helper drift without changing semantic input', async () => {
   const isolated = await tempRoot('vp-capture-tool-');
-  for (const relative of ['scripts/source-packets.ts', 'scripts/artifacts.ts', 'skills/vp-mode/scripts/schema.ts']) {
+  for (const relative of ['scripts/source-packets.ts', 'scripts/artifacts.ts', 'scripts/algorithm-delegation.ts', 'skills/vp-mode/scripts/schema.ts']) {
     const destination = join(isolated, relative);
     await mkdir(join(destination, '..'), { recursive: true });
     await copyFile(join(import.meta.dir, '..', relative), destination);
@@ -188,4 +189,126 @@ test('semantic input identity ignores execution metadata and changes with litera
   expect(sourceInputDigest(changedExecution)).toBe(sourceInputDigest(f.capture));
   const edited = await fixture(Buffer.from('Keep!\n'));
   expect(sourceInputDigest(edited.capture)).not.toBe(sourceInputDigest(f.capture));
+});
+
+async function oneOffFixture(options: { rows?: readonly ('rule' | 'support')[]; wrongReviewer?: boolean } = {}) {
+  const root = await tempRoot('vp-h1-one-off-');
+  const { candidate, gates, authority } = await fixtureAdmission(root, fixtureSpec(0), 0, {
+    authority: 'delegated', oneOffRows: options.rows ?? ['rule', 'rule'],
+  });
+  if (authority.mode !== 'delegated') throw new Error('Expected a delegated fixture');
+  const requiredLines = [1, 2];
+  const { adjudication, ...identity } = describeOneOffH1Decision(candidate, requiredLines);
+  const algorithm = { version: 'd18-panel/v1', promptIdentity: 'fixture:prompts', evidencePolicy: 'fixture:policy' };
+  const recordedAt = '2026-11-25T10:00:00Z';
+  const offer = await sealAlgorithmDecisionOffer(root, 'h1/offer.json', createAlgorithmDecisionOffer({
+    ...identity,
+    algorithm,
+    offer: { evidenceRequired: 'Three protocol results and exact normative lines.', algorithmDecides: 'Admission.', limits: 'One unit.' },
+    evaluation: { kind: 'offer', decisionType: identity.decisionType, scope: identity.scope, matchReason: 'no-standing-preference', matches: [] },
+    answer: { answer: 'delegated-once', answeredBy: 'human:fixture-owner', answeredAt: recordedAt, standingPreference: null },
+    recordedAt,
+    pointer: 'fixture:offer',
+  }));
+  const evidence = { ...identity, algorithm };
+  const panel = [
+    { protocol: 'V3-delphi', actor: 'model:luna-v3-delphi', outcome: 'accept' },
+    { protocol: 'V2-adversarial', actor: 'model:luna-v2-adversarial', outcome: 'reject' },
+    { protocol: 'V4-party-chat', actor: 'model:luna-v4-party-chat', outcome: 'amend' },
+  ] as const;
+  const protocols = await Promise.all(panel.map(async ({ protocol, actor, outcome }, index) => ({
+    protocol,
+    report: await sealArtifact(root, 'h1/' + protocol + '.json', {
+      schema: 'VPAlgorithmProtocolEvidence/v1', ...evidence, protocol,
+      reviewer: { actor: options.wrongReviewer && index === 0 ? 'model:unassigned' : actor, session: 'fixture:' + protocol },
+      result: { status: 'resolved', value: { outcome, refs: [] } },
+    }),
+  })));
+  const resolution = await sealArtifact(root, 'h1/adjudication.json', {
+    schema: 'VPH1SourceAdjudication/v1', ...adjudication, agreement: false,
+    reason: 'The source rows resolve the disagreement; the second row requires the amendment.',
+  });
+  const aggregation = await sealArtifact(root, 'h1/aggregate.json', {
+    schema: 'VPAlgorithmAggregateEvidence/v1', ...evidence, protocols,
+    aggregator: { actor: 'orchestrator', session: 'fixture:aggregation' },
+    result: { status: 'resolved', value: { outcome: 'amend', refs: [resolution] } },
+  });
+  const decision = await sealAlgorithmDecision(root, 'h1/decision.json', {
+    schema: 'VPAlgorithmDecision/v1', ...evidence, protocols, aggregation,
+    basis: { kind: 'offer', ref: offer }, recordedAt, pointer: 'fixture:decision',
+  });
+  return {
+    root, candidate, gates, offer, protocols, resolution, aggregation,
+    authority: { ...authority, mode: 'delegated-once' as const, algorithm, requiredLines, offer, decision },
+  };
+}
+
+test('one-off H1 admits adjudicated disagreements after Root observes the exact panel evidence', async () => {
+  const f = await oneOffFixture();
+  const assessment = await evaluateAdmission(f.candidate, f.gates, f.authority);
+  const observed: string[] = [];
+  // The assessment owns the exact line selection through revalidation.
+  f.authority.requiredLines.pop();
+  const eligibility = await reconcileAdmissionAtRoot(assessment, async request => {
+    observed.push(request.record.path);
+    return { kind: 'observed', actor: request.actor, pointer: request.pointer };
+  });
+  expect(eligibility.kind).toBe('eligible');
+  expect(observed).toEqual([
+    f.authority.delegation.path, f.offer.path, ...f.protocols.map(item => item.report.path),
+    f.aggregation.path, f.gates.fidelity.path, f.gates.admission.path,
+  ]);
+  if (eligibility.kind !== 'eligible') throw new Error('Expected one-off H1 eligibility');
+  expect((await readEligibleSource(eligibility.source)).evidence).toEqual(f.candidate.evidence);
+  await writeFile(join(f.root, f.resolution.path), '{}');
+  await expect(readEligibleSource(eligibility.source)).rejects.toThrow('eligibility became stale or unconfirmed');
+});
+
+test('one-off H1 requires selected-unit rule spans on every bound source line', async () => {
+  const f = await oneOffFixture({ rows: ['rule', 'support'] });
+  expect(await evaluateAdmission(f.candidate, f.gates, f.authority)).toMatchObject({
+    kind: 'assessment-blocked', reasons: [expect.stringContaining('normative row lacks a selected-unit rule span')],
+  });
+});
+
+test('one-off H1 refuses a different line scope or an unassigned protocol reviewer', async () => {
+  const narrow = await oneOffFixture();
+  expect(await evaluateAdmission(narrow.candidate, narrow.gates, { ...narrow.authority, requiredLines: [1] })).toMatchObject({
+    kind: 'assessment-blocked', reasons: [expect.stringContaining('decision binding mismatch')],
+  });
+  const unassigned = await oneOffFixture({ wrongReviewer: true });
+  expect(await evaluateAdmission(unassigned.candidate, unassigned.gates, unassigned.authority)).toMatchObject({
+    kind: 'assessment-blocked', reasons: [expect.stringContaining('evidence actor differs from delegation')],
+  });
+});
+
+test('one-off H1 requires Root attestation and refuses evidence drift during reconciliation', async () => {
+  const f = await oneOffFixture();
+  const assessment = await evaluateAdmission(f.candidate, f.gates, f.authority);
+  const missing = await reconcileAdmissionAtRoot(assessment, async request =>
+    request.record.path === f.offer.path
+      ? { kind: 'unconfirmed' }
+      : { kind: 'observed', actor: request.actor, pointer: request.pointer });
+  expect(missing).toMatchObject({
+    kind: 'blocked', reasons: [expect.stringContaining('Root has not observed one-off H1 evidence')],
+  });
+  const changed = await reconcileAdmissionAtRoot(assessment, async request => {
+    if (request.record.path === f.aggregation.path) await writeFile(join(f.root, f.resolution.path), '{}');
+    return { kind: 'observed', actor: request.actor, pointer: request.pointer };
+  });
+  expect(changed).toMatchObject({
+    kind: 'blocked', reasons: [expect.stringContaining('stale artifact: ' + f.resolution.path)],
+  });
+});
+
+test('one-off H1 revalidates delegated authority after the last Root observation', async () => {
+  const f = await oneOffFixture();
+  const assessment = await evaluateAdmission(f.candidate, f.gates, f.authority);
+  const result = await reconcileAdmissionAtRoot(assessment, async request => {
+    if (request.record.path === f.gates.admission.path) await writeFile(join(f.root, f.authority.delegation.path), '{}');
+    return { kind: 'observed', actor: request.actor, pointer: request.pointer };
+  });
+  expect(result).toMatchObject({
+    kind: 'blocked', reasons: [expect.stringContaining('stale artifact: ' + f.authority.delegation.path)],
+  });
 });
