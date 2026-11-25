@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { capturePacket, checkDecomposition, locateSpan, sourceInputDigest, verifyArtifact, sealArtifact, verifyPreparedPacket, evaluateAdmission, reconcileAdmissionAtRoot, readEligibleSource, type PacketContext } from '../scripts/source-packets.ts';
 import { fixtureEligibility, fixtureSpec } from './source-packet-fixture.ts';
 
@@ -10,11 +11,11 @@ const roots: string[] = [];
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 async function tempRoot(prefix: string) { const root = await mkdtemp(join(tmpdir(), prefix)); roots.push(root); return root; }
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
-async function fixture(bytes: Uint8Array = Buffer.from('\uFEFFa😀e\u0301\r\nb\rc\n')) {
+async function fixture(bytes: Uint8Array = Buffer.from('\uFEFFa😀e\u0301\r\nb\rc\n'), captureFn = capturePacket) {
   const root = await mkdtemp(join(tmpdir(), 'vp-packet-')); roots.push(root);
   await writeFile(join(root, 'source.md'), bytes);
   const source = { donor: 'fixture', pinnedRevision: 'a'.repeat(40), canonicalCarrierPath: 'source.md', rawSha256: hash(bytes), rawBytes: bytes.length };
-  return { root, source, capture: await capturePacket(source, root) };
+  return { root, source, capture: await captureFn(source, root) };
 }
 test('capture retains BOM, every newline and scalar/byte coordinates', async () => {
   const { capture } = await fixture();
@@ -51,8 +52,8 @@ test('artifacts are sealed once and stale bytes fail verification', async () => 
   expect((await readFile(join(root, 'evidence.json'), 'utf8'))).toBe('{}');
 });
 
-async function preparedFixture() {
-  const { root, source, capture } = await fixture(Buffer.from('Keep.\n'));
+async function preparedFixture(captureFn = capturePacket) {
+  const { root, source, capture } = await fixture(Buffer.from('Keep.\n'), captureFn);
   const captured = await sealArtifact(root, 'capture.json', capture);
   const decisions = await sealArtifact(root, 'decisions.json', { schema: 'scratch-markdown-decisions/v1', sourceSha256: source.rawSha256, admission: false, canonicalIds: null, rightsLineage: 'HOLD', units: [{ id: 'u1', tier: 'H1', meaning: 'Keep.', conditions: [], alternatives: [], note: 'Fixture.' }], spans: [{ line: 1, start: 0, end: 5, role: 'held', unitIds: ['u1'], reason: 'Fixture.' }] });
   const scope = await sealArtifact(root, 'scope.json', { fixture: true });
@@ -74,6 +75,23 @@ async function preparedFixture() {
   }
   return { root, source, packet, packetRef, context, gates, spec };
 }
+test('prepared packet refuses extracted artifact helper drift without changing semantic input', async () => {
+  const isolated = await tempRoot('vp-capture-tool-');
+  for (const relative of ['scripts/source-packets.ts', 'scripts/artifacts.ts', 'skills/vp-mode/scripts/schema.ts']) {
+    const destination = join(isolated, relative);
+    await mkdir(join(destination, '..'), { recursive: true });
+    await copyFile(join(import.meta.dir, '..', relative), destination);
+  }
+  const tool = await import(pathToFileURL(join(isolated, 'scripts/source-packets.ts')).href) as typeof import('../scripts/source-packets.ts');
+  const f = await preparedFixture(tool.capturePacket);
+  await tool.verifyPreparedPacket(f.packetRef, f.context);
+  const before = await tool.capturePacket(f.source, f.root);
+  const helper = join(isolated, 'scripts/artifacts.ts');
+  await writeFile(helper, Buffer.concat([await readFile(helper), Buffer.from('\n// drift\n')]));
+  const after = await tool.capturePacket(f.source, f.root);
+  expect(tool.sourceInputDigest(after)).toBe(tool.sourceInputDigest(before));
+  await expect(tool.verifyPreparedPacket(f.packetRef, f.context)).rejects.toThrow('capture source, policy or tool changed');
+});
 test('hash-bound gate files alone cannot grant authority; Root must observe every exact decision', async () => {
   const f = await preparedFixture();
   const candidate = await verifyPreparedPacket(f.packetRef, f.context);

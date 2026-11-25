@@ -1,5 +1,5 @@
 import { validateAgainstSchema, type Schema } from '../skills/vp-mode/scripts/schema.ts';
-import { sealArtifact, verifyArtifact, type ArtifactRef } from './source-packets.ts';
+import { sealArtifact, verifyArtifact, type ArtifactRef } from './artifacts.ts';
 
 const textSchema = { type: 'string', minLength: 1 } satisfies Schema;
 const shaSchema = { type: 'string', pattern: '^[0-9a-f]{64}$' } satisfies Schema;

@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainstSchema, type Schema } from '../skills/vp-mode/scripts/schema.ts';
 
-export type ArtifactRef = Readonly<{ path: string; sha256: string }>;
+import { verifyArtifact, type ArtifactRef } from './artifacts.ts';
+export { resolveArtifactPath, sealArtifact, verifyArtifact, type ArtifactRef } from './artifacts.ts';
 export type SourceRef = Readonly<{ donor: string; pinnedRevision: string; canonicalCarrierPath: string; rawSha256: string; rawBytes: number }>;
 export const capturePolicy = 'strict-utf8-bom-retained-crlf-lf-cr-codepoints/v1';
 export type CapturedSource = Readonly<{
   schema: 'VPMarkdownCapture/v1'; source: SourceRef; policy: typeof capturePolicy;
-  producer: ArtifactRef; runtime: ArtifactRef;
+  producer: ArtifactRef; producerDependencies: readonly ArtifactRef[]; runtime: ArtifactRef;
   input: { schema: 'scratch-markdown-input/v1'; source: { path: string; sha256: string; bytes: number; lines: readonly Readonly<{ line: number; text: string; length: number; byteStart: number }>[] } };
 }>;
 type Unit = { id: string; tier: 'H1' | 'H2'; meaning: string; conditions: string[]; alternatives: string[]; note: string };
@@ -37,48 +38,6 @@ function validate(value: unknown, schema: Schema): void {
 function check(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(`SOURCE_PACKET_INVALID: ${reason}`);
 }
-function canonicalPath(path: string): string[] {
-  const parts = path.split('/');
-  check(parts.length > 0 && parts.every(part => part !== '' && part !== '.' && part !== '..' && !/[\\:\x00]/u.test(part)), 'noncanonical relative path');
-  return parts;
-}
-async function safePath(root: string, path: string, createParents = false): Promise<string> {
-  const parts = canonicalPath(path);
-  const canonicalRoot = await realpath(root);
-  let cursor = canonicalRoot;
-  for (const [index, part] of parts.entries()) {
-    cursor = join(cursor, part);
-    let info;
-    try { info = await lstat(cursor); } catch (error) {
-      if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) throw error;
-      if (index === parts.length - 1) return cursor;
-      if (!createParents) return join(cursor, ...parts.slice(index + 1));
-      await mkdir(cursor); info = await lstat(cursor);
-    }
-    check(!info.isSymbolicLink(), 'symlink traversal');
-    check(index === parts.length - 1 ? info.isFile() : info.isDirectory(), 'nonregular artifact path');
-  }
-  return cursor;
-}
-export async function resolveArtifactPath(root: string, path: string, createParents = false): Promise<string> {
-  return safePath(root, path, createParents);
-}
-export async function verifyArtifact(root: string, ref: ArtifactRef): Promise<Buffer> {
-  validate(ref, artifactSchema);
-  const path = await safePath(root, ref.path);
-  const info = await lstat(path);
-  check(info.isFile() && info.size <= 32 * 1024 * 1024, 'artifact size or type');
-  const bytes = await readFile(path);
-  check(bytes.length === info.size && sha(bytes) === ref.sha256, `stale artifact: ${ref.path}`);
-  return bytes;
-}
-export async function sealArtifact(root: string, path: string, value: unknown): Promise<ArtifactRef> {
-  const target = await safePath(root, path, true);
-  const bytes = Buffer.from(JSON.stringify(value, null, 2) + '\n');
-  check(bytes.length <= 32 * 1024 * 1024, 'artifact size');
-  await writeFile(target, bytes, { flag: 'wx' });
-  return Object.freeze({ path, sha256: sha(bytes) });
-}
 export async function capturePacket(source: SourceRef, sourceRoot: string): Promise<CapturedSource> {
   validate(source, sourceSchema);
   const bytes = await verifyArtifact(sourceRoot, { path: source.canonicalCarrierPath, sha256: source.rawSha256 });
@@ -93,8 +52,10 @@ export async function capturePacket(source: SourceRef, sourceRoot: string): Prom
     return line;
   });
   const toolPath = fileURLToPath(import.meta.url);
+  const artifactPath = fileURLToPath(new URL('./artifacts.ts', import.meta.url));
   return Object.freeze({ schema: 'VPMarkdownCapture/v1', source: Object.freeze({ ...source }), policy: capturePolicy,
     producer: Object.freeze({ path: toolPath, sha256: sha(await readFile(toolPath)) }),
+    producerDependencies: Object.freeze([Object.freeze({ path: artifactPath, sha256: sha(await readFile(artifactPath)) })]),
     runtime: Object.freeze({ path: process.execPath, sha256: sha(await readFile(process.execPath)) }),
     input: Object.freeze({ schema: 'scratch-markdown-input/v1', source: Object.freeze({ path: source.canonicalCarrierPath, sha256: source.rawSha256, bytes: source.rawBytes, lines: Object.freeze(lines) }) }),
   });
