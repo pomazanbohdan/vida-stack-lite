@@ -290,7 +290,7 @@ describe('vp-setup', () => {
   test('CLI emits JSON summary and rejects invalid selections as JSON errors', async () => {
     const root = await temp();
     try {
-      const bun = 'C:\\Users\\pomaz\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Oven-sh.Bun_Microsoft.Winget.Source_8wekyb3d8bbwe\\bun-windows-x64\\bun.exe';
+      const bun = process.execPath;
       const good = spawnSync(bun, [script, '--root', root, '--select', 'approval-policy=approval-policy-choice-gate', '--dry-run'], { encoding: 'utf8' });
       expect(good.status).toBe(0);
       expect(JSON.parse(good.stdout).carrier).toBe('standalone');
