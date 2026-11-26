@@ -30,13 +30,13 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 #### Runtime Task 6 — профілі, поставка і звичайна задача
 
-**P0 · Source у `main`, поставка в роботі.** Злиття `3fc287fa` містить 15 перевірених файлів Agent. Version commit `085f5704` у GitHub і локальній `main` прив’язаний до CI v0.1.24. Активація профілів і запуск чекають перевіреної інсталяції. Локальні докази у `.agent/work/p0-task6-profile-rebind-20261126/WORK.md`. [PR #17](https://github.com/pomazanbohdan/vida-stack-lite/pull/17) · [CI v0.1.24](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+**P0 · v0.1.24 встановлено, профілі застосовано.** Злиття `3fc287fa` містить 15 перевірених файлів Agent. Наступний етап — звичайна задача на чинному Host із доказами фактичного запуску Terra і Devin. [PR #17](https://github.com/pomazanbohdan/vida-stack-lite/pull/17) · [Докази поставки](#current-delivery-state) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
 
 1. Завершено інтеграцію Agent Source. Штатний Windows pre-push дав 123 проходження, Linux Source assurance — 219 проходжень і один пропуск.
-2. Спостерігати обидва native targets v0.1.24 на version commit `085f5704`. Звірити артефакти з release receipts. [Порядок поставки](installation.md)
-3. Штатним інсталятором оновити системний runtime. Прочитати встановлену версію, digest, PATH і packaged resources. Звірити їх із release.
-4. На чинному Host повторити read-only inspection старого YAML owner. Звільнення виконати лише після звірки ticket, generation і Work/Ledger/Journal CAS. Зберегти історію та перевірити точний readback.
-5. Прив’язати поточний YAML до прийнятого receipt. Окремим config plan/apply встановити Terra 6.1 `xhigh` для writer та Devin SWE-2 Flash Medium для двох валідаторів. Перевірити повторний exact resume.
+2. Завершено обидві native збірки, release assurance та публікацію v0.1.24 для commit `085f5704`. [CI attempt 2](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909/attempts/2)
+3. Завершено оновлення через Windows-інсталятор. Перевірено версію, digest, ефективний PATH і незмінність YAML під час оновлення.
+4. Завершено звільнення простроченого YAML owner через штатний CAS. Work перейшов 8 → 9, Ledger 256 → 257. Journal 20 зберіг digest. Точний повтор підтвердив той самий результат.
+5. Завершено прив’язку receipt і окремий config apply. YAML містить Terra 6.1 `xhigh` для writer та Devin SWE-2 Flash Medium для двох валідаторів. Точний resume повернув `applied` і той самий SHA-256.
 6. Через актуальний встановлений runtime видати свіжу звичайну Agent-задачу. Зберегти фактичні native launch, writer, validation, test, delivery та потрібні recovery reports.
 7. Звірити решту матриці Task 6 з чинними доказами і зафіксувати технічний результат. Користувацьке Runtime acceptance записати за окремим спостереженням користувача.
 
@@ -48,6 +48,14 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 2. Повторити 0/1/100 Work, виміряти retained memory і підтвердити first-refusal/held-token retry.
 3. Локалізувати Linux stale-retry timeout при чинному ліміті. Звірити ширші тести з контрольним baseline.
 4. Після розв’язання цієї роботи окремо розглянути повторні history-table reads і recovery identity guard.
+
+#### Agent–Powers runtime — AC-37, AC-39 і .vida
+
+**P1 · окремий Agent-owned scope.** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
+
+1. Визначити owner і точну scope для UI/human acceptance, похідного індексу та `.vida` cutover. Звірити залежності кожної зміни окремо.
+2. Для AC-37 перевірити стан очікування відповіді користувача. Для AC-39 — відновлення з нормативних source та external references.
+3. Для storage cutover підготувати inventory, backup і recovery через чинний owner до окремого дозволу. Записати виконані докази в їхніх AC.
 
 #### Execution Catalog Task 1 — YAML і завершення кваліфікації
 
@@ -178,14 +186,6 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 4. Відтворити pre-push у linked worktree. Ізолювати Git-середовище fixture та перевірити збереження конфігурації основного репозиторію. Два запуски зафіксовано у `.agent/work/p0-task6-profile-rebind-20261126/push-and-merge.readback.json`.
 5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
 
-#### Agent–Powers runtime — AC-37, AC-39 і .vida
-
-**P1 · окремий Agent-owned scope.** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
-
-1. Визначити owner і точну scope для UI/human acceptance, похідного індексу та `.vida` cutover. Звірити залежності кожної зміни окремо.
-2. Для AC-37 перевірити стан очікування відповіді користувача. Для AC-39 — відновлення з нормативних source та external references.
-3. Для storage cutover підготувати inventory, backup і recovery через чинний owner до окремого дозволу. Записати виконані докази в їхніх AC.
-
 ### Powers
 
 #### vp-mode — поточний кандидат і retrieval
@@ -222,14 +222,6 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 2. Для кожної сім’ї підготувати fit, attribution, точну кількість і причини виключень.
 3. Подати per-family варіанти власникові. Для схваленого subset пройти packet, review, apply і readback.
 4. Зберегти причини rejection/defer та точні receipts у map.
-
-#### Donor source updates — read-only triage
-
-**P3 · за потреби при зміні revisions.** [Поточний порядок донорів](../../powers/docs/next-actions.md)
-
-1. Зафіксувати перелік чинних donor pins і доступність джерел.
-2. Виконати `check-source-updates` / `triage-donor-updates` та перевірити derived статус кожного джерела.
-3. Адресувати підтверджений drift власникові pin із доказом та окремим proposed scope.
 
 #### Powers delivery — host qualification і D-S8-3
 
@@ -282,6 +274,14 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 2. Перевірити donor-backed критерії, fences, інші шкали й inherited property labels у негативних controls.
 3. Визначити інші донорські формати й перевірити кожен погоджений додатковий випадок.
 4. Прив’язати package result та залишок форм і fidelity до AC-44.
+
+#### Donor source updates — read-only triage
+
+**P3 · за потреби при зміні revisions.** [Поточний порядок донорів](../../powers/docs/next-actions.md)
+
+1. Зафіксувати перелік чинних donor pins і доступність джерел.
+2. Виконати `check-source-updates` / `triage-donor-updates` та перевірити derived статус кожного джерела.
+3. Адресувати підтверджений drift власникові pin із доказом та окремим proposed scope.
 
 #### D16 — порівняння frozen 40-ID trial
 
@@ -604,7 +604,15 @@ local vertical slice and its own decision.
 
 ## Current delivery state
 
-Published and installed runtime is
+The published and installed Windows runtime is [v0.1.24](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.24), built from `085f570426c219f6b5222b943009fc0b5799a8be`. CI attempt 2 passed assurance, both native builds, publication and external Linux installation. Attempt 1 left a matching empty draft, which was reconciled before retry. The Windows installer receipt confirms SHA-256 `d97ca04fc9128194766d3255738dbdc93a04e9d3a50e2fbbc2e2d33f3589c59a` and complete cleanup. Attributable Runtime acceptance remains open. Local receipts are in `.agent/work/p0-task6-profile-rebind-20261126/`. [Delivery CI](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909/attempts/2)
+
+### Retained v0.1.23 delivery evidence
+
+The v0.1.23 tag resolves to [Source `7a1b67a7`](https://github.com/pomazanbohdan/vida-stack-lite/commit/7a1b67a7eea38cdcc00f842845818c95e81a17fb). [Delivery CI attempt 2](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45381773728/attempts/2) completed successfully on that commit. The source-only Babel audit merge landed later. Windows rollback and whole-product qualification remain open.
+
+### Retained v0.1.21 delivery evidence
+
+The earlier runtime was
 [v0.1.21](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.21),
 Source [8a4947a7](https://github.com/pomazanbohdan/vida-stack-lite/commit/8a4947a72ef0e385f8d4e0b661fea9c3a2c73541).
 [CI44425055346](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/44425055346)

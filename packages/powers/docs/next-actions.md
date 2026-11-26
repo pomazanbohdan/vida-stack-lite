@@ -3,7 +3,6 @@ type: Implementation Plan
 title: 'Vida Powers — next actions within packages/powers'
 description: 'Powers scope gates and retained delivery evidence for the A-G sequence, E5a/E5b hosts, deferred decisions and separately accepted Step H.'
 status: draft
-stale_after: '2026-11-19T00:00:00Z'
 tags:
 - vida-powers
 - implementation-plan
@@ -24,7 +23,7 @@ sources:
   title: Vida Agent package — Bun package conventions
 generated: { by: codex/gpt-6.1-sol, at: '2026-11-02T11:40:29Z' }
 verified: { by: human:repository-owner, at: '2026-10-19T14:11:01Z' }
-revision: '66'
+revision: '67'
 ---
 
 # Goal and boundaries
