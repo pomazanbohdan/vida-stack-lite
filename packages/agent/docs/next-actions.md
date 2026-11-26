@@ -175,7 +175,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 1. Звірити Source з поточними reports coverage і frozen CRAP та перелічити зміни inputs.
 2. Відпрацювати Windows symlink/EPERM, фізичні filesystem races і native close/failure injection у scoped fixtures.
 3. Підтвердити process closure і SDK lock custody зі своїми receipts.
-4. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
+4. Відтворити pre-push у linked worktree. Ізолювати Git-середовище fixture та перевірити збереження конфігурації основного репозиторію. Два запуски зафіксовано у `.agent/work/p0-task6-profile-rebind-20261126/push-and-merge.readback.json`.
+5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
 
 #### Agent–Powers runtime — AC-37, AC-39 і .vida
 
@@ -316,7 +317,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 - Agent-owned AC-37/39 і `.vida` мають один запис у Agent. Powers зберігає власний acceptance ledger.
 - AC-22, AC-34 і AC-44 розділені за різними умовами завершення. Catalog Task 0 залишається кроком, а catalog Task 6 та Runtime Task 6 мають різні результати.
 - H0, H2, H3-A–R, D58 AC-84/85 і вже поставлений Runtime Tasks 1–2 мають історичні записи. Відкладений за рішенням власника D-S8-4 зберігає свою межу.
-- Історичні таблиці, Work/Ledger/Journal, FAIL і UNKNOWN залишаються доказами. Актуальні статуси й черговість підтримує цей список. [Збережений зріз Powers](../../powers/docs/next-actions.md#open-task-list-refreshed-2026-11-19)
+- Прибрано дві старі таблиці Powers, які повторювали задачі. Стан попередніх спроб і дати приймання можна звірити за Git, Work/Ledger/Journal та документацією Powers. [Докази Powers](../../powers/docs/next-actions.md#retained-powers-evidence-2026-11-19)
 
 ## Current delivery cycle
 

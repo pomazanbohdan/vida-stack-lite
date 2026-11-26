@@ -33,7 +33,7 @@ The [repository active task list](../../agent/docs/next-actions.md#active-task-l
 owns current execution order and task status. This page holds Powers scope gates,
 historical delivery observations and the evidence for its product decisions.
 
-## Current project-document rollout
+## Project-document rollout evidence
 
 Owner instruction dated 2026-11-02 authorizes BR-25 / SR-98 / AC-74–AC-78.
 The B/S/AC update is recorded before implementation. The active packet creates
@@ -49,62 +49,28 @@ The 8-ID applied map passes its receipt. Independent Luna source review ACCEPT:
 AC-74–AC-78 carry bounded component/project/contract evidence. This packet's
 implementation and adoption are complete; host delivery and runtime work remain
 separate. Actual forced compaction was not tested.
-This packet recorded pinned Knip exit 1 for the Agent configuration self-entry. The current disposition is tracked in the remaining-work queue.
+This packet recorded pinned Knip exit 1 for the Agent configuration self-entry. See the [active task list](../../agent/docs/next-actions.md#agent) for current Agent quality work.
 
 The Powers writer stays within `packages/powers/` (D9). The current owner
 instruction separately authorizes Root to adopt the documents through
 `AGENT.sidecar.md` and `vida-project-profile.json`. Root AGENTS, runtime
 templates/configuration and native host delivery are outside this packet.
 
-## Open task list (refreshed 2026-11-19)
+## Retained Powers evidence (2026-11-19)
 
-### Remaining work authority (2026-11-19)
+The [active task list](../../agent/docs/next-actions.md#powers) owns current
+Powers status and execution order. The 2026-11-19 queue is in Git history.
 
-Retained 2026-11-19 task inventory. Follow the [repository active task list](../../agent/docs/next-actions.md#powers)
-for the current Powers entries and their steps.
+The read-only donor audit `.tmp/source-task-refresh-adfe7566/inventory.json`
+(hash `fddc75ac…`) captured the Wondelai map and source hashes for six UUPM
+CSVs. It also inventoried four support JSONs. `donors.yaml` records the pins.
 
-This snapshot records Powers state and gates on 2026-11-19: no row grants task authorization, owner acceptance, CAS apply, commit, installation, publication or Runtime acceptance. Closed evidence stays closed: P0 is technically closed, H2 is owner-accepted with AC-82/AC-83 verified, and H3-A through H3-L are owner-accepted. H3-M `colors.csv` rows 26–75 are committed at `ed5062a3` (`powers: integrate H3-M and compact CLI reports`) after the integrated proof `.tmp/integrated-h3m-cli-proof/receipt.json`: frozen suite 1,120 pass / 5 skip / 0 fail, same-input `check:manifests` stdout 122 B compact vs 1,025,524 B `--verbose` (9,166 outputs) and `check-okf` 233 B vs 5,117 B `--verbose` (77 documents), corpus 2,402 instructions and vector 52 batches; the default manifest-test reproducibility drift is closed by a hermetic test and no token/time claim is made. H3-N `colors.csv` rows 76–100 (owner instruction "Затвердити й застосувати 25 палітр") are owner-approved, applied and independently validated on 25 records: catalog revision 8,069 (`b5a237d2…`, 2,402 instructions, 399 typed resources) and corpus-map revision 5,788 (`d2833fc6…`) at that apply; `colors.csv` was 100 admitted / 92 deferred; H3-N is committed at `b5370b0b` (`Update Agent runtime and Powers resources`) with 399 typed resources at that commit. H3-N apply result `.tmp/h3n-r25-apply-evidence/result.json` SHA-256 `8697c77c…0172`, D18 r25 aggregation `d5027460…` (50 accept / 25 v4-manual on missing canonical-digest recompute, resolved by Root's 25 digest checks and owner 25/25 approval), Pi READY, corpus 2,402 / vector 52; the original 50-record `.tmp/h3n-palette-wave-2/` staging stays retained fallback history. H3-O `colors.csv` rows 101–125 (physical lines 102–126; owner instruction "Затвердити й застосувати всі 25") are owner-approved, applied as 25 more `uupm-palette-*` records via the same `--remainder --limit 25` bounded-wave mode — no code changes: at that apply live catalog revision 8,070 (`c2d13dee…`, 2,402 instructions, 424 typed resources) and corpus-map revision 5,789 (`8b0be535…`); `colors.csv` was 125 admitted / 67 deferred before the H3-P apply. H3-O apply result `.tmp/h3o-r25-apply-evidence/result.json` SHA-256 `1b9995a2…`, D18 r25 aggregation `fbb0a2c4…` (73 accept / 2 v4-manual on the identical 16-color tuple shared by `uupm-palette-crm-client-management` at data row 101/physical line 102 and `uupm-palette-calendar-scheduling-app` at data row 110/physical line 111 — the owner retained both as distinct names/notes/locators/IDs and Root's portable `resource --id` command returned both exact IDs), Pi READY, `check-corpus`/`check-vector` passed; the auxiliary `verify.log` `contiguous=false` observation compared a data row to a physical line — the exact locators are valid and the original evidence is preserved. H3-O is recorded by its catalog/map and apply receipt. H3-P `colors.csv` rows 126–150 (physical lines 127–151) are owner-approved via the native user approval `.tmp/h3p-r25-apply-evidence/owner-approval.json` SHA-256 `2f01bcdb…` (selection "Затвердити й застосувати всі 25"; Root supplied the separate approval evidence after the apply) and applied as 25 more `uupm-palette-*` records — no code changes: catalog revision 8,071 (`b608dd37…`, 2,402 instructions, 449 typed resources) and corpus-map revision 5,790 (`dda05bcc…`) at that apply; `colors.csv` was 150 admitted / 42 deferred. H3-P is committed at `d76511b7` (`powers: apply the approved H3-P palette selection`). H3-P D18 aggregation `169f8ac6…` (75/75 accept; `uupm-palette-local-events-discovery` and `uupm-palette-study-together-virtual-coworking` repeat earlier color tuples across waves with distinct names/notes/locators/IDs preserved), exact-ID smoke 25/25 plus negative exit 1, reconciled apply receipt `.tmp/h3p-r25-apply-evidence/result-reconciled.json` SHA-256 `2c859d29…` (the delegate reached its output-token limit after the actual write; Root reconciled the live effect with all 25 exact payloads and no repeat apply), Pi verified actual data/27 paths/corpus/vector. H3-Q `colors.csv` rows 151–175 (physical lines 152–176; owner instruction "Затвердити й застосувати всі 25") are owner-approved via the native user approval `.tmp/h3q-r25-apply-evidence/owner-approval.json` SHA-256 `1db2ad23…` captured before the write, applied as 25 more `uupm-palette-*` records — no code changes: live catalog revision 8,072 (`443c8a91…`, 2,402 instructions, 474 typed resources) and corpus-map revision 5,791 (`cc7c013a…`); `colors.csv` is 175 admitted / 17 deferred. H3-Q D18 r25 aggregation `ad27bcd9…` (75/75 accept across 5 shards × 3 protocols; `uupm-palette-public-transit-guide`, `uupm-palette-api-developer-portal` and `uupm-palette-forum-discussion-board` repeat earlier color tuples with distinct names/notes/locators/IDs preserved per the recorded owner approval), staged-mechanics Pi review PASS (`AGGREGATION.json` mechanics evidence), apply result `.tmp/h3q-r25-apply-evidence/result.json` SHA-256 `0db4439d…` (single apply run exit 0; preflight `PREFLIGHT_OK`, post-verify `POSTVERIFY_OK`; exactly 27 Powers data paths changed). H3-Q is committed at `7ea0f900` (`powers: apply the approved H3-Q palette selection`). H3-R `colors.csv` rows 176–192 (physical lines 177–193) are owner-approved via the native user approval `.tmp/h3r-r17-apply-evidence/owner-approval.json` SHA-256 `4d3a851e…` captured before the write — including distinct named records that share equal color tuples — applied as 17 more `uupm-palette-*` records, no code changes: live catalog revision 8,073 (`86248344…`, 2,402 instructions, 491 typed resources) and corpus-map revision 5,792 (`a0384aa1…`); `colors.csv` is 192 admitted / 0 deferred — fully dispositioned. H3-R D18 r17 aggregation `1022c7b9…` (51 accept / 0 amend / 0 reject / 0 manual across 4 shards × 3 protocols; five within-wave and seven cross-wave equal-tuple observations kept as distinct records per owner approval), apply result `.tmp/h3r-r17-apply-evidence/result.json` SHA-256 `052badd4…` (single apply run exit 0; preflight `PREFLIGHT_OK`, post-verify `POSTVERIFY_OK`; exactly 19 Powers data paths changed). On the prior H3-N snapshot (catalog 8,069, 399 resources), frozen proof r2 `.tmp/h3n-frozen-package-proof-r2/receipt.json` recorded 1,152 pass / 5 skip / 0 fail with 100% line and function coverage. That snapshot passed manifests, static checks and pinned Knip. The H3-O evidence includes 51 focused resource tests and exact-ID reader checks. Both Agent fixes are committed at `34bf2dc3` after the full Git hook passed. AC-44 and AC-81 stay open within their recorded scope. The AC-ledger evidence reconciliation and the D58 AC-84/AC-85 evidence reconciliation are recorded closed 2026-11-18 in `acceptance.md` (historical rev 27); AC-47/AC-57 H1 sign-off and bounded AC-50 remain open owner follow-ups. The read-only source audit `.tmp/source-task-refresh-adfe7566/inventory.json` (SHA-256 `fddc75ac58d9090405f4bd8132686618f5ad0bcc1f3c3dfc6dc840f722672e45`) is the authoritative measured source count for this refresh: 10 pinned snapshots — 8 methodology donors including `uupm`, the `wondelai-skills` candidate-methodology donor and the `open-knowledge-format` format reference — plus `vida-runtime` not cloned; every pinned donor is present in the map with selected/authored outputs only. H3 is complete through H3-R: 491 typed `VPReferenceResource/v1` records (`app-interface.csv` 32, `colors.csv` 192, `icons.csv` 105, `styles.csv` 88, `typography.csv` 74) at catalog revision 8,073 / 2,402 instructions and map revision 5,792; AC-52 evidence runs through H3-R and the other AC boundaries are unchanged. Six unmapped UUPM CSVs hold 2,394 source data rows — `charts.csv` 25, `google-fonts.csv` 1,934, `landing.csv` 34, `motion.csv` 17, `products.csv` 192, `ui-reasoning.csv` 192 — awaiting per-family owner classification/attribution/admission decisions; four companion JSON files at the donor pin are related support artifacts with no assumed conversion or admission; `poteto-plugins` stays an unpinned candidate needing a separate owner decision.
+P0 is technically closed, H2 is owner-accepted with AC-82/AC-83 verified, and H3-A through H3-L are owner-accepted. H3-M `colors.csv` rows 26–75 are committed at `ed5062a3` (`powers: integrate H3-M and compact CLI reports`) after the integrated proof `.tmp/integrated-h3m-cli-proof/receipt.json`: frozen suite 1,120 pass / 5 skip / 0 fail, same-input `check:manifests` stdout 122 B compact vs 1,025,524 B `--verbose` (9,166 outputs) and `check-okf` 233 B vs 5,117 B `--verbose` (77 documents), corpus 2,402 instructions and vector 52 batches; the default manifest-test reproducibility drift is closed by a hermetic test and no token/time claim is made. H3-N `colors.csv` rows 76–100 (owner instruction "Затвердити й застосувати 25 палітр") are owner-approved, applied and independently validated on 25 records: catalog revision 8,069 (`b5a237d2…`, 2,402 instructions, 399 typed resources) and corpus-map revision 5,788 (`d2833fc6…`) at that apply; `colors.csv` was 100 admitted / 92 deferred; H3-N is committed at `b5370b0b` (`Update Agent runtime and Powers resources`) with 399 typed resources at that commit. H3-N apply result `.tmp/h3n-r25-apply-evidence/result.json` SHA-256 `8697c77c…0172`, D18 r25 aggregation `d5027460…` (50 accept / 25 v4-manual on missing canonical-digest recompute, resolved by Root's 25 digest checks and owner 25/25 approval), Pi READY, corpus 2,402 / vector 52; the original 50-record `.tmp/h3n-palette-wave-2/` staging stays retained fallback history. H3-O `colors.csv` rows 101–125 (physical lines 102–126; owner instruction "Затвердити й застосувати всі 25") are owner-approved, applied as 25 more `uupm-palette-*` records via the same `--remainder --limit 25` bounded-wave mode — no code changes: at that apply live catalog revision 8,070 (`c2d13dee…`, 2,402 instructions, 424 typed resources) and corpus-map revision 5,789 (`8b0be535…`); `colors.csv` was 125 admitted / 67 deferred before the H3-P apply. H3-O apply result `.tmp/h3o-r25-apply-evidence/result.json` SHA-256 `1b9995a2…`, D18 r25 aggregation `fbb0a2c4…` (73 accept / 2 v4-manual on the identical 16-color tuple shared by `uupm-palette-crm-client-management` at data row 101/physical line 102 and `uupm-palette-calendar-scheduling-app` at data row 110/physical line 111 — the owner retained both as distinct names/notes/locators/IDs and Root's portable `resource --id` command returned both exact IDs), Pi READY, `check-corpus`/`check-vector` passed; the auxiliary `verify.log` `contiguous=false` observation compared a data row to a physical line — the exact locators are valid and the original evidence is preserved. H3-O is recorded by its catalog/map and apply receipt. H3-P `colors.csv` rows 126–150 (physical lines 127–151) are owner-approved via the native user approval `.tmp/h3p-r25-apply-evidence/owner-approval.json` SHA-256 `2f01bcdb…` (selection "Затвердити й застосувати всі 25"; Root supplied the separate approval evidence after the apply) and applied as 25 more `uupm-palette-*` records — no code changes: catalog revision 8,071 (`b608dd37…`, 2,402 instructions, 449 typed resources) and corpus-map revision 5,790 (`dda05bcc…`) at that apply; `colors.csv` was 150 admitted / 42 deferred. H3-P is committed at `d76511b7` (`powers: apply the approved H3-P palette selection`). H3-P D18 aggregation `169f8ac6…` (75/75 accept; `uupm-palette-local-events-discovery` and `uupm-palette-study-together-virtual-coworking` repeat earlier color tuples across waves with distinct names/notes/locators/IDs preserved), exact-ID smoke 25/25 plus negative exit 1, reconciled apply receipt `.tmp/h3p-r25-apply-evidence/result-reconciled.json` SHA-256 `2c859d29…` (the delegate reached its output-token limit after the actual write; Root reconciled the live effect with all 25 exact payloads and no repeat apply), Pi verified actual data/27 paths/corpus/vector. H3-Q `colors.csv` rows 151–175 (physical lines 152–176; owner instruction "Затвердити й застосувати всі 25") are owner-approved via the native user approval `.tmp/h3q-r25-apply-evidence/owner-approval.json` SHA-256 `1db2ad23…` captured before the write, applied as 25 more `uupm-palette-*` records — no code changes: live catalog revision 8,072 (`443c8a91…`, 2,402 instructions, 474 typed resources) and corpus-map revision 5,791 (`cc7c013a…`); `colors.csv` is 175 admitted / 17 deferred. H3-Q D18 r25 aggregation `ad27bcd9…` (75/75 accept across 5 shards × 3 protocols; `uupm-palette-public-transit-guide`, `uupm-palette-api-developer-portal` and `uupm-palette-forum-discussion-board` repeat earlier color tuples with distinct names/notes/locators/IDs preserved per the recorded owner approval), staged-mechanics Pi review PASS (`AGGREGATION.json` mechanics evidence), apply result `.tmp/h3q-r25-apply-evidence/result.json` SHA-256 `0db4439d…` (single apply run exit 0; preflight `PREFLIGHT_OK`, post-verify `POSTVERIFY_OK`; exactly 27 Powers data paths changed). H3-Q is committed at `7ea0f900` (`powers: apply the approved H3-Q palette selection`). H3-R `colors.csv` rows 176–192 (physical lines 177–193) are owner-approved via the native user approval `.tmp/h3r-r17-apply-evidence/owner-approval.json` SHA-256 `4d3a851e…` captured before the write — including distinct named records that share equal color tuples — applied as 17 more `uupm-palette-*` records, no code changes: live catalog revision 8,073 (`86248344…`, 2,402 instructions, 491 typed resources) and corpus-map revision 5,792 (`a0384aa1…`); `colors.csv` is 192 admitted / 0 deferred — fully dispositioned. H3-R D18 r17 aggregation `1022c7b9…` (51 accept / 0 amend / 0 reject / 0 manual across 4 shards × 3 protocols; five within-wave and seven cross-wave equal-tuple observations kept as distinct records per owner approval), apply result `.tmp/h3r-r17-apply-evidence/result.json` SHA-256 `052badd4…` (single apply run exit 0; preflight `PREFLIGHT_OK`, post-verify `POSTVERIFY_OK`; exactly 19 Powers data paths changed). On the prior H3-N snapshot (catalog 8,069, 399 resources), frozen proof r2 `.tmp/h3n-frozen-package-proof-r2/receipt.json` recorded 1,152 pass / 5 skip / 0 fail with 100% line and function coverage. That snapshot passed manifests, static checks and pinned Knip. The H3-O evidence includes 51 focused resource tests and exact-ID reader checks. Both Agent fixes are committed at `34bf2dc3` after the full Git hook passed. AC-44 and AC-81 stay open within their recorded scope. The AC-ledger evidence reconciliation and the D58 AC-84/AC-85 evidence reconciliation are recorded closed 2026-11-18 in `acceptance.md` (historical rev 27); AC-47/AC-57 H1 sign-off and bounded AC-50 remain open owner follow-ups. The read-only source audit `.tmp/source-task-refresh-adfe7566/inventory.json` (SHA-256 `fddc75ac58d9090405f4bd8132686618f5ad0bcc1f3c3dfc6dc840f722672e45`) is the authoritative measured source count for this refresh: 10 pinned snapshots — 8 methodology donors including `uupm`, the `wondelai-skills` candidate-methodology donor and the `open-knowledge-format` format reference — plus `vida-runtime` not cloned; every pinned donor is present in the map with selected/authored outputs only. H3 is complete through H3-R: 491 typed `VPReferenceResource/v1` records (`app-interface.csv` 32, `colors.csv` 192, `icons.csv` 105, `styles.csv` 88, `typography.csv` 74) at catalog revision 8,073 / 2,402 instructions and map revision 5,792; AC-52 evidence runs through H3-R and the other AC boundaries are unchanged. Six unmapped UUPM CSVs hold 2,394 source data rows — `charts.csv` 25, `google-fonts.csv` 1,934, `landing.csv` 34, `motion.csv` 17, `products.csv` 192, `ui-reasoning.csv` 192 — awaiting per-family owner classification/attribution/admission decisions; four companion JSON files at the donor pin are related support artifacts with no assumed conversion or admission; `poteto-plugins` stays an unpinned candidate needing a separate owner decision.
 
-Authorities: [detailed evidence entries](#open-task-list-refreshed-2026-11-19), [E5/Stage 8 delivery status](#delivery-target-status-e5ae5b), [Step H owner-gated scope](#owner-gated-scope--step-h-content-extension), [key queue decisions](#key-decisions-of-the-queue), [D16](#d16-instruction-organization), [deferred dependencies](#deferred-dependencies-outside-the-current-scope), [definition of done](#definition-of-done-for-the-queue).
-
-#### Evidence preparation / read-only
-
-| Priority | Track | State | Owner | Size | Dependency | Completion condition |
-|---|---|---|---|---|---|---|
-| P2 | H1 packet/attribution evidence assembly | Read-only preparation toward the P1 sign-off: per-source attribution/spec/packet evidence and the SR-81/89/90/100 evidence ledger; no admission, conversion or sign-off is implied | Vida Powers engineering | M | Pinned Wondelai map and retained source reviews | Evidence package ready for the owner sign-off review, or the exact gap recorded |
-| P2 | Unmapped UUPM family evidence inventory | Read-only classification/fit/attribution evidence for the six unmapped CSVs (2,394 source data rows; per-file SHA-256 in the audit inventory) and the four companion JSON support files at the donor pin; no conversion or admission assumed | Vida Powers engineering | M | Pinned UUPM snapshot and corpus map | Per-family evidence and unresolved attribution recorded for the owner decision |
-| P3 | Donor source-update checks | `check-source-updates`/`triage-donor-updates` read-only triage stays available; derived `current`/`pin-stale`/`stale`/`missing`/`unknown` status only, no admission | Vida Powers engineering | S | — | Run on demand when donor revisions move; no admission implied |
-
-#### Owner decisions
-
-| Priority | Track | State | Owner | Size | Dependency | Completion condition |
-|---|---|---|---|---|---|---|
-| P1 | H1 designated packet/attribution/SR-81/89/90/100 evidence sign-off | Live Wondelai map recount (read-only audit `.tmp/source-task-refresh-adfe7566/inventory.json`, SHA-256 `fddc75ac…`): 421 file entries, 56 split to 749 unique instruction IDs, 365 rejected, zero pending selection; `donors.yaml` supports. Older 25-file/297-instruction and selected-text wording is historical; the reconciled ledger binds this sign-off to AC-47/AC-57 | Vida Powers owner/manual gate | L | Per-source attribution/spec/packet evidence | Designated packet/attribution/SR-81/89/90/100 evidence sign-off complete or explicitly blocked; no blanket new conversion or reopening excluded files |
-| P2 | AC-50 bounded D57/H2 evidence owner decision | Open: the H2-D receipt and D57 delegated review supply scoped phase/fidelity evidence and H2 owner acceptance is recorded separately for AC-82/AC-83, but no exact owner decision closes AC-50 | Vida Powers owner | S | H2-D receipt `.agent-archive-20261113/work/h2-sbvf-option-b-20261106/H2D-RECEIPT.md`, D57 delegated review | Owner decides whether the bounded H2 evidence closes AC-50 or records the remaining gap; no new conversion inferred |
-| P2 | Delivery owner inputs: native host installation, AC-27 host capabilities, AC-28 Node evidence reconciliation, public metadata and D-S8-3 channel | Manifest outputs exist for six D-S8-1 targets; public metadata values and publication channel need owner; existing Node v26.13.1 smoke is limited | Vida Powers owner/Root | M | Owner values/decisions and host evidence | Owner supplies metadata/channel decision; host capabilities and Node evidence reconciled without data guesses; installation/publication evidence recorded separately |
-| P2 | Unmapped UUPM families (six CSVs) | Six unmapped UUPM CSVs hold 2,394 source data rows — `charts.csv` 25, `google-fonts.csv` 1,934, `landing.csv` 34, `motion.csv` 17, `products.csv` 192, `ui-reasoning.csv` 192 (per-file SHA-256 in `.tmp/source-task-refresh-adfe7566/inventory.json`). Classification/fit/attribution/admission is scoped per family with an owner decision; the four companion JSON files at the donor pin are related support artifacts with no assumed conversion or admission | Vida Powers owner | L | Owner scope decision and per-family donor/source evidence | Owner-approved per-family classification/fit/attribution plan and any admitted subset has receipts, or explicit rejection; no blanket conversion |
-| P2 | `poteto-plugins` unpinned candidate | Unpinned approval candidate with no active pin in `donors.yaml`; requires a separate owner decision (pin/admit/reject) outside the UUPM family scope | Vida Powers owner | M | Separate owner decision and donor/source evidence | Owner decides pin/admission/rejection with receipts, or explicit rejection; no assumed conversion |
-
-#### Engineering follow-up (bounded scope required)
-
-| Priority | Track | State | Owner | Size | Dependency | Completion condition |
-|---|---|---|---|---|---|---|
-| P2 | D19/AC-81 call-site, execution, notification and digest wiring | Component authority and digest passed Pi review. The registry-denial regression closes the D19 line-334 coverage gap in `.tmp/h3n-frozen-package-proof-r2/receipt.json` (1,152 pass / 5 skip / 0 fail and 100% line/function coverage). The first H1 one-off admission gate is integrated at `d2848186` with exact decision, source-line and adjudication revalidation before publication. Live offer wiring, authenticated dispatch, notification and current standing-preference authority remain open. | Vida Powers engineering | M | Bounded scope approval | Call sites wired and per-decision digest/notification implemented, tested and receipted, or explicitly deferred by owner decision |
-| P2 | F/AC-22 plus AC-34/AC-44 engineering acceptance evidence | AC-22 partial — real scratch replay recorded (1 row / 3,483 bytes, byte-identical replay, Pi READY); semantic dedup and Runtime stay open. AC-34 declared-risk audit component evidence (103 pass / 0 fail, Pi READY) with classification provenance still declared and no approval. AC-44 has explicit-heading diagnostic evidence in frozen proof r2. Other severity formats and donor-criteria fidelity remain open | Vida Powers engineering | M | Bounded assignment; existing F findings/artifacts surfaces | Real finding event/semantic dedup evidence plus automated risk/severity classification, or explicit owner deferral; classified as engineering acceptance follow-up, not new authorization |
-
-#### Conditional
-
-| Priority | Track | State | Owner | Size | Dependency | Completion condition |
-|---|---|---|---|---|---|---|
-| P3 | D16 v1.2 trial rebind | Frozen 40-ID trial remains v1.1-bound; rebind only before a new matched-comparison claim | Vida Powers engineering | S | New comparison claim | Fresh binding/run precedes any new claim, or no action |
-| P3 | D59 module packaging extension to 468 CSV atoms | Not authorized by current D59 acceptance | Vida Powers owner + engineering | L | Separate owner approval | Approved bounded plan/apply/receipts exist, or scope remains deferred |
-| P3 | CAT-D6 mutation gate and unresolved setup approval/context policy choices | Owner/conditional decisions; CAT-D1/D2/D5/D7 chosen v1 modes are not current coding backlog | Vida Powers owner | M | Owner decisions | Decisions recorded; no coding backlog inferred |
-
-#### External / Agent-owned
-
-| Priority | Track | State | Owner | Size | Dependency | Completion condition |
-|---|---|---|---|---|---|---|
-| P1 | Runtime/AC-37/AC-39 and `.vida` cutover | Separate Agent-owned runtime track; no Powers release/Runtime claim | Agent runtime owner | L | Agent runtime owner | Runtime acceptance/cutover evidence by owner; Powers remains component/source owner only |
+The product records below retain [E5 delivery evidence](#delivery-target-status-e5ae5b),
+[Step H scope](#owner-gated-scope--step-h-content-extension),
+[D16 evidence](#d16-instruction-organization) and
+[the quality gates](#definition-of-done-for-the-queue).
 
 #### Closed and deferred (retained)
 
@@ -929,61 +895,52 @@ rows 176–192 are applied and bound to native owner approval
 491 resources at rev 8073, with map rev 5792 and `colors.csv`
 fully dispositioned (192 admitted / 0 deferred).
 
-## Historical task list (2026-11-02, superseded by the refreshed open list)
+## Retained Powers evidence (2026-11-02)
 
-1. **F workstream — closed (component-only)** — the owner accepted Powers
-   Standalone component evidence on 2026-11-02. AC-22 remains partial/deferred;
-   a real finding event and semantic/equivalence acceptance are not claimed.
-2. **H1 source attribution/admission** — select the exact source subset, record
-   the exact source link/attribution, run the D18 three-protocol blind panel and
-   aggregate its decisions before any conversion.
-3. **Host qualification** — production manifest inputs/outputs, native host
-   installation and portable/host acceptance remain deferred.
-4. **External Knip conflict** — Agent/config owner must resolve the
-   `knip.config.ts` pre-commit versus pinned-gate conflict; Powers does not own it.
-5. **Donor update tracking — closed 2026-11-03** — the 8 corpus donors have a per-file baseline
-   (`source-baseline.json`, 1,258 files / 3,278 instructions). The read-only
-   `check-source-updates` reports `current`, `pin-stale`, `stale`, `missing` or
-   `unknown` and lists affected instruction IDs; `build-source-baseline` is the
-   explicit refresh. `triage-donor-updates` reports added/modified/deleted files
-   and new-file dispositions. Upstream check 2026-11-02: 7 of 8 used donors have
-   newer revisions (Open Knowledge Format is current). Superpowers was processed
-   first: pin advanced, 87 provenance revisions updated, 4 source paths moved to
-   reference files, 2 new instructions added. Matt-skills was processed second:
-   pin advanced, 69 provenance revisions updated, 8 content updates, 2 new
-   instructions added (shared wiki and gradual automation), 5 in-progress
-   reference files rejected. Bmad-method was processed third in ten content
-   batches and one pin batch: B1–B2 covered ticket-aware PRD, QA, architecture
-   and UX; B3 moved `bmad-spec` to `bmad-agent-po`; B4 gave review a ticket
-   content class, four verification-gap shapes and file-backed triage; B5
-   reviewed 56 ticket instructions; B6 made build read the ticket and run its
-   `## Verification`; B7 moved retro and replan to the ticket model; B8 updated
-   walkthrough, PRFAQ and forge; B9 updated agents, toolsmith, deep recon,
-   product brief and method help; B10 added 10 new `bmad-agent-po` instructions.
-   The pin advanced `cfba3ff5` → `bd70c643`; provenance on 752 existing instructions
-   was updated, the deletion map was applied, and the baseline was rebuilt at
-   1,200 files. Independent Luna review is READY at `56ebc15e` with 0 Critical /
-   0 Important / 0 Minor. Addy-skills followed: pin advanced `aeac41d4` →
-   `301b02b1`, provenance on 392 instructions updated, 10 content updates, and
-   14 eval files rejected as harness material. Catalog revision 6,357; map
-   2,791; baseline 1,200. Gsd-core followed: pin advanced `19f2d5e8` →
-   `bfab8249`, provenance on 1,343 instructions updated, 6 content updates and
-   5 new review instructions; 25 candidates were rejected as donor docs, and
-   212 packaging/translation documents plus 22 stale map records were reconciled.
-   Catalog 7,343; map 3,429; baseline 1,258. Remaining triage: none; pstack and
-   ponytail have no used-file impact, and Open Knowledge Format is current.
-   Independent Codex/Luna review is READY at `d6428765` with 0 Critical /
-   0 Important / 0 Minor.
-   **Closed 2026-11-03:** all 8 donors are current and no donor batch remains.
-   `docs/VECTOR.md` is the living summary; update it and run `check-vector` in
-   every batch.
-6. **Algorithm delegation offer (D19) — policy READY; implementation open** —
-   every declared human-loop decision must offer the D18 three-protocol
-   algorithm. A user who delegates is asked about a scoped, revocable standing
-   preference for that decision type; excluded decisions remain human. T3
-   Codex/Luna policy review is READY 0/0/0. The offer/preference path is not
-   implemented; for decision types outside H1, existing human gates remain until
-   it is tested and reviewed.
+On 2026-11-02 the owner accepted the Powers F Standalone component evidence.
+The [AC-22 ledger](acceptance.md) records the acceptance scope. The D19 policy
+review returned READY with 0 Critical, 0 Important and 0 Minor findings.
+The [D19 decision](decisions/D19-algorithm-delegation-for-human-loops.md)
+records the agreed policy.
+
+### Donor update tracking closed on 2026-11-03
+
+The eight corpus donors had a per-file baseline
+(`source-baseline.json`, 1,258 files / 3,278 instructions). The read-only
+`check-source-updates` reports `current`, `pin-stale`, `stale`, `missing` or
+`unknown` and lists affected instruction IDs; `build-source-baseline` is the
+explicit refresh. `triage-donor-updates` reports added/modified/deleted files
+and new-file dispositions. Upstream check 2026-11-02: 7 of 8 used donors have
+newer revisions (Open Knowledge Format is current). Superpowers was processed
+first: pin advanced, 87 provenance revisions updated, 4 source paths moved to
+reference files, 2 new instructions added. Matt-skills was processed second:
+pin advanced, 69 provenance revisions updated, 8 content updates, 2 new
+instructions added (shared wiki and gradual automation), 5 in-progress
+reference files rejected. Bmad-method was processed third in ten content
+batches and one pin batch: B1–B2 covered ticket-aware PRD, QA, architecture
+and UX; B3 moved `bmad-spec` to `bmad-agent-po`; B4 gave review a ticket
+content class, four verification-gap shapes and file-backed triage; B5
+reviewed 56 ticket instructions; B6 made build read the ticket and run its
+`## Verification`; B7 moved retro and replan to the ticket model; B8 updated
+walkthrough, PRFAQ and forge; B9 updated agents, toolsmith, deep recon,
+product brief and method help; B10 added 10 new `bmad-agent-po` instructions.
+The pin advanced `cfba3ff5` → `bd70c643`; provenance on 752 existing instructions
+was updated, the deletion map was applied, and the baseline was rebuilt at
+1,200 files. Independent Luna review is READY at `56ebc15e` with 0 Critical /
+0 Important / 0 Minor. Addy-skills followed: pin advanced `aeac41d4` →
+`301b02b1`, provenance on 392 instructions updated, 10 content updates, and
+14 eval files rejected as harness material. Catalog revision 6,357; map
+2,791; baseline 1,200. Gsd-core followed: pin advanced `19f2d5e8` →
+`bfab8249`, provenance on 1,343 instructions updated, 6 content updates and
+5 new review instructions; 25 candidates were rejected as donor docs, and
+212 packaging/translation documents plus 22 stale map records were reconciled.
+Catalog 7,343; map 3,429; baseline 1,258. Remaining triage: none; pstack and
+ponytail have no used-file impact, and Open Knowledge Format is current.
+Independent Codex/Luna review is READY at `d6428765` with 0 Critical /
+0 Important / 0 Minor.
+**Closed 2026-11-03:** all 8 donors are current and no donor batch remains.
+`docs/VECTOR.md` is the living summary; update it and run `check-vector` in
+every batch.
 
 Out of Powers scope: Agent runtime integration, D3/D8, VP-7/G, Agent
 `WorkItem/v1`, runtime findings/artifacts, and the runtime effective-profile
