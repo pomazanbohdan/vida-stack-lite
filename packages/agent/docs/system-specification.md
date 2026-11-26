@@ -1059,6 +1059,14 @@ new overlapping grant even if that later grant has been released. Original
 expiry remains in recovery evidence; ordinary released-ticket normalization does
 not extend the old lease. Capture allocates no successor rights.
 
+The same capture can settle an already recorded `reported_failed` Source
+observation whose original Host attempt is uncertain with a null result. It
+requires the exact stored observation, separately verified terminal evidence,
+and a complete `StoppedSourceDriftCandidate/v1` inventory whose terminal and
+current bytes and presence match the original scope. The writer and external
+change sets must both be empty. Settlement preserves the existing Journal bytes
+and version and records that version for exact retries.
+
 The public `run --capture-historical-terminal-synthesis true` route handles an
 exact `synthesize_task` issue whose terminal body was produced but whose report
 was denied and whose original Journal observation is still null. `inspect` is

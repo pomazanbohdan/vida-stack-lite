@@ -15469,6 +15469,7 @@ export class HostStateStore {
   #storedWorkflowApproval(
     authorization: WorkflowAttemptApprovalAuthorization,
     status: 'reserved' | 'commit_unknown',
+    expectedAttemptStatus: 'started' | 'uncertain' = 'started',
   ): {
     before: HostStateSnapshot;
     stored: { revision: number; digest: string };
@@ -15482,8 +15483,10 @@ export class HostStateStore {
       (entry) => entry.attempt_id === authorization.receipt.attempt.attempt_id,
     );
     requireState(
-      attempt?.status === 'started' &&
-        canonicalJsonDigest(attempt) === canonicalJsonDigest(authorization.receipt.attempt),
+      authorization.receipt.attempt.status === 'started' &&
+        (expectedAttemptStatus === 'started' || status === 'commit_unknown') &&
+        attempt?.status === expectedAttemptStatus &&
+        sameJson(attempt, { ...authorization.receipt.attempt, status: expectedAttemptStatus }),
       'workflow approval attempt binding invalid',
     );
     const stored = this.#governanceRead(token!.store_id, 'approval', canonicalJsonDigest(token!.binding));
@@ -15652,6 +15655,7 @@ export class HostStateStore {
     token: WorkflowAttemptReceipt,
     status: 'completed' | 'uncertain',
     output: unknown,
+    expectedAttemptStatus: 'started' | 'uncertain' = 'started',
   ): WorkflowAttemptReceipt {
     const before = this.#read(token.identity);
     this.#assertMaintenanceGeneration(token.maintenanceGeneration);
@@ -15677,7 +15681,7 @@ export class HostStateStore {
         maintenanceGeneration: before.maintenanceGeneration,
       });
     requireState(
-      found && found.status === 'started' && canonicalJsonDigest(found) === canonicalJsonDigest(token.attempt),
+      found?.status === expectedAttemptStatus && sameJson(found, { ...token.attempt, status: expectedAttemptStatus }),
       'attempt completion binding invalid',
     );
     const saved = this.#writeAttempts(
@@ -15839,7 +15843,7 @@ export class HostStateStore {
         observation.host_attempt_id &&
         observation.output_digest === canonicalJsonDigest(observation.summary) &&
         Array.isArray(observation.changed_paths) &&
-        observation.evidence_refs.includes(input.terminalEvidence.observation_ref),
+        Array.isArray(observation.evidence_refs),
       'stopped-source partial observation required',
     );
     requireState(
@@ -16079,13 +16083,27 @@ export class HostStateStore {
       requireState(
         item &&
           item.issue_id === observation.issue_id &&
-          item.observation === null &&
           reservation &&
           sameJson(reservation.receipt.identity, input.identity) &&
           sameJson(reservation.receipt.attempt.lease, lease) &&
           reservation.receipt.attempt.attempt_id === observation.host_attempt_id,
         'stopped-source exact issued reservation required',
       );
+      const recordedFailure = item.observation !== null;
+      if (recordedFailure) {
+        requireState(
+          sameJson(item.observation, observation) &&
+            observation.changed_paths?.length === 0 &&
+            input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1' &&
+            input.candidateSnapshot.external_changes.length === 0,
+          'stopped-source recorded failure requires the exact observation and complete zero-effect proof',
+        );
+      } else {
+        requireState(
+          observation.evidence_refs.includes(input.terminalEvidence.observation_ref),
+          'stopped-source partial observation required',
+        );
+      }
       requireState(
         reservation.approvalAction === 'source.write' &&
           reservation.invocation.profile.mutation_scope === 'repository_source' &&
@@ -16226,9 +16244,15 @@ export class HostStateStore {
       requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
       const authorization = reservation.authorization;
       requireState(authorization, 'bound local source approval required');
-      const { stored, approval } = this.#storedWorkflowApproval(authorization, 'commit_unknown');
+      const expectedAttemptStatus = recordedFailure ? 'uncertain' : 'started';
+      const { stored, approval } = this.#storedWorkflowApproval(authorization, 'commit_unknown', expectedAttemptStatus);
       requireState(approval.attempt_id === observation.host_attempt_id, 'stopped-source approval attempt differs');
-      const receipt = this.#finishAttemptInTransaction(authorization.receipt, 'completed', observation);
+      const receipt = this.#finishAttemptInTransaction(
+        authorization.receipt,
+        'completed',
+        observation,
+        expectedAttemptStatus,
+      );
       this.#governanceWrite(
         'approval',
         canonicalJsonDigest(approval.binding),
@@ -16237,10 +16261,12 @@ export class HostStateStore {
       );
       const settled = this.#read(input.identity),
         now = new Date().toISOString();
-      const nextJournal = {
-        ...state,
-        items: state.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
-      };
+      const nextJournal = recordedFailure
+        ? state
+        : {
+            ...state,
+            items: state.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
+          };
       const nextLedger = {
         ...ledger,
         revision: ledger.revision + 1,
@@ -16311,10 +16337,12 @@ export class HostStateStore {
         original_approval: approval,
         candidate_snapshot: input.candidateSnapshot,
         terminal_receipt: receipt,
-        captured_journal_version: {
-          revision: input.expectedJournal.revision + 1,
-          digest: canonicalJsonDigest(nextJournal),
-        },
+        captured_journal_version: recordedFailure
+          ? { revision: row.revision, digest: row.digest }
+          : {
+              revision: input.expectedJournal.revision + 1,
+              digest: canonicalJsonDigest(nextJournal),
+            },
         released_ticket: after.ledger!.tickets.find((entry) => entry.ticket_id === ticket.ticket_id),
         released_claims: after.ledger!.claims.filter((entry) => entry.ticket_id === ticket.ticket_id),
         release_operation: after.ledger!.operations.find(
