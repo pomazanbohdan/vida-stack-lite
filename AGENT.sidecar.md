@@ -17,9 +17,10 @@ every path below against that root, including when the caller cwd is different.
 | Plugin | `packages/codex` | Separate business/system requirements are not supplied by this work | `packages/codex/package.json` declares its own commands |
 | Powers | `packages/powers` | `packages/powers/AGENTS.md`, `packages/powers/docs/business-requirements.md`, `packages/powers/docs/system-specification.md`, `packages/powers/docs/acceptance.md`, `packages/powers/docs/decisions/index.md` | `packages/powers/tests`, `packages/powers/package.json` |
 
-Agent current tasks and evidence boundaries belong to
-`packages/agent/docs/next-actions.md`; its system specification remains the
-behavior owner. Agent wiki navigation belongs to `packages/agent/docs/index.md`.
+The active execution list for Agent, Plugin and Powers belongs to
+`packages/agent/docs/next-actions.md#active-task-list`. Product specifications,
+acceptance ledgers and recorded delivery evidence retain their own owners.
+Agent wiki navigation belongs to `packages/agent/docs/index.md`.
 Agent active thematic research is indexed by
 `packages/agent/docs/research/index.md`; current decisions are indexed by
 `packages/agent/docs/decisions/index.md`. Their current-state/update policy is
@@ -29,7 +30,7 @@ clarification, record approved decisions immediately, and keep version history
 in Git. Research lanes read the base/research delta and applicable research
 instructions; Root publishes their read-only findings to the product locations.
 Retained raw custody evidence and UNKNOWN remain fenced in the work store.
-Powers product instructions, current scope and history belong to
+Powers product instructions, scope gates and retained history belong to
 `packages/powers/AGENTS.md`, `packages/powers/docs/next-actions.md` and
 `packages/powers/docs/log.md`. The authorized implementation record is
 `.agent/work/vida-powers-skills-architecture-20261102/WORK.md`; it is derived

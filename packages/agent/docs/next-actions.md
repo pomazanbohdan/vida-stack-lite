@@ -1,17 +1,332 @@
 # Runtime next actions
 
-Owner: runtime maintainers. Updated: 2026-11-23.
-Class: derived task queue. The [system specification](system-specification.md),
+Owner: repository maintainers. Updated: 2026-11-26.
+Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
 
+## Active task list
+
+| Контур | Записів | Перша робота |
+| --- | ---: | --- |
+| [Agent](#agent) | 18 | Довести виправлення профілів і Runtime Task 6 до перевіреного запуску |
+| [Powers](#powers) | 14 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
+| [Plugin](#plugin) | 0 | Перевіряти Codex у контурі, який змінює його інтеграцію або поставку |
+| Разом | 32 | Кожен заголовок задачі рахується один раз |
+
+Для Agent діє один активний цикл поставки. Чинний план ставить причинні дефекти (P0) перед оптимізаціями (P1) і роботами з каталогом (P2). Незалежні борги якості мають власні умови запуску. Підготовку доказів для інших задач можна вести окремо. [Рішення про цикл](decisions/work-items/runtime-first-development.md) · [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites)
+
+До кожної задачі застосовуються її посилання на план або AC. Перед дією прохід від джерела до критерію перевірки йде через [requirement routing](../instructions/requirement-routing.md), для виданих дій діє [development lifecycle](../instructions/development-lifecycle.md), для результатів тестів — [TESTING](../TESTING.md). Powers використовує власні [AGENTS](../../powers/AGENTS.md) і [acceptance ledger](../../powers/docs/acceptance.md).
+
+| Дія | Застосована інструкція vp-mode | Перевірний результат |
+| --- | --- | --- |
+| Інвентаризація | `dispose-of-a-research-finding-by-what-the-source-settles` | Звірений фактичний стан за планом, AC, commit або квитанцією |
+| Зведення | `keep-each-fact-in-one-place` | Один запис на результат і посилання на власника вимоги |
+| Декомпозиція | `break-down-tasks-that-are-too-large`, `check-the-task-breakdown-is-mece-at-the-requirement-level` | Кроки з окремими виходами, залежностями й перевірками |
+| Валідація | `a-self-reported-table-is-not-the-evidence`, `a-skipped-gap-is-an-unverified-requirement-not-a-resolved-one` | Звірка всіх записів із джерелами, перевірка структури та збережені відкриті GAP |
+| Поставка | `build-once-and-promote-the-same-artifact` | Звірений артефакт CI, встановлення й post-install readback |
+
+### Agent
+
+#### Runtime Task 6 — профілі, поставка і звичайна задача
+
+**P0 · Source у `main`, поставка в роботі.** Злиття `3fc287fa` містить 15 перевірених файлів Agent. Локальна `main` включає цей commit. Release owner підготував v0.1.24. Активація профілів і запуск чекають перевіреної інсталяції. Локальні докази у `.agent/work/p0-task6-profile-rebind-20261126/WORK.md`. [PR #17](https://github.com/pomazanbohdan/vida-stack-lite/pull/17) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+
+1. Завершено інтеграцію Agent Source. Штатний Windows pre-push дав 123 проходження, Linux Source assurance — 219 проходжень і один пропуск.
+2. Продовжити підготовлену операцію v0.1.24. Прив’язати обидва native targets до одного version commit і звірити артефакти з release receipts. [Порядок поставки](installation.md)
+3. Штатним інсталятором оновити системний runtime. Прочитати встановлену версію, digest, PATH і packaged resources. Звірити їх із release.
+4. На чинному Host повторити read-only inspection старого YAML owner. Звільнення виконати лише після звірки ticket, generation і Work/Ledger/Journal CAS. Зберегти історію та перевірити точний readback.
+5. Прив’язати поточний YAML до прийнятого receipt. Окремим config plan/apply встановити Terra 6.1 `xhigh` для writer та Devin SWE-2 Flash Medium для двох валідаторів. Перевірити повторний exact resume.
+6. Через актуальний встановлений runtime видати свіжу звичайну Agent-задачу. Зберегти фактичні native launch, writer, validation, test, delivery та потрібні recovery reports.
+7. Звірити решту матриці Task 6 з чинними доказами і зафіксувати технічний результат. Користувацьке Runtime acceptance записати за окремим спостереженням користувача.
+
+#### Host maintenance — Work-read і recovery guards
+
+**P1 · вузький кандидат перевірено, Source допуск відкритий.** Вимірювання 0/1/100 Work і таймаут Linux збережені у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
+
+1. Зафіксувати candidate/baseline і отримати один exact-path writer lease для `host-state.ts` та тесту.
+2. Повторити 0/1/100 Work, виміряти retained memory і підтвердити first-refusal/held-token retry.
+3. Локалізувати Linux stale-retry timeout при чинному ліміті. Звірити ширші тести з контрольним baseline.
+4. Після розв’язання цієї роботи окремо розглянути повторні history-table reads і recovery identity guard.
+
+#### Execution Catalog Task 1 — YAML і завершення кваліфікації
+
+**P2 · кандидат, залишкові перевірки відкриті.** Структурна частина поставлена у v0.1.23. На `f9bf852c` зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Поточний цикл поставки — Runtime Task 6. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [План Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations)
+
+1. Звірити фінальний кандидат із поточним Source та зберегти докази точного контуру, зокрема Killed для 276 і Survived для 210.
+2. Додати регресію відмови `decision_equals` для producer поза forward ancestry. Окремо оцінити мутанти діагностичних рядків проти контракту.
+3. Виконати три цільові набори з чинним лімітом і перевірити точне покриття та frozen CRAP на нових байтах.
+4. Після окремого дозволу на точну нову ревізію перевірити mutation contour. Зафіксувати фактичний результат кожного мутанта.
+5. Прийняти незалежні Code/Static докази і провести власний цикл інтеграції та доставки.
+
+#### Execution Catalog Task 2 — merge, provenance та enablement
+
+**P2 · чекає поставки Task 1.** Підготовлені випадки disabled update, provenance conflict і custom rebind. [План Task 2](plans/execution-catalog-and-teams.md#task-2--local-catalog-merge-provenance-and-enable-semantics)
+
+1. Виконати [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites) як передумову. Зафіксувати доставлений parser, schema, fixtures і належних callers.
+2. Підтвердити RED для disabled update, конфліктів ключа/походження й вибіркового full-fork rebind.
+3. Реалізувати чистий merge і точний provenance без ефекту при редагуванні чернетки.
+4. Перевірити байти компонентів, негативні сценарії, детермінізм і focused suites.
+
+#### Execution Catalog Task 3 — layout і фізичне storage
+
+**P2 · заплановано після Task 2.** [План Task 3](plans/execution-catalog-and-teams.md#task-3--decouple-document-layout-from-physical-storage-without-db-relocation)
+
+1. Зафіксувати ідентичність DB та байти Work/Journal до compose/split.
+2. Підготувати випадки traversal, чужого root, ambiguous DB і забороненої релокації.
+3. Перевірити чистий codec і явне storage binding. Оформити результати у disposable proof для Task 4.
+
+#### Execution Catalog Task 4 — atomic repair і config activation
+
+**P2 · чекає Task 3.** [План Task 4](plans/execution-catalog-and-teams.md#task-4--temporary-atomic-repair-checkpoint-and-exact-config-activation)
+
+1. Прив’язати plan до bytes, DB/root identity, consent, bundle, CAS і maintenance generation.
+2. Перевірити втрату відповіді й переривання на кожній межі publication. Невідому комбінацію залишити у її recovery owner.
+3. Перевірити відмови для pending/UNKNOWN, чужого token і застарілого плану.
+4. Підготувати qualified checkpoint, exact replay і `no_pending` як вхід Task 9.
+
+#### Execution Catalog Task 5 — actor classes і immutable work bindings
+
+**P2 · заплановано.** Перед зміною `host-state.ts` звірити активний writer Doc/Host та свіжу lease. [План Task 5](plans/execution-catalog-and-teams.md#task-5--authenticated-actor-classes-and-immutable-workplan-bindings)
+
+1. Зафіксувати actor/route/Cedar контракт, єдиного writer і boundaries конфігурованих профілів.
+2. Підготувати відмови для чужої identity, stale policy, disabled role, різного route/level та спроби другого writer.
+3. Звірити digest bindings на issue/report/restart із scoped Host тестами. Live enforcement переходить до Task 9.
+
+#### Execution Catalog Task 6 — teams, граф і deterministic restart
+
+**P2 · заплановано після потрібних contracts Task 5.** [План Task 6](plans/execution-catalog-and-teams.md#task-6--three-executable-teams-fixed-graph-and-deterministic-restart)
+
+1. Зафіксувати generic Compact/Standard/Extended та fixed VIDA графи й expected roster для кожного рівня.
+2. Перевірити гілки, join, correction limits, UNKNOWN і незалежність writer/review/test.
+3. Закрити й відкрити Mastra та Host. Звірити digest, відмову при drift і відсутність повторного issue після lost ack.
+4. Передати перевірений prospective граф Task 9 для live wiring.
+
+#### Execution Catalog Task 7 — actual delivery і target verification
+
+**P2 · заплановано після Task 6.** [План Task 7](plans/execution-catalog-and-teams.md#task-7--registered-actual-delivery-and-target-verification)
+
+1. Зафіксувати registered adapter, identity target, consent і підставу кожного terminal outcome.
+2. Виконати delivered-but-ack-lost fixture з єдиним effect і незалежним readback exact operation.
+3. Перевірити failed, UNKNOWN, foreign readback і unauthorized restore. Передати proof Task 9.
+
+#### Execution Catalog Task 8 — CLI, init і package closure
+
+**P2 · заплановано після чистих contracts.** [План Task 8](plans/execution-catalog-and-teams.md#task-8--public-configinspecthelp-and-package-closure)
+
+1. Перевірити typed list/inspect/fork/rebind/update/enable та схеми strict CLI. Вихід plan має показати target, roster і graph.
+2. Кваліфікувати fresh і repeat init з усіма 13 документами, коректним default route та збереженням custom/disabled.
+3. Звірити наявність schemas/templates/raw helpers у SDK і standalone. Підготувати live wiring для Task 9.
+
+#### Execution Catalog Task 9 — cutover і вилучення legacy
+
+**P2 · після Task 4–8 і terminal/no_pending у всьому cohort.** [План Task 9](plans/execution-catalog-and-teams.md#task-9--final-cutover-caller-migration-and-removal-of-temporary-legacy-paths)
+
+1. Звірити весь cohort, beforeimages, фізичне storage та qualified bridge. Простежити фактичних callers за frozen map.
+2. Перевести callers і live routing на один final format у межах погодженої активації.
+3. Вилучити переведені legacy paths і тимчасовий repair після перевіреного cutover. Зберегти докази старих операцій.
+4. Перевірити AST, package exports, resource inventory, старі формати як негативні сценарії та збереження історії.
+
+#### Execution Catalog Task 10 — незалежна full-chain кваліфікація
+
+**P2 · після Task 9.** [План Task 10](plans/execution-catalog-and-teams.md#task-10--independent-proof-native-delivery-and-full-chain-acceptance)
+
+1. Прив’язати незалежні Code/Security/Requirements review і tester до фінальних байтів.
+2. Перевірити disposable full-chain для трьох рівнів і fixed VIDA, disjoint Work і shared-path contention.
+3. Провести штатні Source assurance, native release і перевірку встановленого артефакта через власників.
+4. Кваліфікувати погоджений cohort. Записати користувацьке acceptance за фактичним тестуванням.
+
+#### Runtime Task 3 — залишкова кваліфікація clean-init
+
+**P2 · поставлено, кваліфікація часткова.** [План Task 3](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) · [Нативні докази](#current-delivery-cycle)
+
+1. Розкласти невиконані fault/recovery сценарії по наявних archive, retire і receipt owners.
+2. Відтворити POSIX listing відмову на поточній базі та виміряти Windows timing для 45-секундного clean-init case.
+3. Закрити тільки доведений причинний GAP цільовими native перевірками й журналом. Зберегти старі FAIL/UNKNOWN.
+
+#### Runtime Task 4 — залишкова кваліфікація config і context
+
+**P2 · v1 активний, докази часткові.** [План Task 4](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity)
+
+1. Зібрати точні докази прийнятого product mapping і збереження фізичного storage.
+2. Відпрацювати ширші recovery та refusal випадки на bound fixture.
+3. Звірити решту full-suite і numeric доказів з актуальними inputs та повернути невизначеності відповідному owner.
+
+#### Runtime Task 5 — залишкова CLI/native parity
+
+**P2 · поставлено, підтверджені Linux PTY і Windows ConPTY.** [План Task 5](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity)
+
+1. Звірити матрицю інтерактивного й explicit init, cancel та repeat з native receipts v0.1.23.
+2. Позначити невиконані сценарії help/argument handling, package parity і recovery.
+3. Запустити лише потрібні перевірки на чинному артефакті та записати платформу, args і фактичний exit.
+
+#### Installer — Windows rollback та offline isolation
+
+**P2 · fixture перевірено, native rollback і мережевий proof відкриті.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
+
+1. Підготувати disposable Windows identity, exact pin інсталятора й ліміти процесів.
+2. Викликати post-replacement fault та порівняти before/after binary, receipt і tree inventory.
+3. Окремо довести network isolation, cold cache і first run. Звірити фактичні exit, process closure та resources.
+
+#### Agent quality — whole-product докази
+
+**P2 · кваліфікація на актуальних байтах відкрита.** [Відкриті сценарії](#close-whole-product-development-quality-debt) · [Правила доказів](../TESTING.md)
+
+1. Звірити Source з поточними reports coverage і frozen CRAP та перелічити зміни inputs.
+2. Відпрацювати Windows symlink/EPERM, фізичні filesystem races і native close/failure injection у scoped fixtures.
+3. Підтвердити process closure і SDK lock custody зі своїми receipts.
+4. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
+
+#### Agent–Powers runtime — AC-37, AC-39 і .vida
+
+**P1 · окремий Agent-owned scope.** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
+
+1. Визначити owner і точну scope для UI/human acceptance, похідного індексу та `.vida` cutover. Звірити залежності кожної зміни окремо.
+2. Для AC-37 перевірити стан очікування відповіді користувача. Для AC-39 — відновлення з нормативних source та external references.
+3. Для storage cutover підготувати inventory, backup і recovery через чинний owner до окремого дозволу. Записати виконані докази в їхніх AC.
+
+### Powers
+
+#### vp-mode — поточний кандидат і retrieval
+
+**P2 · робоче дерево має поточний кандидат.** Для додаткових замірів діють точні profile, catalog і input bindings. [Поточний retrieval контекст](../../powers/docs/next-actions.md#owner-requested-retrieval-workflow-refinement) · [Процедура vp-mode](../../powers/skills/vp-mode/SKILL.md)
+
+1. Звірити чинні зміни CLI/library/skill з acceptance і відокремити їх від кандидата AC-44.
+2. На точних байтах перевірити strict search, exact selectors, профіль, exclusions, composition та receipt checker.
+3. Для cross-group substitution спочатку зафіксувати погоджену семантику. Окремо перевірити checker/profile integration на реальному зв’язаному вході.
+4. Після focused tests зафіксувати package-wide результат. Залишити matched comparison у його власній задачі D16.
+
+#### H1 — пакет доказів і sign-off AC-47 та AC-57
+
+**P1 · дозволена підготовка, рішення власника відкрито.** AC-59 прийнято окремо. Значення 421 file entries, 56 split/749 IDs, 365 rejected і 0 pending selection належать зафіксованому аудиту pin. [Step H](../../powers/docs/task-plan-step-h.md) · [AC-47 і AC-57](../../powers/docs/acceptance.md)
+
+1. Звірити актуальний Wondelai pin, map і призначений exact packet.
+2. Зібрати per-source line SHA/locator, attribution, spec/packet і D18 три протоколи та aggregation для SR-81/89/90/100.
+3. Назвати кожен недостатній доказ і подати пакет власнику.
+4. Записати exact sign-off або конкретний GAP в acceptance ledger.
+
+#### AC-50 — bounded D57/H2 sign-off
+
+**P2 · рішення власника.** H2 має окремі AC-82/83 acceptance. [AC-50](../../powers/docs/acceptance.md) · [Step H](../../powers/docs/task-plan-step-h.md)
+
+1. Звірити H2-D receipt, D57 review і точні cell-level bindings.
+2. Виділити claim AC-50, який реально підтримує цей scope, та явно подати залишкові GAP.
+3. Зафіксувати рішення власника щодо цього exact subset.
+
+#### UUPM — шість unmapped CSV і support JSON
+
+**P2 · read-only inventory, admission за рішенням власника.** `charts.csv` 25, `google-fonts.csv` 1934, `landing.csv` 34, `motion.csv` 17, `products.csv` 192, `ui-reasoning.csv` 192. Разом 2394 data rows і чотири companion JSON за зафіксованим pin. [Інвентар і рішення H](../../powers/docs/next-actions.md#owner-gated-scope--step-h-content-extension)
+
+1. Звірити donor pin, SHA кожного джерела, map і розділити normative rows та support files.
+2. Для кожної сім’ї підготувати fit, attribution, точну кількість і причини виключень.
+3. Подати per-family варіанти власникові. Для схваленого subset пройти packet, review, apply і readback.
+4. Зберегти причини rejection/defer та точні receipts у map.
+
+#### Donor source updates — read-only triage
+
+**P3 · за потреби при зміні revisions.** [Поточний порядок донорів](../../powers/docs/next-actions.md)
+
+1. Зафіксувати перелік чинних donor pins і доступність джерел.
+2. Виконати `check-source-updates` / `triage-donor-updates` та перевірити derived статус кожного джерела.
+3. Адресувати підтверджений drift власникові pin із доказом та окремим proposed scope.
+
+#### Powers delivery — host qualification і D-S8-3
+
+**P2 · потрібні рішення власника й фактичні native receipts.** Шість D-S8-1 target outputs сформовано. D-S8-4 лишається відкладеним за окремим рішенням. [Delivery/E5](../../powers/docs/next-actions.md#delivery-target-status-e5ae5b) · [AC-27 і AC-28](../../powers/docs/acceptance.md)
+
+1. Звірити outputs з manifest profile. Відмітити наявні capability receipts і відсутні проби для AC-27.
+2. Звірити наявне Node evidence AC-28 з дозволеним способом перевірки. Записати точний залишковий GAP.
+3. Отримати значення публічних metadata, channel decision D-S8-3 і scope host qualification.
+4. Після цього перевірити install/run обраного артефакта та attributable Runtime evidence. Native Codex, OpenCode й Pi розглядати в погодженому host scope.
+
+#### poteto-plugins — рішення щодо donor pin
+
+**P2 · окреме рішення власника.** [Donor scope](../../powers/docs/next-actions.md)
+
+1. Звірити джерело, attribution, придатність та кандидат revision.
+2. Подати варіанти pin/admit/reject з конкретним дозволеним обсягом.
+3. Зафіксувати рішення. Для схваленого джерела пройти чинну процедуру corpus admission.
+
+#### D19 / AC-81 — live offer, dispatch і authority
+
+**P2 · one-off H1 gate на local `main` у `d2848186`.** Живий ingress, authenticated dispatch, notification і чинне джерело revocation залишаються відкритими. [AC-81](../../powers/docs/acceptance.md) · [D19](../../powers/docs/decisions/D19-algorithm-delegation-for-human-loops.md)
+
+1. Знайти й погодити host-owned entry point для offer і attributable human answer.
+2. Зафіксувати exact decision/scope/source SHA/limits та refusal без відповіді перед dispatch.
+3. Додати authenticated execution, per-decision evidence і notification через визначених owners.
+4. Окремо погодити standing-preference authority та revocation. Перевірити stale answer, wrong scope і evidence drift.
+5. Прив’язати реальний результат до AC-81.
+
+#### F / AC-22 — findings і семантичні дублікати
+
+**P2 · частково.** Scratch evidence підтверджує два спостереження, explicit merge, exact replay і відмову conflicting ID. [AC-22](../../powers/docs/acceptance.md) · [Findings contract](../../powers/skills/vp-mode/references/findings.md)
+
+1. Закріпити реальні observation/merge receipts з первинними посиланнями.
+2. Підготувати positive і negative semantic candidates. Перевірити equivalence та explicit confirmation.
+3. Узгодити canonical store і перевірити replay, append-only custody та Runtime scope.
+
+#### AC-34 — ризик змін інструкцій
+
+**P2 · declared-risk audit готовий, recompute/provenance відкриті.** [AC-34](../../powers/docs/acceptance.md)
+
+1. Зафіксувати bounded before/after inputs і допустимі risk/acceptance bindings.
+2. Відтворити digest з фактичних bytes та підтвердити джерело класифікації.
+3. Перевірити stale digest, semantic change під тим самим ID і належну вимогу нової acceptance.
+
+#### AC-44 — канонічні рівні finding severity
+
+**P2 · bounded candidate пройшов 158 focused tests.** Пакетний Windows результат має три таймаути, відтворені на базі. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [AC-44](../../powers/docs/acceptance.md)
+
+1. Звірити точні bytes скоригованої таблиці severity та scoped review.
+2. Перевірити donor-backed критерії, fences, інші шкали й inherited property labels у негативних controls.
+3. Визначити інші донорські формати й перевірити кожен погоджений додатковий випадок.
+4. Прив’язати package result та залишок форм і fidelity до AC-44.
+
+#### D16 — порівняння frozen 40-ID trial
+
+**P3 · умовно перед новим matched-comparison claim.** [D16 і retrieval evidence](../../powers/docs/next-actions.md#d16-instruction-organization)
+
+1. Зберегти v1.1 trial та зафіксувати новий v1.2 input, profile і exact ID selection.
+2. Провести matched baseline і treatment на рівнозначних входах.
+3. Опублікувати порівняння тільки після звірки artifact bindings і фактичних показників.
+
+#### D59 — можливе розширення на 468 CSV atoms
+
+**P3 · окреме рішення власника.** [D59](../../powers/docs/decisions/D59-lossless-instruction-modules.md)
+
+1. Звірити чинний D59 scope і перелічити exact CSV candidates та їхні locators.
+2. Підготувати lossless перевірки, bounded batching, rollback і proof без пропусків.
+3. Після окремого підтвердження виконати лише погоджений batch і звірити before/after payloads.
+
+#### CAT-D6 і setup policy choices
+
+**P3 · умовні рішення власника.** [Deferred decisions](../../powers/docs/traceability.md)
+
+1. Звірити ledger CAT-D1/D2/D5/D6/D7 з чинним профілем і залишити в черзі фактичні відкриті вибори.
+2. Визначити scope CAT-D6 та outstanding setup approval/context рішення за їхніми SR/AC.
+3. Записати attributable рішення у відповідних документах. Mutation evidence прив’язати до окремо дозволених inputs.
+
+### Plugin
+
+Окремої черги або підтвердженого standalone delivery item для `packages/codex` немає. Codex identity перевіряється в Runtime Task 4. Підтримувані host targets входять до Powers delivery, а live CLI/package closure — до відповідного Agent завдання. [Оголошення workspace](../../codex/package.json)
+
+### Queue reconciliation
+
+- Рядки підготовки і sign-off H1, а також inventory й admission UUPM зведені в один результат на кожне джерело.
+- Agent-owned AC-37/39 і `.vida` мають один запис у Agent. Powers зберігає власний acceptance ledger.
+- AC-22, AC-34 і AC-44 розділені за різними умовами завершення. Catalog Task 0 залишається кроком, а catalog Task 6 та Runtime Task 6 мають різні результати.
+- H0, H2, H3-A–R, D58 AC-84/85 і вже поставлений Runtime Tasks 1–2 мають історичні записи. Відкладений за рішенням власника D-S8-4 зберігає свою межу.
+- Історичні таблиці, Work/Ledger/Journal, FAIL і UNKNOWN залишаються доказами. Актуальні статуси й черговість підтримує цей список. [Збережений зріз Powers](../../powers/docs/next-actions.md#open-task-list-refreshed-2026-11-19)
+
 ## Current delivery cycle
 
-**Active:** finish the Bun 1.4.5 cycle and its causal expired-owner repair.
-**Next:** resume Execution Catalog Task 1 through the delivered runtime.
+Current actions and dependencies are in the [active task list](#active-task-list). This section retains delivery evidence and the established operating decision.
+
 Follow [one task per runtime-first delivery cycle](decisions/work-items/runtime-first-development.md).
 
-The installed runtime is v0.1.21. Fresh inspection of
+### Retained Bun 1.4.5 delivery evidence
+
+During the v0.1.21 baseline, inspection of
 `agent-bun-145-20261120-r2`, attempt 1, returned Work 8, Ledger 146 and
 Journal 19 with an expired lease, no pending actions and no recovery route.
 The Source repair passed 11 focused cases, including ordinary live suspension
@@ -93,6 +408,8 @@ installed development lifecycle. The checked Vida Powers selection is retained
 in the repair record's `next-steps.retrieval.json`.
 
 ## Active implementation
+
+Retained runtime-model status and evidence. The [active task list](#active-task-list) owns the remaining work and its order.
 
 The approved full model is active in this repository. Delivered runtime
 0.1.20 completed the historical Host-present adoption and public
@@ -215,6 +532,8 @@ delivery is claimed. Follow P0 bugs → P1 optimizations → P2 catalog; qualifi
 and atomic repair/removal precede effectful activation.
 
 ## Proposed next contour
+
+Retained P0 scenarios and observations. The [active task list](#active-task-list) supersedes the order recorded here.
 
 The next proposed increment is one ordinary Agent TASK through the existing
 flow on the active unified v1 config: synthesis → prewrite → implementation →
@@ -372,6 +691,8 @@ Technical initialization is complete; attributable user Runtime acceptance is fa
   do not register the same scenario twice.
 
 ## Remaining work outside the implementation plan
+
+Retained technical-debt evidence. The [active task list](#active-task-list) owns the executable steps.
 
 ### Qualify installation recovery and offline resource discovery
 

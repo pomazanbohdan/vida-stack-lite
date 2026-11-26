@@ -19,7 +19,7 @@ title: Runtime product model implementation
 
 Follow the [one-task runtime-first delivery cycle](../decisions/work-items/runtime-first-development.md). This plan describes the full program; it is not one release batch. Start one task through the installed runtime. If a demonstrated runtime defect blocks it, fix only that defect and finish the same task outside runtime. Qualify, deliver a new PATCH build, update the system runtime, and reconcile Markdown before starting the next task through that updated runtime.
 
-The [canonical queue](../next-actions.md#active-implementation) owns current priority and dependencies. Tasks 1–5 have their delivered prerequisites; current runtime 0.1.20 passes fresh full-model and terminal-owner native consumers. Task6 completed real Host-present adoption and public init reconciliation; wider qualification and user Runtime acceptance remain open. Local release closeout and broader qualification remain explicit. Preserve release gates, original attempt dispositions and the distinction between Source completion, delivery and user Runtime acceptance.
+The [canonical queue](../next-actions.md#active-task-list) owns current priority and dependencies. Tasks 1–5 have their delivered prerequisites; current runtime 0.1.20 passes fresh full-model and terminal-owner native consumers. Task6 completed real Host-present adoption and public init reconciliation; wider qualification and user Runtime acceptance remain open. Local release closeout and broader qualification remain explicit. Preserve release gates, original attempt dispositions and the distinction between Source completion, delivery and user Runtime acceptance.
 
 ## Global constraints
 

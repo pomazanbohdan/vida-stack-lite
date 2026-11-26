@@ -25,7 +25,7 @@ runtime integration or publishing.
 
 | # | File | Why |
 |---|---|---|
-| 1 | `docs/next-actions.md` | Current scope, order and gates of work |
+| 1 | [Active tasks](../agent/docs/next-actions.md#powers) · [Powers scope and delivery evidence](docs/next-actions.md) | Current order, product gates and retained evidence |
 | 2 | `docs/research/vida-powers-product-research.md` | B-level: product concept (source of truth) |
 | 3 | `docs/decisions/index.md` | Accepted decisions D1–D17 (and D4b) with grounds |
 | 4 | `docs/system-specification.md` (after step B) | S-level: observable behavior |

@@ -44,7 +44,8 @@ source admission and Runtime acceptance remain separate gates.
 |---|---|
 | [Research — product concept](docs/research/vida-powers-product-research.md) | B-level: why the product exists, which boundaries it has, which behavior rules it follows |
 | [Step H plan](docs/task-plan-step-h.md) | H0–H3 gates for the accepted D14/D15 scope; implementation has not started |
-| [Next actions](docs/next-actions.md) | Single owner of delivery status, order and gates: A0 → A → B → C → D → E → F → H, plus the E5 target status and the remaining forward stages; G is historical Agent-runtime handoff evidence outside Powers |
+| [Active tasks](../agent/docs/next-actions.md#powers) | Current Powers task status and execution order |
+| [Powers scope and delivery evidence](docs/next-actions.md) | A0–H scope gates, E5 target evidence and retained work history |
 | [Decisions D1–D17 (and D4b)](docs/decisions/index.md) | Accepted decisions with grounds and consequences |
 | [AGENTS.md](AGENTS.md) | Instructions for the agents developing VP |
 | [Donor manifest](donors.yaml) | Eight processed donors plus Wondelai registered-not-processed; source admission remains open |
@@ -357,11 +358,11 @@ counters. `--json` emits the report as JSON.
 
 ## 11. Roadmap and status
 
-Delivery status, order and gates have one owner: [docs/next-actions.md](docs/next-actions.md). It
-holds the A0–H table, the E5a/E5b host target status, the remaining forward stages, the deferred
-product questions, the quality gates and the risks. This README does not restate that state.
+The [active task list](../agent/docs/next-actions.md#powers) owns current status and execution order.
+The [Powers scope and delivery record](docs/next-actions.md) holds the A0–H table, E5a/E5b target
+evidence, product decisions and quality gates.
 
-## 12. Status and deferred items
+## 12. Retained project milestones and gates
 
 **Done:** product concept (research), canonical BR/SR/AC with a traceability matrix, seventeen
 decision records (D1–D9, D4b and D10–D16), an OKF bundle with a validator, and a donor manifest

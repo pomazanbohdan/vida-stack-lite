@@ -264,7 +264,7 @@ provider calls, tests або live-state mutations для цього звіту �
 Після вибору bounded increment потрібні його точний B→S→AC контракт,
 scope/callers/scenarios, потрібна незалежна prewrite перевірка і справжня
 Source issuance перед реалізацією. Поточний стан і пріоритетна пропозиція:
-[canonical queue](../../next-actions.md#proposed-next-contour).
+[canonical queue](../../next-actions.md#active-task-list).
 
 Пов'язані документи: [wiki та requirements](wiki-and-requirements.md),
 [product-documents](product-documents.md), [Task6](../../plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery),

@@ -14,7 +14,7 @@ recorded in the frontmatter of each concept.
 * [Vida Powers - task-level plan for step F: Work Items and findings](task-plan-step-f.md) - Three product Work Items and the bounded Standalone findings writer, with open acceptance gates.
 * [Vida Powers - task-level plan for step G: D3 and D8 Runtime request](task-plan-step-g.md) - Historical Agent-runtime handoff evidence; not an active Powers task.
 * [Vida Powers - task-level plan for step H: D14 and D15 content extension](task-plan-step-h.md) - H0-H3 phases for baseline closeout, source-attributed methodology, engineering/UX applicability and later typed resources.
-* [Vida Powers — next actions within packages/powers](next-actions.md) - The single owner of delivery status, order and gates: the A-G sequence, the E5a/E5b host target status, the forward stages, deferred product questions and separately gated Step H.
+* [Vida Powers — scope and delivery evidence](next-actions.md) - Product gates, host target evidence, deferred decisions and Step H. The [repository active task list](../../agent/docs/next-actions.md#active-task-list) owns execution order.
 * [Vida Powers — business requirements](business-requirements.md) - B-level: goals, boundaries of responsibility, autonomy constraints, methodology policy, delivery, non-functional requirements.
 * [Vida Powers — system specification](system-specification.md) - S-level: instruction model, catalog operations, Decision Provider, routing, methodology profile, materialization, findings, operational rules.
 * [Vida Powers — acceptance criteria](acceptance.md) - Verifiable conditions bound to SR, with the kind of evidence, type and state; separately — what we do not prove.
