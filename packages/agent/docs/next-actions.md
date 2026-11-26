@@ -30,10 +30,10 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 #### Runtime Task 6 — профілі, поставка і звичайна задача
 
-**P0 · Source у `main`, поставка в роботі.** Злиття `3fc287fa` містить 15 перевірених файлів Agent. Локальна `main` включає цей commit. Release owner підготував v0.1.24. Активація профілів і запуск чекають перевіреної інсталяції. Локальні докази у `.agent/work/p0-task6-profile-rebind-20261126/WORK.md`. [PR #17](https://github.com/pomazanbohdan/vida-stack-lite/pull/17) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+**P0 · Source у `main`, поставка в роботі.** Злиття `3fc287fa` містить 15 перевірених файлів Agent. Version commit `085f5704` у GitHub і локальній `main` прив’язаний до CI v0.1.24. Активація профілів і запуск чекають перевіреної інсталяції. Локальні докази у `.agent/work/p0-task6-profile-rebind-20261126/WORK.md`. [PR #17](https://github.com/pomazanbohdan/vida-stack-lite/pull/17) · [CI v0.1.24](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
 
 1. Завершено інтеграцію Agent Source. Штатний Windows pre-push дав 123 проходження, Linux Source assurance — 219 проходжень і один пропуск.
-2. Продовжити підготовлену операцію v0.1.24. Прив’язати обидва native targets до одного version commit і звірити артефакти з release receipts. [Порядок поставки](installation.md)
+2. Спостерігати обидва native targets v0.1.24 на version commit `085f5704`. Звірити артефакти з release receipts. [Порядок поставки](installation.md)
 3. Штатним інсталятором оновити системний runtime. Прочитати встановлену версію, digest, PATH і packaged resources. Звірити їх із release.
 4. На чинному Host повторити read-only inspection старого YAML owner. Звільнення виконати лише після звірки ticket, generation і Work/Ledger/Journal CAS. Зберегти історію та перевірити точний readback.
 5. Прив’язати поточний YAML до прийнятого receipt. Окремим config plan/apply встановити Terra 6.1 `xhigh` для writer та Devin SWE-2 Flash Medium для двох валідаторів. Перевірити повторний exact resume.

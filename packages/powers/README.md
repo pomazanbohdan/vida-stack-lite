@@ -43,7 +43,7 @@ source admission and Runtime acceptance remain separate gates.
 | Document | What it is about |
 |---|---|
 | [Research — product concept](docs/research/vida-powers-product-research.md) | B-level: why the product exists, which boundaries it has, which behavior rules it follows |
-| [Step H plan](docs/task-plan-step-h.md) | H0–H3 gates for the accepted D14/D15 scope; implementation has not started |
+| [Step H plan](docs/task-plan-step-h.md) | D14/D15 scope, phase gates and retained implementation evidence |
 | [Active tasks](../agent/docs/next-actions.md#powers) | Current Powers task status and execution order |
 | [Powers scope and delivery evidence](docs/next-actions.md) | A0–H scope gates, E5 target evidence and retained work history |
 | [Decisions D1–D17 (and D4b)](docs/decisions/index.md) | Accepted decisions with grounds and consequences |
@@ -364,25 +364,10 @@ evidence, product decisions and quality gates.
 
 ## 12. Retained project milestones and gates
 
-**Done:** product concept (research), canonical BR/SR/AC with a traceability matrix, seventeen
-decision records (D1–D9, D4b and D10–D16), an OKF bundle with a validator, and a donor manifest
-with eight processed snapshots (seven methodological donors and Open Knowledge Format) plus
-Wondelai registered-not-processed. `research_status: finalized`; steps A0, A, B, C and D are
-closed; E1–E4 are implemented, the project-document bootstrap packet is complete
-(765 pass / 4 skip), and E5b production qualification remains open.
-
-**Deferred outside the current scope:** registration in the shared root files of the repository;
-D3+D8 Runtime implementation and acceptance; the `.vida/*` cutover; marketplace publication; the
-Runtime mode of VP in general; and Runtime Stage 7b behind the storage GAP.
-
-**Open gates that no document may shortcut:** E5b production qualification and host installation,
-AC-22 equivalence and a real finding/artifact store remain deferred after the F
-component-only closure; Step H0–H3, the v1.2 re-binding of the frozen 40-ID trial,
-source admission and Runtime acceptance remain open. The
-D3/D8 Agent-runtime request is owned by the Agent runtime developer and is not a
-Powers active gate. Package gate state,
-including the currently red repository Knip gate, is recorded in
-[docs/next-actions.md](docs/next-actions.md).
+The initial rollout established the BR, SR and AC records, traceability matrix,
+OKF bundle and donor manifest. The project-document bootstrap packet recorded
+765 passes and four skips. Later corpus waves and their acceptance are in the
+[Powers evidence record](docs/next-actions.md#retained-powers-evidence-2026-11-19).
 
 ## 13. Source licenses
 
