@@ -9,7 +9,7 @@ import { moduleDeclarationFacts } from './runtime-import-bindings.ts';
 import type { ModuleDeclarationFacts } from './runtime-import-bindings.ts';
 import { moduleDirectoryAnchorCalls } from './module-directory-anchors.ts';
 import { isImportMetaProperty, isNamedIdentifier, moduleUrlResourceShape } from './module-url-resource-shape.ts';
-import type { Node as BabelNode, VariableDeclarator as BabelVariableDeclarator } from '@babel/types';
+import type { Node as BabelNode, Program, VariableDeclarator as BabelVariableDeclarator } from '@babel/types';
 type JsonRecord = Record<string, unknown>;
 type BabelParserModule = typeof import('@babel/parser');
 type AdmissionPurpose = 'documentation-policy' | 'completed-readonly-capture';
@@ -123,14 +123,21 @@ function closeRuntimeLoaderAliases(
   for (const name of loaders) for (const alias of aliasesBySource.get(name) ?? []) loaders.add(alias);
 }
 
-function runtimeImports(tree: BabelNode, file: string, facts: ModuleDeclarationFacts): string[] {
+function runtimeImports(
+  tree: BabelNode,
+  file: string,
+  facts: ModuleDeclarationFacts,
+  parseRecipe: (source: string) => Program,
+): string[] {
   const imports: string[] = [];
   const constructors = new Set<string>(),
     loaders = new Set<string>(),
     declarations: BabelVariableDeclarator[] = [];
   if (!facts.valueBindings.has('require')) loaders.add('require');
   const boundary =
-    file === 'vida-agent/src/config/safe-repository-access.ts' ? createFsSafeNativeImportBoundary(tree, file) : null;
+    file === 'vida-agent/src/config/safe-repository-access.ts'
+      ? createFsSafeNativeImportBoundary(tree, file, parseRecipe)
+      : null;
   const discover = (node: BabelNode): void => {
     boundary?.observe(node);
     if (node.type === 'ImportDeclaration' && node.source.value === 'node:module')
@@ -219,9 +226,10 @@ function runtimeImports(tree: BabelNode, file: string, facts: ModuleDeclarationF
   return imports;
 }
 export function scanAdmittedRuntimeImports(source: string, parser: BabelParserModule, file = 'source'): string[] {
-  const tree = parser.parse(source, { sourceType: 'module', plugins: ['typescript'] });
+  const parse = (text: string) => parser.parse(text, { sourceType: 'module', plugins: ['typescript'] });
+  const tree = parse(source);
   const facts = moduleDeclarationFacts(tree);
-  return [...runtimeImports(tree, file, facts), ...resources(tree, file, facts)];
+  return [...runtimeImports(tree, file, facts, (recipe) => parse(recipe).program), ...resources(tree, file, facts)];
 }
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);

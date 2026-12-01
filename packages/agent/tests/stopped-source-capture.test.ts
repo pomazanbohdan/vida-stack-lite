@@ -1034,30 +1034,40 @@ async function buildFixture(
   function captureInput({
     containedReviews = true,
     drift = false,
-  }: { containedReviews?: boolean; drift?: boolean } = {}) {
+    recordedFailure = false,
+  }: { containedReviews?: boolean; drift?: boolean; recordedFailure?: boolean } = {}) {
     markPhase?.('capture-input:start');
-    const host = completeHost(store.readHostStateSnapshot(identity)),
-      current = currentJournal(ledger, 'stopped', 1),
-      pending = at(current.state.items, 0, 'Pending stopped-source action');
-    writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic partial candidate bytes');
+    const current = currentJournal(ledger, 'stopped', 1),
+      pending = at(current.state.items, 0, 'Pending stopped-source action'),
+      writer = workflowReservation(reservation);
+    if (!recordedFailure) writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Synthetic partial candidate bytes');
     const candidatePaths = current.state.source_scope?.entries.map((entry) => entry.path) ?? ['AGENT.sidecar.md'];
     const terminalCandidate = snapshotDeclaredSources(requireSafeRepositoryAccess(root), candidatePaths);
     const terminalRef = '.agent/work/stopped/synthetic-terminal.json',
       ownerRef = '.agent/work/stopped/synthetic-owner-manifest.json',
-      summary = 'Synthetic partial stopped Source outcome';
+      summary = recordedFailure
+        ? 'Synthetic Source writer failed before changing files'
+        : 'Synthetic partial stopped Source outcome',
+      changedPaths = recordedFailure ? [] : ['AGENT.sidecar.md'];
     const observation: SessionObservation = {
       schema: 'VidaSessionObservation/v1',
       action_id: pending.request.action_id,
       issue_id: required(pending.issue_id, 'Stopped-source action issue'),
-      host_attempt_id: workflowReservation(reservation).receipt.attempt.attempt_id,
+      host_attempt_id: writer.receipt.attempt.attempt_id,
       agent_id: 'synthetic-native-writer',
       tool_call_ref: 'local:synthetic-stopped',
       status: 'reported_failed',
       summary,
       output_digest: canonicalJsonDigest(summary),
-      changed_paths: ['AGENT.sidecar.md'],
-      evidence_refs: [terminalRef],
+      changed_paths: changedPaths,
+      evidence_refs: recordedFailure ? ['local:synthetic-failed-report'] : [terminalRef],
     };
+    let expectedJournal = current.version;
+    if (recordedFailure) {
+      store.markWorkflowAttemptUncertain(writer.receipt);
+      expectedJournal = ledger.report('stopped', 1, current.version, observation).version;
+    }
+    const host = completeHost(store.readHostStateSnapshot(identity));
     const sourceIoEndedAt = new Date().toISOString(),
       terminalInventory = {
         schema: 'StoppedSourceTerminalActorInventory/v1' as const,
@@ -1075,7 +1085,7 @@ async function buildFixture(
           {
             actor_id: observation.agent_id,
             in_scope_paths: [...required(host.work, 'Stopped-source Host work').binding.implementation_paths].sort(),
-            changed_paths: ['AGENT.sidecar.md'],
+            changed_paths: changedPaths,
           },
         ],
       };
@@ -1105,13 +1115,14 @@ async function buildFixture(
           }
         : { path: entry.path, presence: 'absent' as const, sha256: null, size: null };
     let operationCandidate: StoppedCaptureOperation['candidateSnapshot'] | undefined;
-    if (drift) {
-      if (readonlyPaths.length === 0) throw new Error('Drift fixture requires original readonly paths.');
+    if (drift || recordedFailure) {
+      if (!recordedFailure && readonlyPaths.length === 0)
+        throw new Error('Drift fixture requires original readonly paths.');
       const externalChanges: Extract<
         StoppedCaptureOperation['candidateSnapshot'],
         { schema: 'StoppedSourceDriftCandidate/v1' }
       >['external_changes'][number][] = [];
-      for (const [index, readonlyPath] of readonlyPaths.entries()) {
+      for (const [index, readonlyPath] of (recordedFailure ? [] : readonlyPaths).entries()) {
         const terminal = terminalCandidate.entries.find((entry) => entry.path === readonlyPath);
         if (!terminal) throw new Error('Drift fixture readonly path is outside the terminal inventory.');
         writeFileSync(path.join(root, readonlyPath), 'Synthetic later external readonly change');
@@ -1160,7 +1171,7 @@ async function buildFixture(
       attempt: 1,
       expectedWork: host.workVersion,
       expectedLedger: host.ledgerVersion,
-      expectedJournal: current.version,
+      expectedJournal,
       nativeSessionHandle: input.nativeSessionHandle,
       observation,
       terminalEvidence: {
@@ -2734,6 +2745,102 @@ test(
       expect(
         f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }).work?.lease,
       ).toBeNull();
+    } finally {
+      await f.close();
+    }
+  },
+  60000,
+  { sourceOnly: true },
+);
+
+test(
+  'stopped capture settles a recorded failure and keeps its journal version on retry',
+  async () => {
+    const f = await fixture({ readonlyPaths: ['AGENTS.md'] });
+    try {
+      const c = f.captureInput({ containedReviews: false, recordedFailure: true }),
+        recorded = currentJournal(f.ledger, 'stopped', 1),
+        before = f.inspect(),
+        beforeDdl = f.ddl(),
+        observation = required(c.operation.observation, 'Recorded Source failure'),
+        candidate = c.operation.candidateSnapshot;
+      if (candidate.schema !== 'StoppedSourceDriftCandidate/v1') throw Error('Complete terminal inventory required.');
+      expect(at(recorded.state.items, 0, 'Recorded Source item').observation).toEqual(observation);
+      expect(observation.evidence_refs).not.toContain(c.operation.terminalEvidence.observation_ref);
+
+      for (const [rejected, reason] of [
+        [
+          { ...c.operation, observation: { ...observation, tool_call_ref: 'local:changed-report' } },
+          'stopped-source recorded failure requires the exact observation',
+        ],
+        [
+          {
+            ...c.operation,
+            candidateSnapshot: { schema: 'StoppedSourceCandidatePresence/v1', entries: candidate.entries },
+          },
+          'stopped-source recorded failure requires the exact observation',
+        ],
+        [
+          {
+            ...c.operation,
+            candidateSnapshot: {
+              ...candidate,
+              terminal_inventory: {
+                ...candidate.terminal_inventory,
+                entries: candidate.terminal_inventory.entries.slice(1),
+              },
+            },
+          },
+          'stopped-source owned or external changes differ',
+        ],
+      ] as const) {
+        expect(() => f.store.captureStoppedSourceObservation({ ...rejected, verifyCurrent: c.verifyCurrent })).toThrow(
+          reason,
+        );
+        expect(f.inspect()).toEqual(before);
+        expect(f.ddl()).toEqual(beforeDdl);
+      }
+
+      expect(() =>
+        f.store.captureStoppedSourceObservation({
+          ...c.operation,
+          verifyCurrent: c.verifyCurrent,
+          fault() {
+            throw Error('synthetic recorded capture rollback');
+          },
+        }),
+      ).toThrow('synthetic recorded capture rollback');
+      expect(f.inspect()).toEqual(before);
+      expect(f.ddl()).toEqual(beforeDdl);
+
+      const plan = await publicRun([
+        '--capture-stopped-source',
+        'true',
+        '--mode',
+        'plan',
+        '--project-root',
+        f.root,
+        '--request',
+        c.requestRef,
+      ]);
+      expect(plan).toMatchObject({
+        status: 'planned',
+        request_digest: canonicalJsonDigest(c.operation),
+      });
+      const settled = completeHost(
+        f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }),
+      );
+      expect(settled.work.lease).toBeNull();
+      expect(settled.work.execution.status).toBe('suspended');
+      expect(at(settled.work.execution.assignment_attempts, 0, 'Settled attempt')).toMatchObject({
+        status: 'completed',
+        result: observation,
+      });
+      expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(recorded);
+      expect(f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent })).toEqual(
+        settled,
+      );
+      expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(recorded);
     } finally {
       await f.close();
     }

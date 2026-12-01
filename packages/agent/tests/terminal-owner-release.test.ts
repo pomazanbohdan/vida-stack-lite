@@ -1,10 +1,11 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from '../bin/run.ts';
+import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
 import { HostStateStore, type WorkState } from '../src/host-state.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
@@ -707,3 +708,229 @@ test('corrective terminal owner refuses foreign binding, stale CAS, changed engi
     expect(raw()).toEqual(rows);
   });
 });
+
+test('ordinary failed tester public release binds scoped drift and replays only the original owner', async () => {
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+  let clockHeld = false;
+  try {
+    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const { work, ledger } = initial.host;
+    const journal = initial.journal;
+    if (!work?.lease || !ledger || !journal) throw Error('Fixture owner missing');
+    expect(f.journal.resume_status).toBe('blocked');
+    expect(journal.state.corrective_execution ?? null).toBeNull();
+    expect(work.lifecycle.assurance.correction_count).toBe(0);
+    expect(work.execution.assignment_attempts).toHaveLength(1);
+    expect(work.execution.assignment_attempts[0]?.status).toBe('completed');
+    expect(journal.state.items).toHaveLength(1);
+    expect(journal.state.items[0]?.request.stage_id).toBe('test_task');
+    expect(journal.state.items[0]?.observation?.status).toBe('reported_failed');
+    const tickets = ledger.tickets.filter((entry) => entry.work_id === f.identity.work_id && entry.status === 'active');
+    const claims = ledger.claims.filter((entry) => entry.work_id === f.identity.work_id && entry.status === 'active');
+    expect(tickets).toHaveLength(1);
+    expect(claims).toHaveLength(1);
+    const ticket = tickets[0]!,
+      claim = claims[0]!;
+    expect(ticket.ticket_id).toBe(work.lease.ticket_id);
+    expect(ticket.exclusive_resources).toEqual([`execution:${f.identity.work_id}`]);
+    expect(claim.ticket_id).toBe(ticket.ticket_id);
+    expect(ticket.claim_ids).toEqual([claim.claim_id]);
+    if (!ticket.expires_at) throw Error('Fixture ticket expiry missing');
+    expect(claim.lease_expires_at).toBe(ticket.expires_at);
+    const expiredAt = Date.parse(ticket.expires_at) + 1;
+    expect(expiredAt).toBeGreaterThan(Date.now());
+    const baseline = readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'));
+    writeFileSync(path.join(f.root, 'baseline.yaml'), baseline);
+    const requestPath = path.join(f.root, 'terminal-release.json');
+    const request = {
+      schema: 'TerminalOwnerReleaseRequest/v1',
+      kind: 'ordinary_completed_writer_failed_test',
+      identity: f.identity,
+      attempt: 1,
+      userRequestPointer: 'fixture:ordinary-terminal-release',
+      requestIntent: 'next_work',
+    };
+    writeFileSync(requestPath, json(request));
+    const args = (mode: string) => [
+      '--release-terminal-owner',
+      'true',
+      '--mode',
+      mode,
+      '--project-root',
+      f.root,
+      '--native-session-handle',
+      'session',
+      '--baseline-config',
+      'baseline.yaml',
+      '--request',
+      'terminal-release.json',
+    ];
+    const snapshot = () => f.store.readWorkSessionSnapshot(f.identity, 1);
+    const journalBytes = () =>
+      f.database
+        .query(
+          'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
+        )
+        .get(f.store.workspaceId, f.identity.work_id);
+    const sourcePath = path.join(f.root, 'AGENT.sidecar.md');
+    const historicalBytes = readFileSync(sourcePath);
+    const inspectedBytes = Buffer.concat([historicalBytes, Buffer.from('\nSource drift before inspection.\n')]);
+    writeFileSync(sourcePath, inspectedBytes);
+    const before = snapshot(),
+      beforeJournalBytes = journalBytes();
+    await assert.rejects(run(args('inspect')), /ordinary failed tester requires the exact expired execution ticket/);
+    expect(snapshot()).toEqual(before);
+
+    setSystemTime(new Date(expiredAt));
+    clockHeld = true;
+    const inspected = record(await run(args('inspect')));
+    expect(inspected.status).toBe('terminal_owner_release_inspected');
+    expect(inspected.rights_granted).toBe(false);
+    expect(snapshot()).toEqual(before);
+    const evidence = record(inspected.sourceEvidence);
+    expect(evidence.historicalSourceDigest).toBe(journal.state.source_scope?.digest);
+    expect(evidence.currentSourceDigest).not.toBe(evidence.historicalSourceDigest);
+    expect(evidence.drift).toEqual([expect.objectContaining({ path: 'AGENT.sidecar.md', kind: 'changed' })]);
+    writeFileSync(requestPath, json(inspected.request));
+    writeFileSync(sourcePath, Buffer.concat([inspectedBytes, Buffer.from('changed after inspection\n')]));
+    await assert.rejects(run(args('apply')), /Terminal owner request, evidence, owner or fresh CAS binding changed/);
+    expect(snapshot()).toEqual(before);
+    writeFileSync(sourcePath, inspectedBytes);
+    const result = record(await run(args('apply')));
+    expect(result.status).toBe('terminal_owner_released');
+    expect(result.native_outcome).toBe('ordinary_completed_writer_failed_test');
+    expect(result.rights_granted).toBe(false);
+    const after = snapshot();
+    expect(after.journal).toEqual(before.journal);
+    expect(journalBytes()).toEqual(beforeJournalBytes);
+    expect(after.host.work?.lease).toBeNull();
+    expect(after.host.work?.execution.status).toBe('suspended');
+    expect(after.host.work?.execution.assignment_attempts).toEqual(before.host.work?.execution.assignment_attempts);
+    expect(after.host.work?.lifecycle.phase).toBe(before.host.work?.lifecycle.phase);
+    expect(after.host.ledger?.tickets.find((entry) => entry.ticket_id === ticket.ticket_id)?.status).toBe('released');
+    expect(after.host.ledger?.claims.find((entry) => entry.claim_id === claim.claim_id)?.status).toBe('released');
+    expect(after.host.ledger?.tickets.filter((entry) => entry.ticket_id !== ticket.ticket_id)).toEqual(
+      before.host.ledger?.tickets.filter((entry) => entry.ticket_id !== ticket.ticket_id),
+    );
+    expect(after.host.ledger?.claims.filter((entry) => entry.claim_id !== claim.claim_id)).toEqual(
+      before.host.ledger?.claims.filter((entry) => entry.claim_id !== claim.claim_id),
+    );
+    expect(record(await run(args('apply'))).status).toBe('terminal_owner_release_replayed');
+    expect(snapshot()).toEqual(after);
+    writeFileSync(requestPath, json({ ...record(inspected.request), userRequestPointer: 'fixture:changed-intent' }));
+    await assert.rejects(run(args('apply')));
+    expect(snapshot()).toEqual(after);
+    completed = true;
+  } finally {
+    if (clockHeld) setSystemTime();
+    f.close(completed);
+  }
+}, 120_000);
+
+test('ordinary failed tester public release rolls back a ledger commit fault with unchanged Source', async () => {
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+  let clockHeld = false;
+  try {
+    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const { work, ledger } = initial.host;
+    if (!work?.lease || !ledger || !initial.journal) throw Error('Fixture owner missing');
+    expect(f.journal.resume_status).toBe('blocked');
+    expect(initial.journal.state.items[0]?.observation?.status).toBe('reported_failed');
+    const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
+    const claim = ledger.claims.find((entry) => entry.ticket_id === ticket?.ticket_id && entry.status === 'active');
+    if (!ticket?.expires_at || !claim) throw Error('Fixture ticket or claim missing');
+    expect(ticket.status).toBe('active');
+    expect(claim.lease_expires_at).toBe(ticket.expires_at);
+    const expiredAt = Date.parse(ticket.expires_at) + 1;
+    expect(expiredAt).toBeGreaterThan(Date.now());
+    writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
+    const requestPath = path.join(f.root, 'terminal-release.json');
+    writeFileSync(
+      requestPath,
+      json({
+        schema: 'TerminalOwnerReleaseRequest/v1',
+        kind: 'ordinary_completed_writer_failed_test',
+        identity: f.identity,
+        attempt: 1,
+        userRequestPointer: 'fixture:ordinary-terminal-release-rollback',
+        requestIntent: 'next_work',
+      }),
+    );
+    const args = (mode: string) => [
+      '--release-terminal-owner',
+      'true',
+      '--mode',
+      mode,
+      '--project-root',
+      f.root,
+      '--native-session-handle',
+      'session',
+      '--baseline-config',
+      'baseline.yaml',
+      '--request',
+      'terminal-release.json',
+    ];
+    const snapshot = () => f.store.readWorkSessionSnapshot(f.identity, 1);
+    const rawJournal = () =>
+      f.database
+        .query(
+          'SELECT CAST(payload AS BLOB) AS payload, CAST(digest AS BLOB) AS digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
+        )
+        .get(f.store.workspaceId, f.identity.work_id);
+    setSystemTime(new Date(expiredAt));
+    clockHeld = true;
+    const inspected = record(await run(args('inspect')));
+    expect(inspected.status).toBe('terminal_owner_release_inspected');
+    expect(inspected.rights_granted).toBe(false);
+    const evidence = record(inspected.sourceEvidence);
+    expect(evidence.historicalSourceDigest).toBe(initial.journal.state.source_scope?.digest);
+    expect(evidence.currentSourceDigest).toBe(evidence.historicalSourceDigest);
+    expect(evidence.drift).toEqual([]);
+    const before = snapshot(),
+      beforeRawJournal = rawJournal();
+    expect(before).toEqual(initial);
+    expect(beforeRawJournal).toBeTruthy();
+    writeFileSync(requestPath, json(inspected.request));
+    f.database.exec(
+      "CREATE TRIGGER fixture_terminal_release_commit_fault BEFORE UPDATE ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(ABORT,'fixture terminal release SQL commit fault'); END",
+    );
+    try {
+      await assert.rejects(run(args('apply')), /fixture terminal release SQL commit fault/);
+      expect(snapshot()).toEqual(before);
+      expect(snapshot().host.work?.lease).toEqual(before.host.work?.lease);
+      expect(rawJournal()).toEqual(beforeRawJournal);
+    } finally {
+      f.database.exec('DROP TRIGGER fixture_terminal_release_commit_fault');
+    }
+    const result = record(await run(args('apply')));
+    expect(result.status).toBe('terminal_owner_released');
+    expect(result.native_outcome).toBe('ordinary_completed_writer_failed_test');
+    expect(result.rights_granted).toBe(false);
+    const after = snapshot();
+    expect(after.journal).toEqual(before.journal);
+    expect(rawJournal()).toEqual(beforeRawJournal);
+    expect(after.host.work?.lease).toBeNull();
+    expect(after.host.work?.execution.status).toBe('suspended');
+    expect(after.host.work?.execution.assignment_attempts).toEqual(before.host.work?.execution.assignment_attempts);
+    expect(after.host.work?.lifecycle.phase).toBe(before.host.work?.lifecycle.phase);
+    expect(after.host.ledger?.tickets.find((entry) => entry.ticket_id === ticket.ticket_id)?.status).toBe('released');
+    expect(after.host.ledger?.claims.find((entry) => entry.claim_id === claim.claim_id)?.status).toBe('released');
+    expect(after.host.ledger?.tickets.filter((entry) => entry.ticket_id !== ticket.ticket_id)).toEqual(
+      before.host.ledger?.tickets.filter((entry) => entry.ticket_id !== ticket.ticket_id),
+    );
+    expect(after.host.ledger?.claims.filter((entry) => entry.claim_id !== claim.claim_id)).toEqual(
+      before.host.ledger?.claims.filter((entry) => entry.claim_id !== claim.claim_id),
+    );
+    const replay = record(await run(args('apply')));
+    expect(replay.status).toBe('terminal_owner_release_replayed');
+    expect(replay.rights_granted).toBe(false);
+    expect(snapshot()).toEqual(after);
+    expect(rawJournal()).toEqual(beforeRawJournal);
+    completed = true;
+  } finally {
+    if (clockHeld) setSystemTime();
+    f.close(completed);
+  }
+}, 120_000);

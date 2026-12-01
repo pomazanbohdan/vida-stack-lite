@@ -16,7 +16,7 @@ import path from 'node:path';
 import { deriveWorkspaceId } from './workspace-identity.js';
 import {
   assertWorkspaceDatabaseRelativePath,
-  openExistingWorkspaceDatabase,
+  inspectWorkspaceDatabaseSnapshot,
   queryWorkspaceRowUnknown,
   queryWorkspaceRowsUnknown,
 } from './config/workspace-database.js';
@@ -5309,132 +5309,118 @@ export function inspectHostWorkspaceDatabase(
     path.isAbsolute(repositoryRoot) && hashPattern.test(workspaceId),
     'workspace inspection identity invalid',
   );
-  const database = openExistingWorkspaceDatabase(repositoryRoot, databaseRelativePath, workspaceId, true);
-  try {
-    return database
-      .transaction(() => {
+  return inspectWorkspaceDatabaseSnapshot(repositoryRoot, databaseRelativePath, workspaceId, (database) => {
+    assertConsumerAdmissionMetadata(database, workspaceId);
+    assertWorkspaceInspectionBudget(database, workspaceId, workspaceInspectionTables);
+    const rows = queryWorkspaceRowsUnknown(
+      database,
+      'SELECT workspace_id,kind,id,revision,digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_state WHERE workspace_id=? ORDER BY kind,id',
+      [workspaceId],
+    ).map((row) => decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database));
+    let ledger: CoordinationLedger | null = null;
+    const work: { identity: WorkIdentity; version: StateVersion; state: WorkState }[] = [];
+    for (const row of rows) {
+      const value = row.value;
+      requireState(isPlainRecord(value), 'workspace inspection payload must be an object');
+      requireState(
+        value.revision === row.revision && value.workspace_id === workspaceId,
+        'workspace inspection row integrity differs',
+      );
+      if (row.kind === 'work') {
+        const state = checkedStoredWork(database, workspaceId, value),
+          identity = workIdentity(state);
+        requireState(identityKey(identity) === row.id, 'workspace inspection work key differs');
+        work.push({ identity, version: { revision: row.revision, digest: row.digest }, state });
+      } else {
         requireState(
-          (database.query('PRAGMA quick_check').get() as { quick_check: string })?.quick_check === 'ok',
-          'workspace inspection database integrity failed',
+          row.kind === 'ledger' && row.id === 'shared' && ledger === null,
+          'workspace inspection state kind invalid',
         );
-        assertConsumerAdmissionMetadata(database, workspaceId);
-        assertWorkspaceInspectionBudget(database, workspaceId, workspaceInspectionTables);
-        const rows = queryWorkspaceRowsUnknown(
+        ledger = checkedLedger(value);
+      }
+    }
+    for (const entry of work)
+      requireState(
+        ledger && (validatePair(entry.state, ledger), true),
+        'workspace inspection coordination unavailable',
+      );
+    const hasJournals = Boolean(
+      database
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
+        .get(),
+    );
+    const journalRows = hasJournals
+      ? queryWorkspaceRowsUnknown(
           database,
-          'SELECT workspace_id,kind,id,revision,digest,' +
+          'SELECT workspace_id,work_id,attempt,revision,digest,' +
             boundedWorkspacePayloadProjection +
-            ' FROM agent_host_state WHERE workspace_id=? ORDER BY kind,id',
+            ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? ORDER BY work_id,attempt',
           [workspaceId],
-        ).map((row) => decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database));
-        let ledger: CoordinationLedger | null = null;
-        const work: { identity: WorkIdentity; version: StateVersion; state: WorkState }[] = [];
-        for (const row of rows) {
-          const value = row.value;
-          requireState(isPlainRecord(value), 'workspace inspection payload must be an object');
-          requireState(
-            value.revision === row.revision && value.workspace_id === workspaceId,
-            'workspace inspection row integrity differs',
-          );
-          if (row.kind === 'work') {
-            const state = checkedStoredWork(database, workspaceId, value),
-              identity = workIdentity(state);
-            requireState(identityKey(identity) === row.id, 'workspace inspection work key differs');
-            work.push({ identity, version: { revision: row.revision, digest: row.digest }, state });
-          } else {
-            requireState(
-              row.kind === 'ledger' && row.id === 'shared' && ledger === null,
-              'workspace inspection state kind invalid',
-            );
-            ledger = checkedLedger(value);
-          }
-        }
-        for (const entry of work)
-          requireState(
-            ledger && (validatePair(entry.state, ledger), true),
-            'workspace inspection coordination unavailable',
-          );
-        const hasJournals = Boolean(
-          database
-            .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
-            .get(),
-        );
-        const journalRows = hasJournals
-          ? queryWorkspaceRowsUnknown(
-              database,
-              'SELECT workspace_id,work_id,attempt,revision,digest,' +
-                boundedWorkspacePayloadProjection +
-                ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? ORDER BY work_id,attempt',
-              [workspaceId],
-            ).map((row) => decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId, database))
-          : [];
-        const workOwners = work.reduceRight(
-          (owners, entry) => owners.set(entry.identity.work_id, entry),
-          new Map<string, (typeof work)[number]>(),
-        );
-        const journals = journalRows.map((row) => {
-          const state = parseMastraSessionLedgerState(row.value);
-          const owner = workOwners.get(row.work_id);
-          requireState(
-            owner &&
-              state.workspace_id === workspaceId &&
-              state.work_id === row.work_id &&
-              state.attempt === row.attempt &&
-              state.schema === 'MastraSessionLedger/v1',
-            'workspace inspection journal integrity differs',
-          );
-          validateWorkSessionBinding(owner.state, state, repositoryRoot);
-          return {
-            work_id: row.work_id,
-            attempt: row.attempt,
-            version: { revision: row.revision, digest: row.digest },
-            state,
-          };
-        });
-        const governance = queryWorkspaceRowsUnknown(
-          database,
-          'SELECT workspace_id,store_id,kind,record_key,revision,digest,' +
-            boundedWorkspacePayloadProjection +
-            ' FROM agent_host_governance WHERE workspace_id=? ORDER BY store_id,kind,record_key',
-          [workspaceId],
-        ).map((value) => {
-          const row = decodeWorkspaceSqlRow('agent_host_governance', value, workspaceId, database);
-          const state = row.value;
-          requireState(isPlainRecord(state), 'workspace inspection governance must be an object');
-          requireState(
-            ['operation', 'approval'].includes(row.kind),
-            'workspace inspection governance integrity differs',
-          );
-          return {
-            store_id: row.store_id,
-            kind: row.kind,
-            record_key: row.record_key,
-            version: { revision: row.revision, digest: row.digest },
-            state,
-          };
-        });
-        return freezeJsonValue({
-          schema: 'HostWorkspaceInspection/v1' as const,
-          workspace_id: workspaceId,
-          work,
-          ledger,
-          ledger_version: version(ledger, 'ledger'),
-          journals,
-          governance,
-          admission_attempts: database
-            .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_admission_attempt'")
-            .get()
-            ? (database
-                .query(
-                  'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
-                )
-                .all(workspaceId) as Record<string, unknown>[])
-            : [],
-        });
-      })
-      .deferred();
-  } finally {
-    closeWorkspaceDatabaseWithAdmission(database);
-  }
+        ).map((row) => decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId, database))
+      : [];
+    const workOwners = work.reduceRight(
+      (owners, entry) => owners.set(entry.identity.work_id, entry),
+      new Map<string, (typeof work)[number]>(),
+    );
+    const journals = journalRows.map((row) => {
+      const state = parseMastraSessionLedgerState(row.value);
+      const owner = workOwners.get(row.work_id);
+      requireState(
+        owner &&
+          state.workspace_id === workspaceId &&
+          state.work_id === row.work_id &&
+          state.attempt === row.attempt &&
+          state.schema === 'MastraSessionLedger/v1',
+        'workspace inspection journal integrity differs',
+      );
+      validateWorkSessionBinding(owner.state, state, repositoryRoot);
+      return {
+        work_id: row.work_id,
+        attempt: row.attempt,
+        version: { revision: row.revision, digest: row.digest },
+        state,
+      };
+    });
+    const governance = queryWorkspaceRowsUnknown(
+      database,
+      'SELECT workspace_id,store_id,kind,record_key,revision,digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_governance WHERE workspace_id=? ORDER BY store_id,kind,record_key',
+      [workspaceId],
+    ).map((value) => {
+      const row = decodeWorkspaceSqlRow('agent_host_governance', value, workspaceId, database);
+      const state = row.value;
+      requireState(isPlainRecord(state), 'workspace inspection governance must be an object');
+      requireState(['operation', 'approval'].includes(row.kind), 'workspace inspection governance integrity differs');
+      return {
+        store_id: row.store_id,
+        kind: row.kind,
+        record_key: row.record_key,
+        version: { revision: row.revision, digest: row.digest },
+        state,
+      };
+    });
+    return freezeJsonValue({
+      schema: 'HostWorkspaceInspection/v1' as const,
+      workspace_id: workspaceId,
+      work,
+      ledger,
+      ledger_version: version(ledger, 'ledger'),
+      journals,
+      governance,
+      admission_attempts: database
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_admission_attempt'")
+        .get()
+        ? (database
+            .query(
+              'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
+            )
+            .all(workspaceId) as Record<string, unknown>[])
+        : [],
+    });
+  });
 }
 
 export function openHostStateDatabase(
@@ -15469,6 +15455,7 @@ export class HostStateStore {
   #storedWorkflowApproval(
     authorization: WorkflowAttemptApprovalAuthorization,
     status: 'reserved' | 'commit_unknown',
+    expectedAttemptStatus: 'started' | 'uncertain' = 'started',
   ): {
     before: HostStateSnapshot;
     stored: { revision: number; digest: string };
@@ -15482,8 +15469,10 @@ export class HostStateStore {
       (entry) => entry.attempt_id === authorization.receipt.attempt.attempt_id,
     );
     requireState(
-      attempt?.status === 'started' &&
-        canonicalJsonDigest(attempt) === canonicalJsonDigest(authorization.receipt.attempt),
+      authorization.receipt.attempt.status === 'started' &&
+        (expectedAttemptStatus === 'started' || status === 'commit_unknown') &&
+        attempt?.status === expectedAttemptStatus &&
+        sameJson(attempt, { ...authorization.receipt.attempt, status: expectedAttemptStatus }),
       'workflow approval attempt binding invalid',
     );
     const stored = this.#governanceRead(token!.store_id, 'approval', canonicalJsonDigest(token!.binding));
@@ -15652,6 +15641,7 @@ export class HostStateStore {
     token: WorkflowAttemptReceipt,
     status: 'completed' | 'uncertain',
     output: unknown,
+    expectedAttemptStatus: 'started' | 'uncertain' = 'started',
   ): WorkflowAttemptReceipt {
     const before = this.#read(token.identity);
     this.#assertMaintenanceGeneration(token.maintenanceGeneration);
@@ -15677,7 +15667,7 @@ export class HostStateStore {
         maintenanceGeneration: before.maintenanceGeneration,
       });
     requireState(
-      found && found.status === 'started' && canonicalJsonDigest(found) === canonicalJsonDigest(token.attempt),
+      found?.status === expectedAttemptStatus && sameJson(found, { ...token.attempt, status: expectedAttemptStatus }),
       'attempt completion binding invalid',
     );
     const saved = this.#writeAttempts(
@@ -15839,7 +15829,7 @@ export class HostStateStore {
         observation.host_attempt_id &&
         observation.output_digest === canonicalJsonDigest(observation.summary) &&
         Array.isArray(observation.changed_paths) &&
-        observation.evidence_refs.includes(input.terminalEvidence.observation_ref),
+        Array.isArray(observation.evidence_refs),
       'stopped-source partial observation required',
     );
     requireState(
@@ -16079,13 +16069,27 @@ export class HostStateStore {
       requireState(
         item &&
           item.issue_id === observation.issue_id &&
-          item.observation === null &&
           reservation &&
           sameJson(reservation.receipt.identity, input.identity) &&
           sameJson(reservation.receipt.attempt.lease, lease) &&
           reservation.receipt.attempt.attempt_id === observation.host_attempt_id,
         'stopped-source exact issued reservation required',
       );
+      const recordedFailure = item.observation !== null;
+      if (recordedFailure) {
+        requireState(
+          sameJson(item.observation, observation) &&
+            observation.changed_paths?.length === 0 &&
+            input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1' &&
+            input.candidateSnapshot.external_changes.length === 0,
+          'stopped-source recorded failure requires the exact observation and complete zero-effect proof',
+        );
+      } else {
+        requireState(
+          observation.evidence_refs.includes(input.terminalEvidence.observation_ref),
+          'stopped-source partial observation required',
+        );
+      }
       requireState(
         reservation.approvalAction === 'source.write' &&
           reservation.invocation.profile.mutation_scope === 'repository_source' &&
@@ -16226,9 +16230,15 @@ export class HostStateStore {
       requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
       const authorization = reservation.authorization;
       requireState(authorization, 'bound local source approval required');
-      const { stored, approval } = this.#storedWorkflowApproval(authorization, 'commit_unknown');
+      const expectedAttemptStatus = recordedFailure ? 'uncertain' : 'started';
+      const { stored, approval } = this.#storedWorkflowApproval(authorization, 'commit_unknown', expectedAttemptStatus);
       requireState(approval.attempt_id === observation.host_attempt_id, 'stopped-source approval attempt differs');
-      const receipt = this.#finishAttemptInTransaction(authorization.receipt, 'completed', observation);
+      const receipt = this.#finishAttemptInTransaction(
+        authorization.receipt,
+        'completed',
+        observation,
+        expectedAttemptStatus,
+      );
       this.#governanceWrite(
         'approval',
         canonicalJsonDigest(approval.binding),
@@ -16237,10 +16247,12 @@ export class HostStateStore {
       );
       const settled = this.#read(input.identity),
         now = new Date().toISOString();
-      const nextJournal = {
-        ...state,
-        items: state.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
-      };
+      const nextJournal = recordedFailure
+        ? state
+        : {
+            ...state,
+            items: state.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
+          };
       const nextLedger = {
         ...ledger,
         revision: ledger.revision + 1,
@@ -16311,10 +16323,12 @@ export class HostStateStore {
         original_approval: approval,
         candidate_snapshot: input.candidateSnapshot,
         terminal_receipt: receipt,
-        captured_journal_version: {
-          revision: input.expectedJournal.revision + 1,
-          digest: canonicalJsonDigest(nextJournal),
-        },
+        captured_journal_version: recordedFailure
+          ? { revision: row.revision, digest: row.digest }
+          : {
+              revision: input.expectedJournal.revision + 1,
+              digest: canonicalJsonDigest(nextJournal),
+            },
         released_ticket: after.ledger!.tickets.find((entry) => entry.ticket_id === ticket.ticket_id),
         released_claims: after.ledger!.claims.filter((entry) => entry.ticket_id === ticket.ticket_id),
         release_operation: after.ledger!.operations.find(

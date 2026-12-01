@@ -21,6 +21,7 @@ import {
   withExclusiveInitConfigAdmission,
   withExclusiveServiceOperationAdmission,
 } from '../src/config/storage-read-admission.js';
+import { inspectWorkspaceDatabaseSnapshot } from '../src/config/workspace-database.js';
 import {
   closeNativeWorkspaceDatabase,
   openUnadmittedWorkspaceDatabase,
@@ -30,6 +31,43 @@ import { inspectClosedWorkspaceDatabaseImage } from '../src/config/project-upgra
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.js';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
+
+test.each([
+  ['missing', null, 'existing storage gate is unavailable'],
+  ['empty', Buffer.alloc(0), 'existing storage gate is empty'],
+] as const)('workspace inspection preserves a %s storage gate', (_kind, gateBefore, message) => {
+  const fixture = openRepositoryFixture('read-only-existing-gate-');
+  let passed = false;
+  try {
+    const directory = path.join(fixture.root, '.vida');
+    const gate = path.join(directory, 'storage-admission.v1.sqlite');
+    if (gateBefore) writeFileSync(gate, gateBefore, { flag: 'wx' });
+    const relative = '.vida/source.sqlite';
+    const source = path.join(fixture.root, relative);
+    const database = new Database(source, { create: true });
+    try {
+      database.exec('CREATE TABLE proof (value INTEGER); INSERT INTO proof VALUES (1)');
+    } finally {
+      database.close(true);
+    }
+    const filesBefore = fs.readdirSync(directory);
+    const sourceBefore = readFileSync(source);
+    let observed = false;
+    expect(() =>
+      inspectWorkspaceDatabaseSnapshot(fixture.root, relative, fixture.workspaceId, () => {
+        observed = true;
+      }),
+    ).toThrow(message);
+    expect(observed).toBe(false);
+    expect(readFileSync(source)).toEqual(sourceBefore);
+    expect(fs.readdirSync(directory)).toEqual(filesBefore);
+    expect(fs.existsSync(gate) ? readFileSync(gate) : null).toEqual(gateBefore);
+    passed = true;
+  } finally {
+    if (passed) rmSync(fixture.root, { recursive: true, force: true });
+    else console.error('Retained failed read-only gate fixture: ' + fixture.root);
+  }
+});
 
 test('init config exclusive admission holds across await and releases after throw', async () => {
   const fixture = openRepositoryFixture('init-config-exclusive-');
