@@ -1509,6 +1509,9 @@ export function isExactProfileRebindDelta(
     after.model = before.model;
     after.reasoning = before.reasoning;
   }
+  const beforeArchitect = oldConfig.agents.profiles.architect,
+    afterArchitect = normalized.agents.profiles.architect;
+  if (beforeArchitect && afterArchitect) afterArchitect.reasoning = beforeArchitect.reasoning;
   return sameJson(normalized, oldConfig) && runtimeConfigDigest(target) !== runtimeConfigDigest(oldConfig);
 }
 
@@ -1541,7 +1544,7 @@ function targetConfig(
   if (profileChange) {
     requireRebind(
       isExactProfileRebindDelta(oldConfig, target),
-      'only model and reasoning of the three profiles may change',
+      'only executor and reviewer model and reasoning, and architect reasoning, may change',
     );
     return { bytes, config: target };
   }

@@ -160,9 +160,10 @@ import type {
 
 registerRuntimeConfigFixtureCleanup();
 
-test('profile rebind delta permits only the three profile models and reasoning', () => {
+test('profile rebind delta permits architect reasoning and the three profile models and reasoning', () => {
   const f = fixture();
-  const baseline = parseRuntimeConfigYaml(f.oldYaml);
+  const baseline = withAgentProfileChange(parseRuntimeConfigYaml(f.oldYaml), 'architect', { reasoning: 'max' });
+  const architect = withAgentProfileChange(baseline, 'architect', { reasoning: 'xhigh' });
   const executor = withAgentProfileChange(baseline, 'executor', { reasoning: 'low' });
   const validator = withAgentProfileChange(executor, 'reviewer-correctness', { reasoning: 'low' });
   const bothValidators = withAgentProfileChange(validator, 'reviewer-requirements', { reasoning: 'low' });
@@ -170,10 +171,51 @@ test('profile rebind delta permits only the three profile models and reasoning',
   expect(isExactProfileRebindDelta(baseline, executor)).toBe(true);
   expect(isExactProfileRebindDelta(baseline, validator)).toBe(true);
   expect(isExactProfileRebindDelta(baseline, bothValidators)).toBe(true);
-  expect(
-    isExactProfileRebindDelta(baseline, withAgentProfileChange(validator, 'architect', { reasoning: 'low' })),
-  ).toBe(false);
+  expect(isExactProfileRebindDelta(baseline, architect)).toBe(true);
+  expect(isExactProfileRebindDelta(baseline, withAgentProfileChange(architect, 'architect', { model: 'other' }))).toBe(
+    false,
+  );
+  const team = baseline.teams['default-development'];
+  if (!team) throw Error('Fixture team is missing');
+  expect(team.roles['source-planner']).toBe('architect');
+  const changedRole = {
+    ...architect,
+    teams: {
+      ...architect.teams,
+      'default-development': { ...team, roles: { ...team.roles, 'source-planner': 'executor' } },
+    },
+  };
+  expect(isExactProfileRebindDelta(baseline, changedRole)).toBe(false);
+  const profile = requiredRuntimeAgentProfile(architect, 'architect');
+  expect(profile.tools_policy).not.toBe('developer');
+  const changedTools = {
+    ...architect,
+    agents: {
+      ...architect.agents,
+      profiles: { ...architect.agents.profiles, architect: { ...profile, tools_policy: 'developer' as const } },
+    },
+  };
+  expect(isExactProfileRebindDelta(baseline, changedTools)).toBe(false);
+  expect(isExactProfileRebindDelta(baseline, withProjectTitle(architect, 0, 'changed'))).toBe(false);
   expect(isExactProfileRebindDelta(baseline, withProjectTitle(validator, 0, 'changed'))).toBe(false);
+});
+
+test('profile rebind preserves optional architect profile presence', () => {
+  const original = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(fixture().oldYaml));
+  const profiles = Object.fromEntries(Object.entries(original.agents.profiles).filter(([id]) => id !== 'architect'));
+  const baseline = parseRuntimeConfigYaml(json({ ...original, agents: { ...original.agents, profiles } }));
+  const executor = parseRuntimeConfigYaml(json(withAgentProfileChange(baseline, 'executor', { reasoning: 'low' })));
+  const architect = requiredRuntimeAgentProfile(original, 'architect');
+  const withArchitect = parseRuntimeConfigYaml(
+    json({ ...baseline, agents: { ...baseline.agents, profiles: { ...profiles, architect } } }),
+  );
+  const executorWithArchitect = parseRuntimeConfigYaml(
+    json(withAgentProfileChange(withArchitect, 'executor', { reasoning: 'low' })),
+  );
+  expect(isExactProfileRebindDelta(baseline, baseline)).toBe(false);
+  expect(isExactProfileRebindDelta(baseline, executor)).toBe(true);
+  expect(isExactProfileRebindDelta(baseline, executorWithArchitect)).toBe(false);
+  expect(isExactProfileRebindDelta(withArchitect, executor)).toBe(false);
 });
 
 const profileOperation = 'profile-config-fixture';
@@ -202,6 +244,61 @@ function profileEffectArgs(root: string, mode: 'apply' | 'resume', approval: str
 function configureProfile(args: string[]): Promise<unknown> {
   return fixtureCall((input) => configure(input), args);
 }
+
+test(
+  'profile configure applies and repeats an architect reasoning change',
+  async () => {
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture();
+      const baseline = withAgentProfileChange(parseRuntimeConfigYaml(f.oldYaml), 'architect', { reasoning: 'max' });
+      const target = withAgentProfileChange(baseline, 'architect', { reasoning: 'xhigh' });
+      const baselineYaml = json(baseline),
+        targetYaml = json(target);
+      f.put('agent-runtime.config.v1.yaml', baselineYaml);
+      f.put(
+        '.agent/runtime-initialization.v1.json',
+        json({ ...f.receipt, config_digest: runtimeConfigDigest(baseline) }),
+      );
+      f.put('profile-target.yaml', targetYaml);
+      seedState(f, { native: true });
+      const before = databaseState(f);
+      const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
+      const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+      const originalReceipt = readFileSync(receiptPath);
+      const plan = checkedCliObject(
+        await configureProfile(profilePlanArgs(f.root, 'profile-target.yaml')),
+        'profile plan',
+      );
+      expect(plan.status).toBe('planned');
+      expect(databaseState(f)).toEqual(before);
+      expect(readFileSync(configPath, 'utf8')).toBe(baselineYaml);
+      expect(readFileSync(receiptPath)).toEqual(originalReceipt);
+      const approval = requiredCliString(plan, 'plan_digest', 'approved profile plan');
+      const args = profileEffectArgs(f.root, 'apply', approval);
+      const result = checkedCliObject(await configureProfile(args), 'applied profile');
+      expect(result.status).toBe('applied');
+      const config = loadRuntimeConfig(f.root);
+      expect(config).toEqual(target);
+      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(targetYaml);
+      expect(
+        checkedFixtureInitializationReceipt(
+          f,
+          readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'),
+        ).config_digest,
+      ).toBe(runtimeConfigDigest(target));
+      expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
+      expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+      expect(databaseState(f).agent_host_governance).toEqual(before.agent_host_governance);
+      const appliedState = databaseState(f);
+      const appliedReceipt = readFileSync(receiptPath);
+      expect(await configureProfile(args)).toEqual(result);
+      expect(databaseState(f)).toEqual(appliedState);
+      expect(readFileSync(configPath, 'utf8')).toBe(targetYaml);
+      expect(readFileSync(receiptPath)).toEqual(appliedReceipt);
+    }, profileIntegrationTimeout);
+  },
+  profileIntegrationTimeout,
+);
 
 test(
   'profile configure recovers interrupted writes and acknowledges release after a later Work',
