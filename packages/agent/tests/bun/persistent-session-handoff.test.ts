@@ -3781,7 +3781,7 @@ test('configured TaskSource proposal binds real admitted policy evidence before 
         request_id: request.request_id,
       });
       expect(issued.action.command_argv).toEqual([
-        ['-C', fixture.root, 'worktree', 'add', '--branch', 'codex/fixture-configured-policy', request.source_root],
+        ['-C', fixture.root, 'worktree', 'add', '-b', 'codex/fixture-configured-policy', request.source_root],
       ]);
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(journal);
       const pendingTaskSource = initialSourceHostDatabase(fixture).query<Record<string, unknown>, [string, string]>(

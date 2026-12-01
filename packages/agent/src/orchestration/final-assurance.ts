@@ -750,6 +750,19 @@ type AssurancePreparationInput = {
   journal: MastraSessionLedgerSnapshot;
   preparationPath: string;
 };
+type AssurancePreparationStore = Pick<
+  HostStateStore,
+  | 'readHostStateSnapshot'
+  | 'projectLifecycleTransition'
+  | 'compareAndSwapHostState'
+  | 'readFinalAssurance'
+  | 'compareAndSwapFinalAssurance'
+  | 'snapshotCurrentTaskSourceSources'
+>;
+type BoundAssurancePreparationInput = Omit<AssurancePreparationInput, 'store'> & {
+  store: AssurancePreparationStore;
+  capturedInputs?: ReadonlyMap<string, Buffer>;
+};
 function requireReusableFinalAssurance(
   existing: FinalAssuranceSnapshot,
   sourceDigest: string,
@@ -765,16 +778,26 @@ function requireReusableFinalAssurance(
 export function prepareFinalAssurance(input: AssurancePreparationInput): FinalAssuranceSnapshot {
   return prepareLifecycleAssurance(input, 'final') as FinalAssuranceSnapshot;
 }
+/** Called by the Host with a preparation-only view bound to its producer transaction. */
+export function prepareBoundFinalAssurance(input: BoundAssurancePreparationInput): FinalAssuranceSnapshot {
+  return prepareLifecycleAssurance(input, 'final') as FinalAssuranceSnapshot;
+}
 export function prepareLifecycleForCorrection(input: AssurancePreparationInput): HostStateSnapshot {
   return prepareLifecycleAssurance(input, 'correction') as HostStateSnapshot;
 }
 function prepareLifecycleAssurance(
-  input: AssurancePreparationInput,
+  input: BoundAssurancePreparationInput,
   goal: 'final' | 'correction',
 ): FinalAssuranceSnapshot | HostStateSnapshot {
   const { root, config, store, identity, journal, preparationPath } = input,
     access = requireSafeRepositoryAccess(root);
-  const raw = access.readBytes(preparationPath, 'final assurance preparation');
+  const readPreparationInput = (path: string, label: string) => {
+    if (!input.capturedInputs) return access.readBytes(path, label);
+    const bytes = input.capturedInputs.get(path);
+    requireAssurance(bytes, 'authorized preparation input is missing: ' + path);
+    return bytes;
+  };
+  const raw = readPreparationInput(preparationPath, 'final assurance preparation');
   requireAssurance(raw.length <= 64 * 1024, 'preparation is unbounded');
   const preparation = finalAssurancePreparationSchema.parse(JSON.parse(raw.toString('utf8')));
   let host = store.readHostStateSnapshot(identity),
@@ -839,7 +862,7 @@ function prepareLifecycleAssurance(
   );
   const existing = goal === 'final' ? store.readFinalAssurance(identity, preparation.attempt) : null;
   if (existing) return requireReusableFinalAssurance(existing, source.digest, preparationPath);
-  const precheckBytes = access.readBytes(
+  const precheckBytes = readPreparationInput(
       preparation.documentation_precheck_path,
       'actual current documentation precheck',
     ),
@@ -863,7 +886,7 @@ function prepareLifecycleAssurance(
     'all five genuine prerequisites required',
   );
   const prerequisites = preparation.prerequisites.map((item) => {
-    const bytes = access.readBytes(item.path, 'current prerequisite');
+    const bytes = readPreparationInput(item.path, 'current prerequisite');
     requireAssurance(bytes.length <= 64 * 1024, 'current prerequisite is unbounded');
     const record = lifecyclePreparationObservationSchema.parse(JSON.parse(bytes.toString('utf8')));
     requireAssurance(

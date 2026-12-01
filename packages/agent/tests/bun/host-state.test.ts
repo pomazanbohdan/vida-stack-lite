@@ -3366,7 +3366,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       action: { status: 'issued', report: null, revision: 1 },
     });
     expect(issued.command_argv).toEqual([
-      ['-C', root, 'worktree', 'add', '--branch', 'codex/task-source', f.request.source_root],
+      ['-C', root, 'worktree', 'add', '-b', 'codex/task-source', f.request.source_root],
     ]);
     expect(policy).toHaveBeenCalledTimes(1);
     expect(() => f.store.readCurrentTaskSourceBinding(f.identity, f.request.thread_id, 1)).toThrow(
@@ -3392,7 +3392,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
       lease: requiredValue(reserved.work?.lease, 'Current TaskSource lease'),
       branch_ref: 'refs/heads/codex/task-source',
       source_root: sourceRoot,
-      proposed_argv: ['git', '-C', root, 'worktree', 'add', '--branch', 'codex/task-source', sourceRoot],
+      proposed_argv: ['git', '-C', root, 'worktree', 'add', '-b', 'codex/task-source', sourceRoot],
       prepared_record_cas: { operation_id: f.request.operation_id, state_version: verifiedInput.stateVersion },
     };
     expect(retainedPolicy).toEqual({ ...expectedPolicy, operation_hash: canonicalJsonDigest(expectedPolicy) });

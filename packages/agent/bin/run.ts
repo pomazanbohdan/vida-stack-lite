@@ -7172,6 +7172,95 @@ export function hasCompletedTerminalStage(
   );
 }
 
+async function prepareExpiredTerminalAssurance(args: readonly string[]) {
+  const values = new Map<string, string>();
+  for (let index = 0; index < args.length; index += 2) {
+    const key = args[index],
+      value = args[index + 1];
+    if (
+      !key ||
+      !value ||
+      value.startsWith('--') ||
+      !['--mode', '--project-root', '--request', '--authorization'].includes(key) ||
+      values.has(key)
+    )
+      throw Error('Terminal assurance preparation arguments differ');
+    values.set(key, value);
+  }
+  const root = values.get('--project-root'),
+    requestPath = values.get('--request'),
+    mode = values.get('--mode'),
+    authorization = values.get('--authorization');
+  if (
+    !root ||
+    !path.isAbsolute(root) ||
+    realpathSync.native(root) !== root ||
+    !requestPath ||
+    (mode === 'inspect' ? authorization !== undefined : mode !== 'apply' || !authorization)
+  )
+    throw Error('Terminal assurance preparation requires canonical project-root, request and exact mode authorization');
+  assertNoActiveCutoverMaintenance(activeSelector(root));
+  const { checkManifest, readPin } = await import('./bun.ts');
+  checkManifest(bundleRoot, readPin(bundleRoot));
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
+  const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
+  const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+  const { default: z } = await import('zod');
+  const access = requireSafeRepositoryAccess(root);
+  const versionSchema = z
+    .object({ revision: z.number().int().positive(), digest: z.string().regex(/^[0-9a-f]{64}$/u) })
+    .strict();
+  const request = z
+    .object({
+      schema: z.literal('ExpiredTerminalAssurancePreparationRequest/v1'),
+      identity: z
+        .object({
+          repository_id: z.string().min(1).max(256),
+          project_ids: z.array(z.string().min(1).max(256)).length(1),
+          integrations_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+          work_id: z.string().min(1).max(256),
+        })
+        .strict(),
+      attempt: z.number().int().positive(),
+      nativeSessionHandle: z.string().min(1).max(256),
+      generation: z.number().int().positive(),
+      expectedWork: versionSchema,
+      expectedLedger: versionSchema,
+      expectedJournal: versionSchema,
+      expectedMaintenanceGeneration: z.number().int().min(0),
+      preparationPath: z.string().min(1).max(512),
+    })
+    .strict()
+    .parse(JSON.parse(access.readCapturedBytes(requestPath, 'terminal assurance request', 32768).toString('utf8')));
+  const config = loadRuntimeConfig(root);
+  if (!access.fileExists(sessionHandoffDatabaseRelativePath(config), 'terminal assurance Host ledger')) {
+    throw Error('Terminal assurance preparation requires an existing Host ledger');
+  }
+  const ledger = openConfiguredMastraSessionLedger(root);
+  return withWorkspaceDatabaseClose(
+    ledger,
+    () => {
+      if (mode === 'inspect')
+        return {
+          status: 'terminal_assurance_preparation_inspected',
+          ...ledger.hostState.inspectExpiredTerminalAssurancePreparation(request),
+          rights_granted: false,
+          runtime_acceptance: false,
+        };
+      if (!authorization) throw Error('Terminal assurance owner authorization missing');
+      return {
+        status: 'terminal_assurance_prepared',
+        ...ledger.hostState.prepareExpiredTerminalAssurance(request, authorization),
+        rights_granted: false,
+        runtime_acceptance: false,
+      };
+    },
+    (owner) => owner.close(),
+    'Terminal assurance ledger close failed',
+  );
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
@@ -7272,6 +7361,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
     if (args[0] !== runSpecialSelectors[16] || args[1] !== 'true' || hasRunSpecialConflict(args, 16))
       throw Error('Terminal owner release requires its exact separate signal');
     return releaseTerminalOwner(args.slice(2));
+  }
+  if (hasRunSpecialSelector(args, 17)) {
+    if (args[0] !== runSpecialSelectors[17] || args[1] !== 'true' || hasRunSpecialConflict(args, 17))
+      throw Error('Expired terminal assurance requires its exact separate signal');
+    return prepareExpiredTerminalAssurance(args.slice(2));
   }
   const { checkManifest, readPin } = await import('./bun.ts');
   let values = parseArgs(args);
@@ -9740,9 +9834,43 @@ export async function run(args: string[] = process.argv.slice(2)) {
       if (!isLifecycleRisk(workflowWork.lifecycle.risk))
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
       const lifecycleRisk = workflowWork.lifecycle.risk;
+      const reportObservation = values.report ? parseSessionBridgeObservation(reportValue) : null;
+      const writerReport =
+        currentJournal &&
+        reportObservation?.status === 'reported_complete' &&
+        currentJournal.state.items.some(
+          (item) =>
+            item.request.action_id === reportObservation.action_id &&
+            item.host_reservation?.approvalAction === 'source.write',
+        )
+          ? {
+              attempt: context.attempt,
+              expectedJournal: {
+                revision: Number(values.expected_revision),
+                digest: requireOption(values.expected_digest, '--expected-digest'),
+              },
+              observation: reportObservation,
+            }
+          : null;
+      if (
+        writerReport &&
+        (currentJournal?.version.revision !== writerReport.expectedJournal.revision ||
+          currentJournal.version.digest !== writerReport.expectedJournal.digest)
+      )
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra session ledger version is stale.');
+      const capturedWriterSource = writerReport
+        ? ledger.hostState.readTaskSourceWriterReport(admissionIdentity, writerReport)
+        : null;
+      if (
+        capturedWriterSource &&
+        canonicalJsonDigest([...scopePaths].sort()) !==
+          canonicalJsonDigest(capturedWriterSource.source.entries.map((entry) => entry.path))
+      )
+        fail('GAP-VIDA-RUN-EXECUTION-001', 'TaskSource writer report differs from the issued Source scope.');
       const scopeHost = scopePaths.length > 0 ? workflowHost : null;
       const sourceSnapshot =
-        scopePaths.length > 0
+        capturedWriterSource?.source ??
+        (scopePaths.length > 0
           ? scopeHost?.work
             ? snapshotAdmittedTaskSources({
                 store: ledger.hostState,
@@ -9752,7 +9880,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 attempt: context.attempt,
               })
             : snapshotDeclaredSources(requireSafeRepositoryAccess(values.project_root), scopePaths)
-          : null;
+          : null);
       if (admittedSource && sourceSnapshot?.digest !== admittedSource.digest)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Accepted source scope changed before workflow start.');
       const configuredView = ledger.hostState.readConfiguredFrontierRecoveryView(admissionIdentity, context.attempt);
@@ -9778,7 +9906,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const currentWork = workflowHost.work;
         if (!currentWork) return false;
         try {
-          const observed = parseSessionBridgeObservation(readBoundedReport(values.report));
+          const observed = requireRunData(reportObservation, 'Current writer observation is unavailable.');
           const pending =
             currentJournal?.state.items.filter((item) => item.issue_id !== null && item.observation === null) ?? [];
           if (pending.length !== 1) return false;
@@ -10259,9 +10387,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             );
           }
         } else {
-          const observation = parseSessionBridgeObservation(
-            readBoundedReport(requireOption(values.report, '--report')),
-          );
+          const observation = requireRunData(reportObservation, 'Current report is unavailable.');
           const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
           const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
           if (reportedStage?.kind === 'validate' && reportedStage.produces.includes('ValidationReceipt/v1')) {
@@ -10383,33 +10509,52 @@ export async function run(args: string[] = process.argv.slice(2)) {
             )
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes differ from scoped files.');
             requireConfiguredContext(issued.request, observation.changed_paths);
-            const { openAdmittedSessionExecution } = await import('../src/orchestration/admitted-session-execution.ts');
-            const { completeWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
-            const execution = await openAdmittedSessionExecution(
-              values.project_root,
-              ledger.hostState,
-              pathProject.project_id,
-              context.work_id,
-            );
-            const live = ledger.hostState.readHostStateSnapshot(execution.identity);
-            const prior = live.work?.execution.assignment_attempts.find(
-              (item) => item.attempt_id === observation.host_attempt_id,
-            );
-            if (prior?.status === 'started')
-              await completeWorkflowAssignmentForSession(
-                requireRunData(
-                  execution.composition.workflowExecutionCapability,
-                  'Workflow execution capability is missing.',
-                ),
+            const { completeAdmittedTaskSourceWriterReport, openAdmittedSessionExecution } =
+              await import('../src/orchestration/admitted-session-execution.ts');
+            if (writerReport && capturedWriterSource) {
+              await completeAdmittedTaskSourceWriterReport(
+                values.project_root,
+                ledger.hostState,
+                pathProject.project_id,
                 issued.host_reservation,
-                observation,
+                writerReport,
+                capturedWriterSource,
               );
-            else if (prior?.status !== 'completed' || prior.result_digest !== canonicalJsonDigest(observation))
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt needs explicit reconciliation.');
+            } else {
+              const execution = await openAdmittedSessionExecution(
+                values.project_root,
+                ledger.hostState,
+                pathProject.project_id,
+                context.work_id,
+              );
+              const live = ledger.hostState.readHostStateSnapshot(execution.identity);
+              const prior = live.work?.execution.assignment_attempts.find(
+                (item) => item.attempt_id === observation.host_attempt_id,
+              );
+              if (prior?.status === 'started') {
+                const { completeWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
+                await completeWorkflowAssignmentForSession(
+                  requireRunData(
+                    execution.composition.workflowExecutionCapability,
+                    'Workflow execution capability is missing.',
+                  ),
+                  issued.host_reservation,
+                  observation,
+                );
+              } else if (prior?.status !== 'completed' || prior.result_digest !== canonicalJsonDigest(observation))
+                fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt needs explicit reconciliation.');
+            }
           }
           if (!issued?.host_reservation && issued) requireConfiguredContext(issued.request);
           try {
-            journal = ledger.report(context.work_id, context.attempt, journal.version, observation, sourceSnapshot);
+            journal = ledger.report(
+              context.work_id,
+              context.attempt,
+              journal.version,
+              observation,
+              sourceSnapshot,
+              capturedWriterSource?.binding,
+            );
           } catch (error) {
             // The journal CAS commits before attached post-report processing runs;
             // a later failure must not masquerade as a rejected report.

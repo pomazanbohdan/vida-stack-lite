@@ -1875,8 +1875,13 @@ directory for Source tools. Scoped source reads and fingerprints use the same
 binding; configuration, intake, artifacts and SQLite remain in the Host root.
 The binding retains its original authorization scope. An accepted writer report
 may advance the journal's current scoped Source bytes without replacing that
-root binding. Later reads verify both identities and retain the original root;
-they do not require current bytes to equal the pre-write scope.
+root binding. The ordinary Source reader compares the bound tree to the
+durable Journal snapshot. A successful report for the exact pending writer
+uses the live file lease and issued action, issue and Host attempt to read
+the postimage from the bound tree. The Host compares the declared changes to
+the actual owned paths, then rechecks the binding and postimage in the same
+transaction that records the report and releases file ownership. Later reads
+compare the same bound tree to the newly recorded snapshot.
 The projection grants no rights and changes no existing persisted v1 contract.
 
 ### Required checks before a Source effect
@@ -2639,6 +2644,28 @@ The separate Mastra workflow store is preserved; no cross-database atomicity is
 claimed. Old ticket capabilities and stale caller versions fail. Overlapping
 active owners and earlier queued overlapping writers block recovery.
 
+
+### Final assurance preparation for an expired terminal attempt
+
+The separate `run --prepare-expired-terminal-assurance true` operation covers an
+ordinary PLAN attempt with complete, matching Host and Mastra outcomes and
+one expired execution-only owner. Inspect returns the exact request digest.
+The trusted local controller records attributable owner consent for
+`assurance.prepare` before supplying the authorization for apply. This
+uses the same cooperative authorization boundary as other local controller
+operations. A file declaration is evidence supplied by that controller.
+
+Apply repeats the evidence checks in one producer-fenced Host transaction.
+Consent binds Work, Ledger, Journal, maintenance generation, the expired
+ticket and claim, engine and the bound task Source fingerprint, and the exact
+preparation files consumed by apply. An open reconciliation gate or an earlier
+overlapping queued ticket denies preparation. Only final assurance preparation
+may change Host state. The expired lease, ticket and claim remain in place, and the
+Journal payload and native observations remain intact. Reviewer dispatch,
+Source writes, delivery execution and Runtime acceptance retain their
+separate checks. On an unobserved result, inspect current Host and assurance
+readback before retry. Stale versions deny reapplication.
+
 `run --recover-failed-prewriter-owner true` restores only the expired original
 owner of a configured-frontier read-only prewriter wave. Its `inspect` and
 `apply` modes use a strict `FailedPrewriterOwnerRecoveryRequest/v1`, current
@@ -3336,6 +3363,13 @@ intake, contracts, permission and Source. Work Source and evolved Journal
 Source remain distinct. Reject changed Source, config, unknown effects,
 started actions, foreign owners and conflicting contenders. Core causal Source
 patches require a separate supported Source transition.
+
+For a first ordinary terminal adoption, derive the complete original executable
+inventory from the qualified parent manifest. Match it to the admitted intake
+and original Work code. Verify the original Source approval, terminal Engine
+and Journal, completed writer custody, and passing focused reports. Use the
+reported Source root if it differs from the Host root. An ordinary adoption
+does not create a synthetic initial-source or configured-frontier receipt.
 
 One Host transaction appends a strict qualified-code receipt and changes only
 the three runtime-code bindings and Work/lifecycle revisions. It preserves the

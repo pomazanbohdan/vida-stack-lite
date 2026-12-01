@@ -10,10 +10,21 @@ import {
 import { loadProjectSetContext } from '../config/project-context.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { HostStateStore, WorkIdentity, WorkState } from '../host-state.js';
-import { createTrustedLocalSessionComposition, requireLiveLocalSessionAdmission } from '../runtime-kernel.js';
+import type {
+  HostStateStore,
+  TaskSourceWriterReport,
+  TaskSourceWriterReportSnapshot,
+  WorkIdentity,
+  WorkState,
+} from '../host-state.js';
+import {
+  completeWorkflowAssignmentForSession,
+  createTrustedLocalSessionComposition,
+  requireLiveLocalSessionAdmission,
+  type WorkflowSessionReservation,
+} from '../runtime-kernel.js';
 import { snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
-import { resolveTaskSourceFileRoot } from './task-source-binding.js';
+import { resolveTaskSourceFileRoot, type TaskSourceBinding } from './task-source-binding.js';
 import {
   validateConfiguredFrontierReceiptStructure,
   type ConfiguredFrontierReceipt,
@@ -201,6 +212,16 @@ export function readAdmittedSessionExecutionContext(
   projectId: string,
   workId: string,
 ) {
+  return readSessionExecutionContext(repositoryRoot, store, projectId, workId);
+}
+
+function readSessionExecutionContext(
+  repositoryRoot: string,
+  store: HostStateStore,
+  projectId: string,
+  workId: string,
+  reportBinding?: TaskSourceBinding,
+) {
   const config = loadRuntimeConfig(repositoryRoot);
   const project = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [projectId]);
   const identity: WorkIdentity = {
@@ -228,7 +249,7 @@ export function readAdmittedSessionExecutionContext(
       work.binding.integrations_digest === currentProjectContext.integrations_digest,
     'admitted local session configuration or project differs',
   );
-  const taskSourceBinding = store.readCurrentTaskSourceBinding(identity, work.lease.thread_id);
+  const taskSourceBinding = reportBinding ?? store.readCurrentTaskSourceBinding(identity, work.lease.thread_id);
   const sourceFileRoot = resolveTaskSourceFileRoot({
     canonicalHostRoot: repositoryRoot,
     binding: taskSourceBinding,
@@ -262,11 +283,53 @@ export async function openAdmittedSessionExecution(
   projectId: string,
   workId: string,
 ) {
-  const { identity, workItem, work, sourceFileRoot } = readAdmittedSessionExecutionContext(
+  return openSessionExecution(repositoryRoot, store, projectId, workId);
+}
+
+/** Consume a split-root report without returning a capability for other effects. */
+export async function completeAdmittedTaskSourceWriterReport(
+  repositoryRoot: string,
+  store: HostStateStore,
+  projectId: string,
+  reservation: WorkflowSessionReservation,
+  report: TaskSourceWriterReport,
+  captured: TaskSourceWriterReportSnapshot,
+): Promise<void> {
+  const { composition, identity } = await openSessionExecution(
+    repositoryRoot,
+    store,
+    projectId,
+    reservation.receipt.identity.work_id,
+    { report, captured },
+  );
+  const prior = store
+    .readHostStateSnapshot(identity)
+    .work?.execution.assignment_attempts.find((item) => item.attempt_id === report.observation.host_attempt_id);
+  if (prior?.status === 'started') {
+    const capability = composition.workflowExecutionCapability;
+    requireExecution(capability, 'admitted local session workflow capability is unavailable');
+    await completeWorkflowAssignmentForSession(capability, reservation, report.observation);
+  } else {
+    requireExecution(
+      prior?.status === 'completed' && prior.result_digest === canonicalJsonDigest(report.observation),
+      'Native host attempt needs explicit reconciliation.',
+    );
+  }
+}
+
+async function openSessionExecution(
+  repositoryRoot: string,
+  store: HostStateStore,
+  projectId: string,
+  workId: string,
+  writerReport?: { readonly report: TaskSourceWriterReport; readonly captured: TaskSourceWriterReportSnapshot },
+) {
+  const { identity, workItem, work, sourceFileRoot } = readSessionExecutionContext(
     repositoryRoot,
     store,
     projectId,
     workId,
+    writerReport?.captured.binding,
   );
   const runtimeSource = () => {
     assertAdmittedRuntimeCodeCurrent(repositoryRoot, store, identity);
@@ -332,6 +395,16 @@ export async function openAdmittedSessionExecution(
             (result as { status?: unknown }).status === 'reported_complete',
           'native session result is not a successful observation',
         );
+        if (writerReport) {
+          const fresh = store.readTaskSourceWriterReport(identity, writerReport.report);
+          requireExecution(
+            fresh &&
+              canonicalJsonDigest(result) === canonicalJsonDigest(writerReport.report.observation) &&
+              canonicalJsonDigest(fresh.binding) === canonicalJsonDigest(writerReport.captured.binding) &&
+              fresh.source.digest === writerReport.captured.source.digest,
+            'task source writer report changed before native completion',
+          );
+        }
       },
     },
   });

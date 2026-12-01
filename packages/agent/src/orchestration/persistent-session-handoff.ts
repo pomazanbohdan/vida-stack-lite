@@ -93,7 +93,7 @@ import {
   type TaskSourceMutationPolicyRequest,
   type TaskSourcePreparedOperationBinding,
 } from './source-preflight-operations.js';
-import { resolveTaskSourceRoot } from './task-source-binding.js';
+import { resolveTaskSourceRoot, type TaskSourceBinding } from './task-source-binding.js';
 import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import {
   validateActivationUse,
@@ -2341,6 +2341,7 @@ export class MastraSessionLedger {
     expected: StateVersion,
     observation: SessionBridgeObservation,
     sourceScope: ScopedSourceSnapshot | null = null,
+    taskSourceBinding?: TaskSourceBinding,
   ): MastraSessionLedgerSnapshot {
     requireState(observation.recovery_reason === undefined, 'Mastra session report cannot carry a recovery marker');
     const current = this.#read(workId, attempt);
@@ -2436,29 +2437,37 @@ export class MastraSessionLedger {
       const next = update(current.state);
       const hostIdentity = issued.host_reservation.receipt.identity;
       const hostLease = issued.host_reservation.receipt.attempt.lease;
-      const currentSourceBinding = this.hostState.readCurrentTaskSourceBinding(
-        hostIdentity,
-        hostLease.thread_id,
-        attempt,
-      );
-      const sourceRoot = resolveTaskSourceRoot(this.#repositoryRoot, currentSourceBinding?.source_root);
+      const splitBinding =
+        taskSourceBinding ??
+        (issued.host_reservation.approvalAction === 'source.write'
+          ? this.hostState.readTaskSourceWriterReport(hostIdentity, { attempt, expectedJournal: expected, observation })
+              ?.binding
+          : undefined);
+      const sourceRoot = splitBinding
+        ? null
+        : resolveTaskSourceRoot(
+            this.#repositoryRoot,
+            this.hostState.readCurrentTaskSourceBinding(hostIdentity, hostLease.thread_id, attempt)?.source_root,
+          );
       this.hostState.commitCompletedSourceReport({
         identity: hostIdentity,
         attempt,
         expectedJournal: expected,
         actionId: observation.action_id,
         nextJournal: next,
+        ...(splitBinding ? { taskSourceBinding: splitBinding } : {}),
         verifyCurrent: () => {
           this.#assertWorkingGeneration();
           this.#assertFreshConfig();
-          requireState(
-            sourceScope &&
-              snapshotDeclaredSources(
-                requireSafeRepositoryAccess(sourceRoot),
-                sourceScope.entries.map((entry) => entry.path),
-              ).digest === sourceScope.digest,
-            'new source report snapshot changed before atomic acceptance',
-          );
+          if (sourceRoot !== null)
+            requireState(
+              sourceScope &&
+                snapshotDeclaredSources(
+                  requireSafeRepositoryAccess(sourceRoot),
+                  sourceScope.entries.map((entry) => entry.path),
+                ).digest === sourceScope.digest,
+              'new source report snapshot changed before atomic acceptance',
+            );
         },
       });
       return this.#read(workId, attempt)!;

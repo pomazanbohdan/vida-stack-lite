@@ -45,6 +45,7 @@ import {
   validateQualifiedRuntimeCodeEndpoints,
   refreshQualifiedRuntimeCodePreparedPlan,
 } from '../src/orchestration/qualified-runtime-code-continuation.js';
+import { verifyOrdinaryTerminalCodeAdoptionEvidence } from '../src/orchestration/terminal-assurance-evidence.js';
 import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
 import { verifyQualifiedRuntimeCodeEndpoints } from './recover-completed-source-report.ts';
 import { runtimeManifestExecutableInventory } from '../tooling/maintained-source-inventory.js';
@@ -187,15 +188,12 @@ function qualifiedOldRuntimePaths(
   parentManifest: unknown,
   parentManifestRef: string,
   parentInstallRef: string,
-): readonly string[] | undefined {
-  let oldPaths = endpoint?.currentRuntimeCodePaths;
-  if (!oldPaths && configured) {
+): readonly string[] {
+  if (endpoint) return endpoint.currentRuntimeCodePaths;
+  if (configured) {
     const sourceTransition =
       configured.recovery?.request.sourceTransition.transition ??
       configured.original.request.sourceTransition.transition;
-    oldPaths = runtimeManifestExecutableInventory(nativeManifestInputs(parentManifest)).map(
-      (file) => config.runtime.bundle + '/' + file,
-    );
     requireContinuation(
       sourceTransition.schema === 'ConfiguredRuntimeEndpointTransition/v1' &&
         sourceTransition.successor_manifest_ref === parentManifestRef &&
@@ -203,7 +201,9 @@ function qualifiedOldRuntimePaths(
       'configured parent native endpoint differs',
     );
   }
-  return oldPaths;
+  return runtimeManifestExecutableInventory(nativeManifestInputs(parentManifest))
+    .map((file) => config.runtime.bundle + '/' + file)
+    .sort();
 }
 
 async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, string>) {
@@ -273,15 +273,9 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
           requiredOption(values, '--parent-install'),
         );
       requireContinuation(
-        oldPaths && (!initial || initial.completedSourceReportRecovery),
-        'existing completed or configured continuation is required',
+        !initial || initial.completedSourceReportRecovery,
+        'completed original Source report unavailable',
       );
-      if (endpoint)
-        requireContinuation(
-          endpoint.currentManifestRef === requiredOption(values, '--parent-manifest') &&
-            endpoint.currentInstallRef === requiredOption(values, '--parent-install'),
-          'parent endpoint differs from adopted history',
-        );
       const currentPaths = [...runtimePackageCodePaths(config.runtime.bundle)].sort();
       const update = json(access, requiredOption(values, '--system-update'), 'current system update').value;
       request = validateQualifiedRuntimeCodeContinuationRequest({
@@ -324,6 +318,9 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
     );
     const cachedInitial = readInitialSourceContinuationLineageView(store, request.identity, request.attempt),
       cachedConfigured = store.readConfiguredFrontierRecoveryView(request.identity, request.attempt);
+    const ordinarySourceRoot = () =>
+      store.readCurrentTaskSourceBinding(request.identity, request.nativeSessionHandle, request.attempt)?.source_root ??
+      root;
     const verify = (
       candidate: QualifiedRequest,
       host: HostStateSnapshot,
@@ -338,8 +335,10 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
               | import('../src/orchestration/completed-source-report-recovery.js').CompletedSourceReportRecoveryReceipt
               | null;
             readonly configured: ConfiguredLineage | null;
+            readonly delivered: ReturnType<HostStateStore['readDeliveredWorkContinuationReceipt']>;
           }
         | undefined,
+      sourceRoot: string,
     ) => {
       requireStableQualifiedRequest(candidate, request, planBytes, access, relative);
       const work = validateQualifiedRuntimeCodeContinuationState(candidate, host, journal),
@@ -361,18 +360,61 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
               }
             : null
           : cachedConfigured;
-      requireContinuation(Boolean(initial) !== Boolean(configured), 'exact historical continuation unavailable');
-      const authorityRef = work.lifecycle.references.find(
+      requireContinuation(!initial || !configured, 'exact historical continuation unavailable');
+      const ordinary = !initial && !configured;
+      if (ordinary) {
+        const historical = lineage
+          ? lineage.delivered || lineage.completed
+          : store.readDeliveredWorkContinuationReceipt(candidate.identity, candidate.attempt) ||
+            store.readCompletedSourceReportRecoveryReceipt(candidate.identity, candidate.attempt);
+        requireContinuation(!historical, 'ordinary terminal Work has a historical continuation');
+      }
+      const endpoint =
+        host.runtimeCodeContinuations?.findLast((receipt) => receipt.request.attempt === candidate.attempt)?.request ??
+        initial?.completedSourceReportRecovery?.record.request;
+      if (endpoint) {
+        requireContinuation(
+          endpoint.currentManifestRef === candidate.oldManifestRef &&
+            endpoint.currentManifestDigest === candidate.oldManifestDigest &&
+            endpoint.currentInstallRef === candidate.oldInstallRef &&
+            same(endpoint.currentRuntimeCodePaths, candidate.oldRuntimeCodePaths),
+          'parent endpoint differs from adopted history',
+        );
+      } else {
+        const parent = json(access, candidate.oldManifestRef, 'parent native manifest');
+        requireContinuation(
+          sha(parent.bytes) === candidate.oldManifestDigest &&
+            same(
+              qualifiedOldRuntimePaths(
+                endpoint,
+                configured,
+                config,
+                parent.value,
+                candidate.oldManifestRef,
+                candidate.oldInstallRef,
+              ),
+              candidate.oldRuntimeCodePaths,
+            ),
+          'parent inventory differs from the qualified request',
+        );
+      }
+      const authorityRefs = work.lifecycle.references.filter(
         (ref) =>
           ref.kind === 'execution_approval' &&
           ref.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
           ref.disposition === 'current' &&
           ref.decision === 'approved',
       );
-      requireContinuation(authorityRef, 'original human Source authority unavailable');
+      const authorityRef = authorityRefs[0];
+      requireContinuation(
+        authorityRef && (!ordinary || authorityRefs.length === 1),
+        'original human Source authority unavailable',
+      );
       const retained = readLocalSourceWriteAuthorization(root, authorityRef.path),
         authority = retained.authorization;
-      const origin = acceptedSourceOrigin(work, journal.state, authorityRef, initial, configured);
+      const origin = ordinary
+        ? work.binding.work_source_revision
+        : acceptedSourceOrigin(work, journal.state, authorityRef, initial, configured);
       requireContinuation(
         retained.sha256 === authorityRef.sha256 &&
           authority.scope_digest === origin &&
@@ -382,6 +424,22 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
           same([...authority.implementation_paths].sort(), [...work.binding.implementation_paths].sort()),
         'original human permission or implementation scope differs',
       );
+      if (ordinary) {
+        const endpoints = validateQualifiedRuntimeCodeEndpoints(
+          verifyQualifiedRuntimeCodeEndpoints(root, config, access, candidate),
+          candidate,
+        );
+        verifyOrdinaryTerminalCodeAdoptionEvidence(
+          {
+            repositoryRoot: root,
+            sourceRoot,
+            identity: candidate.identity,
+            current: { host, journal: { ...journal, attempt: candidate.attempt } },
+          },
+          endpoints,
+        );
+        return endpoints;
+      }
       const intake = readAdmittedSessionIntakeForWork(root, work),
         item = parseWorkItemSelection(intake.work_item, work.binding.team_id);
       const runId = work.execution.run_id;
@@ -428,7 +486,8 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
     else {
       const current = state(store, request.identity, request.attempt);
       requireContinuation(current.journal, 'current Journal unavailable');
-      verify(request, current.host, current.journal, undefined);
+      const sourceRoot = cachedInitial || cachedConfigured ? root : ordinarySourceRoot();
+      verify(request, current.host, current.journal, undefined, sourceRoot);
       if (refreshing) {
         await refreshQualifiedRuntimeCodePreparedPlan({
           access,
@@ -440,7 +499,7 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
             requireContinuation(current.journal, 'current Journal unavailable');
             requireContinuation(current.journal.state.source_scope, 'current Journal Source scope unavailable');
             const source = snapshotDeclaredSources(
-              access,
+              requireSafeRepositoryAccess(sourceRoot),
               current.journal.state.source_scope.entries.map((entry) => entry.path),
             );
             requireContinuation(

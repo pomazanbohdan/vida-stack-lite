@@ -71,6 +71,7 @@ export const runTaskSourceOperations = freezeCliDeclaration(['prepare', 'inspect
 const specialPathLabels: Readonly<Record<string, string>> = Object.freeze({
   '--project-root': 'ABS',
   '--request': 'REL',
+  '--authorization': 'REL',
   '--native-session-handle': 'HANDLE',
   '--baseline-config': 'REL',
   '--context-history': 'REL',
@@ -220,6 +221,13 @@ const specialModeContracts: SpecialModeContract[] = [
     options: ['--mode', '--project-root', '--native-session-handle', '--baseline-config', '--request'],
     modes: ['inspect', 'apply'],
     conflicts: ['--report', '--issue-wave', '--capture-stopped-source', '--release-completed-readonly'],
+  },
+  {
+    selector: '--prepare-expired-terminal-assurance',
+    options: ['--mode', '--project-root', '--request', '--authorization'],
+    modes: ['inspect', 'apply'],
+    optional: ['--authorization'],
+    conflicts: ['--report', '--issue-wave', '--prepare-assurance', '--recover-expired-lease'],
   },
 ];
 export const runSpecialModeOptions = freezeCliDeclaration(

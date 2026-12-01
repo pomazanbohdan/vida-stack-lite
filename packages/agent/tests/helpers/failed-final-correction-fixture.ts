@@ -81,6 +81,13 @@ interface FailedFinalCorrectionFixtureOptions {
   readonly capturePlanningTrace?: boolean;
   readonly preparationInputs?: false;
   readonly stopAfterDeliveryIssue?: boolean;
+  readonly bindWriterSource?: (
+    fixture: Pick<FailedFinalCorrectionFixture, 'root' | 'config' | 'store' | 'database' | 'identity' | 'journal'>,
+  ) => Promise<string>;
+  readonly exerciseWriterReport?: (input: {
+    readonly observation: SessionBridgeObservation;
+    readonly submit: (candidate?: SessionBridgeObservation) => Promise<unknown>;
+  }) => Promise<void>;
   readonly noEffectRetry?: 'same-slot' | 'next-writer' | 'two-slots';
   readonly noEffectRetries?: number;
   readonly verifyNoEffectReport?: (input: {
@@ -652,6 +659,16 @@ export async function createFailedFinalCorrectionFixture(
       );
     }
     const plannedHost = !testerPasses ? host.readHostStateSnapshot(identity) : null;
+    const sourceRoot = options?.bindWriterSource
+      ? await options.bindWriterSource({
+          root: fixture.root,
+          config: fixture.config,
+          store: host,
+          database: fixture.database,
+          identity,
+          journal,
+        })
+      : fixture.root;
 
     const issuedWriter = requireRecord(
       await publicRun([
@@ -674,7 +691,7 @@ export async function createFailedFinalCorrectionFixture(
       throw new Error('Writer issue has no persisted Host reservation');
     const attemptId = writer.host_reservation.receipt.attempt.attempt_id;
     if (validatorsPass) {
-      const sourcePath = path.join(fixture.root, 'AGENT.sidecar.md');
+      const sourcePath = path.join(sourceRoot, 'AGENT.sidecar.md');
       writeFileSync(
         sourcePath,
         Buffer.concat([readFileSync(sourcePath), Buffer.from('\nSynthetic final-assurance fixture implementation.\n')]),
@@ -708,16 +725,22 @@ export async function createFailedFinalCorrectionFixture(
       );
       return;
     }
-    writeFileSync(path.join(fixture.root, writerReport), JSON.stringify(writerObservation));
-    await publicRun([
-      ...args,
-      '--report',
-      writerReport,
-      '--expected-revision',
-      String(journal.version.revision),
-      '--expected-digest',
-      journal.version.digest,
-    ]);
+    const expectedWriterVersion = journal.version;
+    const submitWriterReport = (candidate = writerObservation) => {
+      writeFileSync(path.join(fixture.root, writerReport), JSON.stringify(candidate));
+      return publicRun([
+        ...args,
+        '--report',
+        writerReport,
+        '--expected-revision',
+        String(expectedWriterVersion.revision),
+        '--expected-digest',
+        expectedWriterVersion.digest,
+      ]);
+    };
+    if (options?.exerciseWriterReport)
+      await options.exerciseWriterReport({ observation: writerObservation, submit: submitWriterReport });
+    else await submitWriterReport();
     journal = sync();
     journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
     const reportFocused = async (
@@ -744,7 +767,7 @@ export async function createFailedFinalCorrectionFixture(
       if (item.request.stage_id === 'validate_focused' || item.request.stage_id === 'test_task') {
         if (item.host_reservation) throw new Error('Focused readonly report unexpectedly owns a Host assignment');
         const currentSource = snapshotDeclaredSources(
-          requireSafeRepositoryAccess(fixture.root),
+          requireSafeRepositoryAccess(sourceRoot),
           work.lifecycle.scope.allowed_paths,
         );
         journal = ledger.report(id, 1, journal.version, observation, currentSource);
