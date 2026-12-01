@@ -947,7 +947,8 @@ outcomes.
 `configure plan --project-root ABS --profile-target REL --operation
 profile-config-ID --actor ACTOR --instruction-ref REF` accepts a unified v1
 target that changes only `model` and `reasoning` on the executor and focused
-correctness and requirements reviewer profiles. The plan writes an operation
+correctness and requirements reviewer profiles, and `reasoning` on the architect
+profile. The plan writes an operation
 record with the exact target and accepted baseline, initialization receipt,
 runtime identity, and quiescent Host snapshot. The returned `plan_digest`
 binds approval. With `--profile-baseline REL` and `--profile-target
