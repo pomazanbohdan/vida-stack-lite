@@ -456,7 +456,17 @@ export interface LargeFileObservation {
   readonly size: number;
   readonly sha256: string;
 }
+export interface VerifiedFileObservation {
+  readonly size: number;
+  readonly sha256: string;
+  readonly version: string;
+}
 type CaptureFile = (target: string, label: string, maxBytes?: number) => Buffer;
+type ConsumeCaptureChunk = (bytes: Buffer) => void;
+type PinnedCapture<T> = {
+  readonly read: (fd: number, before: BigIntStats) => T;
+  readonly accept?: (result: T, after: BigIntStats) => void;
+};
 type VerifiedCaptureFile = CaptureFile & {
   /** Reuse one verified root only while the synchronous capture callback runs. */
   readonly withRoot?: <T>(use: (read: CaptureFile) => T) => T;
@@ -494,6 +504,13 @@ export interface SafeRepositoryAccess {
   readonly readCapturedBytes: (target: string, label: string, maxBytes?: number) => Buffer;
   /** Optional verified one-file observation without writes; not CAS ownership or a multi-file snapshot. */
   readonly readVerifiedCaptureBytes?: VerifiedCaptureFile;
+  readonly readVerifiedCapturePrefix?: (target: string, label: string, length: number) => Buffer;
+  /** Consume each borrowed chunk synchronously. The observation becomes valid after the final path checks. */
+  readonly observeVerifiedCaptureFile?: (
+    target: string,
+    label: string,
+    consume?: ConsumeCaptureChunk,
+  ) => VerifiedFileObservation;
   /** Optional cooperative stable read under one per-file CAS lock; null is twice-observed absence. */
   readonly readStableBytes?: (target: string, label: string) => Buffer | null;
   /** Windows best-effort, single-file observation; fixed 64 MiB maximum. */
@@ -1297,6 +1314,42 @@ function readBoundedBuffer(
     }
   }
 }
+function digestPinnedFile(
+  fd: number,
+  before: BigIntStats,
+  label: string,
+  consume?: ConsumeCaptureChunk,
+): VerifiedFileObservation {
+  const size = Number(before.size);
+  reject(before.size < 0n || !Number.isSafeInteger(size), label + ' file size is unsupported');
+  const buffer = Buffer.allocUnsafe(boundedReadChunkBytes);
+  const hash = createHash('sha256');
+  let offset = 0;
+  while (offset < size) {
+    const count = readSync(fd, buffer, 0, Math.min(buffer.length, size - offset), null);
+    reject(count === 0, label + ' ended before the observed file size');
+    const chunk = buffer.subarray(0, count);
+    hash.update(chunk);
+    consume?.(chunk);
+    offset += count;
+  }
+  reject(readSync(fd, buffer, 0, 1, null) !== 0, label + ' file grew during capture');
+  return {
+    size,
+    sha256: hash.digest('hex'),
+    version: [before.dev, before.ino, before.nlink, before.size, before.mtimeNs, before.ctimeNs].join('/'),
+  };
+}
+function readExactPrefix(fd: number, label: string, length: number): Buffer {
+  const prefix = Buffer.allocUnsafe(captureReadLimit(length));
+  let offset = 0;
+  while (offset < prefix.length) {
+    const read = readSync(fd, prefix, offset, prefix.length - offset, null);
+    reject(read === 0, label + ' prefix is shorter than requested');
+    offset += read;
+  }
+  return prefix;
+}
 function readBoundedText(fd: number, label: string): string {
   return readBoundedBuffer(fd, label).toString('utf8');
 }
@@ -1548,14 +1601,8 @@ function assertCaptureIdle(parentFd: number, targetName: string, label: string):
   rejectRetainedLockQuarantine(parentFd, lockName, label, 'admission');
   rejectLinuxOrphanBackups(parentFd, targetName, label);
 }
-function linuxReadVerifiedCaptureBytes(
-  root: string,
-  target: string,
-  label: string,
-  limit = maxRepositoryReadBytes,
-): Buffer {
+function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string, capture: PinnedCapture<T>): T {
   reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
-  const maximum = captureReadLimit(limit);
   const segments = safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
@@ -1569,8 +1616,7 @@ function linuxReadVerifiedCaptureBytes(
     regularFile(beforeFd, label);
     regularFile(beforePath, label);
     reject(!sameCaptureMetadata(beforeFd, beforePath, captureFileFields), label + ' pathname changed before capture');
-    const expectedSize = boundedStatSize(beforeFd, maximum, label);
-    const bytes = readBoundedBuffer(fd, label, maximum, false, expectedSize);
+    const captured = capture.read(fd, beforeFd);
     const afterFd = fstatSync(fd, { bigint: true });
     const afterPath = lstatSync(childPath(parent.fd, parent.name), { bigint: true });
     regularFile(afterFd, label);
@@ -1580,7 +1626,7 @@ function linuxReadVerifiedCaptureBytes(
         !sameCaptureMetadata(beforePath, afterPath, captureFileFields),
       label + ' changed during capture',
     );
-    reject(bytes.length !== Number(afterFd.size), label + ' did not reach the exact file EOF');
+    capture.accept?.(captured, afterFd);
     reject(!sameFileIdentity(afterFd, afterPath), label + ' pathname no longer names the captured file');
     assertCaptureIdle(parent.fd, parent.name, label);
     const afterChain = captureDirectoryChain(root, segments.slice(0, -1), label);
@@ -1590,7 +1636,7 @@ function linuxReadVerifiedCaptureBytes(
         !sameCaptureMetadata(openedParent, afterChain.at(-1)!, captureDirectoryFields),
       label + ' root or parent-chain identity changed during capture',
     );
-    return bytes;
+    return captured;
   } finally {
     try {
       if (fd >= 0) closeQuietly(fd);
@@ -1598,6 +1644,27 @@ function linuxReadVerifiedCaptureBytes(
       closeQuietly(parent.fd);
     }
   }
+}
+
+function linuxReadVerifiedCaptureBytes(
+  root: string,
+  target: string,
+  label: string,
+  limit = maxRepositoryReadBytes,
+  prefixLength?: number,
+): Buffer {
+  const maximum = captureReadLimit(limit);
+  return linuxCaptureVerifiedFile(root, target, label, {
+    read: (fd, before) =>
+      prefixLength === undefined
+        ? readBoundedBuffer(fd, label, maximum, false, boundedStatSize(before, maximum, label))
+        : readExactPrefix(fd, label, prefixLength),
+    accept: (bytes, after) => {
+      if (prefixLength === undefined) {
+        reject(bytes.length !== Number(after.size), label + ' did not reach the exact file EOF');
+      }
+    },
+  });
 }
 
 function readBytesUnlocked(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
@@ -2346,15 +2413,15 @@ function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boole
     left.mtimeNs === right.mtimeNs
   );
 }
-function windowsReadPinnedFile(
+function windowsCapturePinnedFile<T>(
   root: string,
   rootFd: number,
   relative: string,
   binding: WindowsNativeBinding,
   label: string,
-  limit: number,
   singleLink: boolean,
-): Buffer {
+  capture: PinnedCapture<T>,
+): T {
   const absolute = path.join(root, relative);
   const checkPath = () => {
     windowsCheckReadRoot(root, rootFd, label);
@@ -2390,11 +2457,10 @@ function windowsReadPinnedFile(
         before.ino === 0n ||
         (singleLink && before.nlink !== 1n) ||
         !sameFsSafeCaptureMetadata(before, byPath) ||
-        before.size < 0n ||
-        before.size > BigInt(limit),
+        before.size < 0n,
       label + ' file is unsafe: ' + relative,
     );
-    const bytes = readBoundedBuffer(fileFd, label, limit, false, Number(before.size));
+    const captured = capture.read(fileFd, before);
     const after = fstatSync(fileFd, { bigint: true });
     checkPath();
     if (parentFd !== rootFd) windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
@@ -2404,11 +2470,11 @@ function windowsReadPinnedFile(
         !afterPath.isFile() ||
         afterPath.isSymbolicLink() ||
         !sameFsSafeCaptureMetadata(before, after) ||
-        !sameFsSafeCaptureMetadata(before, afterPath) ||
-        BigInt(bytes.length) !== after.size,
+        !sameFsSafeCaptureMetadata(before, afterPath),
       label + ' file changed: ' + relative,
     );
-    return bytes;
+    capture.accept?.(captured, after);
+    return captured;
   } finally {
     try {
       if (fileFd !== undefined) closeSync(fileFd);
@@ -2417,19 +2483,59 @@ function windowsReadPinnedFile(
     }
   }
 }
-function windowsReadBytes(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
+function windowsReadPinnedFile(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  limit: number,
+  singleLink: boolean,
+  prefixLength?: number,
+): Buffer {
+  return windowsCapturePinnedFile(root, rootFd, relative, binding, label, singleLink, {
+    read: (fd, before) => {
+      if (prefixLength !== undefined) return readExactPrefix(fd, label, prefixLength);
+      reject(before.size > BigInt(limit), label + ' file is unsafe: ' + relative);
+      return readBoundedBuffer(fd, label, limit, false, Number(before.size));
+    },
+    accept: (bytes, after) => {
+      reject(
+        BigInt(bytes.length) !== (prefixLength === undefined ? after.size : BigInt(prefixLength)),
+        label + ' file changed: ' + relative,
+      );
+    },
+  });
+}
+function withWindowsReadRoot<T>(
+  root: string,
+  target: string,
+  label: string,
+  use: (rootFd: number, relative: string, binding: WindowsNativeBinding) => T,
+): T {
   const relative = safeRelative(root, target, label).join('/');
   const binding = liveQualifiedWindowsBinding();
   if (!binding) fail(label + ' requires the live qualified Windows native provider');
   assertAncestorChain(root, label);
   const rootFd = windowsOpenRoot(root, label).fd;
   try {
-    const bytes = windowsReadPinnedFile(root, rootFd, relative, binding, label, limit, true);
+    const result = use(rootFd, relative, binding);
     reject(liveQualifiedWindowsBinding() !== binding, label + ' Windows native provider changed during read');
-    return bytes;
+    return result;
   } finally {
     closeSync(rootFd);
   }
+}
+function windowsReadBytes(
+  root: string,
+  target: string,
+  label: string,
+  limit = maxRepositoryReadBytes,
+  prefixLength?: number,
+): Buffer {
+  return withWindowsReadRoot(root, target, label, (fd, relative, binding) =>
+    windowsReadPinnedFile(root, fd, relative, binding, label, limit, true, prefixLength),
+  );
 }
 function withWindowsVerifiedCaptureReader<T>(root: string, use: (read: CaptureFile) => T): T {
   const label = 'verified capture sequence';
@@ -3827,6 +3933,14 @@ function windowsAccess(root: string): SafeRepositoryAccess {
         windowsReadBytes(root, target, label, captureReadLimit(limit)),
       { withRoot: <T>(use: (read: CaptureFile) => T) => withWindowsVerifiedCaptureReader(root, use) },
     ),
+    readVerifiedCapturePrefix: (target, label, length) =>
+      windowsReadBytes(root, target, label, maxRepositoryReadBytes, length),
+    observeVerifiedCaptureFile: (target, label, consume) =>
+      withWindowsReadRoot(root, target, label, (rootFd, relative, binding) =>
+        windowsCapturePinnedFile(root, rootFd, relative, binding, label, true, {
+          read: (fd, before) => digestPinnedFile(fd, before, label, consume),
+        }),
+      ),
     observeLargeFile: (target, label) => windowsWithLargeFile(root, target, label, (observation) => observation),
     observeReadOnlyLargeFile: (target, label) =>
       windowsWithLargeFile(root, target, label, (observation) => observation, windowsReadOnlyMetadataProvider),
@@ -3960,6 +4074,12 @@ function linuxAccess(root: string): SafeRepositoryAccess {
       readBytesUnlocked(root, target, label, captureReadLimit(limit)),
     readVerifiedCaptureBytes: (target, label, limit = maxRepositoryReadBytes) =>
       linuxReadVerifiedCaptureBytes(root, target, label, limit),
+    readVerifiedCapturePrefix: (target, label, length) =>
+      linuxReadVerifiedCaptureBytes(root, target, label, maxRepositoryReadBytes, length),
+    observeVerifiedCaptureFile: (target, label, consume) =>
+      linuxCaptureVerifiedFile(root, target, label, {
+        read: (fd, before) => digestPinnedFile(fd, before, label, consume),
+      }),
     readStableBytes: (target, label) => linuxReadStableBytes(root, target, label),
     fileExists: (target, label) => linuxFileExists(root, target, label),
     listFiles: (target, label) => linuxListFiles(root, target, label),

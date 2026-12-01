@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   AssignmentExpression,
   CallExpression,
@@ -74,7 +75,9 @@ function matches(value: unknown, pattern: Pattern): boolean {
   return value === pattern;
 }
 function initializer(fn: FunctionDeclaration | undefined, index: number): Node | null {
-  const statement = fn?.body.body[index];
+  return declarationInitializer(fn?.body.body[index]);
+}
+function declarationInitializer(statement: Node | undefined): Node | null {
   if (statement?.type !== 'VariableDeclaration' || statement.declarations.length !== 1) return null;
   return statement.declarations[0]?.init ?? null;
 }
@@ -117,7 +120,486 @@ const imports = new Map([
   ['fsSafeVersion', './fs-safe-attestation.js'],
   ['fsSafePackageTreeSha256ByNativeTarget', './fs-safe-attestation.js'],
 ]);
-const protectedNames = new Set([...globals, ...helpers, ...imports.keys(), 'Number', 'Boolean', 'JSON', 'process']);
+const pinnedWindowsImports = new Map([
+  ...imports,
+  ['getFsSafeNativeConfig', '@openclaw/fs-safe/config'],
+  ['assertNoSymlinkParentsSync', '@openclaw/fs-safe/advanced'],
+  ['sameFileIdentity', '@openclaw/fs-safe/advanced'],
+  ['fstatSync', 'node:fs'],
+  ['lstatSync', 'node:fs'],
+  ['readSync', 'node:fs'],
+  ['fsConstants', 'node:fs'],
+]);
+const qualificationBindings = new Set([
+  'qualifiedWindowsBinding',
+  'qualifiedWindowsMethods',
+  'qualifiedWindowsModules',
+]);
+
+// The pinned Windows reader and its loader form one exact recipe. These declarations
+// are the admission owner's expected syntax, independent of the examined package.
+const pinnedWindowsRecipeSource =
+  String.raw`
+const maxRepositoryReadBytes = 8 * 1024 * 1024;
+const boundedReadChunkBytes = 64 * 1024;
+const any = (...values: readonly unknown[]): boolean => values.some(Boolean);
+const choose = <T>(condition: unknown, yes: Thunk<T>, no: Thunk<T>): T => [no, yes][Number(Boolean(condition))]!();
+const all = (...values: readonly unknown[]): boolean => values.every(Boolean);
+const reject = (condition: unknown, message: string): void =>
+  choose(
+    condition,
+    () => fail(message),
+    () => undefined,
+  );
+let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
+let qualifiedWindowsMethods: readonly unknown[] | undefined;
+let qualifiedWindowsModules:
+  | {
+      readonly jsKey: string;
+      readonly nativeKey: string;
+      readonly jsEntry: NodeModule;
+      readonly nativeEntry: NodeModule;
+      readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
+      readonly getter: () => WindowsNativeBinding | undefined;
+    }
+  | undefined;
+function assertAncestorChain(root: string, label: string): void {
+  let cursor = path.resolve(root);
+  const chain = Array.from({ length: 64 }, () => {
+    cursor = path.dirname(cursor);
+    return cursor;
+  });
+  chain
+    .filter((cursor, index) => any(index === 0, chain[index - 1] !== cursor))
+    .forEach((cursor) => {
+      const stats = lstatSync(cursor);
+      reject(any(stats.isSymbolicLink(), !stats.isDirectory()), label + ' has an unsafe ancestor: ' + cursor);
+    });
+}
+function windowsOpenRoot(root: string, label: string): { readonly fd: number; readonly stat: Stats } {
+  const opened = openRootFileSync({
+    absolutePath: root,
+    rootPath: root,
+    boundaryLabel: label,
+    rejectHardlinks: true,
+    rejectSymlinks: true,
+    allowedType: 'directory',
+  });
+  if (!opened.ok) fail(label + ' root boundary rejected: ' + opened.reason);
+  return { fd: opened.fd, stat: opened.stat };
+}
+function windowsCheckReadRoot(directory: string, fd: number, label: string): void {
+  assertAncestorChain(directory, label);
+  const byPath = lstatSync(directory, { bigint: true });
+  const byFd = fstatSync(fd, { bigint: true });
+  reject(
+    !byPath.isDirectory() ||
+      byPath.isSymbolicLink() ||
+      !byFd.isDirectory() ||
+      byPath.dev === 0n ||
+      byPath.ino === 0n ||
+      byPath.birthtimeNs <= 0n ||
+      !sameFileIdentity(byPath, byFd) ||
+      byPath.birthtimeNs !== byFd.birthtimeNs,
+    label + ' root changed',
+  );
+}
+function windowsNativeOpenFlags(flags: number): number {
+  return flags | ((fsConstants as { O_CLOEXEC?: number }).O_CLOEXEC ?? 0);
+}
+function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boolean {
+  return (
+    sameFileIdentity(left, right) &&
+    left.mode === right.mode &&
+    left.nlink === right.nlink &&
+    left.size === right.size &&
+    left.ctimeNs === right.ctimeNs &&
+    left.mtimeNs === right.mtimeNs
+  );
+}
+function readBoundedBuffer(
+  fd: number,
+  label: string,
+  limit = maxRepositoryReadBytes,
+  positional = false,
+  initialSize = boundedReadChunkBytes - 1,
+): Buffer {
+  // Size is an allocation hint only: continue to EOF to include growth and
+  // retain the one-byte overflow probe after accepting exactly the bound.
+  let buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let used = 0;
+  while (true) {
+    const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
+    total += bytesRead;
+    used += bytesRead;
+    reject(total > limit, label + ' exceeds the bounded repository read size');
+    if (bytesRead === 0) {
+      if (used > 0) chunks.push(buffer.subarray(0, used));
+      return Buffer.concat(chunks, total);
+    }
+    if (used === buffer.length) {
+      chunks.push(buffer);
+      buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit - total + 1));
+      used = 0;
+    }
+  }
+}
+function captureReadLimit(limit: number): number {
+  reject(
+    !Number.isSafeInteger(limit) || limit <= 0 || limit > maxRepositoryReadBytes,
+    'capture read bound must be a positive safe integer no greater than 8 MiB',
+  );
+  return limit;
+}
+function readExactPrefix(fd: number, label: string, length: number): Buffer {
+  const prefix = Buffer.allocUnsafe(captureReadLimit(length));
+  let offset = 0;
+  while (offset < prefix.length) {
+    const read = readSync(fd, prefix, offset, prefix.length - offset, null);
+    reject(read === 0, label + ' prefix is shorter than requested');
+    offset += read;
+  }
+  return prefix;
+}
+function windowsCapturePinnedFile<T>(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  singleLink: boolean,
+  capture: PinnedCapture<T>,
+): T {
+  const absolute = path.join(root, relative);
+  const checkPath = () => {
+    windowsCheckReadRoot(root, rootFd, label);
+    assertNoSymlinkParentsSync({
+      rootDir: root,
+      targetPath: absolute,
+      allowMissing: false,
+      requireDirectories: false,
+      messagePrefix: label,
+    });
+  };
+  checkPath();
+  let parentFd = rootFd;
+  let fileFd: number | undefined;
+  const parentRelative = path.dirname(relative);
+  try {
+    if (singleLink && parentRelative !== '.') {
+      parentFd = binding.openBeneath(rootFd, parentRelative, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
+      windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+    }
+    fileFd = binding.openBeneath(
+      parentFd,
+      parentFd === rootFd ? relative : path.basename(relative),
+      windowsNativeOpenFlags(fsConstants.O_RDONLY),
+    ).fd;
+    const before = fstatSync(fileFd, { bigint: true });
+    const byPath = lstatSync(absolute, { bigint: true });
+    reject(
+      !before.isFile() ||
+        !byPath.isFile() ||
+        byPath.isSymbolicLink() ||
+        before.dev === 0n ||
+        before.ino === 0n ||
+        (singleLink && before.nlink !== 1n) ||
+        !sameFsSafeCaptureMetadata(before, byPath) ||
+        before.size < 0n,
+      label + ' file is unsafe: ' + relative,
+    );
+    const captured = capture.read(fileFd, before);
+    const after = fstatSync(fileFd, { bigint: true });
+    checkPath();
+    if (parentFd !== rootFd) windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+    const afterPath = lstatSync(absolute, { bigint: true });
+    reject(
+      !after.isFile() ||
+        !afterPath.isFile() ||
+        afterPath.isSymbolicLink() ||
+        !sameFsSafeCaptureMetadata(before, after) ||
+        !sameFsSafeCaptureMetadata(before, afterPath),
+      label + ' file changed: ' + relative,
+    );
+    capture.accept?.(captured, after);
+    return captured;
+  } finally {
+    try {
+      if (fileFd !== undefined) closeSync(fileFd);
+    } finally {
+      if (parentFd !== rootFd) closeSync(parentFd);
+    }
+  }
+}
+function windowsReadPinnedFile(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  limit: number,
+  singleLink: boolean,
+  prefixLength?: number,
+): Buffer {
+  return windowsCapturePinnedFile(root, rootFd, relative, binding, label, singleLink, {
+    read: (fd, before) => {
+      if (prefixLength !== undefined) return readExactPrefix(fd, label, prefixLength);
+      reject(before.size > BigInt(limit), label + ' file is unsafe: ' + relative);
+      return readBoundedBuffer(fd, label, limit, false, Number(before.size));
+    },
+    accept: (bytes, after) => {
+      reject(
+        BigInt(bytes.length) !== (prefixLength === undefined ? after.size : BigInt(prefixLength)),
+        label + ' file changed: ' + relative,
+      );
+    },
+  });
+}
+function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: WindowsNativeBinding): string {
+  const nativeRoot = resolveFsSafeNativePackageRoot(root, nativeTarget);
+  const files = [
+    ...fsSafePackageManifest.map((relative) => ({ root, relative, logical: relative })),
+    ...['package.json', 'fs-safe-native.node'].map((relative) => ({
+      root: nativeRoot,
+      relative,
+      logical: 'native/' + nativeTarget + '/' + relative,
+    })),
+  ].sort((left, right) => (left.logical < right.logical ? -1 : Number(left.logical > right.logical)));
+  const digest = createHash('sha256');
+  let totalBytes = 0;
+  const label = 'fs-safe package attestation';
+  let packageFd: number | undefined;
+  let nativeFd: number | undefined;
+  try {
+    if (binding) {
+      assertAncestorChain(root, label);
+      assertAncestorChain(nativeRoot, label);
+      packageFd = windowsOpenRoot(root, label).fd;
+      nativeFd = windowsOpenRoot(nativeRoot, label).fd;
+    }
+    files.forEach((file) => {
+      let bytes: Buffer;
+      if (!binding) {
+        bytes = readFsSafePackageFile(file.root, file.relative);
+      } else {
+        const rootFd = file.root === root ? packageFd! : nativeFd!;
+        bytes = windowsReadPinnedFile(file.root, rootFd, file.relative, binding, label, fsSafePackageMaxBytes, false);
+      }
+      totalBytes += bytes.byteLength;
+      reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
+      const fileHash = createHash('sha256').update(bytes).digest('hex');
+      digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
+    });
+    if (binding) {
+      windowsCheckReadRoot(root, packageFd!, label);
+      windowsCheckReadRoot(nativeRoot, nativeFd!, label);
+    }
+  } finally {
+    try {
+      if (nativeFd !== undefined) closeSync(nativeFd);
+    } finally {
+      if (packageFd !== undefined) closeSync(packageFd);
+    }
+  }
+  return digest.digest('hex');
+}
+function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
+  if (
+    !fsSafePackageAttested ||
+    process.platform !== 'win32' ||
+    getFsSafeNativeConfig().mode === 'off' ||
+    !qualifiedWindowsBinding ||
+    !qualifiedWindowsMethods ||
+    !qualifiedWindowsModules
+  )
+    return undefined;
+  const modules = qualifiedWindowsModules;
+  const current = () =>
+    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
+    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
+    modules.jsEntry.exports === modules.exports &&
+    modules.nativeEntry.exports === qualifiedWindowsBinding &&
+    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter;
+  if (!current()) return undefined;
+  const binding = modules.getter.call(modules.exports);
+  if (!binding || binding !== qualifiedWindowsBinding) return undefined;
+  const methods = [
+    binding.renameNoReplace,
+    binding.renameReplace,
+    binding.openBeneath,
+    binding.mkdirBeneath,
+    binding.fstatIdentity,
+    binding.sha256File,
+  ];
+  if (
+    methods.some((method, index) => typeof method !== 'function' || method !== qualifiedWindowsMethods![index]) ||
+    !current() ||
+    getFsSafeNativeConfig().mode === 'off' ||
+    methods.some(
+      (method, index) =>
+        method !==
+        [
+          binding.renameNoReplace,
+          binding.renameReplace,
+          binding.openBeneath,
+          binding.mkdirBeneath,
+          binding.fstatIdentity,
+          binding.sha256File,
+        ][index],
+    ) ||
+    !current() ||
+    getFsSafeNativeConfig().mode === 'off'
+  )
+    return undefined;
+  return binding;
+}
+function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
+  if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
+    return undefined;
+  const nativeModule = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as {
+    getNativeBinding?: () => WindowsNativeBinding | undefined;
+  };
+  const getter = nativeModule.getNativeBinding;
+  const binding = getter?.call(nativeModule);
+  const methods = [
+    binding?.renameNoReplace,
+    binding?.renameReplace,
+    binding?.openBeneath,
+    binding?.mkdirBeneath,
+    binding?.fstatIdentity,
+    binding?.sha256File,
+  ];
+  if (!binding || methods.some((method) => typeof method !== 'function')) return undefined;
+  if (
+    qualifiedWindowsBinding &&
+    (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
+  )
+    return undefined;
+  if (qualifiedWindowsBinding && !matchesAttestedNativeBinding(binding, true)) return undefined;
+  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+  const packageStillAttested =
+    expected !== undefined &&
+    fsSafePackageTreeHash(
+      fsSafePackageRoot,
+      fsSafePackageNativeTarget,
+      qualifiedWindowsBinding ? binding : undefined,
+    ) === expected;
+  if (
+    !packageStillAttested ||
+    getFsSafeNativeConfig().mode === 'off' ||
+    !matchesAttestedNativeBinding(binding, true) ||
+    methods.some(
+      (method, index) =>
+        method !==
+        [
+          binding.renameNoReplace,
+          binding.renameReplace,
+          binding.openBeneath,
+          binding.mkdirBeneath,
+          binding.fstatIdentity,
+          binding.sha256File,
+        ][index],
+    )
+  )
+    return undefined;
+  if (!qualifiedWindowsBinding) {
+    // Only loaded module identities are retained; this does not attest current package bytes.
+    try {
+      const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot, 'dist', 'native.js'));
+      const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+      const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
+      const jsEntry = moduleRequire.cache[jsKey];
+      const nativeEntry = moduleRequire.cache[nativeKey];
+      if (
+        getter &&
+        Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
+        jsEntry?.exports === nativeModule &&
+        nativeEntry?.exports === binding
+      )
+        qualifiedWindowsModules = { jsKey, nativeKey, jsEntry, nativeEntry, exports: nativeModule, getter };
+    } catch {
+      // An unavailable cache identity denies read-only use without changing mutation qualification.
+    }
+  }
+  qualifiedWindowsBinding ??= binding;
+  qualifiedWindowsMethods ??= methods;
+  return binding;
+}
+` +
+  'function fail(message: string): never {\n  throw new Error(`safe repository access unavailable: ${message}`);\n}\n';
+const parserLocations = new Set([
+  'start',
+  'end',
+  'loc',
+  'range',
+  'parenStart',
+  'trailingComma',
+  'leadingComments',
+  'innerComments',
+  'trailingComments',
+]);
+
+function recipeSyntax(value: unknown, references?: Set<Identifier>): unknown {
+  if (Array.isArray(value)) return value.map((item) => recipeSyntax(item, references));
+  if (!object(value)) return value;
+  if (value.type === 'Identifier' && typeof value.name === 'string' && qualificationBindings.has(value.name))
+    references?.add(value as unknown as Identifier);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !parserLocations.has(key))
+      .map(([key, item]) => [key, recipeSyntax(item, references)]),
+  );
+}
+
+interface WindowsCacheCalls {
+  readonly loads: readonly CallExpression[];
+  readonly recheck: CallExpression;
+  readonly nativeRoot: CallExpression;
+}
+
+function windowsCacheCalls(loader: FunctionDeclaration | undefined): WindowsCacheCalls | null {
+  const load = erased(initializer(loader, 1));
+  const attested = initializer(loader, 9);
+  const cache = loader?.body.body[11];
+  const attempt =
+    cache?.type === 'IfStatement' && cache.consequent.type === 'BlockStatement' ? cache.consequent.body[0] : undefined;
+  if (
+    attempt?.type !== 'TryStatement' ||
+    attested?.type !== 'LogicalExpression' ||
+    attested.right.type !== 'BinaryExpression' ||
+    attested.right.left.type !== 'CallExpression'
+  )
+    return null;
+  const [jsKey, nativeRoot, nativeKey] = attempt.block.body.map(declarationInitializer);
+  if (
+    !object(load) ||
+    load.type !== 'CallExpression' ||
+    jsKey?.type !== 'CallExpression' ||
+    nativeKey?.type !== 'CallExpression' ||
+    nativeRoot?.type !== 'CallExpression'
+  )
+    return null;
+  return { loads: [load as unknown as CallExpression, jsKey, nativeKey], recheck: attested.right.left, nativeRoot };
+}
+
+function matchPinnedWindowsRecipe(
+  recipe: BoundaryDeclarations,
+  actual: BoundaryDeclarations,
+  references: readonly Identifier[],
+): WindowsCacheCalls | null {
+  const expected = new Set<Identifier>();
+  for (const [recipeMap, actualMap] of [
+    [recipe.functions, actual.functions],
+    [recipe.constants, actual.constants],
+  ] as const)
+    for (const [name, declaration] of recipeMap)
+      if (!isDeepStrictEqual(recipeSyntax(actualMap.get(name), expected), recipeSyntax(declaration))) return null;
+  if (expected.size !== references.length || references.some((node) => !expected.has(node))) return null;
+  return windowsCacheCalls(actual.functions.get('loadWindowsNativeBinding'));
+}
+
 const root = id('fsSafePackageRoot'),
   target = id('fsSafePackageNativeTarget');
 const digest = member(id('fsSafePackageTreeSha256ByNativeTarget'), 'fsSafePackageNativeTarget', true);
@@ -166,11 +648,15 @@ function recordCallableBindings(node: Node, bind: BindingRecorder): void {
   if (node.type === 'CatchClause' && node.param) bind(node.param);
 }
 
-function mutatesProtectedBinding(node: AssignmentExpression | UpdateExpression, bind: BindingRecorder): boolean {
+function mutatesProtectedBinding(
+  node: AssignmentExpression | UpdateExpression,
+  protectedBindings: ReadonlySet<string>,
+  bind: BindingRecorder,
+): boolean {
   let assigned: Node = node.type === 'AssignmentExpression' ? node.left : node.argument;
   while (assigned.type === 'MemberExpression' || assigned.type === 'OptionalMemberExpression')
     assigned = assigned.object;
-  if (assigned.type === 'Identifier') return protectedNames.has(assigned.name);
+  if (assigned.type === 'Identifier') return protectedBindings.has(assigned.name);
   return (assigned.type === 'ObjectPattern' || assigned.type === 'ArrayPattern') && bind(assigned);
 }
 
@@ -183,7 +669,9 @@ function collectBoundaryImports(statement: ImportDeclaration, imported: Map<stri
       specifier.type === 'ImportSpecifier' &&
       specifier.importKind !== 'type' &&
       specifier.imported.type === 'Identifier' &&
-      specifier.imported.name === specifier.local.name
+      (specifier.local.name === 'fsConstants'
+        ? specifier.imported.name === 'constants'
+        : specifier.imported.name === specifier.local.name)
     )
       imported.set(specifier.local.name, statement.source.value);
   }
@@ -207,6 +695,7 @@ function hasClosedBoundaryReferences(
   functions: ReadonlyMap<string, FunctionDeclaration>,
   constants: ReadonlyMap<string, VariableDeclaration>,
   callReferences: readonly Identifier[],
+  windowsCache: WindowsCacheCalls | null,
 ): boolean {
   const expectedReferences = new Set<Node>([...finiteCallees].flatMap((name) => functions.get(name)?.id ?? []));
   const register = (value: Node | null | undefined): void => {
@@ -218,11 +707,16 @@ function hasClosedBoundaryReferences(
   const attested = constants.get('fsSafePackageAttested')?.declarations[0]?.init;
   if (attested?.type === 'BinaryExpression') register(attested.left);
   for (const name of ['loadLinuxNativeBinding', 'loadWindowsNativeBinding']) {
-    const still = initializer(functions.get(name), 4);
-    if (still?.type === 'LogicalExpression' && still.right.type === 'BinaryExpression') register(still.right.left);
+    if (name === 'loadWindowsNativeBinding' && windowsCache) {
+      register(windowsCache.recheck);
+      register(windowsCache.nativeRoot);
+    } else {
+      const still = initializer(functions.get(name), 4);
+      if (still?.type === 'LogicalExpression' && still.right.type === 'BinaryExpression') register(still.right.left);
+    }
   }
   return (
-    expectedReferences.size === 7 &&
+    expectedReferences.size === (windowsCache ? 8 : 7) &&
     callReferences.length === expectedReferences.size &&
     !callReferences.some((node) => !expectedReferences.has(node))
   );
@@ -231,13 +725,32 @@ function hasClosedBoundaryReferences(
 export function createFsSafeNativeImportBoundary(
   tree: Node,
   file: string,
+  parseRecipe: (source: string) => Program,
 ): {
   readonly observe: (node: Node) => void;
   readonly finish: () => ReadonlySet<CallExpression>;
 } {
   if (file !== 'vida-agent/src/config/safe-repository-access.ts') return { observe: () => {}, finish: () => new Set() };
   const program = tree.type === 'File' ? tree.program : tree.type === 'Program' ? tree : null;
-  const { functions, constants, imported } = collectBoundaryDeclarations(program);
+  const declarations = collectBoundaryDeclarations(program);
+  const { functions, constants, imported } = declarations;
+  const windowsRecipe =
+    functions.get('fsSafePackageTreeHash')?.params.length === 3
+      ? collectBoundaryDeclarations(parseRecipe(pinnedWindowsRecipeSource))
+      : null;
+  const expectedImports = windowsRecipe ? pinnedWindowsImports : imports;
+  const required = new Set([...globals, ...helpers, ...expectedImports.keys()]);
+  const builtins = ['Number', 'Boolean', 'JSON', 'process'];
+  if (windowsRecipe) {
+    for (const name of [...windowsRecipe.functions.keys(), ...windowsRecipe.constants.keys()]) required.add(name);
+    builtins.push('Array', 'BigInt', 'Buffer', 'Error', 'Math', 'Object', 'undefined');
+  }
+  const protectedNames = new Set([...required, ...builtins]);
+  // Qualification state has closed references in the exact Windows declarations.
+  const immutableNames = windowsRecipe
+    ? new Set([...protectedNames].filter((name) => !qualificationBindings.has(name)))
+    : protectedNames;
+  const qualificationReferences: Identifier[] = [];
   const counts = new Map<string, number>();
   let ambiguous = false;
   const callReferences: Identifier[] = [];
@@ -251,11 +764,14 @@ export function createFsSafeNativeImportBoundary(
     return protectedBinding;
   };
   const observe = (node: Node): void => {
-    if (node.type === 'Identifier' && finiteCallees.has(node.name)) callReferences.push(node);
+    if (node.type === 'Identifier') {
+      if (finiteCallees.has(node.name)) callReferences.push(node);
+      if (windowsRecipe && qualificationBindings.has(node.name)) qualificationReferences.push(node);
+    }
     recordDeclarationBindings(node, bind);
     recordCallableBindings(node, bind);
     if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression')
-      if (mutatesProtectedBinding(node, bind)) ambiguous = true;
+      if (mutatesProtectedBinding(node, immutableNames, bind)) ambiguous = true;
   };
   const property = (name: string, value: Pattern): Pattern => ({
     type: 'ObjectProperty',
@@ -402,9 +918,9 @@ export function createFsSafeNativeImportBoundary(
     const allowed = new Set<CallExpression>();
     if (
       ambiguous ||
-      [...globals, ...helpers, ...imports.keys()].some((name) => counts.get(name) !== 1) ||
-      ['Number', 'Boolean', 'JSON', 'process'].some((name) => counts.has(name)) ||
-      [...imports].some(([name, source]) => imported.get(name) !== source)
+      [...required].some((name) => counts.get(name) !== 1) ||
+      builtins.some((name) => counts.has(name)) ||
+      [...expectedImports].some(([name, source]) => imported.get(name) !== source)
     )
       return allowed;
     if (
@@ -512,8 +1028,13 @@ export function createFsSafeNativeImportBoundary(
       )
     )
       return allowed;
+    const windowsCache = windowsRecipe
+      ? matchPinnedWindowsRecipe(windowsRecipe, declarations, qualificationReferences)
+      : null;
     if (
-      !functionMatches(functions.get('fsSafePackageTreeHash'), ['root', 'nativeTarget'], treeHashBody) ||
+      (windowsRecipe
+        ? windowsCache === null
+        : !functionMatches(functions.get('fsSafePackageTreeHash'), ['root', 'nativeTarget'], treeHashBody)) ||
       !functionMatches(functions.get('readFsSafePackageFile'), ['root', 'relative'], readerBody) ||
       !matches(
         constants.get('fsSafePackageMaxBytes'),
@@ -616,6 +1137,10 @@ export function createFsSafeNativeImportBoundary(
         ['renameNoReplace', 'renameReplace', 'openBeneath', 'mkdirBeneath', 'fstatIdentity', 'sha256File'],
       ],
     ] as const) {
+      if (name === 'loadWindowsNativeBinding' && windowsCache) {
+        for (const load of windowsCache.loads) allowed.add(load);
+        continue;
+      }
       const fn = functions.get(name);
       const still = id('packageStillAttested');
       if (
@@ -695,7 +1220,7 @@ export function createFsSafeNativeImportBoundary(
       identity.argument.right.type === 'CallExpression'
     )
       allowed.add(identity.argument.right);
-    if (!hasClosedBoundaryReferences(functions, constants, callReferences)) return new Set();
+    if (!hasClosedBoundaryReferences(functions, constants, callReferences, windowsCache)) return new Set();
     return allowed;
   };
   return { observe, finish };

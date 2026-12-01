@@ -22,6 +22,7 @@ import {
   retainFailedWorkspaceDatabaseClose,
   retryPendingWorkspaceDatabaseCloses,
   workspaceDatabaseFileIdentity,
+  withWorkspaceDatabaseClose,
 } from './workspace-database-raw.js';
 
 export { STORAGE_ADMISSION_GATE_FILE };
@@ -309,13 +310,23 @@ function assertLeaseOwner(admission: StorageReadAdmission, root: string, relativ
   assertGateIdentity(root, state.gateIdentity);
 }
 
-/** Hold a real SQLite SHARED lock for the full lifetime of one associated source connection. */
-export function acquireStorageReadAdmission(root: string, workspaceId: string, relative: string): StorageReadAdmission {
+function acquireStorageReadAdmissionForGate(
+  root: string,
+  workspaceId: string,
+  relative: string,
+  mode: 'initialize' | 'existing',
+): StorageReadAdmission {
   assertSupportedArguments(root, workspaceId);
   assertWorkspaceDatabaseRelativePath(relative);
-  retryPendingWorkspaceDatabaseCloses();
-  ensureGate(root, workspaceId);
+  if (mode === 'initialize') {
+    retryPendingWorkspaceDatabaseCloses();
+    ensureGate(root, workspaceId);
+  } else {
+    const observation = repositoryReadOnlyObservation(requireSafeRepositoryAccess(root));
+    requireAdmission(observation.fileExists(gateRelative, gateLabel), 'existing storage gate is unavailable');
+  }
   const identity = gateIdentity(root);
+  requireAdmission(identity.size > 0n, 'existing storage gate is empty');
   const database = openGate(root, true);
   try {
     database.exec('BEGIN DEFERRED');
@@ -355,6 +366,33 @@ export function acquireStorageReadAdmission(root: string, workspaceId: string, r
     }
     throw error;
   }
+}
+
+/** Hold a real SQLite SHARED lock for the full lifetime of one associated source connection. */
+export function acquireStorageReadAdmission(root: string, workspaceId: string, relative: string): StorageReadAdmission {
+  return acquireStorageReadAdmissionForGate(root, workspaceId, relative, 'initialize');
+}
+
+/** Hold an existing gate while a read-only observation validates a private copy. */
+export function withWorkspaceDatabaseReadAdmission<T>(
+  root: string,
+  workspaceId: string,
+  relative: string,
+  observe: () => T,
+): T {
+  const admission = acquireStorageReadAdmissionForGate(root, workspaceId, relative, 'existing');
+  return withWorkspaceDatabaseClose(
+    admission,
+    () => {
+      assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(requireSafeRepositoryAccess(root)));
+      assertLeaseOwner(admission, root, relative, workspaceId);
+      const result = observe();
+      assertLeaseOwner(admission, root, relative, workspaceId);
+      return result;
+    },
+    (lease) => lease.close(),
+    'workspace SQLite observation and admission close failed',
+  );
 }
 
 function bindWorkspaceStorageAdmission(
