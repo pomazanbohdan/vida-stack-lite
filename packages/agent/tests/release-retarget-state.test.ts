@@ -789,6 +789,7 @@ test('initialized terminal pack joins qualified publication and verifies handoff
     );
     assert.deepEqual(terminal, { phase: 'terminal', evidence_digest: row.evidence_digest });
     const staleHandoffSource = spyOn(ciEvidence, 'readNativePairCommittedEvidence');
+    const staleQualification = spyOn(releaseArtifacts, 'readUniquePublicationQualification');
     try {
       await assert.rejects(
         releaseLocal.verifyRetargetHandoffProof(packed.root, packed.operation, {
@@ -798,7 +799,9 @@ test('initialized terminal pack joins qualified publication and verifies handoff
         /Terminal npm pack custody differs/,
       );
       assert.equal(staleHandoffSource.mock.calls.length, 0);
+      assert.equal(staleQualification.mock.calls.length, 0);
     } finally {
+      staleQualification.mockRestore();
       staleHandoffSource.mockRestore();
     }
     assert.deepEqual(

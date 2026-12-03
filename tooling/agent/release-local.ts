@@ -1398,7 +1398,7 @@ function retargetPreviousEvidenceDigest(
   const qualification = readUniquePublicationQualification(root, operation);
   const base = `.agent/work/agent-local-release/${operation}/publication-qualification/${qualification.publication.run_id}-${qualification.publication.run_attempt}`;
   const historicalBytes = readReleaseBytes(root, `${base}/before-journal.json`);
-  const historical = releaseState(releasePath(root, `${base}/before-journal.json`));
+  const historical = decodeReleaseStateBytes(historicalBytes);
   const intakeBytes = readReleaseBytes(root, `.agent/work/agent-local-release/${operation}/ci-sdk-intake.json`);
   const intake: unknown = parseJson(intakeBytes.toString('utf8'));
   const boundDigest = sha(Buffer.from(releaseJSON(previous)));
@@ -1467,7 +1467,9 @@ function rejectStaleTerminalPackProof(root: string, operation: string, prior: Se
     return;
   const beforeimage = readCompletedPublicationRetargetBeforeimage(root, operation);
   if (!beforeimage) return;
-  assertRetargetPackOwnerEvidence(prior, retargetPreviousEvidenceDigest(root, operation, beforeimage));
+  // This is an early refusal. The prepared proof still verifies the retained qualification and historical journal.
+  const { install_basis: _basis, ...historical } = beforeimage.previous;
+  assertRetargetPackOwnerEvidence(prior, releaseEvidenceDigest(historical, beforeimage.previous_archive_sha256));
 }
 
 /** @param {ServiceOperationCustody} prior @param {string} previousDigest */
