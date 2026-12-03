@@ -159,8 +159,9 @@ function parseReleasePackFile(value: unknown): ReleasePackFile {
   return { ...value, path: value.path, size: value.size };
 }
 
-function sameReleaseFileImage(left: Stats, right: Stats): boolean {
+function sameReleaseFileImage(left: Stats, right: Stats | undefined): boolean {
   return (
+    right !== undefined &&
     left.dev === right.dev &&
     left.ino === right.ino &&
     left.size === right.size &&
@@ -218,27 +219,32 @@ function readBoundedReleaseDescriptor(descriptor: number, size: number): Buffer 
  */
 export function readReleaseBytes(root: string, relative: string, limit = 8 * 1024 * 1024): Buffer {
   const file = releasePath(root, relative);
-  return readReleaseFileBytes(file, limit, () => releasePath(root, relative));
+  return readReleaseFileBytes(file, limit, () => observeReleasePath(root, relative).stat);
 }
 
 /** Reuse the named walk only for an immediate read during the same synchronous inventory. */
 export function captureReleaseEntry(root: string, relative: string) {
-  const currentPath = () => releasePath(root, relative);
-  const file = currentPath();
-  const stat = lstatSync(file);
+  const current = () => observeReleasePath(root, relative);
+  const { file, stat } = current();
+  requireRelease(stat, 'path missing');
   return {
     stat,
     read(limit: number): Buffer {
       const exactIdentity =
         Number.isSafeInteger(stat.dev) && stat.dev !== 0 && Number.isSafeInteger(stat.ino) && stat.ino !== 0;
-      const bytes = readReleaseFileBytes(exactIdentity ? file : currentPath(), limit, currentPath, stat);
-      requireRelease(sameReleaseFileImage(stat, lstatSync(currentPath())), 'repair input changed during read');
+      const bytes = readReleaseFileBytes(exactIdentity ? file : current().file, limit, () => current().stat, stat);
+      requireRelease(sameReleaseFileImage(stat, current().stat), 'repair input changed during read');
       return bytes;
     },
   };
 }
 
-function readReleaseFileBytes(file: string, limit: number, currentPath: () => string, observed?: Stats): Buffer {
+function readReleaseFileBytes(
+  file: string,
+  limit: number,
+  currentStat: () => Stats | undefined,
+  observed?: Stats,
+): Buffer {
   requireRelease(
     Number.isSafeInteger(limit) && limit > 0 && limit <= 512 * 1024 * 1024,
     'release read byte bound invalid',
@@ -255,7 +261,7 @@ function readReleaseFileBytes(file: string, limit: number, currentPath: () => st
       );
       const bytes = readBoundedReleaseDescriptor(descriptor, before.size);
       requireRelease(
-        sameReleaseFileImage(before, fstatSync(descriptor)) && sameReleaseFileImage(before, lstatSync(currentPath())),
+        sameReleaseFileImage(before, fstatSync(descriptor)) && sameReleaseFileImage(before, currentStat()),
         'release file changed during read',
       );
       return bytes;
@@ -292,13 +298,18 @@ export function releaseRelative(value: unknown): string {
  * The shared release namespace; no Host ledger or installation state is created here.
  */
 export function releasePath(root: string, relative: string, allowMissing = false): string {
+  return observeReleasePath(root, relative, allowMissing).file;
+}
+
+function observeReleasePath(root: string, relative: string, allowMissing = false) {
   requireRelease(path.isAbsolute(root), 'absolute root required');
   const base = realpathSync(root);
   requireRelease(!lstatSync(root).isSymbolicLink(), 'linked root');
   let current = base;
+  let stat: Stats | undefined;
   for (const part of releaseRelative(relative).split('/')) {
     current = path.join(current, part);
-    const stat = lstatSync(current, { throwIfNoEntry: false });
+    stat = lstatSync(current, { throwIfNoEntry: false });
     if (!stat) {
       requireRelease(allowMissing, 'path missing');
       continue;
@@ -308,7 +319,7 @@ export function releasePath(root: string, relative: string, allowMissing = false
       'linked or non-regular path',
     );
   }
-  return current;
+  return { file: current, stat };
 }
 
 export function releaseDirectory(root: string, relative: string): string {
@@ -410,7 +421,7 @@ export function decodeReleaseStateBytes(bytes: Uint8Array): ReleaseState {
   return parseReleaseState(value);
 }
 export function releaseState(file: string): ReleaseState {
-  return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => file));
+  return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => lstatSync(file)));
 }
 
 export function saveReleaseState(file: string, value: unknown): void {
@@ -612,9 +623,8 @@ export function readSelectedTarball(
   );
   for (const file of item.files) releaseRelative(file.path);
   const filename = item.filename;
-  const currentPath = () => releasePath(folder, filename);
-  const file = currentPath();
-  const bytes = readReleaseFileBytes(file, 512 * 1024 * 1024, currentPath);
+  const file = releasePath(folder, filename);
+  const bytes = readReleaseFileBytes(file, 512 * 1024 * 1024, () => observeReleasePath(folder, filename).stat);
   assertReleaseArchiveIntegrity(metadata, bytes);
   return { path: file, bytes };
 }
