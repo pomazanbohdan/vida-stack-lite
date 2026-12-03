@@ -10,6 +10,7 @@ import { captureSdkFormationInputs } from '../tooling/build-package.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 import { sdkCompatibilityManifest, verifySdkPackage } from '../tooling/pack-sdk.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
+import { expectedJavascriptFiles } from '../tooling/maintained-source-inventory.ts';
 import * as trustedHost from '../src/trusted-host.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -199,6 +200,42 @@ test('SDK verification checks the exact Bun pin before package artifacts', async
       readFileSync(path.join(root, 'package.json'), 'utf8').replace(`bun@${versions.bun}`, 'bun@0.0.0'),
     );
     await expectRejection(verifySdkPackage({ root }), /Bun manifest mirrors differ/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('SDK verification rejects schema drift and non-file manifest entries after reading required files', async () => {
+  const versions = sourceVersions();
+  const root = packageFixture(versions.npm, versions.node);
+  try {
+    const explicit = 'required.txt';
+    const sourceSchema = 'schemas/resource.json';
+    const distSchema = `dist/${sourceSchema}`;
+    const files = ['src/index.ts', explicit, sourceSchema, distSchema, 'dist/portable/bun.lock'];
+    writeManifest(root, versions, versions.npm, files);
+    for (const relative of [
+      ...sdkCompatibilityManifest({ root }).value.files,
+      ...expectedJavascriptFiles.map((name) => `dist/src/${name}`),
+      'index.js',
+      'index.d.ts',
+      'instructions/guide.md',
+      'templates/AGENTS.template.md',
+      'templates/AGENT.sidecar.template.md',
+      'templates/agent-runtime.config.template.v1.yaml',
+      'templates/documentation-policy.template.v1.json',
+    ]) {
+      const file = path.join(root, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '{}');
+    }
+    writeFileSync(path.join(root, distSchema), '[]');
+    await expectRejection(verifySdkPackage({ root }), /SDK schema copy differs: resource\.json/u);
+    writeFileSync(path.join(root, distSchema), '{}');
+    const explicitPath = path.join(root, explicit);
+    rmSync(explicitPath);
+    mkdirSync(explicitPath);
+    await expectRejection(verifySdkPackage({ root }), /SDK payload file missing: required\.txt/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

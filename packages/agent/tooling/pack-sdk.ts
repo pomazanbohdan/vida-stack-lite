@@ -306,17 +306,27 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
   const pin = readPin(root);
   checkManifest(root, pin);
   assertRuntimePackageExports(root);
-  for (const relative of runtimeExecutableInventory(root, 'dist')) regular(root, relative);
+  const unreadFiles = new Set(runtimeExecutableInventory(root, 'dist'));
+  for (const entry of manifest.files) {
+    if (entry.startsWith('!') || entry.startsWith('dist/standalone/')) continue;
+    if (!entry.includes('*')) unreadFiles.add(entry);
+  }
+  function readRequiredFile(relative: string): Buffer {
+    const bytes = regular(root, relative);
+    unreadFiles.delete(relative);
+    return bytes;
+  }
   const targets = (value: unknown): string[] =>
     typeof value === 'string' ? [value] : isRecord(value) ? Object.values(value).flatMap(targets) : [];
+  const exported = targets(manifest.exports);
   assert.equal(manifest.bin, undefined, 'SDK libraries must not register public CLI commands');
-  for (const relative of [...targets(manifest.exports), manifest.main, manifest.types])
-    assert.ok(regular(root, relative).length > 0, `SDK public target is empty: ${relative}`);
+  for (const relative of new Set([...exported, manifest.main, manifest.types]))
+    assert.ok(readRequiredFile(relative).length > 0, `SDK public target is empty: ${relative}`);
   const declarations = new Set<string>();
   function verifyDeclaration(relative: string): void {
     if (declarations.has(relative)) return;
     declarations.add(relative);
-    const text = regular(root, relative).toString('utf8');
+    const text = readRequiredFile(relative).toString('utf8');
     assert.ok(
       !/export\s+(?:declare\s+)?function\s+(?:createTest\w*|\w*ForTests)\b/.test(text),
       'SDK declaration exposes a test issuer',
@@ -330,12 +340,8 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
       verifyDeclaration(target);
     }
   }
-  for (const relative of targets(manifest.exports).filter((entry) => entry.endsWith('.d.ts')))
+  for (const relative of exported.filter((entry) => entry.endsWith('.d.ts')))
     verifyDeclaration(relative.replace(/^\.\//, ''));
-  for (const entry of manifest.files) {
-    if (entry.startsWith('!') || entry.startsWith('dist/standalone/')) continue;
-    if (!entry.includes('*')) regular(root, entry);
-  }
   for (const directory of ['schemas', 'templates', 'instructions'])
     assert.ok(readdirSync(path.join(root, directory)).length > 0, `SDK resource directory is empty: ${directory}`);
   for (const file of [
@@ -344,18 +350,19 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
     'agent-runtime.config.template.v1.yaml',
     'documentation-policy.template.v1.json',
   ])
-    assert.ok(regular(root, 'templates/' + file).length > 0, `SDK template is empty: ${file}`);
+    assert.ok(readRequiredFile('templates/' + file).length > 0, `SDK template is empty: ${file}`);
   for (const file of readdirSync(path.join(root, 'schemas')).filter((entry) => entry.endsWith('.json')))
     assert.deepEqual(
-      regular(root, 'dist/schemas/' + file),
-      regular(root, 'schemas/' + file),
+      readRequiredFile('dist/schemas/' + file),
+      readRequiredFile('schemas/' + file),
       `SDK schema copy differs: ${file}`,
     );
   const rootLockExists = lstatSync(path.join(root, 'bun.lock'), { throwIfNoEntry: false }) !== undefined;
   const lockRelative = rootLockExists ? 'bun.lock' : 'dist/portable/bun.lock';
-  const lockBytes = regular(root, lockRelative);
+  const lockBytes = readRequiredFile(lockRelative);
   if (rootLockExists)
-    assert.deepEqual(regular(root, 'dist/portable/bun.lock'), lockBytes, 'SDK portable frozen lock differs');
+    assert.deepEqual(readRequiredFile('dist/portable/bun.lock'), lockBytes, 'SDK portable frozen lock differs');
+  for (const relative of unreadFiles) regular(root, relative);
   assertCandidatePreflight(root);
   run(
     bun,
