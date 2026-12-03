@@ -17,6 +17,7 @@ import {
 } from '../bin/local-release-artifacts.ts';
 import { publishReleasePreparation, readCommittedReleaseRecipe } from '../bin/release-preparation.ts';
 import {
+  publicationFailureReason,
   publishGitHubRelease,
   observePublishedRelease,
   type PublicationAPI,
@@ -90,6 +91,7 @@ class MemoryGitHub implements PublicationAPI {
   readonly tags = new Map<string, StoredTag>();
   readonly releases: StoredRelease[] = [];
   readonly mutations: string[] = [];
+  readonly unrelatedReleases: unknown[] = [];
   nextAssetId = 500;
   failAfter: string | null = null;
   malformedDraft = false;
@@ -139,7 +141,10 @@ class MemoryGitHub implements PublicationAPI {
     }
     if (method === 'GET' && suffix === '/releases?per_page=100') {
       const rows = this.releases.map(({ assets: _assets, ...release }) => release);
-      return this.malformedDraft ? rows.map((release) => ({ ...release, draft: 'false' })) : rows;
+      return [
+        ...this.unrelatedReleases,
+        ...(this.malformedDraft ? rows.map((release) => ({ ...release, draft: 'false' })) : rows),
+      ];
     }
     if (method === 'POST' && suffix === '/releases') {
       const input = this.object(body);
@@ -221,6 +226,50 @@ class MemoryGitHub implements PublicationAPI {
   private releaseJSON(release: StoredRelease): Omit<StoredRelease, 'assets'> {
     const { assets: _assets, ...metadata } = release;
     return metadata;
+  }
+}
+
+type DraftObservation = 'visible' | 'missing-id' | 'wrong-id' | 'published-id' | 'unlisted' | 'duplicate' | 'tag-drift';
+
+class DelayedDraftGitHub extends MemoryGitHub {
+  draftLists = 0;
+  exactReads = 0;
+
+  constructor(private readonly observation: DraftObservation = 'visible') {
+    super();
+  }
+
+  override async json(
+    method: 'GET' | 'POST' | 'PATCH',
+    suffix: string,
+    body?: unknown,
+    allow404 = false,
+  ): Promise<unknown> {
+    const draft = this.releases.find((release) => release.draft);
+    if (method === 'GET' && suffix === '/releases?per_page=100' && draft && draft.assets.length === 0) {
+      this.draftLists++;
+      if (this.draftLists === 1 || this.observation === 'unlisted') return [];
+      if (this.observation === 'duplicate') return [draft, { ...draft, id: 78 }];
+      if (this.observation === 'tag-drift') {
+        const ref = this.refs.get(draft.tag_name);
+        assert.ok(ref);
+        const tag = this.tags.get(ref.object.sha);
+        assert.ok(tag);
+        const sha = 'f'.repeat(40);
+        this.tags.set(sha, tag);
+        this.refs.set(draft.tag_name, { ...ref, object: { ...ref.object, sha } });
+      }
+    }
+    if (method === 'GET' && suffix === '/releases/77') {
+      this.exactReads++;
+      assert.ok(draft && allow404);
+      assert.equal(this.draftLists, 1);
+      if (this.observation === 'missing-id') return null;
+      if (this.observation === 'wrong-id') return { ...draft, id: 78 };
+      if (this.observation === 'published-id') return { ...draft, draft: false };
+      return draft;
+    }
+    return super.json(method, suffix, body, allow404);
   }
 }
 
@@ -1236,7 +1285,7 @@ describe('GitHub release publication owner', () => {
         fetcher,
         `https://api.github.com/repos/x/y/actions/artifacts/123?token=${poison}`,
       );
-      log.event('error', { error: new Error(poison) });
+      log.event('error', { error: Object.assign(new Error(poison), { reason: 'created_draft_missing_from_list' }) });
       log.event('error', { error: new Error('second') });
       for (let i = 0; i < 500; i++) log.event('response', { route: poison, status: 200 });
       log.close('failure');
@@ -1262,6 +1311,7 @@ describe('GitHub release publication owner', () => {
       const error = rows.find((row) => row.event === 'error');
       assert.ok(error);
       assert.equal(error.kind, 'exception');
+      assert.equal(error.reason, undefined);
       assert.deepEqual(error.sites, []);
       assert.ok(rows.some((row) => row.event === 'request' && row.method === 'GET'));
       assert.ok(
@@ -1342,6 +1392,102 @@ describe('GitHub release publication owner', () => {
         }),
       ),
     );
+  });
+
+  test('reconciles a created draft that is initially absent from the list without replaying creation', async () => {
+    const api = new DelayedDraftGitHub();
+    const receipt = await publish(api);
+    assert.equal(receipt.status, 'published');
+    assert.equal(receipt.release_id, 77);
+    assert.equal(api.draftLists, 2);
+    assert.equal(api.exactReads, 1);
+    assert.equal(api.mutations.filter((mutation) => mutation === 'POST /releases').length, 1);
+    assert.equal(api.releases[0]?.assets.length, 2);
+    const snapshot = [...api.mutations];
+    assert.equal((await publish(api)).status, 'already-published');
+    assert.deepEqual(api.mutations, snapshot);
+  });
+
+  test.each([
+    ['missing-id', 'created_draft_missing_by_id'],
+    ['wrong-id', 'created_draft_id_mismatch'],
+    ['published-id', 'release_metadata_mismatch'],
+    ['unlisted', 'created_draft_missing_from_list'],
+    ['duplicate', 'release_list_ambiguous'],
+    ['tag-drift', 'tag_changed_during_draft_readback'],
+  ] as const)('refuses %s during delayed draft readback before uploading assets', async (observation, reason) => {
+    const api = new DelayedDraftGitHub(observation);
+    await assert.rejects(
+      () => publish(api),
+      (error: unknown) => publicationFailureReason(error) === reason,
+    );
+    assert.equal(api.exactReads, 1);
+    assert.deepEqual(api.mutations, ['POST /git/tags', 'POST /git/refs', 'POST /releases']);
+    assert.equal(api.releases.length, 1);
+    assert.equal(api.releases[0]?.draft, true);
+    assert.equal(api.releases[0]?.assets.length, 0);
+  });
+
+  test('validates only the matching release metadata and refuses a list without exact tags', async () => {
+    const api = new MemoryGitHub();
+    api.unrelatedReleases.push({ tag_name: 'v0.0.1', name: null, body: null });
+    assert.equal((await publish(api)).status, 'published');
+    const snapshot = [...api.mutations];
+    assert.equal((await publish(api)).status, 'already-published');
+    api.unrelatedReleases.push({ tag_name: null });
+    await assert.rejects(
+      () => publish(api),
+      (error: unknown) => publicationFailureReason(error) === 'release_list_invalid',
+    );
+    assert.deepEqual(api.mutations, snapshot);
+  });
+
+  test('refuses a competing release discovered after assets are uploaded', async () => {
+    class CompetingRelease extends MemoryGitHub {
+      override async json(
+        method: 'GET' | 'POST' | 'PATCH',
+        suffix: string,
+        body?: unknown,
+        allow404 = false,
+      ): Promise<unknown> {
+        const draft = this.releases[0];
+        if (method === 'GET' && suffix === '/releases?per_page=100' && draft?.assets.length === contents.length)
+          return [draft, { ...draft, id: 78 }];
+        return super.json(method, suffix, body, allow404);
+      }
+    }
+    const api = new CompetingRelease();
+    await assert.rejects(
+      () => publish(api),
+      (error: unknown) => publicationFailureReason(error) === 'release_list_ambiguous',
+    );
+    assert.equal(api.releases[0]?.assets.length, contents.length);
+    assert.equal(api.releases[0]?.draft, true);
+    assert.ok(api.mutations.every((mutation) => !mutation.startsWith('PATCH')));
+  });
+
+  test('records a verified publisher readback failure reason without raw remote details', async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'publication-readback-diagnostic-'));
+    try {
+      const diagnostic = new PublicationDiagnostic(directory, '148', '1');
+      try {
+        await assert.rejects(
+          () => publish(new DelayedDraftGitHub('unlisted')),
+          (error: unknown) => {
+            assert.equal(publicationFailureReason(error), 'created_draft_missing_from_list');
+            diagnostic.event('error', { error });
+            return true;
+          },
+        );
+      } finally {
+        diagnostic.close('failure');
+      }
+      const raw = readFileSync(path.join(directory, 'diagnostic-148-1.ndjson'), 'utf8');
+      assert.match(raw, /"reason":"created_draft_missing_from_list"/);
+      assert.doesNotMatch(raw, /GitHub publication:|created draft missing from release list/);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   test('a completed retry is read-only and supplies the durable claim to recovery', async () => {

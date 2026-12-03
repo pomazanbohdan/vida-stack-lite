@@ -12,6 +12,7 @@ import {
   type ProducerDownloadEvent,
 } from './release-ci-evidence.ts';
 import {
+  publicationFailureReason,
   publishGitHubRelease,
   type PublicationAPI,
   type PublicationReadAPI,
@@ -256,6 +257,7 @@ export class PublicationDiagnostic {
   ): void {
     if (event === 'error' && this.firstError) return;
     if (event === 'error') this.firstError = true;
+    const reason = event === 'error' ? publicationFailureReason(details.error) : undefined;
     const errorCode =
       details.error instanceof Error &&
       'code' in details.error &&
@@ -292,6 +294,7 @@ export class PublicationDiagnostic {
             type: details.error instanceof Error ? 'Error' : 'unknown',
             kind: details.error instanceof Error && guardErrors.has(details.error) ? 'guard' : 'exception',
             ...(errorCode ? { code: errorCode } : {}),
+            ...(reason ? { reason } : {}),
             sites: [],
           }
         : {}),
@@ -696,8 +699,10 @@ async function publisherMain(
 
 if (import.meta.main) {
   main().catch((error: unknown) => {
-    const detail =
-      error instanceof Error && /^GitHub HTTP \d{3}$/.test(error.message)
+    const reason = publicationFailureReason(error);
+    const detail = reason
+      ? `${reason}. Retain remote state and inspect before retry.`
+      : error instanceof Error && /^GitHub HTTP \d{3}$/.test(error.message)
         ? error.message.slice(0, 512)
         : 'publisher check or transport failed; retain remote state and inspect before retry';
     process.stderr.write(`publication failed: ${detail}\n`);
