@@ -144,6 +144,19 @@ publishing journal with its record and index. The earlier two-product
 timeout predates the initialization journal. Both fixtures remain available
 for reconciliation.
 
+WorkItem creation and recovery now reserve a number through the same path.
+Creation verifies the persisted journal against the prepared operation,
+then checks the exact counter bytes used to select the number. Journal or
+counter drift leaves the pending operation available for reconciliation and
+preserves the observed counter, records and index.
+
+On Bun 1.4.5, Linux passed all 17 recovery tests and five store controls.
+Windows passed both new drift tests and both counter-interruption controls.
+The Linux two-product control exceeded its 15 s limit. The grouped run
+published both records. The fresh isolated run retained a pending
+publication for reconciliation. Both outcomes are recorded in
+`.agent/work/task6-workitem-counter-20261203/WORK.md`.
+
 ## Execution catalog architecture
 
 The user's current design request selects a package baseline and repository-local

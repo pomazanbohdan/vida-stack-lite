@@ -145,6 +145,10 @@ interface Journal {
   after_hash: string;
   record_text: string;
 }
+interface PreparedJournal {
+  journal: Journal;
+  counterRaw: string | null;
+}
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 const join = (...parts: string[]): string =>
@@ -420,23 +424,15 @@ function hasUnownedStoreData(access: SafeRepositoryAccess, p: ReturnType<typeof 
     )
   );
 }
-async function initializeStoreFromJournal(
+async function initializeStoreFromReservation(
   binding: LocalWorkItemBinding,
   { owner, ownerHash, p }: ReturnType<typeof validateBinding>,
-  journal: Journal,
+  item: LocalWorkItemRecord,
   journalPath: string,
   storedOwner: Owner | null,
 ): Promise<void> {
   const { access } = binding;
-  const item = decodeRecord(journal.record_text);
-  if (
-    item.number !== 1 ||
-    item.internal_id !== journal.item_id ||
-    item.repository_id !== owner.repository_id ||
-    item.project_id !== owner.project_id ||
-    p.journal(journal.operation_id) !== journalPath
-  )
-    throw new TypeError('store initialization journal has a different record identity');
+  if (item.number !== 1) throw new TypeError('store initialization journal has a different record identity');
   const operations = access.listFiles(p.operations, 'local work item store initialization');
   if (
     operations.length !== 1 ||
@@ -607,17 +603,64 @@ function hasAppliedJournalContinuation(
   }
   return false;
 }
+async function reserveCreateNumber(
+  binding: LocalWorkItemBinding,
+  validated: ReturnType<typeof validateBinding>,
+  journal: Journal,
+  journalPath: string,
+  storedOwner: Owner | null,
+  expectedCounter?: string | null,
+): Promise<string | null> {
+  const { access } = binding;
+  const { owner, ownerHash, p } = validated;
+  access.assertDirectory(p.items, 'owned store item directory');
+  let counterRaw = read(access, p.counter);
+  if (expectedCounter !== undefined && counterRaw !== expectedCounter)
+    return 'product counter changed before reservation';
+  if (!storedOwner && counterRaw !== null) return 'store initialization counter exists without its owner';
+  try {
+    const item = decodeRecord(journal.record_text);
+    if (
+      item.internal_id !== journal.item_id ||
+      item.repository_id !== owner.repository_id ||
+      item.project_id !== owner.project_id
+    )
+      return 'create journal has a different record identity';
+    if (counterRaw === null && journal.initializes_store) {
+      try {
+        await initializeStoreFromReservation(binding, validated, item, journalPath, storedOwner);
+        counterRaw = read(access, p.counter);
+      } catch (error) {
+        return error instanceof Error ? error.message : 'store initialization outcome is uncertain';
+      }
+    }
+    if (counterRaw === null) return 'product counter is missing';
+    const counter = counterSchema.parse(JSON.parse(counterRaw));
+    if (counter.owner_digest !== ownerHash) return 'counter owner changed';
+    if (counter.next_number > item.number) return null;
+    if (counter.next_number !== item.number || journal.status !== 'pending' || journal.phase !== 'reserved')
+      return 'product counter is behind the recorded reservation';
+    await replace(access, p.counter, counterRaw, `${json({ ...counter, next_number: item.number + 1 })}\n`);
+    return null;
+  } catch {
+    return 'counter reservation outcome is uncertain';
+  }
+}
 async function recoverJournal(
   binding: LocalWorkItemBinding,
   validated: ReturnType<typeof validateBinding>,
   journalPath: string,
   raw: string | null,
   expectedDigest?: string,
+  prepared?: PreparedJournal,
 ): Promise<LocalWorkItemOutcome> {
   if (raw === null) return { status: 'rejected', reason: 'operation not found' };
   const { ownerHash, p } = validated;
   let journalRaw = raw;
-  const { initializes_store: initializing, ...journal } = parseJournal(raw);
+  const parsed = parseJournal(raw);
+  const { initializes_store: initializing, ...journal } = parsed;
+  if (p.journal(journal.operation_id) !== journalPath)
+    throw new TypeError('journal path differs from its operation id');
   if (journal.owner_digest !== ownerHash)
     return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason: 'operation owner changed' };
   if (journal.policy_digest !== policyDigest(binding))
@@ -640,6 +683,21 @@ async function recoverJournal(
       operation_id: journal.operation_id,
       reason: 'journal record bytes differ from the recorded postimage',
     };
+  if (
+    prepared &&
+    (journal.request_digest !== prepared.journal.request_digest ||
+      journal.item_id !== prepared.journal.item_id ||
+      journal.before_hash !== prepared.journal.before_hash ||
+      journal.after_hash !== prepared.journal.after_hash ||
+      journal.status !== prepared.journal.status ||
+      journal.phase !== prepared.journal.phase ||
+      initializing !== prepared.journal.initializes_store)
+  )
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: 'persisted journal differs from the prepared operation',
+    };
   const storedOwner = readOwner(binding, p);
   if (storedOwner ? ownerDigest(storedOwner) !== ownerHash : !initializing)
     return {
@@ -649,53 +707,15 @@ async function recoverJournal(
     };
   const path = p.record(journal.item_id);
   if (journal.operation === 'create') {
-    binding.access.assertDirectory(p.items, 'owned store item directory');
-    let counterRaw = read(binding.access, p.counter);
-    if (!storedOwner && counterRaw !== null)
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'store initialization counter exists without its owner',
-      };
-    if (counterRaw === null && initializing) {
-      try {
-        await initializeStoreFromJournal(binding, validated, journal, journalPath, storedOwner);
-        counterRaw = read(binding.access, p.counter);
-      } catch (error) {
-        return {
-          status: 'needs_reconciliation',
-          operation_id: journal.operation_id,
-          reason: error instanceof Error ? error.message : 'store initialization outcome is uncertain',
-        };
-      }
-    }
-    if (counterRaw === null)
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'product counter is missing',
-      };
-    try {
-      const counter = counterSchema.parse(JSON.parse(counterRaw));
-      const item = decodeRecord(journal.record_text);
-      if (counter.owner_digest !== ownerHash)
-        return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason: 'counter owner changed' };
-      if (counter.next_number <= item.number) {
-        if (counter.next_number !== item.number || journal.status !== 'pending' || journal.phase !== 'reserved')
-          return {
-            status: 'needs_reconciliation',
-            operation_id: journal.operation_id,
-            reason: 'product counter is behind the recorded reservation',
-          };
-        await replace(binding.access, p.counter, counterRaw, `${json({ ...counter, next_number: item.number + 1 })}\n`);
-      }
-    } catch {
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'counter reservation outcome is uncertain',
-      };
-    }
+    const reason = await reserveCreateNumber(
+      binding,
+      validated,
+      parsed,
+      journalPath,
+      storedOwner,
+      prepared?.counterRaw,
+    );
+    if (reason !== null) return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason };
   }
   const current = read(binding.access, path);
   if (current === null && (journal.before_hash !== null || journal.status === 'applied'))
@@ -925,8 +945,6 @@ async function applyOperation(
           await binding.access.ensureDirectoryAsync(p.operations, 'local work item store');
         }
         await writeNew(binding.access, journalPath, `${json(journal)}\n`);
-        if (operation === 'create' && counterRaw !== null)
-          await replace(binding.access, p.counter, counterRaw, `${json({ ...counter, next_number: number + 1 })}\n`);
         const recorded = read(binding.access, journalPath);
         if (recorded === null)
           return {
@@ -934,7 +952,7 @@ async function applyOperation(
             operation_id: request.operation_id,
             reason: 'reserved operation journal is missing',
           };
-        return recoverJournal(binding, validated, journalPath, recorded, requestDigest);
+        return recoverJournal(binding, validated, journalPath, recorded, undefined, { journal, counterRaw });
       },
     );
     effectUnknown = false;

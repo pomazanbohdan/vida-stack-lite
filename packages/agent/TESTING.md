@@ -4174,6 +4174,8 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native refuses a changed reserved WorkItem postimage before writing                 | 30000ms |
 | native resumes first create after owner and counter initialization interruptions    | 30000ms |
 | native refuses store initialization without exact custody                           | 30000ms |
+| native verifies the newly persisted journal before reserving another number          | 30000ms |
+| native refuses counter byte drift after persisting a new journal                    | 30000ms |
 | native transitions reordered and whitespace journal preimages                       | 15000ms |
 | native refuses journal byte drift at CAS without overwrite                          | 15000ms |
 | native fences pending and ambiguous publication without replay                      | 30000ms |
@@ -4196,6 +4198,12 @@ counter write in the same journal. Recovery must preserve the UUID, allocate
 number 1 once and leave a ready store after exact retry. The custody control
 checks both a conflicting index and a pending journal without initialization
 proof. Both refusals preserve the disk preimage.
+
+In an initialized store, one control changes the newly persisted journal
+before counter reservation. It checks that the damaged journal is retained
+and the counter, existing record and index stay intact. A second control
+changes only the counter's bytes at the same boundary. It checks that the
+operation preserves the observed counter and leaves the reservation pending.
 
 Retain all new Task2 fixture roots, including passing negative controls. Check finite monotonic completion after the body and after awaited owned cleanup. Timeout or a termination request is not quiescence. Real native positives/recovery and one-shot real-IO fault wrappers remain required; do not substitute mocks or remove assertions. Stop on new failure or timeout, preserve evidence and fix its cause instead of increasing the ceiling.
 

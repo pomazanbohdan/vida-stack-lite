@@ -646,6 +646,101 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native verifies the newly persisted journal before reserving another number',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const access = binding.access;
+    const first = await createLocalWorkItem(binding, {
+      operation_id: 'c24-first',
+      type_code: 'TASK',
+      title: 'Existing record',
+    });
+    if (first.status !== 'applied') throw new Error('C24 could not create the initial record');
+    const existing = `work/items/${first.item.internal_id}.md`;
+    const record = access.readText(existing, 'C24 existing record');
+    const counter = access.readText(counterPath, 'C24 counter preimage');
+    const index = access.readText('work/index.md', 'C24 index preimage');
+    expect(objectFromJson(counter).next_number).toBe(2);
+    const request: CreateLocalWorkItemRequest = {
+      operation_id: 'c24-changed-journal',
+      type_code: 'TASK',
+      title: 'Next record',
+    };
+    const saved = journalPath(request.operation_id);
+    let changed: string | undefined;
+    const interrupted = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        if (target !== saved) return access.writeExclusiveAtomicAsync(target, contents, label);
+        if (typeof contents !== 'string') throw new Error('C24 expected a text journal');
+        const journal = objectFromJson(contents);
+        if (typeof journal.record_text !== 'string') throw new Error('C24 expected record text');
+        changed =
+          JSON.stringify({ ...journal, record_text: journal.record_text + '\nChanged before readback.' }) + '\n';
+        await access.writeExclusiveAtomicAsync(target, changed, label);
+      },
+    });
+
+    expect(await createLocalWorkItem(interrupted, request)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'journal record bytes differ from the recorded postimage',
+    });
+    expect(access.readText(counterPath, 'C24 unchanged counter')).toBe(counter);
+    expect(access.readText('work/index.md', 'C24 unchanged index')).toBe(index);
+    expect(access.readText(existing, 'C24 unchanged record')).toBe(record);
+    if (changed === undefined) throw new Error('C24 did not retain the changed journal');
+    expect(access.readText(saved, 'C24 retained journal')).toBe(changed);
+    expectRecordAbsent(access, journalItemId(access, request.operation_id));
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native refuses counter byte drift after persisting a new journal',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const access = binding.access;
+    const first = await createLocalWorkItem(binding, {
+      operation_id: 'c25-first',
+      type_code: 'TASK',
+      title: 'Existing record',
+    });
+    if (first.status !== 'applied') throw new Error('C25 could not create the initial record');
+    const counter = access.readText(counterPath, 'C25 counter preimage');
+    const index = access.readText('work/index.md', 'C25 index preimage');
+    const request: CreateLocalWorkItemRequest = {
+      operation_id: 'c25-counter-drift',
+      type_code: 'TASK',
+      title: 'Next record',
+    };
+    const saved = journalPath(request.operation_id);
+    const drifted = `  ${counter}`;
+    let writtenJournal: string | undefined;
+    const interrupted = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target !== saved) return;
+        if (typeof contents !== 'string') throw new Error('C25 expected a text journal');
+        writtenJournal = contents;
+        await access.replaceAtomicAsync(counterPath, digest(counter), drifted, 'C25 controlled counter byte drift');
+      },
+    });
+
+    expect(await createLocalWorkItem(interrupted, request)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'product counter changed before reservation',
+    });
+    expect(access.readText(counterPath, 'C25 retained counter')).toBe(drifted);
+    expect(access.readText('work/index.md', 'C25 unchanged index')).toBe(index);
+    if (writtenJournal === undefined) throw new Error('C25 did not save the reservation');
+    expect(access.readText(saved, 'C25 retained journal')).toBe(writtenJournal);
+    expectRecordAbsent(access, journalItemId(access, request.operation_id));
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native transitions reordered and whitespace journal preimages',
   async () => {
     const fixture = await createLocalWorkItemFixture();
