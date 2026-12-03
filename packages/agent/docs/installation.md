@@ -428,6 +428,21 @@ Local runtime resource checks use `node bin/bun.ts run test:resources:pinned`.
 Build and installation checks belong to CI/CD. Missing current CI/CD receipts
 remain delivery GAPs; local resource proof does not establish installed acceptance.
 
+### Windows build timing
+
+On 2026-12-03, the local Windows x64 standalone build of `7a47e7d3`
+completed in 200.79 s on Bun 1.4.5. It reused the verified SDK output and
+used private staging without NTFS compression. The executable passed native
+identity verification. A separate cold `init` on that executable completed
+in 66.02 s in an isolated consumer.
+
+Record build time as a performance observation. Continue independent Runtime
+work with current functional evidence and reuse verified artifacts while their
+inputs match. Reopen build performance work for a reproducible error or
+confirmed redundant reads. Follow the existing [test watchdogs](../TESTING.md)
+and record download and verification, installer execution, and readiness
+readback as separate durations.
+
 ## Quick Windows build and system-command reference
 
 Build owner: `.github/workflows/agent-native-delivery.yml` and
