@@ -9,10 +9,12 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
 import path from 'node:path';
 import { open as openAsync } from 'node:fs/promises';
@@ -69,10 +71,10 @@ function hasControlCharacter(value: string) {
   return false;
 }
 
-export function resourceDirectory(directory: string, create = false) {
+function inspectResourceDirectory(directory: string, create = false): Stats {
   assert.equal(path.resolve(directory), directory, 'Resource directory must be canonical and absolute');
   const parent = path.dirname(directory);
-  if (parent !== directory) resourceDirectory(parent, create);
+  if (parent !== directory) inspectResourceDirectory(parent, create);
   let info = lstatSync(directory, { throwIfNoEntry: false });
   if (create && !info) {
     try {
@@ -83,6 +85,11 @@ export function resourceDirectory(directory: string, create = false) {
     info = lstatSync(directory);
   }
   assert.ok(info?.isDirectory() && !info.isSymbolicLink(), 'Resource directory is linked or missing');
+  return info!;
+}
+
+export function resourceDirectory(directory: string, create = false) {
+  inspectResourceDirectory(directory, create);
 }
 
 function hasErrorCode(error: unknown, code: string) {
@@ -90,22 +97,35 @@ function hasErrorCode(error: unknown, code: string) {
 }
 
 function privateDirectory(directory: string) {
-  resourceDirectory(directory);
+  const info = inspectResourceDirectory(directory);
   // Standard POSIX metadata is available only on those runtimes. This is not a Windows ACL or sandbox claim.
-  if (typeof process.getuid === 'function') {
-    const info = lstatSync(directory);
+  if (typeof process.getuid === 'function')
     assert.ok(info.uid === process.getuid() && (info.mode & 0o077) === 0, 'Resource cache permissions are not private');
+}
+
+function readIndexedBytes(descriptor: number, size: number): Buffer {
+  const bytes = Buffer.allocUnsafe(size);
+  let offset = 0;
+  while (offset < size) {
+    const count = readSync(descriptor, bytes, offset, size - offset, null);
+    assert.ok(count > 0, 'Resource changed during read');
+    offset += count;
   }
+  return bytes;
 }
 
 export function readResource(root: string, relative: string) {
-  const file = path.join(root, resourcePath(relative));
+  return readResourceAt(path.join(root, resourcePath(relative)), relative);
+}
+
+function readResourceAt(file: string, relative: string, expectedBytes?: number) {
   resourceDirectory(path.dirname(file));
   const before = lstatSync(file);
   assert.ok(
     before.isFile() && !before.isSymbolicLink() && before.nlink === 1,
     `Resource file must be regular and unlinked: ${relative}`,
   );
+  if (expectedBytes !== undefined) assert.equal(before.size, expectedBytes, 'Resource payload differs');
   const descriptor = openSync(file, 'r');
   let outcome: { readonly ok: true; readonly value: Buffer } | { readonly ok: false; readonly error: unknown };
   let closeFailure: { readonly error: unknown } | undefined;
@@ -115,7 +135,8 @@ export function readResource(root: string, relative: string) {
       opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1,
       'Resource identity changed',
     );
-    const bytes = readFileSync(descriptor),
+    if (expectedBytes !== undefined) assert.equal(opened.size, expectedBytes, 'Resource payload differs');
+    const bytes = expectedBytes === undefined ? readFileSync(descriptor) : readIndexedBytes(descriptor, expectedBytes),
       after = lstatSync(file);
     assert.ok(
       after.dev === opened.dev &&
@@ -238,11 +259,8 @@ function verifyResourceInventory(root: string, { files, directories }: ReturnTyp
       } else {
         const expected = files.get(relative);
         assert.ok(currentEntry.isFile() && expected, 'Resource tree contains an unknown file');
-        const bytes = readResource(root, relative);
-        assert.ok(
-          bytes.length === expected.bytes && resourceDigest(bytes) === expected.sha256,
-          'Resource payload differs',
-        );
+        const bytes = readResourceAt(file, relative, expected.bytes);
+        assert.ok(resourceDigest(bytes) === expected.sha256, 'Resource payload differs');
         found.add(relative);
       }
     }
