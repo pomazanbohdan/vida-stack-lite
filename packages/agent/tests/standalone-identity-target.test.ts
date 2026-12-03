@@ -94,7 +94,7 @@ test('standalone checks the captured dependency manifest against its pin and its
         mkdirSync(folder);
         const file = 'vida-agent-bun-' + identityTarget + (platform === 'win32' ? '.exe' : '');
         const payloadId = 'a'.repeat(64);
-        const writeProbe = (target: string) => {
+        const writeProbe = (target: string, addUntrackedOutput = false) => {
           const identity = JSON.stringify({
             schema: 'VidaStandaloneIdentity/v1',
             version: '1.2.3',
@@ -103,7 +103,8 @@ test('standalone checks the captured dependency manifest against its pin and its
             payloadId,
             resourceIndexDigest: payloadId,
           });
-          const body = `#!/bin/sh\nprintf '%s\\n' '${identity}'\n`;
+          const createOutput = addUntrackedOutput ? ': > "${0%/*}/untracked.txt"\n' : '';
+          const body = `#!/bin/sh\n${createOutput}printf '%s\\n' '${identity}'\n`;
           writeFileSync(path.join(folder, file), body);
           chmodSync(path.join(folder, file), 0o700);
           writeFileSync(
@@ -122,6 +123,9 @@ test('standalone checks the captured dependency manifest against its pin and its
         Object.defineProperty(process, 'platform', { value: platform, configurable: true });
         writeProbe(identityTarget);
         await verifyStandalone({ root, folder });
+        writeProbe(identityTarget, true);
+        await assert.rejects(verifyStandalone({ root, folder }), /output inventory changed during identity inspection/);
+        rmSync(path.join(folder, 'untracked.txt'));
         writeProbe(identityTarget === 'linux-x64' ? 'windows-x64' : 'linux-x64');
         await assert.rejects(verifyStandalone({ root, folder }));
         complete = true;
