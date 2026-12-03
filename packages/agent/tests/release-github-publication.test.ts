@@ -877,7 +877,7 @@ describe('published version baseline', () => {
       let completed = false;
       try {
         assert.equal(existsSync(diagnostic), false);
-        // The isolated consumer double exercises the real publisher-supplied client, without publication effects.
+        // Isolate the transport from repository scanning and publication effects.
         writeFileSync(
           script,
           `
@@ -886,9 +886,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 const root = ${JSON.stringify(repoRoot)};
-const { releaseSourceBinding, releaseJSON, releaseDigest } = await import(${JSON.stringify(moduleURL('packages/agent/bin/local-release-artifacts.ts'))});
+const artifactsURL = ${JSON.stringify(moduleURL('packages/agent/bin/local-release-artifacts.ts'))};
+const artifacts = await import(artifactsURL);
+const { releaseJSON, releaseDigest } = artifacts;
 const version = JSON.parse(readFileSync(path.join(root, 'packages/agent/package.json'), 'utf8')).version;
-const binding = releaseSourceBinding(root).source_binding;
+const binding = 'b'.repeat(64);
+let sourceReads = 0;
+mock.module(artifactsURL, () => ({ ...artifacts, releaseSourceBinding: observedRoot => {
+  assert.equal(observedRoot, root);
+  sourceReads++;
+  return { source_binding: binding };
+} }));
 const source = 'a'.repeat(40);
 const request = target => {
   const body = { schema: 'VidaCIDeliveryRequest/v1', operation_id: 'publisher-transport-unit', version,
@@ -930,7 +938,8 @@ await assert.rejects(() => main({ CI: 'true', GITHUB_ACTIONS: 'true', VIDA_NATIV
 }), error => error === stop);
 assert.equal(consumed, 1);
 assert.equal(storageCalls, 1);
-console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCalls }));
+assert.equal(sourceReads, 1);
+console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCalls, binding_reads: sourceReads }));
 `,
           { flag: 'wx' },
         );
@@ -958,6 +967,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
         assert.ok(isRecord(proof));
         assert.equal(proof.publisher_full_mode, true);
         assert.equal(proof.storage_calls, 1);
+        assert.equal(proof.binding_reads, 1);
         completed = true;
       } finally {
         if (completed) {
