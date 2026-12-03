@@ -539,6 +539,9 @@ Reuse `VidaNativeInstallationResult/v1` for the installer's actual version,
 byte-integrity and cleanup result. Confirm effective PATH once. Do not repeat
 native version/hash reads or project recovery inspection during installation.
 Project readiness is a separate supported work operation.
+When measuring delivery time, record artifact acquisition, installer execution
+and project readiness separately. Use the existing qualified artifact and one
+installer result for both the delivery record and timing review.
 Change file namespaces separately from public command names and `--kind`
 arguments. Keep those command identities as exact supported values.
 
