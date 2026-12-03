@@ -419,7 +419,6 @@ async function ensureOwner(binding: LocalWorkItemBinding, owner: Owner, p: Retur
     (binding.access.fileExists(p.items, 'local work item store') &&
       binding.access.listFiles(p.items, 'local work item store').length > 0);
   if (hasAny) throw new TypeError('unowned or legacy work item data is preserved; explicit adoption is required');
-  await binding.access.ensureDirectoryAsync(p.root, 'local work item store');
   await binding.access.ensureDirectoryAsync(p.items, 'local work item store');
   await binding.access.ensureDirectoryAsync(join(p.root, '.local-work-item-operations'), 'local work item store');
   await writeNew(binding.access, p.owner, `${json(owner)}\n`);
@@ -624,8 +623,15 @@ async function recoverJournal(
       const item = decodeRecord(journal.record_text);
       if (counter.owner_digest !== ownerHash)
         return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason: 'counter owner changed' };
-      if (counter.next_number <= item.number)
+      if (counter.next_number <= item.number) {
+        if (counter.next_number !== item.number || journal.status !== 'pending' || journal.phase !== 'reserved')
+          return {
+            status: 'needs_reconciliation',
+            operation_id: journal.operation_id,
+            reason: 'product counter is behind the recorded reservation',
+          };
         await replace(binding.access, p.counter, counterRaw, `${json({ ...counter, next_number: item.number + 1 })}\n`);
+      }
     } catch {
       return {
         status: 'needs_reconciliation',
@@ -816,7 +822,8 @@ async function applyOperation(
           : false;
     if (operation === 'create' && !preexistingOwner && parentWasRequested)
       return { status: 'rejected', reason: 'parent does not exist in an absent store' };
-    await binding.access.ensureDirectoryAsync(p.root, 'local work item store');
+    if (p.root === '.') binding.access.assertDirectory(p.root, 'local work item store');
+    else await binding.access.ensureDirectoryAsync(p.root, 'local work item store');
     const outcome = await binding.access.withExclusiveLockAsync<LocalWorkItemOutcome>(
       p.lock,
       'local work item store',

@@ -378,13 +378,14 @@ localWorkItemTest(
   async () => {
     const fixture = await createLocalWorkItemFixture({ mode: 'any' });
     const binding = fixture.binding;
-    const created = await createLocalWorkItem(binding, {
+    const createRequest: CreateLocalWorkItemRequest = {
       operation_id: 'c14-create-item',
       type_code: 'TASK',
       title: 'Original body',
       description: 'keep this body',
       provider_refs: { tracker: 'T-14' },
-    });
+    };
+    const created = await createLocalWorkItem(binding, createRequest);
     expect(created.status).toBe('applied');
     if (created.status !== 'applied') throw new Error('C14 initial create failed');
     const itemId = created.item.internal_id;
@@ -411,13 +412,7 @@ localWorkItemTest(
     });
     expect(reparented.status).toBe('applied');
     if (reparented.status !== 'applied') throw new Error('C14 reparent failed');
-    const retry = await createLocalWorkItem(binding, {
-      operation_id: 'c14-create-item',
-      type_code: 'TASK',
-      title: 'Original body',
-      description: 'keep this body',
-      provider_refs: { tracker: 'T-14' },
-    });
+    const retry = await createLocalWorkItem(binding, createRequest);
     expect(retry.status).toBe('already_applied');
     if (retry.status !== 'already_applied') throw new Error('C14 completed create retry was not recognized');
     expect(retry.item).toMatchObject({
@@ -444,6 +439,47 @@ localWorkItemTest(
     expect(fixture.binding.access.listFiles('work/items', 'C14 record inventory')).toHaveLength(2);
   },
   { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native refuses to reserve a rewound counter for completed creates',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const request: CreateLocalWorkItemRequest = {
+      operation_id: 'c20-first-create',
+      type_code: 'TASK',
+      title: 'First item',
+    };
+    const later: CreateLocalWorkItemRequest = {
+      operation_id: 'c20-second-create',
+      type_code: 'TASK',
+      title: 'Second item',
+    };
+    expect(await createLocalWorkItem(binding, request)).toMatchObject({ status: 'applied', item: { number: 1 } });
+    expect(await createLocalWorkItem(binding, later)).toMatchObject({ status: 'applied', item: { number: 2 } });
+
+    const access = binding.access;
+    const counterBefore = access.readText(counterPath, 'C20 counter preimage');
+    const firstJournal = access.readText(journalPath(request.operation_id), 'C20 first applied journal');
+    const secondJournal = access.readText(journalPath(later.operation_id), 'C20 second applied journal');
+    const rewound = JSON.stringify({ ...objectFromJson(counterBefore), next_number: 1 }) + '\n';
+    await access.replaceAtomicAsync(counterPath, digest(counterBefore), rewound, 'C20 controlled counter rewind');
+
+    expect(await createLocalWorkItem(binding, request)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'product counter is behind the recorded reservation',
+    });
+    expect(await resumeLocalWorkItemOperation(binding, later.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: later.operation_id,
+      reason: 'product counter is behind the recorded reservation',
+    });
+    expect(access.readText(counterPath, 'C20 unchanged rewound counter')).toBe(rewound);
+    expect(access.readText(journalPath(request.operation_id), 'C20 unchanged first journal')).toBe(firstJournal);
+    expect(access.readText(journalPath(later.operation_id), 'C20 unchanged second journal')).toBe(secondJournal);
+  },
+  { timeout_ms: 30_000, instrument: true },
 );
 
 localWorkItemTest(
@@ -577,7 +613,8 @@ localWorkItemTest(
     expect(first.status).toBe('needs_reconciliation');
     if (first.status !== 'needs_reconciliation') throw new Error('publication fault was not retained');
     const id = journalItemId(native, 'c17-original');
-    const journal = objectFromJson(native.readText(journalPath('c17-original'), 'C17 publishing journal'));
+    const journalBefore = native.readText(journalPath('c17-original'), 'C17 publishing journal');
+    const journal = objectFromJson(journalBefore);
     expect(journal.phase).toBe('publishing');
     expect(journal.status).toBe('pending');
     expectRecordAbsent(native, id);
@@ -598,6 +635,18 @@ localWorkItemTest(
     expectRecordAbsent(native, id);
     expect(native.listFiles('work/items', 'C17 unchanged record inventory')).toEqual([]);
     expect(native.fileExists(journalPath('c17-contender'), 'C17 contender journal witness')).toBe(false);
+
+    const counterBefore = native.readText(counterPath, 'C17 counter preimage');
+    const rewound = JSON.stringify({ ...objectFromJson(counterBefore), next_number: 1 }) + '\n';
+    await native.replaceAtomicAsync(counterPath, digest(counterBefore), rewound, 'C17 controlled counter rewind');
+    expect(await resumeLocalWorkItemOperation(binding, 'c17-original')).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: 'c17-original',
+      reason: 'product counter is behind the recorded reservation',
+    });
+    expect(native.readText(counterPath, 'C17 unchanged rewound counter')).toBe(rewound);
+    expect(native.readText(journalPath('c17-original'), 'C17 unchanged publishing journal')).toBe(journalBefore);
+    expectRecordAbsent(native, id);
   },
   { timeout_ms: 30_000, instrument: true },
 );

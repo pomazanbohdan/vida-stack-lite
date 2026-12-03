@@ -599,7 +599,8 @@ localWorkItemTest(
       title: 'Reparse target must remain untouched',
     });
     if (noFollow.status !== 'rejected') throw new Error(`no-follow result was ${noFollow.status}`);
-    expect(noFollow.reason).toMatch(/symlink|symbolic link|reparse/i);
+    // The Linux no-follow directory open can refuse a symlink with ENOTDIR.
+    expect(noFollow.reason).toMatch(/symlink|symbolic link|reparse|^ENOTDIR:/i);
     expect((await inspectLocalWorkItemStore(linkedBinding)).status).not.toBe('ready');
     expect(await readdir(targetFixture.root)).toEqual(targetBefore);
   },

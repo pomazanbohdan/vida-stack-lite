@@ -1,17 +1,20 @@
 # Runtime next actions
 
-Owner: runtime maintainers. Updated: 2026-11-23.
+Owner: runtime maintainers. Updated: 2026-12-03.
 Class: derived task queue. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
 
 ## Current delivery cycle
 
-**Active:** finish the Bun 1.4.5 cycle and its causal expired-owner repair.
-**Next:** resume Execution Catalog Task 1 through the delivered runtime.
+Active work covers Task 6 work operations and interrupted recovery. The Windows
+instruction resolver reports installed runtime 0.1.28. The WorkItem tests
+exercise the current Source checkout.
 Follow [one task per runtime-first delivery cycle](decisions/work-items/runtime-first-development.md).
 
-The installed runtime is v0.1.21. Fresh inspection of
+### Bun 1.4.5 expired-owner repair
+
+On installed runtime 0.1.21, inspection of
 `agent-bun-145-20261120-r2`, attempt 1, returned Work 8, Ledger 146 and
 Journal 19 with an expired lease, no pending actions and no recovery route.
 The Source repair passed 11 focused cases, including ordinary live suspension
@@ -96,8 +99,7 @@ in the repair record's `next-steps.retrieval.json`.
 
 The approved full model is active in this repository. Delivered runtime
 0.1.20 completed the historical Host-present adoption and public
-init reconciliation. The installed runtime is v0.1.21. Repository prefix
-is VIDA; products are agent/AGENT,
+init reconciliation. The repository prefix is VIDA. Products are agent/AGENT,
 codex/CODEX and powers/POWERS. The explicit local plugin-to-codex map is applied.
 The unchanged model values are in
 [the approved setup model](decisions/configuration/project-config.proposed.yaml).
@@ -108,21 +110,27 @@ The filename remains stable for existing references.
 | [Task 3, clean-init effect owner](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) | Delivered; C3 and R17/R18/R19 corrections included in current runtime | Retained local release-journal closeout and wider fault/recovery qualification; no repeat implementation. |
 | [Task 4, config/context adoption and Codex identity](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity) | Delivered; approved product model is active in the real repository as unified `AgentRuntimeConfig/v1` | Numeric, full-suite and wider recovery qualification remain open. |
 | [Task 5, interactive init/config/help and package parity](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity) | Delivered; fresh native init/configure/refusal/resume consumer passes | Physical TTY/SIGINT and wider qualification remain open. |
-| [Task 6, full-model qualification and repository adoption](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery) | Repository adoption and public init reconciliation completed on 0.1.20. On 2026-12-03 the paired qualification candidate passed SDK build, replay, adoption, configuration and staging checks on Windows and Linux. The initialized handoff passed on Linux and exceeded 60 seconds on Windows. The [local Windows x64 build](installation.md#windows-build-timing) completed in 200.79 s. | Continue functional qualification and verify the Windows handoff on the delivery commit within the declared watchdog, qualify and install the paired native release, finish the work-operation, interrupted-recovery and numeric checks, and record attributable user acceptance. |
+| [Task 6, full-model qualification and repository adoption](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery) | Repository adoption and public init reconciliation completed on 0.1.20. The paired candidate passed SDK build, replay, adoption, configuration and staging checks on both platforms. Initialized handoff passed on Source commit `94fc1c03` with Bun 1.4.5. The Linux test took 26.3 s and the Windows supervisor recorded 105.1 s within the 120 s watchdog. The [Windows build timing record](installation.md#windows-build-timing) covers standalone compilation. | Continue functional qualification on the exact delivery commit. Qualify and install the paired native release, finish the work-operation, interrupted-recovery and numeric checks, and record attributable user acceptance. |
 
 The [implementation plan](plans/runtime-project-model.md) describes these same
 tasks. Continue still-current work through the updated installed runtime with
 fresh admission and current configuration bindings; old ownership disposal
 grants no successor rights. Do not repeat completed implementation or init.
 
-Current LocalWorkItem Source checks cover two recovery corrections. Creation
-refuses a missing owned items directory before reserving a journal. Recovery
-requires the persisted store owner to match and refuses a reserved create
-while its items directory is missing. Windows Bun 1.4.5 passed 35 of 36
-WorkItem cases across the grouped and isolated checks, including all 11
-recovery cases. The strict two-product create reached its declared 15-second
-limit. See `.agent/work/task6-workitem-validation-20261203/WORK.md` for the
-receipts and retained outcomes.
+LocalWorkItem creation refuses a missing owned items directory before
+reserving a journal. Recovery requires the persisted store owner to match.
+Only a pending create in the reserved phase can advance an exact counter
+reservation. A completed or publishing create refuses an equal or lower
+counter before writing it. Explicit root storage uses the existing repository
+directory.
+
+On Bun 1.4.5, the Linux matrix recorded 32 passes and five failures. All five
+failed cases passed in fresh isolated runs, with the test updated to recognize
+the Linux `ENOTDIR` response for a no-follow directory open. Windows passed
+all seven focused counter, recovery and root-storage cases. Its two-product
+case reached the 15 s deadline. The retained second store has its owner and
+lock with the counter absent. The receipts and original outcomes are in
+`.agent/work/task6-workitem-counter-20261203/WORK.md`.
 
 ## Execution catalog architecture
 
