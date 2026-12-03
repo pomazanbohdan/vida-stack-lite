@@ -62,18 +62,33 @@ describe('Windows push profile JUnit eligibility', () => {
 });
 
 describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
-  test.each(['static', 'tests'])('refuses maintained input drift during %s', async (phase) => {
+  test.each(['static', 'tests'])('isolates Git and refuses input drift during %s', async (phase) => {
     const scratchRoot = path.join(packageRoot, '.tmp');
     await mkdir(scratchRoot, { recursive: true });
     const fixture = await mkdtemp(path.join(scratchRoot, 'windows-push-inputs-'));
     const tracked = path.join(fixture, 'tracked.txt');
+    const environment = {
+      ...process.env,
+      GIT_DIR: path.join(fixture, 'foreign.git'),
+      GIT_WORK_TREE: path.join(fixture, 'foreign-checkout'),
+      GIT_INDEX_FILE: path.join(fixture, 'foreign-index'),
+      VIDA_TEST_PROFILE_ENV: 'retained',
+    };
+    const childAssertions = [
+      "import assert from 'node:assert/strict';",
+      'assert.equal(process.env.GIT_DIR, undefined);',
+      'assert.equal(process.env.GIT_WORK_TREE, undefined);',
+      'assert.equal(process.env.GIT_INDEX_FILE, undefined);',
+      "assert.equal(process.env.VIDA_TEST_PROFILE_ENV, 'retained');",
+    ];
     await Promise.all(['bin', 'tests', 'tooling'].map((folder) => mkdir(path.join(fixture, folder))));
     await Promise.all([
       writeFile(tracked, 'before'),
-      writeFile(path.join(fixture, 'tooling/no-link-test-preload.ts'), ''),
+      writeFile(path.join(fixture, 'tooling/no-link-test-preload.ts'), childAssertions.join('\n')),
       writeFile(
         path.join(fixture, 'bin/bun.ts'),
         [
+          ...childAssertions,
           "import { writeFileSync } from 'node:fs';",
           "writeFileSync('static-ran', '');",
           phase === 'static' ? "writeFileSync('tracked.txt', 'after');" : '',
@@ -98,13 +113,14 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
       runWindowsPushProfile({
         packageRoot: fixture,
         bunExecutable: process.execPath,
-        environment: process.env,
+        environment,
         assertStableInputs() {
           assert.equal(readFileSync(tracked, 'utf8'), 'before', 'maintained input drift');
         },
       }),
       /maintained input drift/,
     );
+    assert.equal(environment.GIT_DIR, path.join(fixture, 'foreign.git'));
     assert.ok(existsSync(path.join(fixture, 'static-ran')));
     assert.equal(existsSync(path.join(fixture, 'tests-ran')), phase === 'tests');
   });

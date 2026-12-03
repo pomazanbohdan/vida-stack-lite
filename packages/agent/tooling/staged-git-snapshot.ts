@@ -311,7 +311,7 @@ function mountDependencies(snapshotRoot: string, mounts: readonly StagedDependen
   }
 }
 
-function isolatedToolEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function isolatedToolEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const isolated = { ...env };
   for (const key of redirectedGitEnvironment) delete isolated[key];
   return isolated;
