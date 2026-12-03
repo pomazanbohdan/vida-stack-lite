@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { rename } from 'node:fs/promises';
+import path from 'node:path';
 import { expect } from 'bun:test';
 import {
   createLocalWorkItem,
@@ -89,7 +91,8 @@ localWorkItemTest(
     expect(first.status).toBe('needs_reconciliation');
     if (first.status !== 'needs_reconciliation') throw new Error('create did not retain counter uncertainty');
     const id = journalItemId(native, 'c9-create');
-    const journal = objectFromJson(native.readText(journalPath('c9-create'), 'C9 journal witness'));
+    const journalBefore = native.readText(journalPath('c9-create'), 'C9 journal witness');
+    const journal = objectFromJson(journalBefore);
     expect(journal.phase).toBe('reserved');
     expect(journal.status).toBe('pending');
     expect(counterAtFault).not.toBeNull();
@@ -99,6 +102,21 @@ localWorkItemTest(
     expect(pending.status).toBe('needs_reconciliation');
     if (pending.status !== 'needs_reconciliation') throw new Error('unindexed pending store was not fenced');
     expect(pending.reason).toContain('derived index');
+
+    const items = path.resolve(fixture.root, 'work/items');
+    const heldItems = path.resolve(fixture.root, 'work/items.held');
+    for (const target of [items, heldItems]) {
+      const relative = path.relative(fixture.root, target);
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
+        throw new Error('fixture move escaped root');
+    }
+    await rename(items, heldItems);
+    expect((await resumeLocalWorkItemOperation(binding, 'c9-create')).status).toBe('needs_reconciliation');
+    expect(readIfPresent(native, counterPath)).toBe(counterAtFault);
+    expect(native.readText(journalPath('c9-create'), 'unchanged reserved journal')).toBe(journalBefore);
+    expect(native.fileExists('work/items', 'unchanged missing item directory')).toBe(false);
+    await rename(heldItems, items);
+
     const resumed = await resumeLocalWorkItemOperation(binding, 'c9-create');
     expect(resumed.status).toBe('applied');
     if (resumed.status !== 'applied') throw new Error('supported resume did not apply the reserved create');
@@ -339,6 +357,10 @@ localWorkItemTest(
     const ownerRefusal = await resumeLocalWorkItemOperation(driftBinding, 'c13-create');
     expect(ownerRefusal.status).toBe('needs_reconciliation');
     if (ownerRefusal.status !== 'needs_reconciliation') throw new Error('changed owner prefix was not fenced');
+    const staleOwnerRefusal = await resumeLocalWorkItemOperation(binding, 'c13-create');
+    expect(staleOwnerRefusal.status).toBe('needs_reconciliation');
+    if (staleOwnerRefusal.status !== 'needs_reconciliation') throw new Error('stored owner drift was not fenced');
+    expect(staleOwnerRefusal.reason).toContain('store owner or prefixes drifted');
     const ownerView = await inspectLocalWorkItemStore(driftBinding);
     expect(ownerView.status).toBe('needs_reconciliation');
     expect(native.readText(ownerPath, 'C13 preserved drifted owner')).toBe(ownerAfter);

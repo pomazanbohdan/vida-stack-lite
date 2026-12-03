@@ -115,6 +115,15 @@ tasks. Continue still-current work through the updated installed runtime with
 fresh admission and current configuration bindings; old ownership disposal
 grants no successor rights. Do not repeat completed implementation or init.
 
+Current LocalWorkItem Source checks cover two recovery corrections. Creation
+refuses a missing owned items directory before reserving a journal. Recovery
+requires the persisted store owner to match and refuses a reserved create
+while its items directory is missing. Windows Bun 1.4.5 passed 35 of 36
+WorkItem cases across the grouped and isolated checks, including all 11
+recovery cases. The strict two-product create reached its declared 15-second
+limit. See `.agent/work/task6-workitem-validation-20261203/WORK.md` for the
+receipts and retained outcomes.
+
 ## Execution catalog architecture
 
 The user's current design request selects a package baseline and repository-local

@@ -136,7 +136,20 @@ localWorkItemTest(
     await rename(source, retained);
     const emptyIndex = '# Local work items\n\n_No work items._\n';
     await access.replaceAtomicAsync('work/index.md', digest(indexBefore), emptyIndex, 'controlled empty derived index');
+    const counterPath = 'work/.local-work-item-counter.v1.json';
+    const operations = 'work/.local-work-item-operations';
+    const counterBefore = access.readText(counterPath, 'missing items counter preimage');
+    const operationsBefore = access.listFiles(operations, 'missing items operation preimage');
     expect((await inspectLocalWorkItemStore(fixture.binding)).status).toBe('needs_reconciliation');
+    const refused = await createLocalWorkItem(fixture.binding, {
+      operation_id: 'hardening-missing-items-create',
+      type_code: 'TASK',
+      title: 'Must not reserve a number while the owned directory is missing',
+    });
+    expect(refused.status).toBe('rejected');
+    expect(access.fileExists('work/items', 'missing owned item directory')).toBe(false);
+    expect(access.readText(counterPath, 'unchanged missing items counter')).toBe(counterBefore);
+    expect(access.listFiles(operations, 'unchanged missing items operations')).toEqual(operationsBefore);
     expect(access.readText(`work/items.retained/${fixture.item.internal_id}.md`, 'retained moved record')).toBe(
       recordBefore,
     );

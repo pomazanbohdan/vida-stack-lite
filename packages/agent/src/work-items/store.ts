@@ -259,7 +259,8 @@ function captureRequest(operation: Journal['operation'], input: LocalWorkItemReq
   return reparentRequestSchema.parse(structuredClone(input)) as ReparentLocalWorkItemRequest;
 }
 function readItems(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>): LocalWorkItemRecord[] {
-  if (!binding.access.fileExists(p.items, 'local work item store')) return [];
+  if (!binding.access.fileExists(p.items, 'local work item store'))
+    throw new TypeError('owned store item directory is missing');
   const names = binding.access.listFiles(p.items, 'local work item store');
   const records: LocalWorkItemRecord[] = [];
   for (const name of names) {
@@ -601,8 +602,16 @@ async function recoverJournal(
     };
   if (expectedDigest && journal.request_digest !== expectedDigest)
     return { status: 'rejected', reason: 'operation_id was reused with different input' };
+  const storedOwner = readOwner(binding, p);
+  if (!storedOwner || ownerDigest(storedOwner) !== ownerHash)
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: 'store owner or prefixes drifted',
+    };
   const path = p.record(journal.item_id);
   if (journal.operation === 'create') {
+    binding.access.assertDirectory(p.items, 'owned store item directory');
     const counterRaw = read(binding.access, p.counter);
     if (counterRaw === null)
       return {
@@ -999,8 +1008,6 @@ export async function resolveLocalWorkItem(
     return null;
   }
   if (ownerDigest(owner) !== ownerHash) throw new TypeError('store owner or prefixes drifted');
-  if (!binding.access.fileExists(p.items, 'local work item lookup'))
-    throw new TypeError('owned store item directory is missing');
   const items = readItems(binding, p);
   if ('uuid' in reference) return findRecord(items, reference.uuid) ?? null;
   const value = 'key' in reference ? reference.key : reference.alias;
@@ -1024,7 +1031,6 @@ export async function inspectLocalWorkItemStore(binding: LocalWorkItemBinding): 
       return { status: 'needs_reconciliation', reason: 'store owner or prefixes drifted' };
     if (
       !binding.access.fileExists(p.counter, 'local work item inspection') ||
-      !binding.access.fileExists(p.items, 'local work item inspection') ||
       !binding.access.fileExists(p.index, 'local work item inspection')
     ) {
       return {
