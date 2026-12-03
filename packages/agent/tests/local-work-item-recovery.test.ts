@@ -219,8 +219,41 @@ localWorkItemTest(
     if (!published) throw new Error('real record publication is missing');
     expect(published.number).toBe(1);
     expect(published.description).toBe('published body');
-    const resumed = await resumeLocalWorkItemOperation(binding, 'c11-create');
-    expect(resumed.status).toBe('applied');
+    const replacement = withAccess(ownerDriftedBinding(fixture.binding), {
+      readStableBytes() {
+        throw new Error('C11 recovery used replacement access after acquiring the original lock');
+      },
+    });
+    const recoveryProduct = structuredClone(fixture.binding.product);
+    let recoveryInput = withAccess(
+      { ...fixture.binding, product: recoveryProduct },
+      {
+        async withExclusiveLockAsync(target, label, operation) {
+          return native.withExclusiveLockAsync(target, label, () => {
+            recoveryProduct.work_items.enabled_types.length = 0;
+            recoveryInput = replacement;
+            return operation();
+          });
+        },
+      },
+    );
+    const resumed = await resumeLocalWorkItemOperation(
+      {
+        get access() {
+          return recoveryInput.access;
+        },
+        get repository() {
+          return recoveryInput.repository;
+        },
+        get product() {
+          return recoveryInput.product;
+        },
+      },
+      'c11-create',
+    );
+    expect(recoveryInput).toBe(replacement);
+    expect(recoveryProduct.work_items.enabled_types).toHaveLength(0);
+    expect(resumed).toMatchObject({ status: 'applied' });
     if (resumed.status !== 'applied') throw new Error('resume did not reconcile published record');
     expect(resumed.item).toMatchObject({ internal_id: id, number: 1 });
     const inspected = await inspectLocalWorkItemStore(binding);

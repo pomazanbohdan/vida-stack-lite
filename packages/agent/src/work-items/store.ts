@@ -188,22 +188,6 @@ function paths(binding: LocalWorkItemBinding) {
     index: join(root, 'index.md'),
   };
 }
-function bindingOwner(binding: LocalWorkItemBinding): Owner {
-  const model = productModelSchema.parse({
-    schema: 'ProductModel/v1',
-    version: 1,
-    repository: binding.repository,
-    projects: [binding.product],
-  });
-  return {
-    schema: 'LocalWorkItemStore/v1',
-    repository_id: model.repository.repository_id,
-    repository_prefix: model.repository.prefix,
-    project_id: binding.product.project_id,
-    project_prefix: binding.product.prefix,
-    storage_root: binding.product.work_items.storage_root,
-  };
-}
 function ownerDigest(owner: Owner): string {
   return hash(json(owner));
 }
@@ -235,29 +219,38 @@ async function writeNew(access: SafeRepositoryAccess, target: string, value: str
 async function replace(access: SafeRepositoryAccess, target: string, before: string, after: string): Promise<void> {
   await access.replaceAtomicAsync(target, hash(before), after, 'local work item store');
 }
-function validateBinding(binding: LocalWorkItemBinding): {
+function validateBinding(
+  input: LocalWorkItemBinding,
+  access = input.access,
+): {
+  binding: LocalWorkItemBinding;
   owner: Owner;
   ownerHash: string;
   p: ReturnType<typeof paths>;
 } {
-  binding.access.assertAvailable();
-  if (!binding.access.repository_root) throw new TypeError('safe repository access has no captured root');
-  const owner = bindingOwner(binding);
-  return { owner, ownerHash: ownerDigest(owner), p: paths(binding) };
-}
-function captureBinding(input: LocalWorkItemBinding): LocalWorkItemBinding {
-  const access = Object.freeze({ ...input.access });
   access.assertAvailable();
   if (!access.repository_root) throw new TypeError('safe repository access has no captured root');
   const model = productModelSchema.parse({
     schema: 'ProductModel/v1',
     version: 1,
-    repository: structuredClone(input.repository),
-    projects: [structuredClone(input.product)],
+    repository: input.repository,
+    projects: [input.product],
   });
   const product = model.projects[0];
   if (!product) throw new TypeError('product binding is missing');
-  return Object.freeze({ access, repository: model.repository, product });
+  const binding = Object.freeze({ access, repository: model.repository, product });
+  const owner: Owner = {
+    schema: 'LocalWorkItemStore/v1',
+    repository_id: binding.repository.repository_id,
+    repository_prefix: binding.repository.prefix,
+    project_id: binding.product.project_id,
+    project_prefix: binding.product.prefix,
+    storage_root: binding.product.work_items.storage_root,
+  };
+  return { binding, owner, ownerHash: ownerDigest(owner), p: paths(binding) };
+}
+function captureBinding(input: LocalWorkItemBinding): ReturnType<typeof validateBinding> {
+  return validateBinding(input, Object.freeze({ ...input.access }));
 }
 function captureRequest(operation: Journal['operation'], input: LocalWorkItemRequest): LocalWorkItemRequest {
   if (operation === 'create') return createRequestSchema.parse(structuredClone(input)) as CreateLocalWorkItemRequest;
@@ -820,14 +813,13 @@ async function applyOperation(
   ) => LocalWorkItemRecord,
 ): Promise<LocalWorkItemOutcome> {
   let effectUnknown = false;
-  let binding: LocalWorkItemBinding;
   let request: LocalWorkItemRequest;
   let validated: ReturnType<typeof validateBinding>;
   let policy: ReturnType<typeof validateProductHierarchy>;
   try {
-    binding = captureBinding(inputBinding);
+    validated = captureBinding(inputBinding);
+    const { binding } = validated;
     request = captureRequest(operation, inputRequest);
-    validated = validateBinding(binding);
     policy = validateProductHierarchy(binding.product.work_items.hierarchy, binding.product.work_items.enabled_types);
     if (!policy.ok) throw new TypeError('product hierarchy policy is invalid');
     if (operation === 'create' || operation === 'reclassify') {
@@ -842,7 +834,7 @@ async function applyOperation(
   } catch (error) {
     return { status: 'rejected', reason: error instanceof Error ? error.message : 'invalid binding or operation id' };
   }
-  const { ownerHash, p } = validated;
+  const { binding, ownerHash, p } = validated;
   const requestDigest = digestRequest(binding, operation, request);
   try {
     const preexistingOwner = readOwner(binding, p);
@@ -1069,10 +1061,10 @@ export function reparentLocalWorkItem(
 }
 
 export async function resolveLocalWorkItem(
-  binding: LocalWorkItemBinding,
+  inputBinding: LocalWorkItemBinding,
   reference: LocalWorkItemReference,
 ): Promise<LocalWorkItemRecord | null> {
-  const { ownerHash, p } = validateBinding(binding);
+  const { binding, ownerHash, p } = validateBinding(inputBinding);
   const owner = readOwner(binding, p);
   if (!owner) {
     if (hasUnownedStoreData(binding.access, p)) throw new TypeError('unowned work item data is present');
@@ -1084,9 +1076,9 @@ export async function resolveLocalWorkItem(
   const value = 'key' in reference ? reference.key : reference.alias;
   return items.find((item) => item.key === value || item.aliases.includes(value)) ?? null;
 }
-export async function inspectLocalWorkItemStore(binding: LocalWorkItemBinding): Promise<LocalWorkItemInspection> {
+export async function inspectLocalWorkItemStore(inputBinding: LocalWorkItemBinding): Promise<LocalWorkItemInspection> {
   try {
-    const { ownerHash, p } = validateBinding(binding);
+    const { binding, ownerHash, p } = validateBinding(inputBinding);
     const stored = readOwner(binding, p);
     if (!stored) {
       return hasUnownedStoreData(binding.access, p)
@@ -1134,14 +1126,15 @@ export async function inspectLocalWorkItemStore(binding: LocalWorkItemBinding): 
   }
 }
 export async function resumeLocalWorkItemOperation(
-  binding: LocalWorkItemBinding,
+  inputBinding: LocalWorkItemBinding,
   operation_id: string,
 ): Promise<LocalWorkItemOutcome> {
   try {
-    const validated = validateBinding(binding);
+    const validated = captureBinding(inputBinding);
+    const { binding, p } = validated;
     operationIdSchema.parse(operation_id);
-    const journalPath = validated.p.journal(operation_id);
-    return await binding.access.withExclusiveLockAsync(validated.p.lock, 'local work item recovery', () =>
+    const journalPath = p.journal(operation_id);
+    return await binding.access.withExclusiveLockAsync(p.lock, 'local work item recovery', () =>
       recoverJournal(binding, validated, journalPath, read(binding.access, journalPath)),
     );
   } catch (error) {

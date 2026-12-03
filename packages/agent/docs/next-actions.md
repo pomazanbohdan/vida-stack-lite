@@ -157,6 +157,13 @@ published both records. The fresh isolated run retained a pending
 publication for reconciliation. Both outcomes are recorded in
 `.agent/work/task6-workitem-counter-20261203/WORK.md`.
 
+Explicit WorkItem recovery captures the repository access and validated
+product model before taking the store lock. WorkItem mutations derive the
+owner and storage paths from that same model validation.
+Linux passed all 12 store cases and 15 of 17 grouped recovery cases. The
+two recovery cases that exceeded their limits passed separately within
+the same limits. Windows passed both binding and exact-retry controls.
+
 ## Execution catalog architecture
 
 The user's current design request selects a package baseline and repository-local

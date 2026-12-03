@@ -4193,6 +4193,11 @@ postimage regression interrupts counter reservation and changes reserved
 record bytes with the original digest. It verifies the refusal preserves the
 journal, counter and index and leaves the record absent.
 
+The after-record-publication control changes the caller's enabled types and
+access after the original native lock is acquired. Recovery must finish
+under that lock using the original validated binding and preserve the
+published record identity on exact retry.
+
 The first-create recovery case interrupts the owner write and then the
 counter write in the same journal. Recovery must preserve the UUID, allocate
 number 1 once and leave a ready store after exact retry. The custody control
