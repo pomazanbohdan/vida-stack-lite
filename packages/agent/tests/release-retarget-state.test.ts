@@ -7817,6 +7817,36 @@ test('the approved pair stages provider-bound targets before retarget and format
   }
 });
 
+test('retarget proof uses the manifest bytes covered by the stage seal', async () => {
+  const value = await fixture();
+  let complete = false;
+  try {
+    await value.stage();
+    const relative = folder + '/retarget/candidate/payload/dist/standalone/manifest.json';
+    const sealed = read(value.root, relative);
+    const manifest: unknown = JSON.parse(sealed.toString('utf8'));
+    assert.ok(isFixtureRecord(manifest));
+    const other = Buffer.from(json({ ...manifest, payloadId: sha('different manifest read') }));
+    const readReleaseBytes = releaseArtifacts.readReleaseBytes;
+    const reread = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((root, file, limit) =>
+      root === value.root && file === relative ? other : readReleaseBytes(root, file, limit),
+    );
+    try {
+      assert.equal(readNativeRetargetCandidate(value.input).manifest_sha256, sha(sealed));
+    } finally {
+      reread.mockRestore();
+    }
+    write(value.root, relative, other);
+    assert.throws(() => readNativeRetargetCandidate(value.input), /candidate stage changed/);
+    complete = true;
+  } finally {
+    if (complete) {
+      rmSync(value.root, { recursive: true, force: true });
+      roots.delete(value.root);
+    }
+  }
+});
+
 test('two target-specific stages retain separate independently validated bytes', async () => {
   const value = await fixture();
   let complete = false;

@@ -47,6 +47,7 @@ type ReadObservation = {
   kind?: 'directory';
   sourceRoot?: string | undefined;
 };
+type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
 type JsonRecord = Record<string, unknown>;
 type EligibleRelease = {
   operation_id: string;
@@ -295,7 +296,13 @@ function visitReleaseFiles(
 function inventory(
   root: string,
   relative: string,
-  validated?: ReadonlyMap<string, ReadObservation>,
+  {
+    validated,
+    capture,
+  }: {
+    validated?: ReadonlyMap<string, ReadObservation>;
+    capture?: InventoryCapture | undefined;
+  } = {},
 ): ReadObservation[] {
   const result: ReadObservation[] = [];
   visitReleaseFiles(root, relative, (file, entry) => {
@@ -309,11 +316,33 @@ function inventory(
       result.push(prior);
     } else {
       require(stat.isFile() && stat.nlink === 1, 'repair input must be regular');
-      result.push({ path: file, sha256: sha(entry.read(binaryLimit)), identity: identityOf(stat) });
+      const retained = capture?.has(file) ? capture : undefined;
+      const bytes = entry.read(retained ? textLimit : binaryLimit);
+      const sha256 = sha(bytes);
+      retained?.set(file, { bytes, sha256 });
+      result.push({ path: file, sha256, identity: identityOf(stat) });
     }
   });
   require(!validated || result.length === validated.size, 'candidate staged inventory changed');
   return result;
+}
+
+function captureNativeMetadata(folder: string) {
+  const manifestPath = folder + '/payload/dist/standalone/manifest.json';
+  const pinPath = folder + '/payload/.bun-version';
+  const files: InventoryCapture = new Map([
+    [manifestPath, null],
+    [pinPath, null],
+  ]);
+  return {
+    files,
+    read() {
+      const manifest = files.get(manifestPath);
+      const pin = files.get(pinPath);
+      require(manifest && pin, 'candidate native metadata missing');
+      return { manifest, pin: pin.bytes.toString('utf8').trim() };
+    },
+  };
 }
 
 function retargetSourceManifest(sourceRoot: string, committedSource?: CommittedReleaseEvidence): unknown {
@@ -418,6 +447,7 @@ function candidateSeal(
   root: string,
   operation: string,
   target?: NativeReleaseTarget,
+  capture?: InventoryCapture,
 ): { seal: RetargetSeal; observations: ReadObservation[] } {
   const folder = candidateFolder(operation, target);
   const sealPath = folder + '/seal.json';
@@ -429,7 +459,7 @@ function candidateSeal(
   );
   if (target !== undefined) require(sealValue.target === target, 'candidate sealed target differs');
   assertCandidateSealFields(sealValue, operation);
-  const entries = inventory(root, folder);
+  const entries = inventory(root, folder, { capture });
   const sealObservation = entries.find((entry) => entry.path === sealPath);
   require(sealObservation && sealObservation.sha256 === sha(sealBytes), 'candidate seal changed during inventory');
   const actual = entries.filter((entry) => entry.path !== sealPath);
@@ -617,7 +647,9 @@ export function readNativeRetargetCandidate({
     sameObservations(root, eligibilityObservations);
   }
   if (published) assertReleaseRetargetSettled(root, operation);
-  const { seal, observations } = candidateSeal(root, operation, target);
+  const folder = candidateFolder(operation, target);
+  const metadata = captureNativeMetadata(folder);
+  const { seal, observations } = candidateSeal(root, operation, target, metadata.files);
   observations.push(...eligibilityObservations);
   const source = committedSource || boundSource ? null : releaseSourceBinding(sourceTree, true);
   const sourceBinding = boundSource
@@ -627,14 +659,8 @@ export function readNativeRetargetCandidate({
   require(isRecord(packageManifest) &&
     seal.version === packageManifest.version &&
     seal.source_binding === sourceBinding, 'candidate Source differs');
-  const folder = candidateFolder(operation, target);
-  const manifestPath = folder + '/payload/dist/standalone/manifest.json';
-  const manifestBytes = read(root, manifestPath);
-  /* @type {unknown} */
-  const manifestValue: unknown = JSON.parse(manifestBytes.toString('utf8'));
-  const pin = read(root, folder + '/payload/.bun-version')
-    .toString('utf8')
-    .trim();
+  const { manifest: observedManifest, pin } = metadata.read();
+  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
   require(parseReleaseVersion(pin) !== null &&
     isRecord(packageManifest.engines) &&
     packageManifest.engines.bun === pin &&
@@ -681,7 +707,7 @@ export function readNativeRetargetCandidate({
     pack_metadata: seal.pack_metadata,
     archive_sha256: seal.archive_sha256,
     manifest,
-    manifest_sha256: sha(manifestBytes),
+    manifest_sha256: observedManifest.sha256,
     asset: { ...manifest.asset, path: releasePath(root, assetPath), relative, target: manifest.target },
     observations,
   };
@@ -821,7 +847,8 @@ export async function stageNativeRetargetCandidate({
     },
   });
   sameObservations(root, [input, archive]);
-  const payload = inventory(root, folder + '/payload');
+  const metadata = captureNativeMetadata(folder);
+  const payload = inventory(root, folder + '/payload', { capture: metadata.files });
   require(payload.length === files.length, 'candidate payload inventory differs');
   const sourceDigests = new Map(sourceEntries.map(({ path: file, sha256 }) => [file, sha256]));
   for (const entry of payload) {
@@ -833,15 +860,10 @@ export async function stageNativeRetargetCandidate({
       require(expected === entry.sha256, 'candidate packaged Source differs');
     }
   }
-  const pin = read(root, folder + '/payload/.bun-version')
-    .toString('utf8')
-    .trim();
+  const { manifest: observedManifest, pin } = metadata.read();
   require(parseReleaseVersion(pin) !== null, 'candidate source Bun pin differs');
-  const native = nativeManifest(
-    object(root, folder + '/payload/dist/standalone/manifest.json'),
-    candidate.version,
-    pin,
-  );
+  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
+  const native = nativeManifest(manifestValue, candidate.version, pin);
   if (candidate.target !== undefined) require(native.target === candidate.target, 'candidate manifest target differs');
   const packageRoot = path.join(sourceTree, 'packages/agent');
   assertNativeBuildInputs(
@@ -865,7 +887,7 @@ export async function stageNativeRetargetCandidate({
   guardStage();
   sameObservations(root, [input, archive]);
   const validated = new Map([archive, ...payload].map((entry) => [entry.path, entry]));
-  const entries = inventory(root, folder, validated).map(({ path: file, sha256 }) => ({ path: file, sha256 }));
+  const entries = inventory(root, folder, { validated }).map(({ path: file, sha256 }) => ({ path: file, sha256 }));
   await api.create(
     folder + '/seal.json',
     json(
