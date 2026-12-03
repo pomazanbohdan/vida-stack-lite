@@ -11435,10 +11435,17 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const afterDenied = inspectReplacementState();
         expect(afterDenied).toEqual(beforeDenied);
         writeFileSync(reportPath, JSON.stringify(observation(summary)), { flag: 'wx' });
-        const reported = requireRecord(
-          await run([...args, ...expected(requireStateVersion(issued.state_version)), '--report', reportPath]),
-          'replacement public report',
-        );
+        const reportOpens = spyOn(fs, 'openSync');
+        let reported: Record<string, unknown>;
+        try {
+          reported = requireRecord(
+            await run([...args, ...expected(requireStateVersion(issued.state_version)), '--report', reportPath]),
+            'replacement public report',
+          );
+          expect(reportOpens.mock.calls.filter(([file]) => file === reportPath)).toHaveLength(1);
+        } finally {
+          reportOpens.mockRestore();
+        }
         expect(reported.status).toBe('replacement_observed');
         expect(reported.prior_issue_outcome).toBe('unknown');
         expect(reported.issued_actions).toEqual([]);

@@ -8128,8 +8128,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
       scope_digest: scopeDigest,
     };
     const selection = { ...selectionBase, project: pathProject.project_id };
-    const ledger = openConfiguredMastraSessionLedger(values.project_root);
     const reportValue = values.report ? readBoundedReport(values.report) : undefined;
+    const ledger = openConfiguredMastraSessionLedger(values.project_root);
     if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
       try {
         const observation = parseSessionBridgeObservation(reportValue);
@@ -8308,7 +8308,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         let status = 'continuation_prewrite_ready';
         let issuedNow = false;
         if (values.report) {
-          const observed = parseSessionBridgeObservation(readBoundedReport(values.report));
+          const observed = parseSessionBridgeObservation(reportValue);
           const issued = current.items.find((item) => item.request.action_id === observed.action_id);
           if (!issued && ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observed))
             return {
@@ -8584,7 +8584,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review Journal version is stale.');
           }
           if (values.report) {
-            const observation = parseSessionBridgeObservation(readBoundedReport(values.report));
+            const observation = parseSessionBridgeObservation(reportValue);
             if (
               reviewLookup.action_status === 'unissued' ||
               observation.action_id !== actionRequest.action_id ||
@@ -8784,7 +8784,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
           const next = values.issue_wave
             ? issueFinalAssuranceWave(assurance.state)
-            : reportFinalAssurance(assurance.state, readBoundedReport(requireOption(values.report, '--report')));
+            : reportFinalAssurance(assurance.state, reportValue);
           const duplicate = canonicalJsonDigest(next) === canonicalJsonDigest(assurance.state);
           if (!duplicate) {
             if (assurance.version.revision !== expected.revision || assurance.version.digest !== expected.digest)
@@ -9485,9 +9485,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const replacementPlan =
           replacement &&
           ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, replacement.request.action_id);
-        const replacementReport = values.report
-          ? parseSessionBridgeObservation(readBoundedReport(values.report))
-          : null;
+        const replacementReport = values.report ? parseSessionBridgeObservation(reportValue) : null;
         const activeReplacement =
           replacementReport &&
           paused?.state.items.find(
