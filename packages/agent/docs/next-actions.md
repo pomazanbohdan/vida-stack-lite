@@ -389,9 +389,11 @@ cache change using the verified executable's pinned Bun. See
 `.agent/work/task6-windows-native-20261203/WORK.md#offline-windows-resource-discovery`.
 
 Repeat offline discovery with a native package that includes the correction.
-Windows rollback through the maintained installer owner also remains open.
-The installer has no isolation mode, so mutating install, update, rollback
-and uninstall cases stay unexercised. Reuse matching Task 6 evidence for
+The Windows rollback correction restores hash-matching originals after a
+partial executable or receipt replacement. Source checks on PowerShell 5.1
+and 7 verified replacement states and preserved conflicts for reconciliation.
+Full native install, update, rollback and uninstall qualification remains
+open in an isolated Windows environment. Reuse matching Task 6 evidence for
 shared scenarios. Preserve ambiguous effects for their reconciliation owner.
 
 Completion: each claimed recovery/offline path has attributable native evidence.

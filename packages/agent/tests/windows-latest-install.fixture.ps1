@@ -8,7 +8,7 @@ $tokens = $null
 $parseErrors = $null
 $scriptAst = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Installer), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-foreach ($name in @('Assert-SafePath', 'Get-FileDigest', 'Copy-Limited', 'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease')) {
+foreach ($name in @('Assert-SafePath', 'Get-FileDigest', 'Restore-InstallReplacement', 'Copy-Limited', 'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease')) {
     $definitions = @($scriptAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
     if ($definitions.Count -ne 1) { throw "Expected one maintained function: $name" }
     . ([scriptblock]::Create($definitions[0].Extent.Text))
@@ -183,8 +183,44 @@ try {
         Expect-Failure { [void](Copy-Limited $slowInput $slowOutput 1024 $slowClock 5) } 'time limit'
         if ($slowInput.Reads -ne 2 -or $slowOutput.Length -ne 1) { throw 'A read exceeding the limit wrote bytes or started another read.' }
     } finally { $slowInput.Dispose(); $slowOutput.Dispose() }
+    $candidateHash = Hash (Utf8 'candidate')
+    $replacementCases = @(
+        @{ Name='before-update'; Initial=@('prior','candidate',''); Prior='prior'; Restored=$false },
+        @{ Name='displaced-prior'; Initial=@('','candidate','prior'); Prior='prior'; Restored=$true },
+        @{ Name='published-update'; Initial=@('candidate','','prior'); Prior='prior'; Restored=$true },
+        @{ Name='before-install'; Initial=@('','candidate',''); Prior=''; Restored=$false },
+        @{ Name='published-install'; Initial=@('candidate','',''); Prior=''; Restored=$true },
+        @{ Name='same-bytes-update'; Initial=@('candidate','','candidate'); Prior='candidate'; Restored=$true },
+        @{ Name='foreign-target'; Initial=@('foreign','','prior'); Prior='prior'; Refused=$true },
+        @{ Name='foreign-staged'; Initial=@('candidate','foreign','prior'); Prior='prior'; Refused=$true },
+        @{ Name='foreign-backup'; Initial=@('','candidate','foreign'); Prior='prior'; Refused=$true }
+    )
+    foreach ($case in $replacementCases) {
+        $caseRoot = Join-Path $root $case.Name
+        [void][IO.Directory]::CreateDirectory($caseRoot)
+        $target, $staged, $previous = @('target', 'staged', 'previous') | ForEach-Object { Join-Path $caseRoot $_ }
+        $paths = @($target, $staged, $previous)
+        for ($index = 0; $index -lt $paths.Count; $index++) {
+            if ($case.Initial[$index]) { [IO.File]::WriteAllText($paths[$index], $case.Initial[$index]) }
+        }
+        $originalHash = if ($case.Prior) { Hash (Utf8 $case.Prior) } else { '' }
+        if ($case.Refused) {
+            Expect-Failure { Restore-InstallReplacement $target $staged $previous $candidateHash $originalHash } 'Replacement files differ'
+            $expected = $case.Initial
+        } else {
+            $restored = Restore-InstallReplacement $target $staged $previous $candidateHash $originalHash
+            if ($restored -isnot [bool] -or $restored -ne $case.Restored) { throw "Wrong rollback outcome for $($case.Name)." }
+            $expected = @($case.Prior, 'candidate', '')
+        }
+        for ($index = 0; $index -lt $paths.Count; $index++) {
+            $actual = if ([IO.File]::Exists($paths[$index])) { [IO.File]::ReadAllText($paths[$index]) } else { '' }
+            if ($actual -cne $expected[$index]) { throw "Rollback changed the wrong bytes for $($case.Name)." }
+        }
+    }
+    Expect-Failure { Get-FileDigest $root -AllowMissing } 'Invalid input or installation file'
     $completed = $true
     Write-Output 'PASS: latest selection, tag-bound assets, digest checks, redirects and timeout settings'
+    Write-Output 'PASS: nine replacement rollback states and non-file refusal'
 } finally {
     if ($completed) { Remove-Item -LiteralPath $root -Recurse -Force }
     else { Write-Warning "Retained failed fixture: $root" }

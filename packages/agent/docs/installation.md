@@ -91,6 +91,12 @@ replaces the fixed command with a transient previous copy. Observe installed
 version/bytes and effective PATH. Preserve uncertainty before retry. Qualification
 and installation do not grant user Runtime acceptance or consumer initialization.
 
+After a replacement error, the Windows adapter compares the executable and
+receipt with their original and staged hashes. It can restore an original
+that moved to its backup before the error, even if the target is now absent.
+Rollback verifies the restored bytes and keeps the candidate for inspection.
+Conflicting bytes leave the recovery files in place for reconciliation.
+
 The final native delivery manifest must bind the exact qualified asset, target,
 destination, PATH ordering, prior-install preservation, rollback and postchecks.
 Installation records the selected installed bytes, version and effective PATH. No test suite or prerequisite probe runs.

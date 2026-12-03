@@ -15,14 +15,16 @@ $pending = Join-Path $binRoot 'vida-agent.pending'
 $backup = Join-Path $binRoot 'vida-agent.previous'
 $lockPath = Join-Path $binRoot 'installation.lock'
 $lock = $null
-$published = $false
+$replacementStarted = $false
 $committed = $false
 $candidateHash = $null
 $priorHash = $null
+$priorReceiptHash = ''
+$receiptCandidateHash = $null
 $stage = $null
 $pathChanged = $false
 $uninstallStaged = $false
-$oldUserPath = [Environment]::GetEnvironmentVariable('Path','User')
+$oldUserPath = $null
 $writtenUserPath = $null
 
 function Assert-SafePath([string] $Path) {
@@ -37,11 +39,35 @@ function Assert-SafePath([string] $Path) {
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
 }
-function Get-FileDigest([string] $Path) {
-    Assert-SafePath $Path
-    $item = Get-Item -LiteralPath $Path -Force
+function Get-FileDigest([string] $Path, [switch] $AllowMissing) {
+    $absolute = [IO.Path]::GetFullPath($Path)
+    $parent = [IO.Path]::GetDirectoryName($absolute)
+    if ($parent) { Assert-SafePath $parent }
+    try { $item = Get-Item -LiteralPath $absolute -Force -ErrorAction Stop }
+    catch [Management.Automation.ItemNotFoundException] {
+        if ($AllowMissing) { return '' }
+        throw
+    }
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType) { throw 'Input or installation path is linked.' }
     if ($item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 268435456) { throw 'Invalid input or installation file.' }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    return (Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash
+}
+function Restore-InstallReplacement([string] $Target, [string] $Staged, [string] $Previous, [string] $CandidateHash, [string] $OriginalHash) {
+    $targetHash = Get-FileDigest $Target -AllowMissing
+    $stagedHash = Get-FileDigest $Staged -AllowMissing
+    $previousHash = Get-FileDigest $Previous -AllowMissing
+    if ($targetHash -ieq $OriginalHash -and $stagedHash -ieq $CandidateHash -and -not $previousHash) { return $false }
+    if (-not $targetHash -and $stagedHash -ieq $CandidateHash -and $OriginalHash -and $previousHash -ieq $OriginalHash) {
+        [IO.File]::Move($Previous, $Target)
+    } elseif ($targetHash -ieq $CandidateHash -and -not $stagedHash -and $previousHash -ieq $OriginalHash) {
+        if ($OriginalHash) { [IO.File]::Replace($Previous, $Target, $Staged) }
+        else { [IO.File]::Move($Target, $Staged) }
+    } else { throw 'Replacement files differ from their recorded hashes; preserve recovery files.' }
+    if ((Get-FileDigest $Target -AllowMissing) -ine $OriginalHash -or
+        (Get-FileDigest $Staged) -ine $CandidateHash -or (Get-FileDigest $Previous -AllowMissing)) {
+        throw 'Rollback readback differs; preserve recovery files.'
+    }
+    return $true
 }
 function Copy-Limited([IO.Stream] $InputStream, [IO.Stream] $OutputStream, [long] $MaximumBytes, [Diagnostics.Stopwatch] $Clock = $null, [long] $MaximumMilliseconds = 0) {
     $buffer = New-Object byte[] 65536
@@ -321,11 +347,10 @@ try {
     if ($hasManifest -and ($manifest -isnot [pscustomobject] -or $manifest.asset -isnot [pscustomobject] -or $manifest.schema -cne 'VidaStandaloneBuild/v1' -or $manifest.target -cne 'bun-windows-x64' -or $manifest.asset.file -cne 'vida-agent-bun-windows-x64.exe' -or $manifest.asset.sha256 -ine $candidateHash -or $manifest.asset.bytes -ne (Get-Item -LiteralPath $pending).Length)) { throw 'Native bytes differ from the manifest.' }
     if ($latestVersion -and (-not $hasManifest -or $manifest.version -cne $latestVersion -or
         (Get-FileDigest (Join-Path $stage 'manifest.json')) -ine $latestManifestHash)) { throw 'Selected release manifest changed.' }
-    if ($exists) {
-        if ((Get-FileDigest $command) -ine $priorHash) { throw 'Installed file changed before replacement.' }
-        [IO.File]::Replace($pending, $command, $backup)
-    } else { [IO.File]::Move($pending, $command) }
-    $published = $true
+    if ($exists -and (Get-FileDigest $command) -ine $priorHash) { throw 'Installed file changed before replacement.' }
+    $replacementStarted = $true
+    if ($exists) { [IO.File]::Replace($pending, $command, $backup) }
+    else { [IO.File]::Move($pending, $command) }
     $version = Invoke-Native 'version'
     if ($hasManifest -and $version.version -cne $manifest.version) { throw 'Installed version differs from the selected manifest.' }
     if ($version.schema -cne 'VidaAgentPackage/v1' -or $version.name -cne 'vida-agent' -or (Get-FileDigest $command) -ine $candidateHash) { throw 'Installed native postcheck failed.' }
@@ -341,6 +366,8 @@ try {
     $receipt = @{ path=$command; sha256=$candidateHash; path_added=[bool]$pathAdded } | ConvertTo-Json
     $receiptTemporary = Join-Path $stage 'installation.json'
     [IO.File]::WriteAllText($receiptTemporary, $receipt)
+    if ((Get-FileDigest $receiptPath -AllowMissing) -ine $priorReceiptHash) { throw 'Installation receipt changed before replacement.' }
+    $receiptCandidateHash = Get-FileDigest $receiptTemporary
     if ($priorReceipt) { [IO.File]::Replace($receiptTemporary, $receiptPath, $receiptPrevious) }
     else { [IO.File]::Move($receiptTemporary, $receiptPath) }
     $committed = $true
@@ -371,13 +398,14 @@ try {
             Write-Warning 'Uninstall rolled back; inspect retained staging before retry.'
         } catch { Write-Warning 'Uninstall recovery is UNKNOWN. Retain all files.' }
     }
-    if ($published -and -not $committed) {
+    if ($replacementStarted -and -not $committed) {
         try {
-            if ((Get-FileDigest $command) -ine $candidateHash) { throw 'Target drifted; preserve recovery files.' }
-            if ($exists -and (Get-FileDigest $backup) -ieq $priorHash) { [IO.File]::Replace($backup, $command, $pending) }
-            elseif (-not $exists) { [IO.File]::Move($command, $pending) }
-            else { throw 'Prior file differs; preserve recovery files.' }
-            Write-Warning 'Native replacement rolled back. Inspect retained files before retry.'
+            $receiptRestored = $false
+            if ($receiptCandidateHash) {
+                $receiptRestored = Restore-InstallReplacement $receiptPath $receiptTemporary $receiptPrevious $receiptCandidateHash $priorReceiptHash
+            }
+            $binaryRestored = Restore-InstallReplacement $command $pending $backup $candidateHash $priorHash
+            if ($receiptRestored -or $binaryRestored) { Write-Warning 'Native replacement rolled back. Inspect retained files before retry.' }
         } catch { Write-Warning 'Recovery is UNKNOWN. Retain all installation files and inspect before retry.' }
     }
     if ($stage -and (Test-Path -LiteralPath $stage)) {
