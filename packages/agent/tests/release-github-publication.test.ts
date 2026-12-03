@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
+import JSZip from 'jszip';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,7 +25,12 @@ import {
   type PublicationIdentity,
   type PublicationProducer,
 } from '../../../tooling/agent/release-github-publication.ts';
-import { recordCIDeliveryRequest, type CIDeliveryRequest } from '../../../tooling/agent/release-ci-evidence.ts';
+import {
+  recordCIDeliveryRequest,
+  observeGitHubPublisherAttempt,
+  validateGitHubPublicationReceiptBytes,
+  type CIDeliveryRequest,
+} from '../../../tooling/agent/release-ci-evidence.ts';
 import { main as releaseMain } from '../../../tooling/agent/release-local.ts';
 import {
   main as publisherMain,
@@ -252,6 +258,118 @@ function observe(
 ) {
   return observePublishedRelease({ api, operation_id: identity.operation_id, version: identity.version, requests });
 }
+
+test('publisher receipt joins the independently observed hosted release', async () => {
+  const api = new MemoryGitHub();
+  const receipt = await publish(api, managedAssets);
+  const observed = await observe(api);
+  const root = path.resolve(import.meta.dir, '../../..');
+  const workflow = Buffer.from('publisher workflow fixture');
+  const policy = {
+    repository: 'pomazanbohdan/vida-stack-lite',
+    repository_id: 1234,
+    workflow_id: 7,
+    source_commit: identity.source_commit,
+    workflow_path: '.github/workflows/agent-native-delivery.yml',
+    workflow_sha256: releaseDigest(workflow),
+    job: 'unused',
+    steps: [],
+  };
+  const run = {
+    id: 123,
+    run_attempt: 2,
+    repository: { id: 1234, full_name: policy.repository },
+    head_repository: { id: 1234 },
+    workflow_id: 7,
+    path: policy.workflow_path,
+    event: 'workflow_dispatch',
+    status: 'completed',
+    conclusion: 'success',
+    head_sha: identity.source_commit,
+  };
+  const job = {
+    id: 55,
+    name: 'publish-public-release',
+    run_id: 123,
+    run_attempt: 2,
+    status: 'completed',
+    conclusion: 'success',
+    started_at: '2026-10-30T12:00:00Z',
+    completed_at: '2026-10-30T12:01:00Z',
+    steps: [
+      {
+        name: 'publish-release',
+        number: 1,
+        status: 'completed',
+        conclusion: 'success',
+        started_at: '2026-10-30T12:00:01Z',
+        completed_at: '2026-10-30T12:00:10Z',
+      },
+      {
+        name: 'upload-publication-receipt',
+        number: 2,
+        status: 'completed',
+        conclusion: 'success',
+        started_at: '2026-10-30T12:00:20Z',
+        completed_at: '2026-10-30T12:00:40Z',
+      },
+    ],
+  };
+  try {
+    for (const wrong of [false, true]) {
+      const value = wrong ? { ...receipt, claim_sha256: 'f'.repeat(64) } : receipt;
+      const raw = Buffer.from(JSON.stringify(value) + '\n');
+      const zip = await new JSZip().file('receipt.json', raw).generateAsync({ type: 'nodebuffer' });
+      const artifact = {
+        id: 66,
+        name: 'vida-publication-123-2',
+        expired: false,
+        created_at: '2026-10-30T12:00:30Z',
+        digest: 'sha256:' + releaseDigest(zip),
+        workflow_run: { id: 123, repository_id: 1234, head_repository_id: 1234, head_sha: identity.source_commit },
+      };
+      const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url === 'https://productionresults.blob.core.windows.net/test') {
+          assert.equal(new Headers(init?.headers).has('Authorization'), false);
+          return new Response(new Uint8Array(zip));
+        }
+        if (url.endsWith('/runs/123/attempts/2')) return Response.json(run);
+        if (url.includes('/contents/'))
+          return Response.json({ encoding: 'base64', content: workflow.toString('base64') });
+        if (url.includes('/jobs?')) return Response.json({ total_count: 1, jobs: [job] });
+        if (url.endsWith('/runs/123/artifacts?per_page=100'))
+          return Response.json({ total_count: 1, artifacts: [artifact] });
+        if (url.endsWith('/artifacts/66')) return Response.json(artifact);
+        if (url.endsWith('/artifacts/66/zip'))
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://productionresults.blob.core.windows.net/test' },
+          });
+        throw Error('unexpected fetch ' + url);
+      };
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+        Object.assign(fetcher, { preconnect: () => undefined }),
+      );
+      try {
+        const publisher = await observeGitHubPublisherAttempt({
+          root,
+          policy,
+          run_id: 123,
+          run_attempt: 2,
+          token: 'fixture',
+        });
+        if (wrong)
+          assert.throws(() => validateGitHubPublicationReceiptBytes({ bytes: publisher.receipt_bytes, observed }));
+        else validateGitHubPublicationReceiptBytes({ bytes: publisher.receipt_bytes, observed });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }
+  } finally {
+    assert.ok(api.mutations.length > 0);
+  }
+});
 
 describe('published version baseline', () => {
   test('public preparation observes the publication and selects a descendant commit despite manifest WIP', async () => {

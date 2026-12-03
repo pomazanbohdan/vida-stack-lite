@@ -44,8 +44,7 @@ test('package resource bytes prefer a fresh verified observation and preserve it
 
 test('package resource bytes retain cooperative fallback only when verified reads are unavailable', () => {
   const access = runtimePackageAccess();
-  const { readVerifiedCaptureBytes: ignoredVerifiedReader, ...withoutVerifiedReader } = access;
-  void ignoredVerifiedReader;
+  const { readVerifiedCaptureBytes: _ignoredVerifiedReader, ...withoutVerifiedReader } = access;
   const calls: string[] = [];
   const bytes = Buffer.from('cooperative image');
   const reader = {
@@ -67,10 +66,8 @@ test('package resource bytes retain cooperative fallback only when verified read
 
 test('package resource reads use the existing CAS reader when verified and stable methods are unavailable', () => {
   const access = runtimePackageAccess();
-  const { readVerifiedCaptureBytes: ignoredVerifiedReader, ...withoutVerifiedReader } = access;
-  const { readStableBytes: ignoredStableReader, ...withoutStableReader } = withoutVerifiedReader;
-  void ignoredVerifiedReader;
-  void ignoredStableReader;
+  const { readVerifiedCaptureBytes: _ignoredVerifiedReader, ...withoutVerifiedReader } = access;
+  const { readStableBytes: _ignoredStableReader, ...withoutStableReader } = withoutVerifiedReader;
   const calls: string[] = [];
   const bytes = Buffer.from('CAS image');
   const reader = {
@@ -130,8 +127,7 @@ test('package resource bounds reject an oversized verified image', () => {
 
 test('required package resources deny stable absence', () => {
   const access = runtimePackageAccess();
-  const { readVerifiedCaptureBytes: ignoredVerifiedReader, ...withoutVerifiedReader } = access;
-  void ignoredVerifiedReader;
+  const { readVerifiedCaptureBytes: _ignoredVerifiedReader, ...withoutVerifiedReader } = access;
   const calls: string[] = [];
   const reader = {
     ...withoutVerifiedReader,

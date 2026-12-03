@@ -89,7 +89,7 @@ export function createPrecommitFixture(
     `export default {
   workspaces: {
     '.': { entry: [], project: [] },
-    'packages/agent': { entry: ${JSON.stringify(entries)}, project: ['src/**/*.ts'], ignoreBinaries: ${JSON.stringify(['fmt', 'check'].filter((name) => !(name in nativeCommandScripts)))} },
+    'packages/agent': { entry: ${JSON.stringify(entries)}, project: ['src/**/*.ts'] },
   },
 };
 `,

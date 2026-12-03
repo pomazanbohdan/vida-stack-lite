@@ -95,7 +95,18 @@ async function filesUnder(directory: string, depth = 0, counter = { paths: 0 }):
   return result;
 }
 
+// Both callers run in a dedicated build CLI. Bun emits module labels relative to its process cwd.
 async function formCapturedPackage(candidateRoot: string) {
+  const previous = process.cwd();
+  process.chdir(candidateRoot);
+  try {
+    return await emitCapturedPackage(candidateRoot);
+  } finally {
+    process.chdir(previous);
+  }
+}
+
+async function emitCapturedPackage(candidateRoot: string) {
   const distRoot = path.join(candidateRoot, 'dist');
   const distSourceRoot = path.join(distRoot, 'src');
   const packageValue: unknown = JSON.parse(await readFile(path.join(candidateRoot, 'package.json'), 'utf8'));

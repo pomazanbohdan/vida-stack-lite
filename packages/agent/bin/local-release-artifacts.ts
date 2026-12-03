@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import {
   closeSync,
   constants as fileConstants,
@@ -10,7 +9,6 @@ import {
   fstatSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   opendirSync,
   openSync,
   readFileSync,
@@ -18,13 +16,17 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Stats } from 'node:fs';
-import { withWorkspaceDatabaseClose, withWorkspaceDatabaseCloseAsync } from '../src/config/workspace-database-raw.js';
+import type { BigIntStats, Stats } from 'node:fs';
+import { ownedTempWorkspace, type OwnedTempWorkspace } from '../tooling/owned-staging.ts';
+import {
+  finishWorkspaceDatabaseClose,
+  withWorkspaceDatabaseClose,
+  withWorkspaceDatabaseCloseAsync,
+} from '../src/config/workspace-database-raw.js';
 
 type ReleaseStatus =
   | 'awaiting_assurance'
@@ -36,11 +38,29 @@ type ReleaseStatus =
   | 'successful'
   | 'failed';
 type ReleaseAssertion = (value: unknown, message: string) => asserts value;
+export type InstallBasis =
+  | {
+      schema: 'VidaReleaseInstallBasis/v1';
+      mode: 'ordinary';
+      operation_id: string;
+      admission_sha256: string;
+      candidate_sha256: string;
+      digest: string;
+    }
+  | {
+      schema: 'VidaReleaseInstallBasis/v1';
+      mode: 'publication';
+      operation_id: string;
+      intent_sha256: string;
+      formation_digest: string;
+      digest: string;
+    };
 export type ReleaseState = Record<string, unknown> & {
   schema: 'VidaLocalReleaseState/v1';
   operation_id: string;
   version: string;
   status: ReleaseStatus;
+  install_basis?: InstallBasis;
 };
 type ReleasePackFile = Record<string, unknown> & { path: string; size: number };
 type ReleasePackEntry = Record<string, unknown> & { filename: string; files: ReleasePackFile[] };
@@ -65,6 +85,21 @@ type ReleaseSourceBinding = {
   entries: ReleaseSourceInput[];
   observations?: SourceObservation[];
 };
+const committedSourceBrand = Symbol('committed release Source');
+export type BoundCommittedReleaseSource = Readonly<{
+  [committedSourceBrand]: true;
+  sourceRoot: string;
+  matchesSource(): boolean;
+  readBinding(): Readonly<{ source_binding: string; entries: readonly Readonly<ReleaseSourceInput>[] }>;
+}>;
+const committedReleaseEvidenceBrand = Symbol('committed release evidence');
+export type CommittedReleaseEvidence = Readonly<{
+  [committedReleaseEvidenceBrand]: true;
+  repositoryRoot: string;
+  source_binding: string;
+  linuxInstallerSha256: string | undefined;
+  readManifest(): Buffer;
+}>;
 type PackedMetadataEntry = { files: Array<{ path: unknown }> };
 type ArchiveMetadataEntry = {
   name: unknown;
@@ -185,7 +220,25 @@ export function readReleaseBytes(root: string, relative: string, limit = 8 * 102
   const file = releasePath(root, relative);
   return readReleaseFileBytes(file, limit, () => releasePath(root, relative));
 }
-function readReleaseFileBytes(file: string, limit: number, currentPath: () => string): Buffer {
+
+/** Reuse the named walk only for an immediate read during the same synchronous inventory. */
+export function captureReleaseEntry(root: string, relative: string) {
+  const currentPath = () => releasePath(root, relative);
+  const file = currentPath();
+  const stat = lstatSync(file);
+  return {
+    stat,
+    read(limit: number): Buffer {
+      const exactIdentity =
+        Number.isSafeInteger(stat.dev) && stat.dev !== 0 && Number.isSafeInteger(stat.ino) && stat.ino !== 0;
+      const bytes = readReleaseFileBytes(exactIdentity ? file : currentPath(), limit, currentPath, stat);
+      requireRelease(sameReleaseFileImage(stat, lstatSync(currentPath())), 'repair input changed during read');
+      return bytes;
+    },
+  };
+}
+
+function readReleaseFileBytes(file: string, limit: number, currentPath: () => string, observed?: Stats): Buffer {
   requireRelease(
     Number.isSafeInteger(limit) && limit > 0 && limit <= 512 * 1024 * 1024,
     'release read byte bound invalid',
@@ -196,6 +249,10 @@ function readReleaseFileBytes(file: string, limit: number, currentPath: () => st
     () => {
       const before = fstatSync(descriptor);
       requireRelease(before.isFile() && before.nlink === 1 && before.size <= limit, 'release file unsafe or oversized');
+      requireRelease(
+        observed === undefined || sameReleaseFileImage(observed, before),
+        'release file changed before read',
+      );
       const bytes = readBoundedReleaseDescriptor(descriptor, before.size);
       requireRelease(
         sameReleaseFileImage(before, fstatSync(descriptor)) && sameReleaseFileImage(before, lstatSync(currentPath())),
@@ -284,6 +341,8 @@ function isReleaseState(value: unknown): value is ReleaseState {
     'operation_id',
     'version',
     'status',
+    'launch_source_status',
+    'install_basis',
     'pid',
     'elapsed_ms',
     'source_binding',
@@ -303,8 +362,37 @@ function isReleaseState(value: unknown): value is ReleaseState {
     releaseIdPattern.test(value.operation_id) &&
     parseReleaseVersion(value.version) !== null &&
     isReleaseStatus(value.status) &&
+    (!Object.hasOwn(value, 'launch_source_status') ||
+      (value.status === 'running' && isPreparedReleaseSourceStatus(value.launch_source_status))) &&
+    (!Object.hasOwn(value, 'install_basis') || isInstallBasis(value.install_basis, value.operation_id)) &&
     Object.keys(value).every((key) => allowed.has(key))
   );
+}
+
+export function isInstallBasis(value: unknown, operation: string): value is InstallBasis {
+  if (
+    !isRecord(value) ||
+    value.schema !== 'VidaReleaseInstallBasis/v1' ||
+    value.operation_id !== operation ||
+    (value.mode !== 'ordinary' && value.mode !== 'publication')
+  )
+    return false;
+  const fields =
+    value.mode === 'ordinary' ? ['admission_sha256', 'candidate_sha256'] : ['intent_sha256', 'formation_digest'];
+  if (
+    !qualificationKeys(value, ['schema', 'mode', 'operation_id', ...fields, 'digest']) ||
+    !fields.every((field) => qualificationHash(value[field])) ||
+    !qualificationHash(value.digest)
+  )
+    return false;
+  const { digest, ...body } = value;
+  return digest === releaseDigest(releaseJSON(body));
+}
+
+export function isPreparedReleaseSourceStatus(
+  value: unknown,
+): value is 'awaiting_assurance' | 'qualified' | 'packing' | 'installing' {
+  return value === 'awaiting_assurance' || value === 'qualified' || value === 'packing' || value === 'installing';
 }
 
 function isReleaseStatus(value: unknown): value is ReleaseStatus {
@@ -316,14 +404,30 @@ function isReleaseStatus(value: unknown): value is ReleaseStatus {
   );
 }
 
-export function releaseState(file: string): ReleaseState {
-  const bytes = readReleaseFileBytes(file, 8 * 1024 * 1024, () => file);
+export function decodeReleaseStateBytes(bytes: Uint8Array): ReleaseState {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const value: unknown = JSON.parse(text);
   return parseReleaseState(value);
 }
+export function releaseState(file: string): ReleaseState {
+  return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => file));
+}
 
 export function saveReleaseState(file: string, value: unknown): void {
+  if (
+    path.basename(file) === 'release.json' &&
+    path.basename(path.dirname(path.dirname(file))) === 'agent-local-release' &&
+    existsSync(file)
+  ) {
+    const prior = releaseState(file);
+    requireRelease(
+      !prior.install_basis ||
+        (isRecord(value) &&
+          value.operation_id === prior.operation_id &&
+          releaseJSON(value.install_basis) === releaseJSON(prior.install_basis)),
+      'install basis changed; preserve UNKNOWN',
+    );
+  }
   const temporary = file + '.' + randomUUID() + '.tmp';
   const descriptor = openSync(temporary, 'wx', 0o600);
   withWorkspaceDatabaseClose(
@@ -488,7 +592,11 @@ export function assertReleaseArchiveIntegrity(metadata: unknown, bytes: Uint8Arr
   );
 }
 
-export function selectedTarball(metadata: unknown, folder: string, version: string): string {
+export function readSelectedTarball(
+  metadata: unknown,
+  folder: string,
+  version: string,
+): { path: string; bytes: Buffer } {
   requireRelease(isArchiveMetadata(metadata), 'exact one archive required');
   const item = metadata[0];
   requireRelease(
@@ -503,9 +611,16 @@ export function selectedTarball(metadata: unknown, folder: string, version: stri
     'archive identity differs',
   );
   for (const file of item.files) releaseRelative(file.path);
-  const file = releasePath(folder, item.filename);
-  assertReleaseArchiveIntegrity(metadata, readReleaseBytes(folder, item.filename, 512 * 1024 * 1024));
-  return file;
+  const filename = item.filename;
+  const currentPath = () => releasePath(folder, filename);
+  const file = currentPath();
+  const bytes = readReleaseFileBytes(file, 512 * 1024 * 1024, currentPath);
+  assertReleaseArchiveIntegrity(metadata, bytes);
+  return { path: file, bytes };
+}
+
+export function selectedTarball(metadata: unknown, folder: string, version: string): string {
+  return readSelectedTarball(metadata, folder, version).path;
 }
 
 const excluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
@@ -689,34 +804,65 @@ export function releaseSourceInputs(
   repairPass?: RepairSourcePass,
 ): ReleaseSourceInput[] {
   if (repairPass) return releaseSourceInputsForRepair(root, relative, observations, repairPass);
-  const file = releasePath(root, relative),
-    stat = lstatSync(file);
-  if (stat.isFile()) {
-    const before = sourceIdentity(stat),
-      sha256 = releaseDigest(readFileSync(file));
-    requireRelease(releaseJSON(before) === releaseJSON(sourceIdentity(lstatSync(file))), 'Source changed during read');
-    observations?.push({ path: relative, sha256, identity: before });
-    return [{ path: relative, sha256 }];
-  }
-  requireRelease(stat.isDirectory(), 'source is not regular');
-  if (scratch.has(relative)) return [];
-  const result = readdirSync(file)
-    .sort()
-    .flatMap((name) => {
-      const child = relative + '/' + name,
-        info = lstatSync(path.join(root, child));
-      requireRelease(!info.isSymbolicLink(), 'linked source');
-      if (info.isDirectory() && (excluded.has(name) || scratch.has(child))) return [];
-      return releaseSourceInputs(root, child, observations);
-    });
-  if (observations) {
-    const before = sourceIdentity(stat);
+  requireRelease(path.isAbsolute(root), 'absolute root required');
+  const base = realpathSync(root);
+  const rootInfo = lstatSync(base, { bigint: true });
+  const verifyCanonicalRoot = root !== base || rootInfo.ino === 0n;
+
+  function assertRoot(): void {
+    const current = lstatSync(root, { bigint: true });
+    requireRelease(!current.isSymbolicLink(), 'linked root');
     requireRelease(
-      releaseJSON(before) === releaseJSON(sourceIdentity(lstatSync(file))),
-      'Source directory changed during scan',
+      current.isDirectory() &&
+        current.dev === rootInfo.dev &&
+        current.ino === rootInfo.ino &&
+        (!verifyCanonicalRoot || realpathSync(root) === base),
+      'Source root changed during scan',
     );
-    observations.push({ path: relative, kind: 'directory', identity: before });
   }
+
+  function scan(
+    name: string,
+    parentPaths: readonly string[],
+    file: string,
+    excludeDirectory: boolean,
+  ): ReleaseSourceInput[] {
+    assertRoot();
+    for (const parent of parentPaths) {
+      const info = lstatSync(parent, { throwIfNoEntry: false });
+      requireRelease(info, 'path missing');
+      requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked or non-regular path');
+    }
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    requireRelease(stat, 'path missing');
+    requireRelease(!stat.isSymbolicLink(), 'linked source');
+    if (stat.isDirectory() && (excludeDirectory || scratch.has(name))) return [];
+    releaseRelative(name);
+    if (stat.isFile()) {
+      requireRelease(stat.nlink === 1, 'linked or non-regular path');
+      const before = sourceIdentity(stat);
+      const sha256 = releaseDigest(readFileSync(file));
+      requireRelease(sameReleaseFileImage(stat, lstatSync(file)), 'Source changed during read');
+      observations?.push({ path: name, sha256, identity: before });
+      return [{ path: name, sha256 }];
+    }
+    requireRelease(stat.isDirectory(), 'source is not regular');
+    const parents = [...parentPaths, file];
+    const result = readdirSync(file)
+      .sort()
+      .flatMap((child) => scan(name + '/' + child, parents, path.join(file, child), excluded.has(child)));
+    if (observations) {
+      const before = sourceIdentity(stat);
+      verifySourceDirectories([{ path: file, identity: before }]);
+      observations.push({ path: name, kind: 'directory', identity: before });
+    }
+    return result;
+  }
+  const parts = releaseRelative(relative).split('/');
+  const parentPaths = parts.slice(0, -1).map((_, index) => path.join(base, ...parts.slice(0, index + 1)));
+  const result = scan(relative, parentPaths, path.join(base, ...parts), false);
+  assertRoot();
+  requireRelease(realpathSync(root) === base, 'Source root changed during scan');
   return result;
 }
 
@@ -863,17 +1009,171 @@ function committedSourceBlobs(root: string, oids: readonly string[]): Map<string
   return blobs;
 }
 
-/**
- * Materialize the exact committed Source byte inventory for the maintained release
- * roots into an owned temporary tree. Callers that span asynchronous boundaries
- * must hold the result and call `release`; working-root WIP, CRLF normalization
- * and untracked files cannot become candidate inputs.
- */
-export function materializeCommittedReleaseSource(
-  root: string,
-  commit: string,
-  { linuxInstaller = false }: { linuxInstaller?: boolean } = {},
-): { sourceRoot: string; release(): void } {
+type MaterializedSourcePath = {
+  file: string;
+  relative: string;
+  stat: BigIntStats;
+  children?: readonly string[];
+};
+
+function captureMaterializedSourcePaths(root: string): MaterializedSourcePath[] {
+  const members: MaterializedSourcePath[] = [];
+  function visit(file: string, relative: string): void {
+    const stat = lstatSync(file, { bigint: true });
+    requireRelease(
+      !stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1n)),
+      'committed Source materialization contains an unsafe path',
+    );
+    if (stat.isDirectory()) {
+      const children = readdirSync(file).sort();
+      members.push({ file, relative, stat, children });
+      for (const child of children) visit(path.join(file, child), relative ? relative + '/' + child : child);
+    } else {
+      members.push({ file, relative, stat });
+    }
+  }
+  visit(root, '');
+  return members;
+}
+
+function sameMaterializedSourceIdentity(expected: BigIntStats, current: BigIntStats | undefined): boolean {
+  return (
+    current !== undefined &&
+    current.dev === expected.dev &&
+    current.ino === expected.ino &&
+    current.mode === expected.mode &&
+    current.nlink === expected.nlink &&
+    current.size === expected.size &&
+    current.mtimeNs === expected.mtimeNs &&
+    current.ctimeNs === expected.ctimeNs
+  );
+}
+
+function matchesMaterializedSourcePath(member: MaterializedSourcePath): boolean {
+  return sameMaterializedSourceIdentity(member.stat, lstatSync(member.file, { bigint: true, throwIfNoEntry: false }));
+}
+
+function matchesMaterializedSourceFile(member: MaterializedSourcePath, sha256: string): boolean {
+  const descriptor = openSync(
+    member.file,
+    fileConstants.O_RDONLY | (fileConstants.O_NOFOLLOW ?? 0) | (fileConstants.O_NONBLOCK ?? 0),
+  );
+  const sameDescriptor = () => sameMaterializedSourceIdentity(member.stat, fstatSync(descriptor, { bigint: true }));
+  return withWorkspaceDatabaseClose(
+    descriptor,
+    () => {
+      if (!sameDescriptor()) return false;
+      const bytes = readBoundedReleaseDescriptor(descriptor, Number(member.stat.size));
+      return releaseDigest(bytes) === sha256 && sameDescriptor() && matchesMaterializedSourcePath(member);
+    },
+    closeSync,
+    'Committed Source member read and descriptor close both failed',
+  );
+}
+
+function matchesMaterializedSourcePaths(
+  members: readonly MaterializedSourcePath[],
+  hashes: ReadonlyMap<string, string>,
+): boolean {
+  for (const member of members) {
+    const hash = hashes.get(member.relative);
+    if (hash !== undefined) {
+      if (!matchesMaterializedSourceFile(member, hash)) return false;
+    } else {
+      if (!matchesMaterializedSourcePath(member)) return false;
+      const children = member.children;
+      if (!children) continue;
+      const actual = readdirSync(member.file).sort();
+      if (actual.length !== children.length || actual.some((name, index) => name !== children[index])) return false;
+    }
+  }
+  return members.every((member) => !member.children || matchesMaterializedSourcePath(member));
+}
+
+function committedSourceDirectories(hashes: ReadonlyMap<string, string>): Map<string, Set<string>> {
+  const directories = new Map<string, Set<string>>();
+  for (const file of hashes.keys()) {
+    let directory = '';
+    for (const name of file.split('/')) {
+      requireRelease(!hashes.has(directory), 'committed Source file/directory collision');
+      let names = directories.get(directory);
+      if (!names) directories.set(directory, (names = new Set()));
+      names.add(name);
+      directory = directory ? directory + '/' + name : name;
+    }
+  }
+  return directories;
+}
+
+function committedInventoryBinding(
+  directories: ReadonlyMap<string, ReadonlySet<string>>,
+  hashes: ReadonlyMap<string, string>,
+): ReleaseSourceBinding {
+  const entries: ReleaseSourceInput[] = [];
+  function append(relative: string): void {
+    const sha256 = hashes.get(relative);
+    if (sha256 !== undefined) {
+      entries.push({ path: relative, sha256 });
+      return;
+    }
+    const children = directories.get(relative);
+    requireRelease(children, 'path missing');
+    if (scratch.has(relative)) return;
+    for (const name of [...children].sort()) {
+      const child = relative + '/' + name;
+      if (excluded.has(name) && directories.has(child)) continue;
+      append(child);
+    }
+  }
+  for (const { path: relative } of releaseSourceRoots) append(relative);
+  return { source_binding: releaseDigest(JSON.stringify(entries)), entries };
+}
+
+function bindMaterializedSource(
+  workspace: OwnedTempWorkspace,
+  expected: string,
+  entries: readonly CommittedSourceEntry[],
+  blobs: ReadonlyMap<string, Buffer>,
+): BoundCommittedReleaseSource | null {
+  const members = captureMaterializedSourcePaths(workspace.dir);
+  const root = members[0]?.stat;
+  const owner = workspace.exactIdentity;
+  if (!root?.isDirectory() || !owner || root.dev !== owner.dev || root.ino !== owner.ino) return null;
+
+  const files = new Map<string, string>();
+  const sizes = new Map<string, bigint>();
+  for (const entry of entries) {
+    const bytes = blobs.get(entry.oid);
+    if (!bytes) return null;
+    files.set(entry.path, releaseDigest(bytes));
+    sizes.set(entry.path, BigInt(bytes.length));
+  }
+  const directories = committedSourceDirectories(files);
+  if (
+    members.length !== files.size + directories.size ||
+    members.some((member) =>
+      member.children ? !directories.has(member.relative) : sizes.get(member.relative) !== member.stat.size,
+    )
+  )
+    return null;
+
+  const binding = committedInventoryBinding(directories, files);
+  const matchesSource = () => matchesMaterializedSourcePaths(members, files);
+  if (binding.source_binding !== expected || !matchesSource()) return null;
+  const sourceEntries = Object.freeze(binding.entries.map((entry) => Object.freeze(entry)));
+  const snapshot = Object.freeze({ source_binding: binding.source_binding, entries: sourceEntries });
+  return Object.freeze({
+    [committedSourceBrand]: true as const,
+    sourceRoot: workspace.dir,
+    matchesSource,
+    readBinding() {
+      requireRelease(matchesSource(), 'committed Source changed');
+      return snapshot;
+    },
+  });
+}
+
+function readCommittedReleaseTree(root: string, commit: string, linuxInstaller: boolean) {
   requireRelease(committedSourceSha.test(commit), 'committed Source selection must be a full commit SHA');
   requireRelease(path.isAbsolute(root), 'absolute root required');
   requireRelease(
@@ -901,8 +1201,79 @@ export function materializeCommittedReleaseSource(
   );
   requireRelease(resolved === commit, 'committed Source selection is not a commit');
   const entries = committedSourceEntries(base, commit, linuxInstaller);
+  requireRelease(
+    new Set(entries.map((entry) => entry.path)).size === entries.length,
+    'committed Source has duplicate paths',
+  );
   const blobs = committedSourceBlobs(base, [...new Set(entries.map((entry) => entry.oid))]);
-  const temporary = mkdtempSync(path.join(tmpdir(), 'vida-committed-source-'));
+  return { repositoryRoot: base, entries, blobs };
+}
+
+/** Read an exact committed package manifest for a proof that needs no executable Source tree. */
+export function readCommittedReleaseEvidence(
+  root: string,
+  commit: string,
+  {
+    linuxInstaller = true,
+    expectedSourceBinding,
+  }: {
+    linuxInstaller?: boolean;
+    expectedSourceBinding?: string;
+  } = {},
+): CommittedReleaseEvidence {
+  const { repositoryRoot, entries, blobs } = readCommittedReleaseTree(root, commit, linuxInstaller);
+  const hashes = new Map(
+    entries.map((entry) => {
+      const bytes = blobs.get(entry.oid);
+      requireRelease(bytes, 'committed Source blob is missing');
+      return [entry.path, releaseDigest(bytes)];
+    }),
+  );
+  const { source_binding } = committedInventoryBinding(committedSourceDirectories(hashes), hashes);
+  requireRelease(
+    expectedSourceBinding === undefined || source_binding === expectedSourceBinding,
+    'native pair committed Source differs',
+  );
+  const manifestEntry = entries.find((entry) => entry.path === 'packages/agent/package.json');
+  const manifest = manifestEntry && blobs.get(manifestEntry.oid);
+  requireRelease(manifest && manifest.length <= 8 * 1024 * 1024, 'committed package manifest is missing or oversized');
+  const installerEntry = entries.find((entry) => entry.path === 'install/install.sh');
+  const installer = installerEntry && blobs.get(installerEntry.oid);
+  return Object.freeze({
+    [committedReleaseEvidenceBrand]: true as const,
+    repositoryRoot,
+    source_binding,
+    linuxInstallerSha256: installer && installer.length <= 1024 * 1024 ? hashes.get('install/install.sh') : undefined,
+    readManifest: () => Buffer.from(manifest),
+  });
+}
+
+/**
+ * Materialize the exact committed Source byte inventory for the maintained release
+ * roots into an owned temporary tree. Callers that span asynchronous boundaries
+ * must hold the result and call `release`; working-root WIP, CRLF normalization
+ * and untracked files cannot become candidate inputs.
+ */
+export function materializeCommittedReleaseSource(
+  root: string,
+  commit: string,
+  { linuxInstaller = false, expectedSourceBinding }: { linuxInstaller?: boolean; expectedSourceBinding?: string } = {},
+): {
+  sourceRoot: string;
+  matchesSource: (() => boolean) | undefined;
+  boundSource: BoundCommittedReleaseSource | undefined;
+  release(): void;
+} {
+  const { entries, blobs } = readCommittedReleaseTree(root, commit, linuxInstaller);
+  const workspace = ownedTempWorkspace('vida-committed-source-');
+  const temporary = workspace.dir;
+  const release = () => {
+    const status = workspace.cleanup();
+    requireRelease(
+      status === 'removed' || status === 'missing',
+      'committed Source cleanup ownership UNKNOWN: ' + temporary,
+    );
+  };
   try {
     for (const entry of entries) {
       const file = path.join(temporary, ...entry.path.split('/'));
@@ -911,20 +1282,35 @@ export function materializeCommittedReleaseSource(
       requireRelease(bytes !== undefined, 'committed Source blob is missing');
       writeFileSync(file, bytes, { flag: 'wx', mode: entry.mode === '100755' ? 0o755 : 0o644 });
     }
+    const boundSource =
+      expectedSourceBinding === undefined
+        ? undefined
+        : bindMaterializedSource(workspace, expectedSourceBinding, entries, blobs);
+    requireRelease(expectedSourceBinding === undefined || boundSource, 'native pair committed Source differs');
+    return {
+      sourceRoot: temporary,
+      matchesSource: boundSource?.matchesSource,
+      boundSource: boundSource ?? undefined,
+      release,
+    };
   } catch (error) {
-    rmSync(temporary, { recursive: true, force: true });
-    throw error;
+    return finishWorkspaceDatabaseClose(
+      workspace,
+      { ok: false, error },
+      release,
+      'Committed Source materialization and cleanup failed.',
+    );
   }
-  return { sourceRoot: temporary, release: () => rmSync(temporary, { recursive: true, force: true }) };
 }
 
 export function withCommittedReleaseSource<T>(root: string, commit: string, action: (sourceRoot: string) => T): T {
   const materialized = materializeCommittedReleaseSource(root, commit);
-  try {
-    return action(materialized.sourceRoot);
-  } finally {
-    materialized.release();
-  }
+  return withWorkspaceDatabaseClose(
+    materialized,
+    () => action(materialized.sourceRoot),
+    (source) => source.release(),
+    'Committed Source operation and cleanup failed.',
+  );
 }
 
 export function retargetStateRelative(operation: string): string {
@@ -977,4 +1363,794 @@ export function assertReleaseRetargetSettled(root: string, operation: string): v
       releaseJSON(current.pack_metadata) === releaseJSON(plan.release_after.pack_metadata),
     'retarget candidate binding changed',
   );
+}
+
+export type PublicationQualificationRow = {
+  target: 'bun-linux-x64' | 'bun-windows-x64';
+  request_id: string;
+  run_id: string;
+  run_attempt: number;
+  job_id: number;
+  quality_job_id: number | null;
+  artifact_id: string;
+  manifest_sha256: string;
+  result_sha256: string;
+  archive_sha256: string;
+  transport_sha256: string;
+  native_result_sha256: string;
+  provider_sha256: string;
+  candidate_sha256: string;
+  installer_sha256: string;
+};
+export type PublicationQualification = {
+  schema: 'VidaPublicationQualification/v1';
+  operation_id: string;
+  version: string;
+  source_commit: string;
+  source_binding: string;
+  formation_digest: string;
+  intent_sha256: string;
+  sdk_archive_sha256: string;
+  sdk_receipt_sha256: string;
+  publication: {
+    run_id: string;
+    run_attempt: number;
+    job_id: number;
+    artifact_id: number;
+    transport_sha256: string;
+    receipt_sha256: string;
+    tag_sha: string;
+    release_id: number;
+    claim_sha256: string;
+    assets_sha256: string;
+    provider_sha256: string;
+    workflow_sha256: string;
+  };
+  producers: PublicationQualificationRow[];
+  digest: string;
+};
+function qualificationKeys(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+  return isRecord(value) && releaseJSON(Object.keys(value).sort()) === releaseJSON([...fields].sort());
+}
+function qualificationHash(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+function qualificationNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+function qualificationProviderId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
+}
+function qualificationFields(value: unknown, expected: Record<string, unknown>): value is Record<string, unknown> {
+  return isRecord(value) && Object.entries(expected).every(([key, expectedValue]) => value[key] === expectedValue);
+}
+function qualificationRun(
+  value: unknown,
+  runId: string,
+  attempt: number,
+  commit: string,
+  conclusions: readonly unknown[],
+): value is Record<string, unknown> {
+  return (
+    qualificationFields(value, {
+      id: Number(runId),
+      run_attempt: attempt,
+      status: 'completed',
+      head_sha: commit,
+      workflow_id: 374583166,
+      path: '.github/workflows/agent-native-delivery.yml',
+      event: 'workflow_dispatch',
+    }) &&
+    conclusions.includes(value.conclusion) &&
+    qualificationFields(value.repository, { id: 1340911900, full_name: 'pomazanbohdan/vida-stack-lite' }) &&
+    qualificationFields(value.head_repository, { id: 1340911900 })
+  );
+}
+function qualificationJob(
+  value: unknown,
+  id: number,
+  name: string,
+  runId: string,
+  attempt: number,
+): value is Record<string, unknown> {
+  return qualificationFields(value, {
+    id,
+    name,
+    run_id: Number(runId),
+    run_attempt: attempt,
+    status: 'completed',
+    conclusion: 'success',
+  });
+}
+function qualificationArtifact(
+  value: unknown,
+  id: number,
+  name: string,
+  runId: string,
+  commit: string,
+  digest: string,
+): value is Record<string, unknown> {
+  return (
+    qualificationFields(value, { id, name, digest: `sha256:${digest}`, expired: false }) &&
+    qualificationFields(value.workflow_run, {
+      id: Number(runId),
+      repository_id: 1340911900,
+      head_repository_id: 1340911900,
+      head_sha: commit,
+    })
+  );
+}
+function qualificationRow(value: unknown): value is PublicationQualificationRow {
+  if (
+    !qualificationKeys(value, [
+      'target',
+      'request_id',
+      'run_id',
+      'run_attempt',
+      'job_id',
+      'quality_job_id',
+      'artifact_id',
+      'manifest_sha256',
+      'result_sha256',
+      'archive_sha256',
+      'transport_sha256',
+      'native_result_sha256',
+      'provider_sha256',
+      'candidate_sha256',
+      'installer_sha256',
+    ])
+  )
+    return false;
+  return (
+    (value.target === 'bun-linux-x64' || value.target === 'bun-windows-x64') &&
+    qualificationHash(value.request_id) &&
+    qualificationProviderId(value.run_id) &&
+    [value.run_attempt, value.job_id].every(qualificationNumber) &&
+    (value.quality_job_id === null || qualificationNumber(value.quality_job_id)) &&
+    qualificationProviderId(value.artifact_id) &&
+    [
+      'manifest_sha256',
+      'result_sha256',
+      'archive_sha256',
+      'transport_sha256',
+      'native_result_sha256',
+      'provider_sha256',
+      'candidate_sha256',
+      'installer_sha256',
+    ].every((key) => qualificationHash(value[key]))
+  );
+}
+function qualificationDirectory(
+  root: string,
+  relative: string,
+  files: readonly string[],
+  dirs: readonly string[] = [],
+): void {
+  const entries = readdirSync(releasePath(root, relative), { withFileTypes: true });
+  requireRelease(
+    entries.length === files.length + dirs.length &&
+      entries.every(
+        (entry) =>
+          !entry.isSymbolicLink() &&
+          ((entry.isFile() && files.includes(entry.name)) || (entry.isDirectory() && dirs.includes(entry.name))),
+      ),
+    'qualification custody inventory differs',
+  );
+}
+function qualificationClaimAsset(assets: unknown[], file: string, bytes: number, sha256: string): boolean {
+  const matches = assets.filter((asset) => isRecord(asset) && asset.file === file);
+  return matches.length === 1 && isRecord(matches[0]) && matches[0].bytes === bytes && matches[0].sha256 === sha256;
+}
+function qualificationJobStep(job: Record<string, unknown>, name: string): boolean {
+  if (!isUnknownArray(job.steps) || typeof job.started_at !== 'string' || typeof job.completed_at !== 'string')
+    return false;
+  const matches = job.steps.filter((step: unknown) => isRecord(step) && step.name === name);
+  if (matches.length !== 1 || !isRecord(matches[0])) return false;
+  const step = matches[0];
+  if (
+    !qualificationFields(step, { status: 'completed', conclusion: 'success' }) ||
+    !qualificationNumber(step.number) ||
+    typeof step.started_at !== 'string' ||
+    typeof step.completed_at !== 'string'
+  )
+    return false;
+  const start = Date.parse(job.started_at),
+    end = Date.parse(job.completed_at);
+  const stepStart = Date.parse(step.started_at),
+    stepEnd = Date.parse(step.completed_at);
+  return (
+    [start, end, stepStart, stepEnd].every(Number.isFinite) &&
+    start <= stepStart &&
+    stepStart <= stepEnd &&
+    stepEnd <= end
+  );
+}
+function qualificationArtifactInterval(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
+  if (
+    typeof job.started_at !== 'string' ||
+    typeof job.completed_at !== 'string' ||
+    typeof artifact.created_at !== 'string'
+  )
+    return false;
+  const start = Date.parse(job.started_at),
+    end = Date.parse(job.completed_at),
+    created = Date.parse(artifact.created_at);
+  return [start, end, created].every(Number.isFinite) && start <= created && created <= end;
+}
+function qualificationPublisherOrder(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
+  if (!isUnknownArray(job.steps) || typeof artifact.created_at !== 'string') return false;
+  const publish = job.steps.find((step: unknown) => isRecord(step) && step.name === 'publish-release');
+  const upload = job.steps.find((step: unknown) => isRecord(step) && step.name === 'upload-publication-receipt');
+  if (
+    !isRecord(publish) ||
+    !isRecord(upload) ||
+    !qualificationNumber(publish.number) ||
+    !qualificationNumber(upload.number) ||
+    typeof publish.completed_at !== 'string' ||
+    typeof upload.started_at !== 'string'
+  )
+    return false;
+  return (
+    publish.number < upload.number &&
+    Date.parse(publish.completed_at) <= Date.parse(upload.started_at) &&
+    Date.parse(publish.completed_at) <= Date.parse(artifact.created_at)
+  );
+}
+function qualificationValue(value: unknown): value is PublicationQualification {
+  if (
+    !qualificationKeys(value, [
+      'schema',
+      'operation_id',
+      'version',
+      'source_commit',
+      'source_binding',
+      'formation_digest',
+      'intent_sha256',
+      'sdk_archive_sha256',
+      'sdk_receipt_sha256',
+      'publication',
+      'producers',
+      'digest',
+    ]) ||
+    !qualificationKeys(value.publication, [
+      'run_id',
+      'run_attempt',
+      'job_id',
+      'artifact_id',
+      'transport_sha256',
+      'receipt_sha256',
+      'tag_sha',
+      'release_id',
+      'claim_sha256',
+      'assets_sha256',
+      'provider_sha256',
+      'workflow_sha256',
+    ])
+  )
+    return false;
+  const pub = value.publication;
+  return (
+    value.schema === 'VidaPublicationQualification/v1' &&
+    typeof value.operation_id === 'string' &&
+    releaseIdPattern.test(value.operation_id) &&
+    typeof value.version === 'string' &&
+    parseReleaseVersion(value.version) !== null &&
+    typeof value.source_commit === 'string' &&
+    /^[a-f0-9]{40}$/.test(value.source_commit) &&
+    [
+      value.source_binding,
+      value.formation_digest,
+      value.digest,
+      value.intent_sha256,
+      value.sdk_archive_sha256,
+      value.sdk_receipt_sha256,
+    ].every(qualificationHash) &&
+    qualificationProviderId(pub.run_id) &&
+    [pub.run_attempt, pub.job_id, pub.artifact_id, pub.release_id].every(qualificationNumber) &&
+    typeof pub.tag_sha === 'string' &&
+    /^[a-f0-9]{40}$/.test(pub.tag_sha) &&
+    ['transport_sha256', 'receipt_sha256', 'claim_sha256', 'assets_sha256', 'provider_sha256', 'workflow_sha256'].every(
+      (key) => qualificationHash(pub[key]),
+    ) &&
+    Array.isArray(value.producers) &&
+    value.producers.length === 2 &&
+    value.producers.every(qualificationRow)
+  );
+}
+/** Read the final marker and its retained pair; missing or changed bytes fail closed. */
+export function readPublicationQualification(
+  root: string,
+  operation: string,
+  runId: string,
+  attempt: number,
+): PublicationQualification {
+  requireRelease(
+    releaseIdPattern.test(operation) && qualificationProviderId(runId) && qualificationNumber(attempt),
+    'publication qualification selection invalid',
+  );
+  const base = `.agent/work/agent-local-release/${operation}/publication-qualification/${runId}-${attempt}`;
+  const captured: Array<{ relative: string; sha256: string; limit: number }> = [];
+  const readBoundHashed = (relative: string, limit = 8 * 1024 * 1024) => {
+    const result = readReleaseBytes(root, relative, limit);
+    const sha256 = releaseDigest(result);
+    captured.push({ relative, sha256, limit });
+    return { bytes: result, sha256 };
+  };
+  const readBound = (relative: string, limit?: number): Buffer => readBoundHashed(relative, limit).bytes;
+  const bytes = readBound(`${base}/qualification.json`);
+  const value: unknown = JSON.parse(bytes.toString('utf8'));
+  requireRelease(
+    qualificationValue(value) && bytes.equals(Buffer.from(releaseJSON(value))),
+    'publication qualification invalid',
+  );
+  const { digest, ...body } = value;
+  requireRelease(
+    digest === releaseDigest(releaseJSON(body)) &&
+      value.operation_id === operation &&
+      value.publication.run_id === runId &&
+      value.publication.run_attempt === attempt,
+    'publication qualification identity differs',
+  );
+  const pub = value.publication;
+  const checkInventory = () => {
+    qualificationDirectory(
+      root,
+      base,
+      [
+        'intent.json',
+        'before-journal.json',
+        'receipt.json',
+        'claim.json',
+        'publisher.json',
+        'sdk.tgz',
+        'sdk-receipt.json',
+        'workflow.yml',
+        'qualification.json',
+      ],
+      ['linux', 'windows'],
+    );
+    for (const target of ['linux', 'windows']) {
+      qualificationDirectory(root, `${base}/${target}`, [
+        `vida-agent-${value.version}.tgz`,
+        'candidate.json',
+        'result.json',
+        'provider.json',
+        'manifest.json',
+        'native-result.json',
+        'installer',
+      ]);
+    }
+  };
+  checkInventory();
+  const journal = parseReleaseState(
+    JSON.parse(readBound(`.agent/work/agent-local-release/${operation}/release.json`).toString('utf8')),
+  );
+  requireRelease(
+    journal.operation_id === operation &&
+      journal.version === value.version &&
+      journal.install_basis?.mode === 'publication' &&
+      journal.install_basis.intent_sha256 === value.intent_sha256 &&
+      journal.install_basis.formation_digest === value.formation_digest,
+    'qualification journal differs',
+  );
+  const { bytes: intentBytes, sha256: intentHash } = readBoundHashed(`${base}/intent.json`);
+  const intent: unknown = JSON.parse(intentBytes.toString('utf8'));
+  requireRelease(
+    intentHash === value.intent_sha256 &&
+      qualificationFields(intent, { schema: 'VidaPublicationQualificationIntent/v1' }) &&
+      qualificationFields(intent.binding, {
+        operation_id: operation,
+        version: value.version,
+        source_commit: value.source_commit,
+        source_binding: value.source_binding,
+        publication_run_id: runId,
+        publication_attempt: attempt,
+        receipt_sha256: pub.receipt_sha256,
+        claim_sha256: pub.claim_sha256,
+        publisher_sha256: pub.provider_sha256,
+      }),
+    'qualification intent or SDK differs',
+  );
+  const { bytes: sdk, sha256: sdkHash } = readBoundHashed(`${base}/sdk.tgz`, 240 * 1024 * 1024);
+  const { bytes: sdkReceiptBytes, sha256: sdkReceiptHash } = readBoundHashed(`${base}/sdk-receipt.json`);
+  const sdkReceipt: unknown = JSON.parse(sdkReceiptBytes.toString('utf8'));
+  requireRelease(
+    sdkHash === value.sdk_archive_sha256 &&
+      sdkReceiptHash === value.sdk_receipt_sha256 &&
+      qualificationKeys(sdkReceipt, [
+        'schema',
+        'operation_id',
+        'version',
+        'source_commit',
+        'source_binding',
+        'request_id',
+        'run_id',
+        'run_attempt',
+        'archive_sha256',
+        'archive_size',
+        'manifest_sha256',
+      ]) &&
+      sdkReceiptBytes.equals(Buffer.from(releaseJSON(sdkReceipt))) &&
+      qualificationHash(sdkReceipt.manifest_sha256) &&
+      qualificationFields(sdkReceipt, {
+        schema: 'VidaCISdkPack/v1',
+        operation_id: operation,
+        version: value.version,
+        source_commit: value.source_commit,
+        source_binding: value.source_binding,
+        archive_sha256: value.sdk_archive_sha256,
+        archive_size: sdk.length,
+      }),
+    'qualification intent or SDK differs',
+  );
+  const { digest: intentDigest, ...intentBody } = intent;
+  const { sha256: beforeJournalHash } = readBoundHashed(`${base}/before-journal.json`);
+  requireRelease(intent.initial_journal_sha256 === beforeJournalHash, 'qualification beforeimage differs');
+  const { bytes: selectionBytes, sha256: selectionHash } = readBoundHashed(
+    `.agent/work/agent-local-release/${operation}/native-pair.json`,
+  );
+  const selection: unknown = JSON.parse(selectionBytes.toString('utf8'));
+  requireRelease(
+    typeof intentDigest === 'string' &&
+      intentDigest === releaseDigest(releaseJSON(intentBody)) &&
+      isRecord(intent.binding) &&
+      intent.binding.selection_sha256 === selectionHash &&
+      qualificationFields(selection, {
+        schema: 'VidaNativePairSelection/v1',
+        operation_id: operation,
+        version: value.version,
+        commit: value.source_commit,
+        source_binding: value.source_binding,
+        linux_request_id: value.producers[0]?.request_id,
+        windows_request_id: value.producers[1]?.request_id,
+      }) &&
+      readBoundHashed(`${base}/workflow.yml`).sha256 === pub.workflow_sha256,
+    'qualification selection, intent or workflow differs',
+  );
+  const { bytes: receiptBytes, sha256: receiptHash } = readBoundHashed(`${base}/receipt.json`, 1024 * 1024);
+  const { bytes: claimBytes, sha256: claimHash } = readBoundHashed(`${base}/claim.json`);
+  const { bytes: publisherBytes, sha256: publisherHash } = readBoundHashed(`${base}/publisher.json`);
+  const publisher: unknown = JSON.parse(publisherBytes.toString('utf8'));
+  const receipt: unknown = JSON.parse(receiptBytes.toString('utf8'));
+  const claim: unknown = JSON.parse(claimBytes.toString('utf8'));
+  requireRelease(
+    publisherHash === pub.provider_sha256 &&
+      qualificationKeys(publisher, ['run', 'job', 'artifact']) &&
+      publisherBytes.equals(Buffer.from(releaseJSON(publisher))) &&
+      qualificationRun(publisher.run, runId, attempt, value.source_commit, ['success']) &&
+      qualificationJob(publisher.job, pub.job_id, 'publish-public-release', runId, attempt) &&
+      qualificationArtifact(
+        publisher.artifact,
+        pub.artifact_id,
+        `vida-publication-${runId}-${attempt}`,
+        runId,
+        value.source_commit,
+        pub.transport_sha256,
+      ) &&
+      qualificationJobStep(publisher.job, 'publish-release') &&
+      qualificationJobStep(publisher.job, 'upload-publication-receipt') &&
+      qualificationArtifactInterval(publisher.job, publisher.artifact) &&
+      qualificationPublisherOrder(publisher.job, publisher.artifact),
+    'retained publisher proof differs',
+  );
+  requireRelease(
+    receiptHash === pub.receipt_sha256 &&
+      claimHash === pub.claim_sha256 &&
+      qualificationKeys(receipt, ['schema', 'tag', 'release_id', 'url', 'claim_sha256', 'status']) &&
+      receiptBytes.equals(Buffer.from(JSON.stringify(receipt) + '\n')) &&
+      qualificationFields(receipt, {
+        schema: 'VidaGitHubPublicationReceipt/v1',
+        tag: `v${value.version}`,
+        url: `https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v${value.version}`,
+        release_id: pub.release_id,
+        claim_sha256: pub.claim_sha256,
+      }) &&
+      (receipt.status === 'published' || receipt.status === 'already-published') &&
+      qualificationFields(claim, {
+        schema: 'VidaGitHubPublication/v1',
+        operation_id: operation,
+        version: value.version,
+        source_commit: value.source_commit,
+        source_binding: value.source_binding,
+      }) &&
+      Array.isArray(claim.assets) &&
+      releaseDigest(releaseJSON(claim.assets)) === pub.assets_sha256 &&
+      isUnknownArray(claim.producers) &&
+      claim.producers.length === 2,
+    'retained publication differs',
+  );
+  const formationBytes = readBound('.agent/work/agent-local-release/formed.json');
+  const formation: unknown = JSON.parse(formationBytes.toString('utf8'));
+  requireRelease(
+    qualificationFields(formation, {
+      schema: 'VidaLocalReleaseFormation/v2',
+      authority: 'local_consistency_only',
+      operation_id: operation,
+      version: value.version,
+      source_binding: value.source_binding,
+      digest: value.formation_digest,
+    }) &&
+      isUnknownArray(formation.targets) &&
+      formation.targets.length === 2,
+    'publication formation differs',
+  );
+  const { digest: formationDigest, ...formationBody } = formation;
+  requireRelease(formationDigest === releaseDigest(releaseJSON(formationBody)), 'publication formation digest differs');
+  requireRelease(claim.assets.length === 9, 'publication asset inventory differs');
+  const proofCandidates: Array<Record<string, unknown>> = [];
+  for (const [index, row] of value.producers.entries()) {
+    const expectedTarget = index === 0 ? 'bun-linux-x64' : 'bun-windows-x64';
+    const formed = formation.targets[index];
+    const producer = claim.producers[index];
+    requireRelease(
+      row.target === expectedTarget &&
+        qualificationFields(formed, {
+          target: row.target,
+          request_id: row.request_id,
+          run_id: row.run_id,
+          run_attempt: row.run_attempt,
+          artifact_id: row.artifact_id,
+          result_sha256: row.result_sha256,
+        }) &&
+        qualificationFields(producer, {
+          run_id: row.run_id,
+          run_attempt: row.run_attempt,
+          artifact_id: row.artifact_id,
+        }) &&
+        qualificationFields(producer.request, { request_id: row.request_id, target: row.target }) &&
+        row.run_id === pub.run_id &&
+        row.run_attempt <= pub.run_attempt &&
+        (index === 0 ? row.quality_job_id !== null : row.quality_job_id === null),
+      'publication producer binding differs',
+    );
+    const requestBytes = readBound(`.agent/work/agent-local-release/${operation}/ci/${row.request_id}/request.json`);
+    const request: unknown = JSON.parse(requestBytes.toString('utf8'));
+    requireRelease(
+      qualificationFields(request, {
+        schema: 'VidaCIDeliveryRequest/v1',
+        request_id: row.request_id,
+        operation_id: operation,
+        version: value.version,
+        target: row.target,
+        repository_id: 'vida-agent',
+        source_binding: value.source_binding,
+      }) &&
+        requestBytes.equals(Buffer.from(releaseJSON(request))) &&
+        releaseJSON(request.project_ids) === releaseJSON(['agent']) &&
+        releaseJSON(request) === releaseJSON(producer.request),
+      'retained producer request differs',
+    );
+    const { request_id: requestId, ...requestBody } = request;
+    requireRelease(requestId === releaseDigest(releaseJSON(requestBody)), 'producer request digest differs');
+    const { bytes: result, sha256: resultHash } = readBoundHashed(
+      `.agent/work/agent-local-release/${operation}/ci/${row.request_id}/result.json`,
+    );
+    const resultValue: unknown = JSON.parse(result.toString('utf8'));
+    const dir = `${base}/${index === 0 ? 'linux' : 'windows'}`;
+    const { bytes: archive, sha256: archiveHash } = readBoundHashed(
+      `${dir}/vida-agent-${value.version}.tgz`,
+      240 * 1024 * 1024,
+    );
+    const { bytes: provider, sha256: providerHash } = readBoundHashed(`${dir}/provider.json`);
+    const { bytes: manifest, sha256: manifestHash } = readBoundHashed(`${dir}/manifest.json`);
+    const { bytes: nativeResult, sha256: nativeResultHash } = readBoundHashed(`${dir}/native-result.json`, 1024 * 1024);
+    const { bytes: installer, sha256: installerHash } = readBoundHashed(`${dir}/installer`, 1024 * 1024);
+    const { bytes: candidateBytes, sha256: candidateHash } = readBoundHashed(`${dir}/candidate.json`);
+    const retainedResult = readBound(`${dir}/result.json`);
+    const candidate: unknown = JSON.parse(candidateBytes.toString('utf8'));
+    const manifestValue: unknown = JSON.parse(manifest.toString('utf8'));
+    const nativeValue: unknown = JSON.parse(nativeResult.toString('utf8'));
+    const proof: unknown = JSON.parse(provider.toString('utf8'));
+    requireRelease(
+      candidateHash === row.candidate_sha256 &&
+        retainedResult.equals(result) &&
+        isRecord(candidate) &&
+        candidateBytes.equals(Buffer.from(releaseJSON(candidate))) &&
+        ((candidate.schema === 'VidaNativeRetargetCandidate/v1' &&
+          qualificationKeys(candidate, [
+            'schema',
+            'operation_id',
+            'version',
+            'source_binding',
+            'archive',
+            'pack_metadata',
+          ])) ||
+          (candidate.schema === 'VidaNativeRetargetCandidate/v2' &&
+            candidate.target === row.target &&
+            qualificationKeys(candidate, [
+              'schema',
+              'operation_id',
+              'version',
+              'source_binding',
+              'archive',
+              'pack_metadata',
+              'target',
+            ]))) &&
+        qualificationFields(candidate, {
+          operation_id: operation,
+          version: value.version,
+          source_binding: value.source_binding,
+          archive: `${dir}/vida-agent-${value.version}.tgz`,
+        }) &&
+        qualificationFields(manifestValue, { target: row.target, version: value.version }) &&
+        qualificationFields(manifestValue.asset, { file: `vida-agent-${row.target}${index === 1 ? '.exe' : ''}` }) &&
+        qualificationFields(nativeValue, {
+          schema: 'VidaCIPhaseResult/v2',
+          request_id: row.request_id,
+          run_id: row.run_id,
+          run_attempt: row.run_attempt,
+          source_binding: value.source_binding,
+          archive_sha256: row.archive_sha256,
+          phase: 'native-build',
+          status: 'passed',
+        }),
+      'retained producer candidate differs',
+    );
+    const packMetadata = parseReleasePackMetadata(candidate.pack_metadata);
+    assertReleaseArchiveIntegrity(packMetadata, archive);
+    requireRelease(
+      qualificationKeys(proof, ['run', 'job', 'quality_job', 'artifact']) &&
+        provider.equals(Buffer.from(releaseJSON(proof))) &&
+        qualificationRun(proof.run, row.run_id, row.run_attempt, value.source_commit, ['success', 'failure']) &&
+        qualificationJob(
+          proof.job,
+          row.job_id,
+          index === 0 ? 'native-linux-x64' : 'native-windows-x64',
+          row.run_id,
+          row.run_attempt,
+        ) &&
+        qualificationJobStep(proof.job, 'native-build') &&
+        qualificationArtifact(
+          proof.artifact,
+          Number(row.artifact_id),
+          `build-${row.request_id}-${row.run_id}-${row.run_attempt}`,
+          row.run_id,
+          value.source_commit,
+          row.transport_sha256,
+        ) &&
+        qualificationArtifactInterval(proof.job, proof.artifact) &&
+        (index === 0
+          ? row.quality_job_id !== null &&
+            qualificationJob(proof.quality_job, row.quality_job_id, 'release-assurance', row.run_id, row.run_attempt) &&
+            qualificationJobStep(proof.quality_job, 'release-assurance') &&
+            typeof proof.quality_job.completed_at === 'string' &&
+            typeof proof.job.started_at === 'string' &&
+            Date.parse(proof.quality_job.completed_at) <= Date.parse(proof.job.started_at) &&
+            proof.quality_job.id !== proof.job.id
+          : proof.quality_job === null) &&
+        manifestHash === row.manifest_sha256 &&
+        nativeResultHash === row.native_result_sha256 &&
+        installerHash === row.installer_sha256,
+      'retained producer proof differs',
+    );
+    requireRelease(
+      resultHash === row.result_sha256 &&
+        archiveHash === row.archive_sha256 &&
+        providerHash === row.provider_sha256 &&
+        qualificationFields(resultValue, {
+          schema: 'VidaCIDeliveryResult/v2',
+          request_id: row.request_id,
+          operation_id: operation,
+          version: value.version,
+          repository_id: 'vida-agent',
+          issuer: 'github-actions',
+          target: row.target,
+          source_binding: value.source_binding,
+          run_id: row.run_id,
+          run_attempt: row.run_attempt,
+          archive_sha256: row.archive_sha256,
+          manifest_sha256: row.manifest_sha256,
+        }) &&
+        releaseJSON(resultValue.project_ids) === releaseJSON(['agent']) &&
+        releaseJSON(resultValue.checks) === releaseJSON([{ id: 'native-build', status: 'passed' }]) &&
+        isRecord(manifestValue) &&
+        resultValue.payload_id === manifestValue.payloadId &&
+        releaseJSON(resultValue.asset) === releaseJSON(manifestValue.asset) &&
+        isRecord(nativeValue) &&
+        releaseJSON(resultValue.dependency_cache) === releaseJSON(nativeValue.dependency_cache) &&
+        (index !== 0 ||
+          qualificationFields(sdkReceipt, {
+            request_id: row.request_id,
+            run_id: row.run_id,
+            run_attempt: row.run_attempt,
+          })),
+      'retained producer bytes differ',
+    );
+    requireRelease(
+      isRecord(manifestValue) &&
+        isRecord(manifestValue.asset) &&
+        qualificationNumber(manifestValue.asset.bytes) &&
+        qualificationHash(manifestValue.asset.sha256) &&
+        typeof manifestValue.asset.file === 'string' &&
+        qualificationHash(manifestValue.payloadId),
+      'retained producer manifest identity differs',
+    );
+    const suffix = index === 0 ? 'linux-x64' : 'windows-x64';
+    const sums = Buffer.from(
+      `${row.manifest_sha256}  vida-agent-${row.target}.manifest.json\n${manifestValue.asset.sha256}  ${manifestValue.asset.file}\n`,
+    );
+    requireRelease(
+      qualificationClaimAsset(
+        claim.assets,
+        manifestValue.asset.file,
+        manifestValue.asset.bytes,
+        manifestValue.asset.sha256,
+      ) &&
+        qualificationClaimAsset(
+          claim.assets,
+          `vida-agent-${row.target}.manifest.json`,
+          manifest.length,
+          row.manifest_sha256,
+        ) &&
+        qualificationClaimAsset(
+          claim.assets,
+          index === 0 ? 'install.sh' : 'install-windows.ps1',
+          installer.length,
+          row.installer_sha256,
+        ) &&
+        qualificationClaimAsset(claim.assets, `SHA256SUMS-${suffix}`, sums.length, releaseDigest(sums)),
+      'retained producer assets differ from publication',
+    );
+    proofCandidates.push({
+      target: row.target,
+      request_id: row.request_id,
+      archive_sha256: row.archive_sha256,
+      manifest_sha256: row.manifest_sha256,
+      payload_id: manifestValue.payloadId,
+      payload_bytes: manifestValue.asset.bytes,
+      payload_sha256: manifestValue.asset.sha256,
+      executable: {
+        file: manifestValue.asset.file,
+        bytes: manifestValue.asset.bytes,
+        sha256: manifestValue.asset.sha256,
+      },
+    });
+  }
+  const provenance = Buffer.from(
+    releaseJSON({
+      schema: 'VidaGitHubProducerProof/v1',
+      source_commit: value.source_commit,
+      version: value.version,
+      source_binding: value.source_binding,
+      producers: claim.producers,
+      candidates: proofCandidates,
+    }) + '\n',
+  );
+  requireRelease(
+    qualificationClaimAsset(claim.assets, 'publication-provenance.json', provenance.length, releaseDigest(provenance)),
+    'retained publication provenance differs',
+  );
+  requireRelease(
+    value.producers[0]?.run_id === value.producers[1]?.run_id &&
+      value.producers[0]?.run_attempt === value.producers[1]?.run_attempt &&
+      value.producers[0]?.artifact_id !== value.producers[1]?.artifact_id &&
+      captured.every((entry) => releaseDigest(readReleaseBytes(root, entry.relative, entry.limit)) === entry.sha256),
+    'publication qualification changed during read',
+  );
+  checkInventory();
+  return value;
+}
+
+/** Select only an unambiguous operation-owned qualification; partial or foreign entries remain fenced. */
+export function readUniquePublicationQualification(root: string, operation: string): PublicationQualification {
+  requireRelease(releaseIdPattern.test(operation), 'publication qualification operation invalid');
+  const parent = `.agent/work/agent-local-release/${operation}/publication-qualification`;
+  const entries = readdirSync(releasePath(root, parent), { withFileTypes: true });
+  const entry = entries[0];
+  requireRelease(
+    entries.length === 1 && entry !== undefined && entry.isDirectory() && !entry.isSymbolicLink(),
+    'publication qualification missing or ambiguous',
+  );
+  const match = /^([1-9][0-9]*)-([1-9][0-9]*)$/.exec(entry.name);
+  requireRelease(
+    match &&
+      typeof match[1] === 'string' &&
+      typeof match[2] === 'string' &&
+      Number.isSafeInteger(Number(match[1])) &&
+      Number.isSafeInteger(Number(match[2])),
+    'publication qualification directory invalid',
+  );
+  const qualification = readPublicationQualification(root, operation, match[1], Number(match[2]));
+  qualificationDirectory(root, parent, [], [entry.name]);
+  return qualification;
 }

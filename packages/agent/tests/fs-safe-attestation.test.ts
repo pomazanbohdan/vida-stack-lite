@@ -20,6 +20,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { openRootFileSync, type OpenRootFileSyncParams } from '@openclaw/fs-safe/advanced';
+import { getFsSafeNativeStatus } from '@openclaw/fs-safe/config';
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 
@@ -229,32 +230,31 @@ test('every attested native target has a SHA256 tree digest and a dependency at 
   }
 });
 
-test
-  .skipIf(process.platform !== 'linux' || process.arch !== 'x64')
-  .each([['linux-x64-gnu'], ['linux-x64-musl']] as const)(
-  'fs-safe tree digest matches installed %s package bytes',
-  (nativeTarget) => {
-    const { fsSafePackageManifest, fsSafePackageTreeSha256ByNativeTarget, fsSafeVersion } = loadFsSafeAttestation();
-    const nativePackageName = `@openclaw/fs-safe-${nativeTarget}`;
-    const rootEntry = lockEntry(bunLock, '@openclaw/fs-safe');
-    const optionalDependencies = recordField(rootEntry[2], 'optionalDependencies', 'fs-safe optional dependencies');
-    const nativeEntry = lockEntry(bunLock, nativePackageName);
-    const nativeRoot = installedNativeRoot(packageRoot, nativePackageName);
-    const nativePackage = readJson(path.join(nativeRoot, 'package.json'));
+test.skipIf(
+  !(process.platform === 'win32' && process.arch === 'x64') &&
+    !(process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch)),
+)('fs-safe tree digest matches the installed native package bytes', async () => {
+  const { target: nativeTarget } = await getFsSafeNativeStatus({ probe: false });
+  const { fsSafePackageManifest, fsSafePackageTreeSha256ByNativeTarget, fsSafeVersion } = loadFsSafeAttestation();
+  const nativePackageName = `@openclaw/fs-safe-${nativeTarget}`;
+  const rootEntry = lockEntry(bunLock, '@openclaw/fs-safe');
+  const optionalDependencies = recordField(rootEntry[2], 'optionalDependencies', 'fs-safe optional dependencies');
+  const nativeEntry = lockEntry(bunLock, nativePackageName);
+  const nativeRoot = installedNativeRoot(packageRoot, nativePackageName);
+  const nativePackage = readJson(path.join(nativeRoot, 'package.json'));
 
-    expect(optionalDependencies[nativePackageName]).toBe(fsSafeVersion);
-    expect(nativeEntry[0]).toBe(`${nativePackageName}@${fsSafeVersion}`);
-    expect(isRecord(nativePackage)).toBe(true);
-    if (!isRecord(nativePackage)) throw new Error(`Native package metadata is invalid: ${nativePackageName}`);
-    expect(nativePackage.name).toBe(nativePackageName);
-    expect(nativePackage.version).toBe(fsSafeVersion);
-    expect(nativePackage.main).toBe('fs-safe-native.node');
-    const actualTreeHash = expectReturned(() =>
-      packageTreeHash(packageRoot, nativeRoot, nativeTarget, fsSafePackageManifest),
-    );
-    expect(fsSafePackageTreeSha256ByNativeTarget[nativeTarget]).toBe(actualTreeHash);
-  },
-);
+  expect(optionalDependencies[nativePackageName]).toBe(fsSafeVersion);
+  expect(nativeEntry[0]).toBe(`${nativePackageName}@${fsSafeVersion}`);
+  expect(isRecord(nativePackage)).toBe(true);
+  if (!isRecord(nativePackage)) throw new Error(`Native package metadata is invalid: ${nativePackageName}`);
+  expect(nativePackage.name).toBe(nativePackageName);
+  expect(nativePackage.version).toBe(fsSafeVersion);
+  expect(nativePackage.main).toBe('fs-safe-native.node');
+  const actualTreeHash = expectReturned(() =>
+    packageTreeHash(packageRoot, nativeRoot, nativeTarget, fsSafePackageManifest),
+  );
+  expect(fsSafePackageTreeSha256ByNativeTarget[nativeTarget]).toBe(actualTreeHash);
+});
 
 test('fs-safe advanced root admission preserves canonical package-file reads', () => {
   withFreshFsSafeFixture((_fixturePath, rootPath) => {

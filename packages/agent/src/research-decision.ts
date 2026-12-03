@@ -2621,7 +2621,6 @@ export function validateActivationUse(input: unknown): ActivationUse {
   safePointer(value.pointer, 'use pointer');
   date(value.timestamp, 'use timestamp');
   assertDigest(value, 'InstructionActivationUse');
-  void instructionIds;
   return value as unknown as ActivationUse;
 }
 

@@ -5,6 +5,7 @@ import {
 } from './workspace-database-cli.ts';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { canonicalJsonDigest, optionalCanonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
@@ -26,7 +27,12 @@ import {
   validateCompletedSourceReportRecoveryVerifiedCurrent,
 } from '../src/orchestration/completed-source-report-recovery.ts';
 import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
-import { releaseState, releaseJournalFile, releasePath } from './local-release-artifacts.ts';
+import {
+  releaseState,
+  releaseJournalFile,
+  releasePath,
+  readUniquePublicationQualification,
+} from './local-release-artifacts.ts';
 
 type RecoveryRequest =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryRequest;
@@ -541,17 +547,10 @@ function readNativeInstall(
 function verifyCurrentUpdateOwner(
   root: string,
   request: NativeEndpointRequest,
-  update: NativeUpdate,
   self: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>,
 ) {
   const registered = releaseState(releaseJournalFile(root, request.systemUpdateOperationId)),
     pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
-  requireRecovery(update.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED', 'native update status differs');
-  requireRecovery(update.operation_id === request.systemUpdateOperationId, 'native update operation ID differs');
-  requireRecovery(
-    typeof update.entry === 'string' && path.resolve(update.entry) === path.resolve(self.executable_path),
-    'native update executable path differs from current self',
-  );
   requireRecovery(
     isPlainRecord(registered) && registered.operation_id === request.systemUpdateOperationId,
     'registered release-owner operation differs',
@@ -575,6 +574,61 @@ function isPassedNativeBuildCheck(check: unknown) {
   return isPlainRecord(check) && check.id === 'native-build' && check.status === 'passed';
 }
 
+function verifyPairedNativeEndpoint(input: {
+  root: string;
+  operation: string;
+  formed: Record<string, unknown>;
+  update: NativeUpdate;
+  manifest: NativeManifest;
+  manifestDigest: string;
+  install: NativeInstall;
+  self: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>;
+}): void {
+  const { root, operation, formed, update, manifest, manifestDigest, install, self } = input;
+  const qualification = readUniquePublicationQualification(root, operation);
+  const registered = releaseState(releaseJournalFile(root, operation));
+  const target = process.platform === 'win32' ? 'bun-windows-x64' : process.platform === 'linux' ? 'bun-linux-x64' : '';
+  const row = qualification.producers.find((item) => item.target === target);
+  const diagnostic = 'paired qualification, selected target or installed executable differs';
+  requireRecovery(row && typeof registered.path_command === 'string', diagnostic);
+  requireRecovery(
+    isDeepStrictEqual(
+      {
+        target: manifest.target,
+        operation: qualification.operation_id,
+        version: qualification.version,
+        formation: qualification.formation_digest,
+        run: row.run_id,
+        artifact: row.artifact_id,
+        manifest: row.manifest_sha256,
+        source: registered.source_binding,
+        archive: registered.tarball_sha256,
+        installStarted: registered.install_started,
+        registeredPath: path.resolve(registered.path_command),
+        selfPath: path.resolve(self.executable_path),
+        executableDigest: self.executable_sha256,
+        executableBytes: self.executable_bytes,
+      },
+      {
+        target,
+        operation,
+        version: self.package_version,
+        formation: formed.digest,
+        run: update.run_id,
+        artifact: update.artifact_id,
+        manifest: manifestDigest,
+        source: qualification.source_binding,
+        archive: row.archive_sha256,
+        installStarted: true,
+        registeredPath: path.resolve(install.path),
+        selfPath: path.resolve(install.path),
+        executableDigest: manifest.asset.sha256,
+        executableBytes: manifest.asset.bytes,
+      },
+    ),
+    diagnostic,
+  );
+}
 export function verifyQualifiedRuntimeCodeEndpoints(
   root: string,
   config: AgentRuntimeConfig,
@@ -601,7 +655,6 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       'current installation proof',
     ),
     updateValue = readStrictJson(access, request.systemUpdateRef, 'native system update').value,
-    currentPaths = [...runtimePackageCodePaths(config.runtime.bundle)].sort(),
     self = currentNativeSelfAttestation();
   requireRecord(updateValue, 'native system update');
   requireRecovery(typeof updateValue.status === 'string', 'native update status is invalid');
@@ -625,14 +678,6 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     developer_unblocked: false,
     installation_observation: updateValue.installation_observation,
   };
-  requireRecovery(
-    currentPaths.length > 0 && currentPaths.length <= 4096,
-    'current runtime inventory is empty or oversized',
-  );
-  requireRecovery(
-    same(currentPaths, request.currentRuntimeCodePaths),
-    'current runtime inventory differs from the request',
-  );
   requireRecovery(self, 'current native self-attestation is missing');
   requireRecovery(
     path.resolve(currentInstall.path) === path.resolve(self.executable_path),
@@ -667,46 +712,75 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       update.developer_unblocked === false,
     'system update version or acceptance state differs',
   );
+  requireRecovery(update.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED', 'native update status differs');
+  requireRecovery(update.operation_id === request.systemUpdateOperationId, 'native update operation ID differs');
+  requireRecovery(
+    path.resolve(update.entry) === path.resolve(self.executable_path),
+    'native update executable path differs from current self',
+  );
   const formed = readStrictJson(
     access,
     '.agent/work/agent-local-release/formed.json',
     'current formation pointer',
   ).value;
   requireRecord(formed, 'current formation pointer');
-  const { digest: formationDigest, ...formationBody } = formed;
+  requireRecovery(formed.operation_id === request.systemUpdateOperationId, 'current formation owner differs');
+  const currentPaths = [...runtimePackageCodePaths(config.runtime.bundle)].sort();
   requireRecovery(
-    formed.schema === 'VidaLocalReleaseFormation/v1' &&
-      formed.authority === 'local_consistency_only' &&
-      formationDigest ===
-        createHash('sha256')
-          .update(JSON.stringify(formationBody, null, 2) + '\n')
-          .digest('hex') &&
-      formed.operation_id === request.systemUpdateOperationId &&
-      formed.version === self.package_version &&
-      formed.run_id === update.run_id &&
-      formed.artifact_id === update.artifact_id &&
-      typeof formed.request_id === 'string' &&
-      hashPattern.test(formed.request_id),
-    'current formation owner differs',
+    currentPaths.length > 0 && currentPaths.length <= 4096,
+    'current runtime inventory is empty or oversized',
   );
-  const formedResult = readStrictJson(
-    access,
-    '.agent/work/agent-local-release/' + formed.operation_id + '/ci/' + formed.request_id + '/result.json',
-    'current formed result',
-  );
-  requireRecord(formedResult.value, 'current formed result');
   requireRecovery(
-    createHash('sha256').update(formedResult.bytes).digest('hex') === formed.result_sha256 &&
-      formedResult.value.schema === 'VidaCIDeliveryResult/v1' &&
-      formedResult.value.operation_id === formed.operation_id &&
-      formedResult.value.request_id === formed.request_id &&
-      formedResult.value.manifest_sha256 === request.currentManifestDigest &&
-      formedResult.value.payload_id === self.resource_payload_id &&
-      same(formedResult.value.asset, currentManifest.value.asset) &&
-      Array.isArray(formedResult.value.checks) &&
-      formedResult.value.checks.some(isPassedNativeBuildCheck),
-    'current formed result does not qualify the selected native',
+    same(currentPaths, request.currentRuntimeCodePaths),
+    'current runtime inventory differs from the request',
   );
+  if (formed.schema === 'VidaLocalReleaseFormation/v2') {
+    verifyPairedNativeEndpoint({
+      root,
+      operation: request.systemUpdateOperationId,
+      formed,
+      update,
+      manifest: currentManifest.value,
+      manifestDigest: request.currentManifestDigest,
+      install: currentInstall,
+      self,
+    });
+  } else {
+    const { digest: formationDigest, ...formationBody } = formed;
+    requireRecovery(
+      formed.schema === 'VidaLocalReleaseFormation/v1' &&
+        formed.authority === 'local_consistency_only' &&
+        formationDigest ===
+          createHash('sha256')
+            .update(JSON.stringify(formationBody, null, 2) + '\n')
+            .digest('hex') &&
+        formed.operation_id === request.systemUpdateOperationId &&
+        formed.version === self.package_version &&
+        formed.run_id === update.run_id &&
+        formed.artifact_id === update.artifact_id &&
+        typeof formed.request_id === 'string' &&
+        hashPattern.test(formed.request_id),
+      'current formation owner differs',
+    );
+    const formedResult = readStrictJson(
+      access,
+      '.agent/work/agent-local-release/' + formed.operation_id + '/ci/' + formed.request_id + '/result.json',
+      'current formed result',
+    );
+    requireRecord(formedResult.value, 'current formed result');
+    requireRecovery(
+      createHash('sha256').update(formedResult.bytes).digest('hex') === formed.result_sha256 &&
+        formedResult.value.schema === 'VidaCIDeliveryResult/v1' &&
+        formedResult.value.operation_id === formed.operation_id &&
+        formedResult.value.request_id === formed.request_id &&
+        formedResult.value.manifest_sha256 === request.currentManifestDigest &&
+        formedResult.value.payload_id === self.resource_payload_id &&
+        same(formedResult.value.asset, currentManifest.value.asset) &&
+        Array.isArray(formedResult.value.checks) &&
+        formedResult.value.checks.some(isPassedNativeBuildCheck),
+      'current formed result does not qualify the selected native',
+    );
+  }
   const before = snapshotRuntimeManifestSources(oldManifest.value, config.runtime.bundle, request.oldRuntimeCodePaths),
     target = snapshotRuntimeManifestSources(currentManifest.value, config.runtime.bundle, currentPaths),
     installed = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, currentPaths);
@@ -739,7 +813,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       manifestDigest: request.currentManifestDigest,
       installRef: request.currentInstallRef,
     },
-    systemUpdate: verifyCurrentUpdateOwner(root, request, update, self),
+    systemUpdate: verifyCurrentUpdateOwner(root, request, self),
     nativeSelfAttestationDigest: canonicalJsonDigest(self),
   };
 }

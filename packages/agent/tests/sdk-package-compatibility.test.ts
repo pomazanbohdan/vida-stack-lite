@@ -214,7 +214,9 @@ test('distributed runtime denies implicit governance even with test process flag
     for (const relative of emitted.paths) {
       const destination = path.join(sdkSubject, relative);
       mkdirSync(path.dirname(destination), { recursive: true });
-      writeFileSync(destination, emitted.readBytes(relative), { flag: 'wx' });
+      const bytes = emitted.readBytes(relative);
+      expect(bytes.toString('utf8')).not.toMatch(/^\/\/ .*\.tmp[\\/]sdk-formation-[^\\/]+[\\/]/mu);
+      writeFileSync(destination, bytes, { flag: 'wx' });
     }
     writeFileSync(path.join(sdkSubject, 'package.json'), '{"type":"module"}\n', { flag: 'wx' });
     symlinkSync(

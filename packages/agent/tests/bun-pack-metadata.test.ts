@@ -2,9 +2,9 @@ import { createHash, randomFillSync } from 'node:crypto';
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { expect, test } from 'bun:test';
-import { readBunPackMetadata } from '../tooling/bun-pack-metadata.ts';
+import { readBunPackBytes, readBunPackMetadata } from '../tooling/bun-pack-metadata.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 
 type TarFixtureEntry = { path: string; body?: Buffer | string; type?: string; link?: string; declaredSize?: number };
@@ -246,4 +246,53 @@ test('preserves the native and manifest bounds and rejects unsupported targets',
   } finally {
     manifest.dispose();
   }
+});
+
+test('rejects corrupt checksums and truncated archive bodies', async () => {
+  const checksum = archive([{ path: 'package/package.json', body: packageJson }]);
+  checksum[0] = checksum[0]! ^ 1;
+  const manifest = tarEntry({ path: 'package/package.json', body: packageJson });
+  const payload = tarEntry({ path: 'package/data.bin', body: Buffer.alloc(100), declaredSize: 1024 });
+  const truncated = Buffer.concat([manifest, payload.subarray(0, 512 + 100)]);
+  const validGzip = gzipSync(archive([{ path: 'package/package.json', body: packageJson }]));
+  const corruptGzip = validGzip.subarray(0, validGzip.length - 6);
+  const validZstd = zstdCompressSync(archive([{ path: 'package/package.json', body: packageJson }]));
+  expect(await readBunPackBytes({ bytes: validZstd, ...expected })).toHaveLength(1);
+  const corruptZstd = validZstd.subarray(0, validZstd.length - 6);
+  for (const [label, bytes] of [
+    ['checksum', checksum],
+    ['truncated', truncated],
+    ['gzip', corruptGzip],
+    ['zstd', corruptZstd],
+  ] as const) {
+    try {
+      await expectRejection(readBunPackBytes({ bytes, ...expected }));
+    } catch (error) {
+      throw new Error(label, { cause: error });
+    }
+  }
+});
+
+test('requires exact captured manifest bytes when supplied', async () => {
+  const bytes = archive([{ path: 'package/package.json', body: packageJson }]);
+  expect(await readBunPackBytes({ bytes, ...expected, manifest: Buffer.from(packageJson) })).toHaveLength(1);
+  await expectRejection(
+    readBunPackBytes({ bytes, ...expected, manifest: Buffer.from(packageJson + ' ') }),
+    /manifest differs from Source/u,
+  );
+});
+
+test('rejects gzip content above the existing decompression ratio', async () => {
+  const bytes = gzipSync(
+    archive([
+      { path: 'package/package.json', body: packageJson },
+      { path: 'package/zeros.bin', body: Buffer.alloc(8 * 1024 * 1024) },
+    ]),
+  );
+  await expectRejection(readBunPackBytes({ bytes, ...expected }), /ratio/u);
+});
+test('rejects an archive that exceeds the entry count limit', async () => {
+  const files = Array.from({ length: 20_000 }, (_, index) => ({ path: `package/${index}.js` }));
+  const bytes = archive([{ path: 'package/package.json', body: packageJson }, ...files]);
+  await expectRejection(readBunPackBytes({ bytes, ...expected }), /too many files/u);
 });

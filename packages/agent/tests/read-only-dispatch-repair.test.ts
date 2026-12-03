@@ -83,8 +83,7 @@ test('read-only repair admits only persisted activation evidence bound to its re
         if (item.request.action_id !== value.input.actionId) return item;
         const activation = item.research_activation!;
         const binding = { ...activation.plan.binding, issue_id: foreignIssueId };
-        const { digest: previousDigest, ...planBody } = activation.plan;
-        void previousDigest;
+        const { digest: _previousDigest, ...planBody } = activation.plan;
         const plan = { ...planBody, binding, digest: canonicalJsonDigest({ ...planBody, binding }) };
         return { ...item, research_activation: { ...activation, plan } };
       }),
@@ -107,11 +106,10 @@ test('read-only repair admits only persisted activation evidence bound to its re
       9,
       persisted.state,
     );
-    const { digest: previousDigest, ...alternateUseBody } = {
+    const { digest: _previousDigest, ...alternateUseBody } = {
       ...persisted.use,
       use_id: 'fixture-other-research-use',
     };
-    void previousDigest;
     const alternateUse = { ...alternateUseBody, digest: canonicalJsonDigest(alternateUseBody) };
     writeFileSync(persisted.historyFile, `${canonicalJson(alternateUse)}\n`);
     expect(() => planReadOnlyDispatchRepair(value.input)).toThrow(/one exact unobserved read-only issue is required/);

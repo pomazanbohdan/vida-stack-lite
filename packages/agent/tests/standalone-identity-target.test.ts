@@ -5,8 +5,39 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readResource, resourceDigest } from '../bin/standalone-resources.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
-import { verifyStandalone } from '../tooling/build-standalone.ts';
+import { verifyDependencyManifests, verifyStandalone } from '../tooling/build-standalone.ts';
 import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
+
+test('standalone checks the captured dependency manifest against its pin and its staged bytes', () => {
+  const stage = mkdtempSync(path.join(tmpdir(), 'vida-dependency-manifest-'));
+  const name = '@scope/library';
+  const relative = `node_modules/${name}/package.json`;
+  const manifestPath = path.join(stage, relative);
+  const pinned = Buffer.from('{"version":"1.0.0"}');
+  const wrong = Buffer.from('{"version":"2.0.0"}');
+  const dependencies = { [name]: '1.0.0' };
+  const payload = new Map([[relative, pinned]]);
+  try {
+    mkdirSync(path.dirname(manifestPath), { recursive: true });
+    writeFileSync(manifestPath, pinned);
+    verifyDependencyManifests(stage, dependencies, payload);
+    payload.set(relative, wrong);
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    writeFileSync(manifestPath, wrong);
+    assert.throws(
+      () => verifyDependencyManifests(stage, dependencies, payload),
+      /Frozen production dependency differs/,
+    );
+    payload.set(relative, pinned);
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    writeFileSync(manifestPath, Buffer.concat([pinned, Buffer.from('\n')]));
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    payload.clear();
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+});
 
 // A harmless shell probe exercises the real verifier; Windows here is a target simulation, not a Windows execution.
 (process.platform === 'linux' && process.arch === 'x64' ? test : test.skip)(

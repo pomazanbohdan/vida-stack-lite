@@ -1318,8 +1318,7 @@ export function requiredElement<T>(values: readonly T[], index: number, label: s
 }
 
 function withoutDigest<T extends { readonly digest: string }>(value: T): Omit<T, 'digest'> {
-  const { digest, ...rest } = value;
-  void digest;
+  const { digest: _digest, ...rest } = value;
   return rest;
 }
 
@@ -1569,22 +1568,17 @@ export function withoutPrewriterTemplateDelta(config: AgentRuntimeConfig): Agent
   const team = config.teams['default-development'];
   if (team === undefined) throw Error('Fixture default development team is missing');
   const {
-    ['source-planner']: sourcePlannerInstruction,
-    ['security-prewriter']: securityPrewriterInstruction,
+    ['source-planner']: _sourcePlannerInstruction,
+    ['security-prewriter']: _securityPrewriterInstruction,
     ...roleInstructions
   } = config.agents.role_instructions;
   const {
-    ['source-planner']: sourcePlannerRole,
-    ['security-prewriter']: securityPrewriterRole,
+    ['source-planner']: _sourcePlannerRole,
+    ['security-prewriter']: _securityPrewriterRole,
     ...teamRoles
   } = team.roles;
-  const { ['LifecyclePreparationObservation/v1']: preparationContract, ...artifactContracts } =
+  const { ['LifecyclePreparationObservation/v1']: _preparationContract, ...artifactContracts } =
     config.artifact_contracts;
-  void sourcePlannerInstruction;
-  void securityPrewriterInstruction;
-  void sourcePlannerRole;
-  void securityPrewriterRole;
-  void preparationContract;
   const withoutPrewriteStage = (
     workflow: NonNullable<AgentRuntimeConfig['workflows'][string]>,
     developerId: string,
@@ -3564,7 +3558,6 @@ export function seedHistoricalResearchLineage(
         };
       } else {
         const { research_normalization: _normalization, ...withoutNormalization } = updatedItem;
-        void _normalization;
         updatedItem = withoutNormalization;
       }
       replaceFixtureJournalItem(state, item.request.action_id, updatedItem);

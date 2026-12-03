@@ -474,8 +474,7 @@ export function advanceSessionWorkflowHandoffFromConfig(
     state.workflow_id,
     state.selection.risk_flags,
   ).waves;
-  const { digest: previousDigest, ...body } = state;
-  void previousDigest;
+  const { digest: _previousDigest, ...body } = state;
   if (failed || nextIndex === waves.length)
     return seal({
       ...body,
