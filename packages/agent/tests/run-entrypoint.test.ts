@@ -9044,6 +9044,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           completeness: researchOutput.completeness,
           readiness: 'informational',
         });
+        const retryArgs = [
+          ...admitted.args,
+          ...expected(version),
+          '--report',
+          path.join(
+            root,
+            `report-${synthesisAction.request.stage_id}-${synthesisAction.request.assignment_index}.json`,
+          ),
+        ];
         const result = await report(synthesisAction, summary, [String(key)]);
         pendingIssue = false;
         expect(result.resume_status).toBe('complete');
@@ -9061,6 +9070,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         assert.ok(artifact);
         expect(before.journals).toHaveLength(1);
+        const recoveredReport = requireRecord(await runSuccessfully(retryArgs), 'Retrieved terminal synthesis report');
+        expect(recoveredReport.status).toBe('report_retrieved');
+        expect(recoveredReport.resume_status).toBe('complete');
+        expect(recoveredReport.research_synthesis).toEqual(synthesis);
+        expect(recoveredReport.state_version).toEqual(version);
+        expect(recoveredReport.issued_actions).toEqual([]);
+        expect(inspectHostWorkspaceDatabase(root, relativeDatabase, workspaceId)).toEqual(before);
         const terminalJournal = { ...before.journals[0]!, resume_status: 'blocked' as const };
         const observations = terminalJournal.state.completed.flatMap((wave) =>
           wave.items.map((item) => {
@@ -9229,6 +9245,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         try {
           writeFileSync(artifactPath, Buffer.concat([original, Buffer.from(' ')]));
           await assert.rejects(run(admitted.args), { message: 'Terminal synthesis bytes changed.' });
+          const driftedReport = requireRecord(
+            await runSuccessfully(retryArgs),
+            'Retrieved report with changed artifact',
+          );
+          expect(driftedReport.status).toBe('report_retrieved');
+          expect(driftedReport.resume_status).toBe('blocked');
+          expect(driftedReport.research_synthesis).toBeUndefined();
+          expect(driftedReport.state_version).toEqual(version);
           expect(inspectHostWorkspaceDatabase(root, relativeDatabase, workspaceId)).toEqual(before);
         } finally {
           writeFileSync(artifactPath, original);

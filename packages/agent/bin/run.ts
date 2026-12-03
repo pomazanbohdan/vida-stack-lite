@@ -35,7 +35,7 @@ if (isRunMain && process.argv[2] === '--help') {
   process.exit(0);
 }
 
-const { canonicalJson } = await import('../src/contracts/canonical-json-core.ts');
+const { canonicalJson, canonicalJsonDigest } = await import('../src/contracts/canonical-json-core.ts');
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
 const {
   createCliHostStateStore,
@@ -7172,6 +7172,85 @@ export function hasCompletedTerminalStage(
   );
 }
 
+function terminalSynthesisStage(
+  workflow: import('../src/config/runtime-config.ts').AgentRuntimeConfig['workflows'][string],
+) {
+  const stages = workflow.stages.filter(
+    (stage) =>
+      workflow.terminal_stages.includes(stage.id) &&
+      stage.kind === 'synthesize' &&
+      stage.produces.includes('ResearchSynthesis/v1'),
+  );
+  if (stages.length > 1)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal research synthesis must have one declared output stage.');
+  return stages[0];
+}
+
+async function readTerminalSynthesisArtifact(
+  repositoryRoot: string,
+  journal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+  work: import('../src/host-state.ts').WorkState | null,
+  workflowId: string,
+  stageId: string,
+) {
+  const items = journal.state.completed
+    .flatMap((entry) => entry.items)
+    .filter((item) => item.request.stage_id === stageId && item.request.workflow_id === workflowId);
+  const item = items[0];
+  if (items.length !== 1 || !item?.research_normalization || !item.observation || !item.issue_id)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis has no unique canonical observation.');
+  const plan = item.research_normalization;
+  const artifact = work?.artifacts.find(
+    (entry) =>
+      entry.schema === 'ResearchSynthesis/v1' &&
+      entry.stage_id === stageId &&
+      entry.path === plan.record_path &&
+      entry.sha256 === plan.record_sha256,
+  );
+  if (
+    !artifact ||
+    plan.binding.action_id !== item.request.action_id ||
+    plan.binding.issue_id !== item.issue_id ||
+    plan.observation_digest !== canonicalJsonDigest(item.observation)
+  )
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis is not bound to its admitted artifact.');
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(artifact.path, 'terminal synthesis artifact');
+  if (bytes.length > 64 * 1024 || createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis bytes changed.');
+  const { validateResearchSynthesis } = await import('../src/research-decision.ts');
+  const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')));
+  if (synthesis.bundle_id !== artifact.artifact_id || synthesis.digest !== plan.result_digest)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis identity changed.');
+  return synthesis;
+}
+
+async function recoverTerminalSynthesisForReport(
+  binding: import('../src/orchestration/session-engine-snapshot.ts').SessionEngineBinding,
+  journal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+  work: import('../src/host-state.ts').WorkState,
+) {
+  if (
+    journal.state.step_id !== null ||
+    journal.state.run_id !== binding.runId ||
+    !isLifecycleRisk(work.lifecycle.risk) ||
+    work.execution.assignment_attempts.some((attempt) => attempt.status === 'started' || attempt.status === 'uncertain')
+  )
+    return null;
+  try {
+    const workflow = binding.config.workflows[binding.workflowId];
+    const stage = workflow && terminalSynthesisStage(workflow);
+    if (!stage) return null;
+    const { readSessionEngineSnapshot } = await import('../src/orchestration/session-engine-snapshot.ts');
+    const snapshot = readSessionEngineSnapshot({ ...binding, lifecycleRisk: work.lifecycle.risk });
+    if (!snapshot || !hasCompletedTerminalStage(journal, snapshot, stage, binding.runId, false)) return null;
+    return await readTerminalSynthesisArtifact(binding.repositoryRoot, journal, work, binding.workflowId, stage.id);
+  } catch {
+    // The observation remains committed when completion evidence is unavailable.
+    return null;
+  }
+}
+
 async function prepareExpiredTerminalAssurance(args: readonly string[]) {
   const values = new Map<string, string>();
   for (let index = 0; index < args.length; index += 2) {
@@ -8182,13 +8261,30 @@ export async function run(args: string[] = process.argv.slice(2)) {
             item.request.config_digest !== configDigest
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Recorded observation belongs to another current work binding.');
+          const correctiveExecution = recorded.state.corrective_execution ?? undefined;
+          const researchSynthesis = await recoverTerminalSynthesisForReport(
+            {
+              repositoryRoot: values.project_root,
+              config,
+              selection,
+              context,
+              workflowId: values.workflow,
+              runId:
+                correctiveExecution?.engine_run_id ??
+                sessionBridgeRunId(initialization.workspace_id, context, values.workflow),
+              correctiveExecution,
+            },
+            recorded,
+            host.work,
+          );
           const response = {
             schema: 'VidaAgentRunResult/v1',
             status: 'report_retrieved',
             workflow: values.workflow,
             mastra_run_id: recorded.state.run_id,
             mastra_step_id: recorded.state.step_id,
-            resume_status: recorded.resume_status,
+            resume_status: researchSynthesis ? 'complete' : recorded.resume_status,
+            ...(researchSynthesis ? { execution_status: 'success', research_synthesis: researchSynthesis } : {}),
             state_version: recorded.version,
             issued_actions: [],
             completed_observations: recorded.state.completed.flatMap((wave) =>
@@ -10632,15 +10728,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           testReceipt,
         } = await preparedDelivery(journal));
       let researchSynthesis = null;
-      const terminalSynthesisStages = activeWorkflow.stages.filter(
-        (stage) =>
-          activeWorkflow.terminal_stages.includes(stage.id) &&
-          stage.kind === 'synthesize' &&
-          stage.produces.includes('ResearchSynthesis/v1'),
-      );
-      if (terminalSynthesisStages.length > 1)
-        fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal research synthesis must have one declared output stage.');
-      const terminalStage = terminalSynthesisStages[0];
+      const terminalStage = terminalSynthesisStage(activeWorkflow);
       const terminalSynthesisComplete = hasCompletedTerminalStage(
         journal,
         workflowSnapshot,
@@ -10649,14 +10737,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
         Boolean(reconciliationRequired),
       );
       if (terminalSynthesisComplete && terminalStage) {
-        const items = journal.state.completed
-          .flatMap((entry) => entry.items)
-          .filter((item) => item.request.stage_id === terminalStage.id && item.request.workflow_id === values.workflow);
-        if (items.length !== 1)
-          fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis has no unique canonical observation.');
-        const item = requireRunData(items[0], 'Terminal synthesis observation is missing.');
-        if (!item.research_normalization || !item.observation || !item.issue_id)
-          fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis has no unique canonical observation.');
         const { readAdmittedSessionExecutionContext } =
           await import('../src/orchestration/admitted-session-execution.ts');
         const execution = readAdmittedSessionExecutionContext(
@@ -10666,33 +10746,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
           context.work_id,
         );
         const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-        const plan = requireRunData(item.research_normalization, 'Terminal synthesis normalization is missing.');
-        const observation = requireRunData(item.observation, 'Terminal synthesis observation is missing.');
-        const issueId = requireRunData(item.issue_id, 'Terminal synthesis issue receipt is missing.');
-        const artifact = host.work?.artifacts.find(
-          (entry) =>
-            entry.schema === 'ResearchSynthesis/v1' &&
-            entry.stage_id === terminalStage.id &&
-            entry.path === plan.record_path &&
-            entry.sha256 === plan.record_sha256,
+        researchSynthesis = await readTerminalSynthesisArtifact(
+          values.project_root,
+          journal,
+          host.work,
+          values.workflow,
+          terminalStage.id,
         );
-        if (
-          !artifact ||
-          plan.binding.action_id !== item.request.action_id ||
-          plan.binding.issue_id !== issueId ||
-          plan.observation_digest !== canonicalJsonDigest(observation)
-        )
-          fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis is not bound to its admitted artifact.');
-        const bytes = requireSafeRepositoryAccess(values.project_root).readBytes(
-          artifact.path,
-          'terminal synthesis artifact',
-        );
-        const { validateResearchSynthesis } = await import('../src/research-decision.ts');
-        if (bytes.length > 64 * 1024 || createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
-          fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis bytes changed.');
-        researchSynthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')));
-        if (researchSynthesis.bundle_id !== artifact.artifact_id || researchSynthesis.digest !== plan.result_digest)
-          fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis identity changed.');
       }
       reconciliationRequired = await unresolvedHostEffect(journal);
       const actionWave = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.').requests[0]
