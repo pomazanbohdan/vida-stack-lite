@@ -136,7 +136,7 @@ function Get-LatestNativeRelease([string] $Stage) {
         $manifestValue.asset.sha256 -ine $nativeHash -or $manifestValue.asset.bytes -ne (Get-Item -LiteralPath $inputPath).Length) {
         throw 'Manifest differs from the selected release.'
     }
-    return @{ Version = $version; InputPath = $inputPath; ManifestHash = $manifestHash }
+    return @{ Version = $version; InputPath = $inputPath; InputHash = $nativeHash; ManifestHash = $manifestHash }
 }
 # Validate the small release ZIP directory before .NET allocates its entries.
 # Layout: https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT sections 4.3.12/4.3.16.
@@ -249,6 +249,8 @@ try {
     if (-not $Source) {
         $latest = Get-LatestNativeRelease $stage
         $inputPath = $latest.InputPath
+        Assert-SafePath $inputPath
+        $inputHash = $latest.InputHash
         $latestVersion = $latest.Version
         $latestManifestHash = $latest.ManifestHash
     } else {
@@ -258,13 +260,14 @@ try {
             $inputPath = Join-Path $stage 'download'
             Save-HttpsFile $uri $inputPath 268435456 0
         } else { $inputPath = (Resolve-Path -LiteralPath $Source).Path }
+        $inputHash = Get-FileDigest $inputPath
     }
-    $inputHash = Get-FileDigest $inputPath
     $header = [IO.File]::OpenRead($inputPath)
     try { $isZip = $header.ReadByte() -eq 80 -and $header.ReadByte() -eq 75 } finally { $header.Dispose() }
     $manifest = $null
     $hasManifest = $false
     if ($isZip) {
+        if ($latestVersion) { throw 'Selected release requires a native executable.' }
         Assert-BuildZip $inputPath
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::OpenRead($inputPath)

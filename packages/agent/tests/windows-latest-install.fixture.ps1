@@ -95,6 +95,7 @@ try {
     Queue-Response ($release + '/vida-agent-bun-windows-x64.exe') 200 $native
     $result = Get-LatestNativeRelease $root
     if ($result.Version -cne '1.2.3' -or $result.InputPath -cne (Join-Path $root 'download')) { throw 'Selected release differs.' }
+    if ($result.InputHash -cne (Hash $native)) { throw 'Selected release did not keep the verified executable digest.' }
     if ((Hash ([IO.File]::ReadAllBytes($result.InputPath))) -cne (Hash $native)) { throw 'Native bytes differ.' }
     if ((Hash ([IO.File]::ReadAllBytes((Join-Path $root 'manifest.json')))) -cne (Hash $manifest)) { throw 'Manifest bytes differ.' }
     if ($script:responses.Count -ne 0 -or $script:requests.Count -ne 5) { throw 'Latest selection or download count differs.' }
