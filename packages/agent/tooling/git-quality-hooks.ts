@@ -148,13 +148,12 @@ export function stableInputs(root: string, push = false): string {
   const files = nul(git(root, ['ls-files', '-z']))
     .filter(maintained)
     .sort();
-  const bytes: Array<[string, string]> = files.map((file) => {
+  const bytes = files.map((file) => {
     const absolute = path.join(root, file);
-    if (!existsSync(absolute)) throw new Error(`Checked input is missing: ${file}`);
-    if (!lstatSync(absolute).isFile() || lstatSync(absolute).isSymbolicLink())
-      throw new Error(`Checked input is not a regular file: ${file}`);
-    const entry: [string, string] = [file, readFileSync(absolute).toString('base64')];
-    return entry;
+    const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    if (!stat) throw new Error(`Checked input is missing: ${file}`);
+    if (!stat.isFile()) throw new Error(`Checked input is not a regular file: ${file}`);
+    return [file, readFileSync(absolute)] as const;
   });
   const index = git(root, ['ls-files', '--stage', '-z']);
   const attributes = git(root, ['write-tree']).trim();
@@ -165,17 +164,17 @@ export function stableInputs(root: string, push = false): string {
   const expected = indexObjects(index),
     objects: Array<[string, string]> = [];
   for (const [file, contents] of ordered) {
-    const oid = git(
-      root,
-      ['--attr-source=' + attributes, 'hash-object', '--path=' + file, '--stdin'],
-      Buffer.from(contents, 'base64'),
-    ).trim();
+    const oid = git(root, ['--attr-source=' + attributes, 'hash-object', '--path=' + file, '--stdin'], contents).trim();
     if (expected.get(file)?.oid !== oid)
       throw new Error('Staged bytes or mode changed after validation; commit denied.');
     objects.push([file, oid]);
   }
   verifyStagedObjects(root, objects, index);
-  return JSON.stringify([git(root, ['rev-parse', 'HEAD']), index, bytes]);
+  return JSON.stringify([
+    git(root, ['rev-parse', 'HEAD']),
+    index,
+    bytes.map(([file, contents]) => [file, contents.toString('base64')]),
+  ]);
 }
 
 function environment(pkg: string): Environment {
