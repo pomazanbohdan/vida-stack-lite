@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
-import { validateWindowsPushProfileJUnit } from '../tooling/windows-push-profile.ts';
+import { runWindowsPushProfile, validateWindowsPushProfileJUnit } from '../tooling/windows-push-profile.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const selectedFiles = [
@@ -60,7 +61,54 @@ describe('Windows push profile JUnit eligibility', () => {
   });
 });
 
-describe.skipIf(!windowsOnly)('Windows push profile symlink preload guard', () => {
+describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
+  test.each(['static', 'tests'])('refuses maintained input drift during %s', async (phase) => {
+    const scratchRoot = path.join(packageRoot, '.tmp');
+    await mkdir(scratchRoot, { recursive: true });
+    const fixture = await mkdtemp(path.join(scratchRoot, 'windows-push-inputs-'));
+    const tracked = path.join(fixture, 'tracked.txt');
+    await Promise.all(['bin', 'tests', 'tooling'].map((folder) => mkdir(path.join(fixture, folder))));
+    await Promise.all([
+      writeFile(tracked, 'before'),
+      writeFile(path.join(fixture, 'tooling/no-link-test-preload.ts'), ''),
+      writeFile(
+        path.join(fixture, 'bin/bun.ts'),
+        [
+          "import { writeFileSync } from 'node:fs';",
+          "writeFileSync('static-ran', '');",
+          phase === 'static' ? "writeFileSync('tracked.txt', 'after');" : '',
+        ].join('\n'),
+      ),
+      ...selectedFiles.map((file) =>
+        writeFile(
+          path.join(fixture, file),
+          [
+            "import { test, expect } from 'bun:test';",
+            "import { writeFileSync } from 'node:fs';",
+            "test('checks its input', () => {",
+            "  writeFileSync('tests-ran', '');",
+            phase === 'tests' ? "  writeFileSync('tracked.txt', 'after');" : '',
+            '  expect(1).toBe(1);',
+            '});',
+          ].join('\n'),
+        ),
+      ),
+    ]);
+    await assert.rejects(
+      runWindowsPushProfile({
+        packageRoot: fixture,
+        bunExecutable: process.execPath,
+        environment: process.env,
+        assertStableInputs() {
+          assert.equal(readFileSync(tracked, 'utf8'), 'before', 'maintained input drift');
+        },
+      }),
+      /maintained input drift/,
+    );
+    assert.ok(existsSync(path.join(fixture, 'static-ran')));
+    assert.equal(existsSync(path.join(fixture, 'tests-ran')), phase === 'tests');
+  });
+
   test('overrides fallback named and default fs APIs before any symlink effect', async () => {
     const scratchRoot = path.join(packageRoot, '.tmp');
     await mkdir(scratchRoot, { recursive: true });

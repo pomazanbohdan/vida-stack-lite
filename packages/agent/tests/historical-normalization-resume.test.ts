@@ -364,11 +364,10 @@ test('historical normalization restores an existing changelog beforeimage after 
   try {
     removePublication(f);
     writeFileSync(pathFor(f, f.changelogPath), '');
-    const { digest: previousDigest, ...unsignedPlan } = {
+    const { digest: _previousDigest, ...unsignedPlan } = {
       ...f.plan,
       changelog_pre_sha256: createHash('sha256').update('').digest('hex'),
     };
-    void previousDigest;
     const plan = { ...unsignedPlan, digest: canonicalJsonDigest(unsignedPlan) };
     const before = host.store.readHostStateSnapshot(host.identity);
     host.store.withHistoricalNormalizationMutation = (mutation) =>
@@ -477,8 +476,7 @@ test('historical normalization denies an existing-record and absent-changelog pr
   const host = createHostMutationFixture(f);
   try {
     removePublication(f);
-    const { digest: previousDigest, ...unsignedPlan } = structuredClone(f.plan);
-    void previousDigest;
+    const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
     const mixedPlanBody = {
       ...unsignedPlan,
       record_pre_sha256: '1'.repeat(64),
@@ -537,8 +535,7 @@ test('historical normalization preserves foreign bytes and denies stale, foreign
     const stalePlan = { ...f.plan, record_pre_sha256: '0'.repeat(64) };
     await assert.rejects(() => resumeHistoricalObservedResearchResult(input(f, host, { plan: stalePlan })));
 
-    const { digest: previousDigest, ...unsignedPlan } = structuredClone(f.plan);
-    void previousDigest;
+    const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
     const changedScopeBinding = { ...unsignedPlan.binding, source_scope_digest: 'c'.repeat(64) };
     const changedScopeBody = { ...unsignedPlan, binding: changedScopeBinding };
     const changedScopePlan = { ...changedScopeBody, digest: canonicalJsonDigest(changedScopeBody) };

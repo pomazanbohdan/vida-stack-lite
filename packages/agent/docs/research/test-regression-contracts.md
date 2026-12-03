@@ -1950,11 +1950,9 @@ for its actual stdout write completion before explicit entrypoint exit;
 reconcile help uses natural exit. Normal operations retain runtime validation.
 The complete public help matrix keeps its existing per-child 2s limit.
 
-Knip's sole new binary exception is the POSIX system utility `mkfifo`, used only
-by owned Linux FIFO fixtures, with creation exit checked and a bounded child.
-This exact `ignoreBinaries` entry suppresses no file, export or npm dependency;
-configuration/tag hints and all project issues still fail at zero. Do not use
-this fixture requirement to introduce blanket ignores or drop maintained tests.
+Linux FIFO fixtures invoke the POSIX utility `mkfifo` with a bounded child and
+check its exit status. Knip recognizes this utility. The pre-commit check
+requires zero configuration hints, tag hints and project issues.
 
 ### Bounded read allocation and canonical Git marker
 

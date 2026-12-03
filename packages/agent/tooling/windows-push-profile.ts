@@ -96,6 +96,7 @@ export async function runWindowsPushProfile(input: {
   const outputRoot = await mkdtemp(path.join(scratchParent, `windows-push-${randomUUID()}-`));
   const budget = executionBudget(300_000, 30_000);
   const runPhase = async (name: string, args: string[]) => {
+    // Check before the next child. Between phases the profile writes only its owned receipts.
     input.assertStableInputs();
     const result = await executeMutationCommand([input.bunExecutable, ...args], input.packageRoot, budget.remaining(), {
       ownedProcessGroup: true,
@@ -110,7 +111,6 @@ export async function runWindowsPushProfile(input: {
       flag: 'wx',
     });
     assertSuccessfulOwnedCompletion(result, name);
-    input.assertStableInputs();
   };
 
   await runPhase('static', ['bin/bun.ts', 'run', 'quality:static:pinned']);

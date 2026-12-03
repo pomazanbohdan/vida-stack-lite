@@ -315,7 +315,6 @@ function replaceReferences(result: ResearchResult, oldId: string, newId: string)
       : null,
   };
   const { digest: _oldDigest, ...body } = next;
-  void _oldDigest;
   next.digest = digest(body);
   return next;
 }

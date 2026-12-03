@@ -311,6 +311,41 @@ test('readResource preserves primary and close failures after the native descrip
   }
 });
 
+test('embedded inventory is prepared once per cold or warm materialization', async () => {
+  const value = fixture();
+  const body = 'captured resource bytes';
+  const entries = [value.index[0], { ...value.index[0], path: 'instructions/second.md' }];
+  let traversals = 0;
+  let loads = 0;
+  const index = new Proxy(entries, {
+    get(target, key, receiver): unknown {
+      if (key === Symbol.iterator) traversals++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const options = {
+    ...value,
+    index,
+    payloadId: resourceDigest(JSON.stringify(entries)),
+    loadFiles: async () => {
+      loads++;
+      return new Map(entries.map((entry) => [entry.path, new Blob([body])]));
+    },
+  };
+  try {
+    const root = await materializeResources(options);
+    assert.equal(traversals, 1, 'cold inventory traversals');
+    assert.equal(await materializeResources(options), root);
+    assert.equal(traversals, 2, 'warm inventory traversals');
+    writeFileSync(path.join(root, value.index[0].path), Buffer.alloc(body.length));
+    await assert.rejects(materializeResources(options), /Resource payload differs/);
+    assert.equal(traversals, 3);
+    assert.equal(loads, 1);
+  } finally {
+    rmSync(value.cache, { recursive: true, force: true });
+  }
+});
+
 test('nested cache revalidates warm resources and rejects altered inventories', async () => {
   const value = fixture();
   const cache = path.join(value.cache, 'nested', 'cache');

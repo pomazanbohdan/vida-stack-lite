@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
+import JSZip from 'jszip';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,7 +25,12 @@ import {
   type PublicationIdentity,
   type PublicationProducer,
 } from '../../../tooling/agent/release-github-publication.ts';
-import { recordCIDeliveryRequest, type CIDeliveryRequest } from '../../../tooling/agent/release-ci-evidence.ts';
+import {
+  recordCIDeliveryRequest,
+  observeGitHubPublisherAttempt,
+  validateGitHubPublicationReceiptBytes,
+  type CIDeliveryRequest,
+} from '../../../tooling/agent/release-ci-evidence.ts';
 import { main as releaseMain } from '../../../tooling/agent/release-local.ts';
 import {
   main as publisherMain,
@@ -253,6 +259,118 @@ function observe(
   return observePublishedRelease({ api, operation_id: identity.operation_id, version: identity.version, requests });
 }
 
+test('publisher receipt joins the independently observed hosted release', async () => {
+  const api = new MemoryGitHub();
+  const receipt = await publish(api, managedAssets);
+  const observed = await observe(api);
+  const root = path.resolve(import.meta.dir, '../../..');
+  const workflow = Buffer.from('publisher workflow fixture');
+  const policy = {
+    repository: 'pomazanbohdan/vida-stack-lite',
+    repository_id: 1234,
+    workflow_id: 7,
+    source_commit: identity.source_commit,
+    workflow_path: '.github/workflows/agent-native-delivery.yml',
+    workflow_sha256: releaseDigest(workflow),
+    job: 'unused',
+    steps: [],
+  };
+  const run = {
+    id: 123,
+    run_attempt: 2,
+    repository: { id: 1234, full_name: policy.repository },
+    head_repository: { id: 1234 },
+    workflow_id: 7,
+    path: policy.workflow_path,
+    event: 'workflow_dispatch',
+    status: 'completed',
+    conclusion: 'success',
+    head_sha: identity.source_commit,
+  };
+  const job = {
+    id: 55,
+    name: 'publish-public-release',
+    run_id: 123,
+    run_attempt: 2,
+    status: 'completed',
+    conclusion: 'success',
+    started_at: '2026-10-30T12:00:00Z',
+    completed_at: '2026-10-30T12:01:00Z',
+    steps: [
+      {
+        name: 'publish-release',
+        number: 1,
+        status: 'completed',
+        conclusion: 'success',
+        started_at: '2026-10-30T12:00:01Z',
+        completed_at: '2026-10-30T12:00:10Z',
+      },
+      {
+        name: 'upload-publication-receipt',
+        number: 2,
+        status: 'completed',
+        conclusion: 'success',
+        started_at: '2026-10-30T12:00:20Z',
+        completed_at: '2026-10-30T12:00:40Z',
+      },
+    ],
+  };
+  try {
+    for (const wrong of [false, true]) {
+      const value = wrong ? { ...receipt, claim_sha256: 'f'.repeat(64) } : receipt;
+      const raw = Buffer.from(JSON.stringify(value) + '\n');
+      const zip = await new JSZip().file('receipt.json', raw).generateAsync({ type: 'nodebuffer' });
+      const artifact = {
+        id: 66,
+        name: 'vida-publication-123-2',
+        expired: false,
+        created_at: '2026-10-30T12:00:30Z',
+        digest: 'sha256:' + releaseDigest(zip),
+        workflow_run: { id: 123, repository_id: 1234, head_repository_id: 1234, head_sha: identity.source_commit },
+      };
+      const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url === 'https://productionresults.blob.core.windows.net/test') {
+          assert.equal(new Headers(init?.headers).has('Authorization'), false);
+          return new Response(new Uint8Array(zip));
+        }
+        if (url.endsWith('/runs/123/attempts/2')) return Response.json(run);
+        if (url.includes('/contents/'))
+          return Response.json({ encoding: 'base64', content: workflow.toString('base64') });
+        if (url.includes('/jobs?')) return Response.json({ total_count: 1, jobs: [job] });
+        if (url.endsWith('/runs/123/artifacts?per_page=100'))
+          return Response.json({ total_count: 1, artifacts: [artifact] });
+        if (url.endsWith('/artifacts/66')) return Response.json(artifact);
+        if (url.endsWith('/artifacts/66/zip'))
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://productionresults.blob.core.windows.net/test' },
+          });
+        throw Error('unexpected fetch ' + url);
+      };
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+        Object.assign(fetcher, { preconnect: () => undefined }),
+      );
+      try {
+        const publisher = await observeGitHubPublisherAttempt({
+          root,
+          policy,
+          run_id: 123,
+          run_attempt: 2,
+          token: 'fixture',
+        });
+        if (wrong)
+          assert.throws(() => validateGitHubPublicationReceiptBytes({ bytes: publisher.receipt_bytes, observed }));
+        else validateGitHubPublicationReceiptBytes({ bytes: publisher.receipt_bytes, observed });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }
+  } finally {
+    assert.ok(api.mutations.length > 0);
+  }
+});
+
 describe('published version baseline', () => {
   test('public preparation observes the publication and selects a descendant commit despite manifest WIP', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'vida-committed-publication-'));
@@ -442,9 +560,9 @@ describe('published version baseline', () => {
     assert.equal(calls, 0);
   });
 
-  test('bounded read client reconstructs sequential ranges with one storage deadline', async () => {
+  test('bounded read client reconstructs ranges with one storage deadline', async () => {
     const storageUrl = 'https://release-assets.githubusercontent.com/download?signature=secret';
-    const data = Buffer.alloc(8 * 1024 * 1024 + 3, 0x5a);
+    const data = Buffer.alloc(2 * 1024 * 1024 + 3, 0x5a);
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
     const api = createPublishedReleaseReadClient('secret-token', async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -452,15 +570,15 @@ describe('published version baseline', () => {
       if (url === 'https://api.github.com/repos/pomazanbohdan/vida-stack-lite/releases/assets/42')
         return new Response(null, { status: 302, headers: { location: storageUrl } });
       const range = new Headers(init?.headers).get('range');
-      if (range === 'bytes=0-8388607')
-        return new Response(data.subarray(0, 8 * 1024 * 1024), {
+      if (range === 'bytes=0-2097151')
+        return new Response(data.subarray(0, 2 * 1024 * 1024), {
           status: 206,
-          headers: { 'content-range': `bytes 0-8388607/${data.length}` },
+          headers: { 'content-range': `bytes 0-2097151/${data.length}` },
         });
-      if (range === 'bytes=8388608-16777215')
-        return new Response(data.subarray(8 * 1024 * 1024), {
+      if (range === 'bytes=2097152-2097154')
+        return new Response(data.subarray(2 * 1024 * 1024), {
           status: 206,
-          headers: { 'content-range': `bytes 8388608-${data.length - 1}/${data.length}` },
+          headers: { 'content-range': `bytes 2097152-${data.length - 1}/${data.length}` },
         });
       throw new Error(`unexpected range ${range}`);
     });
@@ -499,7 +617,7 @@ describe('published version baseline', () => {
     });
     assert.deepEqual(await storageClient.download(44), stored);
     assert.equal(calls.length, 2);
-    assert.equal(new Headers(calls[1]?.init?.headers).get('range'), 'bytes=0-8388607');
+    assert.equal(new Headers(calls[1]?.init?.headers).get('range'), 'bytes=0-2097151');
   });
 
   test('bounded read client returns one exact short206 range as a complete asset', async () => {
@@ -513,7 +631,7 @@ describe('published version baseline', () => {
         return new Response(null, { status: 302, headers: { location: storageUrl } });
       }
       storageCalls++;
-      assert.equal(new Headers(init?.headers).get('range'), 'bytes=0-8388607');
+      assert.equal(new Headers(init?.headers).get('range'), 'bytes=0-2097151');
       return new Response(data, {
         status: 206,
         headers: { 'content-range': `bytes 0-${data.length - 1}/${data.length}` },
@@ -523,10 +641,10 @@ describe('published version baseline', () => {
     assert.equal(storageCalls, 1);
   });
 
-  test.each([8 * 1024 * 1024, 8 * 1024 * 1024 + 1])(
+  test.each([2 * 1024 * 1024, 2 * 1024 * 1024 + 1])(
     'bounded read client reconstructs the exact %i-byte boundary',
     async (total) => {
-      const chunkSize = 8 * 1024 * 1024;
+      const chunkSize = 2 * 1024 * 1024;
       const data = Buffer.alloc(total, 0x35);
       data[total - 1] = 0x7a;
       const ranges: string[] = [];
@@ -540,7 +658,7 @@ describe('published version baseline', () => {
         const start = ranges.length * chunkSize;
         const end = Math.min(start + chunkSize, total);
         const requested = new Headers(init?.headers).get('range');
-        assert.equal(requested, `bytes=${start}-${start + chunkSize - 1}`);
+        assert.equal(requested, `bytes=${start}-${start === 0 ? chunkSize - 1 : end - 1}`);
         assert.ok(requested);
         ranges.push(requested);
         return new Response(data.subarray(start, end), {
@@ -647,9 +765,9 @@ describe('published version baseline', () => {
         assert.equal(init?.redirect, 'error');
         assert.equal(new Headers(init?.headers).get('authorization'), null);
         if (later && storageCalls === 1)
-          return new Response(Buffer.alloc(8 * 1024 * 1024), {
+          return new Response(Buffer.alloc(2 * 1024 * 1024), {
             status: 206,
-            headers: { 'content-range': 'bytes 0-8388607/8388609' },
+            headers: { 'content-range': 'bytes 0-2097151/2097153' },
           });
         return new Response(null, { status, headers: { location: 'https://foreign.invalid/denied' } });
       });
@@ -812,9 +930,9 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
         return new Response(null, { status: 302, headers: { location: storageUrl } });
       storageCalls++;
       return storageCalls === 1
-        ? new Response(Buffer.alloc(8 * 1024 * 1024), {
+        ? new Response(Buffer.alloc(2 * 1024 * 1024), {
             status: 206,
-            headers: { 'content-range': 'bytes 0-8388607/8388609' },
+            headers: { 'content-range': 'bytes 0-2097151/2097153' },
           })
         : new Response(Buffer.from('fallback'), { status: 200 });
     });
@@ -846,9 +964,9 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
         assert.ok(init?.signal instanceof AbortSignal);
         signals.push(init.signal);
         if (storageCalls === 1)
-          return new Response(Buffer.alloc(8 * 1024 * 1024), {
+          return new Response(Buffer.alloc(2 * 1024 * 1024), {
             status: 206,
-            headers: { 'content-range': 'bytes 0-8388607/8388609' },
+            headers: { 'content-range': 'bytes 0-2097151/2097153' },
           });
         controller.abort();
         throw new DOMException('aborted', 'AbortError');
@@ -868,9 +986,9 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
   test('bounded read client rejects oversized, encoded, and truncated range responses', async () => {
     const storageUrl = 'https://release-assets.githubusercontent.com/range?signature=secret';
     const cases = [
-      { contentRange: 'bytes 0-8388607/268435457', encoding: null, body: Buffer.alloc(0) },
-      { contentRange: 'bytes 0-8388607/8388608', encoding: 'gzip', body: Buffer.alloc(0) },
-      { contentRange: 'bytes 0-8388607/8388608', encoding: null, body: Buffer.alloc(8 * 1024 * 1024 - 1) },
+      { contentRange: 'bytes 0-2097151/268435457', encoding: null, body: Buffer.alloc(0) },
+      { contentRange: 'bytes 0-2097151/2097152', encoding: 'gzip', body: Buffer.alloc(0) },
+      { contentRange: 'bytes 0-2097151/2097152', encoding: null, body: Buffer.alloc(2 * 1024 * 1024 - 1) },
     ];
     for (const [index, entry] of cases.entries()) {
       let storageCalls = 0;
@@ -989,11 +1107,11 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
   });
 
   test('bounded read client refuses changed totals, overlaps, and short later ranges without retry', async () => {
-    const first = Buffer.alloc(8 * 1024 * 1024);
+    const first = Buffer.alloc(2 * 1024 * 1024);
     for (const contentRange of [
-      'bytes 8388608-8388609/8388610',
-      'bytes 8388607-8388610/8388611',
-      'bytes 8388608-8388609/8388611',
+      'bytes 2097152-2097153/2097154',
+      'bytes 2097151-2097154/2097155',
+      'bytes 2097152-2097153/2097155',
     ]) {
       let storageCalls = 0;
       const client = createPublishedReleaseReadClient('token', async (input) => {
@@ -1005,12 +1123,92 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
           });
         storageCalls++;
         return storageCalls === 1
-          ? new Response(first, { status: 206, headers: { 'content-range': 'bytes 0-8388607/8388611' } })
+          ? new Response(first, { status: 206, headers: { 'content-range': 'bytes 0-2097151/2097155' } })
           : new Response(Buffer.from('abc'), { status: 206, headers: { 'content-range': contentRange } });
       });
       await assert.rejects(() => client.download(53), /release asset range (total changed|offset rejected)/);
       assert.equal(storageCalls, 2);
     }
+  });
+
+  test('bounded read client assembles out-of-order ranges and limits concurrent reads', async () => {
+    const partSize = 2 * 1024 * 1024;
+    const total = 9 * partSize + 3;
+    const expected = Buffer.concat([
+      ...Array.from({ length: 9 }, (_, index) => Buffer.alloc(partSize, index)),
+      Buffer.from('end'),
+    ]);
+    const requested: number[] = [];
+    const completed: number[] = [];
+    let active = 0;
+    let peak = 0;
+    const client = createPublishedReleaseReadClient('token', async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('https://api.github.com/'))
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://release-assets.githubusercontent.com/parallel' },
+        });
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.has('authorization'), false);
+      const requestedRange = /^bytes=(\d+)-(\d+)$/.exec(headers.get('range') ?? '');
+      assert.ok(requestedRange);
+      const start = Number(requestedRange[1]);
+      const end = Number(requestedRange[2]);
+      const part = start / partSize;
+      assert.equal(end, Math.min(start + partSize, total) - 1);
+      requested.push(part);
+      peak = Math.max(peak, ++active);
+      if (part > 0) await Bun.sleep(10 * (10 - part));
+      active--;
+      completed.push(part);
+      return new Response(expected.subarray(start, end + 1), {
+        status: 206,
+        headers: { 'content-range': `bytes ${start}-${end}/${total}` },
+      });
+    });
+    assert.ok((await client.download(54)).equals(expected));
+    assert.deepEqual(
+      requested,
+      Array.from({ length: 10 }, (_, index) => index),
+    );
+    assert.equal(peak, 8);
+    assert.equal(active, 0);
+    assert.ok(completed.indexOf(8) < completed.indexOf(1));
+  });
+
+  test('bounded read client cancels sibling ranges and observes their exit before refusing', async () => {
+    const storageUrl = 'https://release-assets.githubusercontent.com/cancel-batch';
+    const signals: AbortSignal[] = [];
+    let siblingClosed = false;
+    const client = createPublishedReleaseReadClient('token', async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('https://api.github.com/'))
+        return new Response(null, { status: 302, headers: { location: storageUrl } });
+      assert.ok(init?.signal instanceof AbortSignal);
+      const signal = init.signal;
+      signals.push(signal);
+      if (signals.length === 1)
+        return new Response(Buffer.alloc(2 * 1024 * 1024), {
+          status: 206,
+          headers: { 'content-range': 'bytes 0-2097151/4194305' },
+        });
+      if (signals.length === 2) return new Response(null, { status: 200 });
+      try {
+        await new Promise<never>((_, reject) => {
+          if (signal.aborted) reject(signal.reason);
+          else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      } finally {
+        await Bun.sleep(1);
+        siblingClosed = true;
+      }
+      throw Error('unexpected sibling completion');
+    });
+    await assert.rejects(() => client.download(55), /release asset range status rejected/);
+    assert.equal(signals.length, 3);
+    assert.ok(signals.every((signal) => signal === signals[0] && signal.aborted));
+    assert.ok(siblingClosed);
   });
 
   test('bounded read client rejects invalid asset ids before fetch', async () => {

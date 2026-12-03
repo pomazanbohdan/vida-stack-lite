@@ -102,6 +102,22 @@ function isStandalonePayloadInput(entry: SourceInput): boolean {
   );
 }
 
+export function verifyDependencyManifests(
+  stage: string,
+  dependencies: Readonly<Record<string, string>>,
+  payload: ReadonlyMap<string, Uint8Array>,
+): void {
+  for (const [name, version] of Object.entries(dependencies)) {
+    const label = `dependency ${name} manifest`;
+    const relative = 'node_modules/' + name + '/package.json';
+    const current = readResource(stage, relative);
+    const captured = payload.get(relative);
+    assert.ok(captured && current.equals(captured), `Dependency manifest differs from payload: ${name}`);
+    const observed = stringProperty(readJsonRecord(captured, label), 'version', label);
+    assert.equal(observed, version, 'Frozen production dependency differs');
+  }
+}
+
 function sortedPayload(entries: SourceInput[], payload: Map<string, Uint8Array>): Record<string, Uint8Array> {
   const sortedEntries: [string, Uint8Array][] = [];
   for (const entry of entries) {
@@ -361,16 +377,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
     };
     visit('node_modules');
     entries.sort((a, b) => a.path.localeCompare(b.path, 'en'));
-    for (const [name, version] of Object.entries(manifest.dependencies))
-      assert.equal(
-        stringProperty(
-          readJsonRecord(readResource(stage, 'node_modules/' + name + '/package.json'), `dependency ${name} manifest`),
-          'version',
-          `dependency ${name} manifest`,
-        ),
-        version,
-        'Frozen production dependency differs',
-      );
+    verifyDependencyManifests(stage, manifest.dependencies, payload);
     const resourceIndexDigest = resourceDigest(JSON.stringify(entries)),
       payloadId = resourceIndexDigest,
       payloadPath = path.join(stage, 'payload.tar.gz');

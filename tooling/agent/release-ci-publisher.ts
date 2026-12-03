@@ -127,42 +127,64 @@ function parseReleaseAssetByteRange(header: string | null): ReleaseAssetByteRang
   return { start, end, total };
 }
 
+async function readStorageAssetRange(res: Response, start: number, requestedEnd: number, total?: number) {
+  need(res.status === 206, 'release asset range status rejected');
+  const encoding = res.headers.get('content-encoding');
+  need(encoding === null || encoding.toLowerCase() === 'identity', 'release asset range encoding rejected');
+  const range = parseReleaseAssetByteRange(res.headers.get('content-range'));
+  need(
+    range.start === start && range.end === Math.min(requestedEnd, range.total - 1),
+    'release asset range offset rejected',
+  );
+  need(total === undefined || total === range.total, 'release asset range total changed');
+  const expectedBytes = range.end - range.start + 1;
+  const contentLength = res.headers.get('content-length');
+  if (contentLength !== null)
+    need(
+      /^(0|[1-9]\d*)$/.test(contentLength) && Number(contentLength) === expectedBytes,
+      'release asset range length invalid',
+    );
+  const bytes = await bodyBytes(res, expectedBytes);
+  need(bytes.length === expectedBytes, 'release asset range body length rejected');
+  return { bytes, total: range.total };
+}
+
 async function readBoundedStorageAsset(fetcher: Fetch, location: string): Promise<Buffer> {
   const owner = new AbortController();
   const signal = AbortSignal.any([AbortSignal.timeout(300000), owner.signal]);
-  const chunkSize = 8 * 1024 * 1024;
-  const chunks: Buffer[] = [];
-  let total: number | undefined;
+  const chunkSize = 2 * 1024 * 1024;
+  const parallelRanges = 8;
+  const request = (start: number, end: number) =>
+    fetcher(location, {
+      headers: { Accept: 'application/octet-stream', Range: `bytes=${start}-${end}` },
+      redirect: 'error',
+      signal,
+    });
   try {
-    for (let start = 0; ;) {
-      const requestedEnd = start + chunkSize - 1;
-      const res = await fetcher(location, {
-        headers: { Accept: 'application/octet-stream', Range: `bytes=${start}-${requestedEnd}` },
-        redirect: 'error',
-        signal,
+    const initial = await request(0, chunkSize - 1);
+    if (initial.status === 200) return await bodyBytes(initial, 256 * 1024 * 1024);
+    const first = await readStorageAssetRange(initial, 0, chunkSize - 1);
+    if (first.bytes.length === first.total) return first.bytes;
+    const asset = Buffer.alloc(first.total);
+    first.bytes.copy(asset);
+    for (let start = first.bytes.length; start < first.total; start += parallelRanges * chunkSize) {
+      const count = Math.min(parallelRanges, Math.ceil((first.total - start) / chunkSize));
+      const batch = Array.from({ length: count }, async (_, index) => {
+        const offset = start + index * chunkSize;
+        const end = Math.min(offset + chunkSize - 1, first.total - 1);
+        const response = await request(offset, end);
+        const { bytes } = await readStorageAssetRange(response, offset, end, first.total);
+        bytes.copy(asset, offset);
       });
-      if (res.status === 200 && start === 0) return await bodyBytes(res, 256 * 1024 * 1024);
-      need(res.status === 206, 'release asset range status rejected');
-      const encoding = res.headers.get('content-encoding');
-      need(encoding === null || encoding.toLowerCase() === 'identity', 'release asset range encoding rejected');
-      const range = parseReleaseAssetByteRange(res.headers.get('content-range'));
-      const expectedEnd = Math.min(requestedEnd, range.total - 1);
-      need(range.start === start && range.end === expectedEnd, 'release asset range offset rejected');
-      need(total === undefined || total === range.total, 'release asset range total changed');
-      total = range.total;
-      const expectedBytes = range.end - range.start + 1;
-      const contentLength = res.headers.get('content-length');
-      if (contentLength !== null)
-        need(
-          /^(0|[1-9]\d*)$/.test(contentLength) && Number(contentLength) === expectedBytes,
-          'release asset range length invalid',
-        );
-      const bytes = await bodyBytes(res, expectedBytes);
-      need(bytes.length === expectedBytes, 'release asset range body length rejected');
-      chunks.push(bytes);
-      if (range.end + 1 === range.total) return Buffer.concat(chunks, range.total);
-      start = range.end + 1;
+      try {
+        await Promise.all(batch);
+      } catch (error) {
+        owner.abort();
+        await Promise.allSettled(batch);
+        throw error;
+      }
     }
+    return asset;
   } finally {
     owner.abort();
   }
@@ -576,7 +598,13 @@ async function publisherMain(
           installer_bytes: installer,
           ...(windows
             ? {}
-            : { sdk: { source_commit: source, run_id: producer.run_id, run_attempt: producer.run_attempt } }),
+            : {
+                sdk: {
+                  source_commit: source,
+                  run_id: producer.run_id,
+                  run_attempt: producer.run_attempt,
+                },
+              }),
         });
         if (diagnostic) {
           diagnostic.stage = 'validation';

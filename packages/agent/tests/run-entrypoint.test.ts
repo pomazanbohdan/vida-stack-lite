@@ -98,7 +98,10 @@ import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { initializeProject } from '../bin/init.ts';
 import { inspectLocalSession } from '../src/orchestration/inspect-local-session.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.js';
-import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.js';
+import {
+  bindControlledRuntimeInitialization,
+  writeControlledRuntimeInitializationReceipt,
+} from './helpers/controlled-runtime-initialization-fixture.js';
 import { pauseReadonlyDispatchHostFixture } from './helpers/readonly-dispatch-host-fixture.js';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import {
@@ -1468,6 +1471,7 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
   writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
   const config = loadRuntimeConfig(root),
     project = loadProjectSetContext(root, config, 'recovery-repository', ['project']);
+  writeControlledRuntimeInitializationReceipt(root, config);
   const workspace = deriveWorkspaceId(project.repository_id, root),
     identity: WorkIdentity = {
       repository_id: project.repository_id,
@@ -4066,6 +4070,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '\n' +
           projectBlock
             .replaceAll('mutation-project', 'alpha-project')
+            .replace('MUTATIONPROJECT', 'ALPHAPROJECT')
             .replace('    project_root: .', '    project_root: alpha-project-root'),
       );
       configText = configText.replace(
@@ -10052,44 +10057,49 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                     ],
                     gaps: ['Preparation remains a GAP.'],
                   });
-                  writeFileSync(
-                    frontierReportPath,
-                    JSON.stringify({
-                      schema: 'VidaSessionObservation/v1',
-                      action_id: item.request.action_id,
-                      issue_id: item.issue_id,
-                      agent_id: agentId,
-                      tool_call_ref: `fixture:readonly-frontier-call-${index}`,
-                      status: 'reported_complete',
-                      summary,
-                      output_digest: canonicalJsonDigest(summary),
-                      evidence_refs: [evidenceRef],
-                    } satisfies SessionBridgeObservation),
-                    { flag: index === 0 ? 'wx' : 'w' },
-                  );
+                  const frontierObservation: SessionBridgeObservation = {
+                    schema: 'VidaSessionObservation/v1',
+                    action_id: item.request.action_id,
+                    issue_id: item.issue_id,
+                    agent_id: agentId,
+                    tool_call_ref: `fixture:readonly-frontier-call-${index}`,
+                    status: 'reported_complete',
+                    summary,
+                    output_digest: canonicalJsonDigest(summary),
+                    evidence_refs: [evidenceRef],
+                  };
+                  writeFileSync(frontierReportPath, JSON.stringify(frontierObservation), {
+                    flag: index === 0 ? 'wx' : 'w',
+                  });
                   const reportArgs = [...args, ...expectedFrontier(frontierVersion), '--report', frontierReportPath];
                   if (index === frontierActions.length - 1) {
+                    let resumeFailure: unknown;
                     const originalOpen = MastraSessionBridge.open.bind(MastraSessionBridge);
                     const openSpy = spyOn(MastraSessionBridge, 'open').mockImplementation(async (...openArgs) => {
                       const opened = await originalOpen(...openArgs);
                       const originalResume = opened.resume.bind(opened);
                       opened.resume = async (...resumeArgs) => {
                         setSystemTime(new Date(expiredAt));
-                        return await originalResume(...resumeArgs);
+                        try {
+                          return await originalResume(...resumeArgs);
+                        } catch (error) {
+                          resumeFailure = error;
+                          throw error;
+                        }
                       };
                       return opened;
                     });
                     try {
-                      let reportFailure: unknown;
-                      try {
-                        await run(reportArgs);
-                      } catch (error) {
-                        reportFailure = error;
-                      }
-                      expect(reportFailure).toBeDefined();
-                      process.stderr.write(
-                        `Expired-frontier report terminal error: ${reportFailure instanceof Error ? reportFailure.message : String(reportFailure)}\n`,
-                      );
+                      const recovered = parseTestRunPayload(await runSuccessfully(reportArgs));
+                      expect(resumeFailure).toMatchObject({
+                        code: 'GAP-HOST-STATE-001',
+                        message: 'session producer owner claim/FIFO/expiry differs',
+                      });
+                      expect(recovered.status).toBe('report_retrieved');
+                      expect(recovered.resume_status).toBe('ready_to_resume');
+                      expect(recovered.issued_actions).toEqual([]);
+                      expect(recovered.recorded_observation).toEqual(frontierObservation);
+                      expect(recovered.state_version).toEqual(f.ledger.resume(f.identity.work_id, 1)?.version);
                     } finally {
                       openSpy.mockRestore();
                     }
@@ -13711,6 +13721,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       'Readonly release requires separate exact signal',
       'Retired-source capture requires its exact separate capture signal',
       'Stopped-source capture requires exact separate capture signal',
+      'Terminal owner release requires its exact separate signal',
     ];
     expect(runSpecialModeOptions).toHaveLength(messages.length);
     const precedingSelectors = new Set<string>();

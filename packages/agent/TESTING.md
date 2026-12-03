@@ -3942,6 +3942,14 @@ not turn it into confirmed cleanup.
 
 Keep each case's declared bound. The five repair/recovery seconds, 60-second stopped-source cases and 30-second cleanup/report reserve are operation bounds. They are not new suite deadlines. The stopped-source async teardown uses at most the 15-second cleanup half. Preserve the report half before and after the final binding check.
 
+The initialized paired release handoff case has a 120-second Windows watchdog and a
+60-second Linux watchdog. The case covers SDK packing, both artifact stages,
+qualification and terminal custody readback. Report elapsed time through the last
+assertion and track Windows runs above 60 seconds as performance follow-up. Passing
+requires the full custody assertions and observed worker exit. Keep the independent
+parent launch and worker observation bounds. Retain timed-out fixtures for
+reconciliation and use fresh operations for new tests.
+
 Log the owned root before deletion and its actual completion after deletion. A deferred, failed or timed-out cleanup retains custody. It does not authorize another deletion attempt. Do not remove another operation's roots.
 
 Reuse immutable instruction or repair-fixture bytes only while their binding is current. Each mutable workflow has its own project, configuration, Host, journal, artifacts and working directory. Keep process interruption, restart, CAS and report boundaries real. No shared fixture cache may carry authority or mutable consumer state.

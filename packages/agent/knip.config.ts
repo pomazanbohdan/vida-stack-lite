@@ -27,9 +27,6 @@ const config = {
       project: ['tooling/agent/' + codeFiles, 'tests/agent/' + codeFiles],
     },
     'packages/agent': {
-      // POSIX FIFO utility and Bun's built-in subcommands are not npm binaries.
-      // These exact exceptions do not suppress files, exports or dependencies.
-      ignoreBinaries: ['mkfifo', 'check', 'fmt'],
       entry: [
         // README reproduction commands and their audit child.
         'docs/research/bun-1.4.4-api/generate-catalog.ts',
@@ -68,8 +65,8 @@ const config = {
       project: [codeFiles],
     },
     'packages/powers': {
-      // Bun's built-in check subcommand and Windows attrib.exe are not npm binaries.
-      ignoreBinaries: ['check', 'attrib'],
+      // Windows uses attrib.exe in the filesystem fixtures.
+      ignoreBinaries: ['attrib'],
       // Every product script is a manual entrypoint; the test files are entrypoints too.
       // The scratch area (.tmp) is already excluded through .gitignore.
       entry: ['scripts/*.ts', 'skills/*/scripts/*.ts', ...tests],
