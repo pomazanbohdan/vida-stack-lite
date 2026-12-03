@@ -447,7 +447,7 @@ async function publishIndex(binding: LocalWorkItemBinding, p: ReturnType<typeof 
   if (before === null) await writeNew(binding.access, p.index, next);
   else if (before !== next) await replace(binding.access, p.index, before, next);
 }
-function parseJournal(text: string): Journal {
+function parseJournal(text: string, target: string, p: ReturnType<typeof paths>): Journal {
   const parsed = z
     .strictObject({
       schema: z.literal('LocalWorkItemOperation/v1'),
@@ -469,6 +469,9 @@ function parseJournal(text: string): Journal {
   const request = captureRequest(parsed.operation, parsed.request as LocalWorkItemRequest);
   if (request.operation_id !== parsed.operation_id)
     throw new TypeError('journal operation id differs from its request');
+  if (p.journal(parsed.operation_id) !== target) throw new TypeError('journal path differs from its operation id');
+  if ((parsed.status === 'applied') !== (parsed.phase === 'published'))
+    throw new TypeError('journal status differs from its publication phase');
   if (
     parsed.initializes_store &&
     (parsed.operation !== 'create' ||
@@ -478,6 +481,13 @@ function parseJournal(text: string): Journal {
   )
     throw new TypeError('only a pending first create reservation can initialize a store');
   return { ...parsed, request };
+}
+function readListedJournal(access: SafeRepositoryAccess, p: ReturnType<typeof paths>, name: string): Journal {
+  if (!name.endsWith('.json')) throw new TypeError(`foreign operation entry: ${name}`);
+  const target = join(p.operations, name);
+  const raw = read(access, target);
+  if (raw === null) throw new TypeError(`listed operation journal is missing: ${name}`);
+  return parseJournal(raw, target, p);
 }
 async function saveJournal(
   binding: LocalWorkItemBinding,
@@ -562,21 +572,19 @@ function hasAppliedJournalContinuation(
 ): boolean {
   if (original.status !== 'applied') return false;
   const live = findRecord(liveRecords, original.item_id);
-  if (!live || hash(recordText(live)) !== hash(liveText)) return false;
-  const names = binding.access.listFiles(join(p.root, '.local-work-item-operations'), 'local work item history');
+  const liveHash = hash(liveText);
+  if (!live || hash(recordText(live)) !== liveHash) return false;
+  const names = binding.access.listFiles(p.operations, 'local work item history');
   const candidates: Journal[] = [];
   for (const name of names) {
-    if (!name.endsWith('.json')) return false;
-    const text = read(binding.access, join(p.root, '.local-work-item-operations', name));
-    if (!text) continue;
-    const entry = parseJournal(text);
+    const entry = readListedJournal(binding.access, p, name);
     if (entry.owner_digest === ownerHash && entry.item_id === original.item_id) candidates.push(entry);
   }
   let expectedHash = original.after_hash;
   let prior = decodeRecord(original.record_text);
   const visited = new Set<string>([expectedHash]);
   for (let count = 0; count < candidates.length + 1; count++) {
-    if (expectedHash === hash(liveText)) return true;
+    if (expectedHash === liveHash) return true;
     const successors = candidates.filter(
       (entry) =>
         entry.operation !== 'create' &&
@@ -650,10 +658,8 @@ async function recoverJournal(
   if (raw === null) return { status: 'rejected', reason: 'operation not found' };
   const { ownerHash, p } = validated;
   let journalRaw = raw;
-  const parsed = parseJournal(raw);
+  const parsed = parseJournal(raw, journalPath, p);
   const { initializes_store: initializing, ...journal } = parsed;
-  if (p.journal(journal.operation_id) !== journalPath)
-    throw new TypeError('journal path differs from its operation id');
   if (journal.owner_digest !== ownerHash)
     return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason: 'operation owner changed' };
   if (journal.policy_digest !== policyDigest(binding))
@@ -720,23 +726,23 @@ async function recoverJournal(
   const currentHash = current === null ? null : hash(current);
   if (current === null || currentHash === journal.before_hash) {
     const effect = current === null ? 'publication' : 'replacement';
-    if (journal.phase === 'publishing')
+    if (journal.phase !== 'reserved')
       return {
         status: 'needs_reconciliation',
         operation_id: journal.operation_id,
-        reason: `record ${effect} remains unknown and must not be replayed`,
+        reason:
+          journal.phase === 'published'
+            ? 'completed record differs from its published postimage'
+            : `record ${effect} remains unknown and must not be replayed`,
       };
-    if (journal.phase === 'reserved') {
-      const publishing = { ...journal, phase: 'publishing' as const };
-      try {
-        journalRaw = await saveJournal(binding, journalPath, journalRaw, publishing);
-      } catch {
-        return {
-          status: 'needs_reconciliation',
-          operation_id: journal.operation_id,
-          reason: `${effect} intent transition is uncertain`,
-        };
-      }
+    try {
+      journalRaw = await saveJournal(binding, journalPath, journalRaw, { ...journal, phase: 'publishing' });
+    } catch {
+      return {
+        status: 'needs_reconciliation',
+        operation_id: journal.operation_id,
+        reason: `${effect} intent transition is uncertain`,
+      };
     }
     try {
       if (current === null) await writeNew(binding.access, path, journal.record_text);
@@ -886,10 +892,16 @@ async function applyOperation(
         effectUnknown = false;
         const operations = initializesStore ? [] : binding.access.listFiles(p.operations, 'local work item store');
         for (const name of operations) {
-          if (!name.endsWith('.json')) throw new TypeError(`foreign operation entry: ${name}`);
-          const pendingText = read(binding.access, join(p.operations, name));
-          if (!pendingText) continue;
-          const pending = parseJournal(pendingText);
+          let pending: Journal;
+          try {
+            pending = readListedJournal(binding.access, p, name);
+          } catch (error) {
+            return {
+              status: 'needs_reconciliation',
+              operation_id: request.operation_id,
+              reason: error instanceof Error ? error.message : 'operation journal could not be verified',
+            };
+          }
           if (pending.status === 'pending')
             return {
               status: 'needs_reconciliation',
@@ -1101,11 +1113,7 @@ export async function inspectLocalWorkItemStore(inputBinding: LocalWorkItemBindi
       return { status: 'needs_reconciliation', reason: 'counter does not exceed allocated numbers' };
     const pending: string[] = [];
     for (const name of binding.access.listFiles(p.operations, 'local work item inspection')) {
-      if (!name.endsWith('.json'))
-        return { status: 'needs_reconciliation', reason: `foreign operation entry: ${name}` };
-      const raw = read(binding.access, join(p.operations, name));
-      if (!raw) continue;
-      const op = parseJournal(raw);
+      const op = readListedJournal(binding.access, p, name);
       if (op.owner_digest !== ownerHash)
         return { status: 'needs_reconciliation', operation_id: op.operation_id, reason: 'operation owner drifted' };
       if (op.status === 'pending') pending.push(op.operation_id);

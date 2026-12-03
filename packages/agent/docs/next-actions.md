@@ -164,6 +164,13 @@ Linux passed all 12 store cases and 15 of 17 grouped recovery cases. The
 two recovery cases that exceeded their limits passed separately within
 the same limits. Windows passed both binding and exact-retry controls.
 
+WorkItem inspection, mutation and recovery validate the journal's encoded
+filename and publication state. Only a reserved operation can publish a
+missing record or replace a record preimage. If a completed operation's
+record has returned to its prior bytes, recovery requires reconciliation.
+On Bun 1.4.5, Linux passed 20 recovery cases and 12 store cases. Windows
+passed the three refusal cases and the reserved-create recovery case.
+
 ## Execution catalog architecture
 
 The user's current design request selects a package baseline and repository-local

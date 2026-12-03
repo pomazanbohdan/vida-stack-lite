@@ -4170,6 +4170,9 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after derived index publication                  | 30000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
+| native fences a relocated WorkItem journal before writes                            | 45000ms |
+| native refuses inconsistent WorkItem journal status and phase                       | 30000ms |
+| native refuses to republish a completed WorkItem mutation                           | 30000ms |
 | native refuses to reserve a rewound counter for completed creates                   | 30000ms |
 | native refuses a changed reserved WorkItem postimage before writing                 | 30000ms |
 | native resumes first create after owner and counter initialization interruptions    | 30000ms |
@@ -4197,6 +4200,16 @@ The after-record-publication control changes the caller's enabled types and
 access after the original native lock is acquired. Recovery must finish
 under that lock using the original validated binding and preserve the
 published record identity on exact retry.
+
+The relocated-journal control creates and reclassifies one WorkItem, then
+moves that operation's journal to a different filename inside the fixture.
+History retry, inspection and a fresh create fence the store. The phase
+control stops before publishing the first record, then records a pending
+operation with a published phase. Resume preserves the reservation and
+the recorded bytes for reconciliation.
+A completed-mutation control restores the record's prior bytes after a
+successful reclassification. Resume preserves the record, journal and index
+for reconciliation.
 
 The first-create recovery case interrupts the owner write and then the
 counter write in the same journal. Recovery must preserve the UUID, allocate

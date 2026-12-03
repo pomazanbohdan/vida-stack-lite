@@ -471,6 +471,126 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native fences a relocated WorkItem journal before writes',
+  async () => {
+    const fixture = await createLocalWorkItemFixture();
+    const { binding } = fixture;
+    const { access } = binding;
+    const request = { operation_id: 'c26:create', type_code: 'TASK', title: 'Record with history' } as const;
+    const created = await createLocalWorkItem(binding, request);
+    if (created.status !== 'applied') throw new Error('C26 initial create failed');
+    const successor = 'c26:reclassify';
+    const changed = await reclassifyLocalWorkItem(binding, {
+      operation_id: successor,
+      internal_id: created.item.internal_id,
+      expected_revision: 1,
+      type_code: 'BUG',
+    });
+    if (changed.status !== 'applied') throw new Error('C26 reclassification failed');
+    const original = journalPath(successor);
+    const relocated = journalPath('c26:relocated');
+    const journal = access.readText(original, 'C26 successor journal');
+    await rename(path.resolve(fixture.root, original), path.resolve(fixture.root, relocated));
+    const counterBefore = access.readText(counterPath, 'C26 counter preimage');
+    const indexBefore = access.readText('work/index.md', 'C26 index preimage');
+    const recordPath = `work/items/${created.item.internal_id}.md`;
+    const recordBefore = access.readText(recordPath, 'C26 record preimage');
+
+    const refusal = { status: 'needs_reconciliation', reason: 'journal path differs from its operation id' };
+    expect(await createLocalWorkItem(binding, request)).toMatchObject(refusal);
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject(refusal);
+    expect(
+      await createLocalWorkItem(binding, {
+        ...request,
+        operation_id: 'c26:new',
+      }),
+    ).toMatchObject(refusal);
+    expect(readIfPresent(access, original)).toBeNull();
+    expect(readIfPresent(access, journalPath('c26:new'))).toBeNull();
+    expect(access.readText(relocated, 'C26 retained relocated journal')).toBe(journal);
+    expect(access.readText(counterPath, 'C26 unchanged counter')).toBe(counterBefore);
+    expect(access.readText('work/index.md', 'C26 unchanged index')).toBe(indexBefore);
+    expect(access.readText(recordPath, 'C26 unchanged record')).toBe(recordBefore);
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native refuses inconsistent WorkItem journal status and phase',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const operation = 'c27-phase';
+    const target = journalPath(operation);
+    const stopped = withAccess(binding, {
+      async writeExclusiveAtomicAsync(file, contents, label) {
+        if (file.startsWith('work/items/')) throw new Error('C27 interruption before record write');
+        await access.writeExclusiveAtomicAsync(file, contents, label);
+      },
+    });
+    expect(
+      await createLocalWorkItem(stopped, { operation_id: operation, type_code: 'TASK', title: 'Unpublished' }),
+    ).toMatchObject({ status: 'needs_reconciliation' });
+    const before = access.readText(target, 'C27 publishing journal');
+    const journal = objectFromJson(before);
+    expect(journal).toMatchObject({ status: 'pending', phase: 'publishing' });
+    const id = journalItemId(access, operation);
+    expectRecordAbsent(access, id);
+    const counterBefore = access.readText(counterPath, 'C27 counter preimage');
+    const corrupted = JSON.stringify({ ...journal, phase: 'published' }) + '\n';
+    await access.replaceAtomicAsync(target, digest(before), corrupted, 'C27 controlled phase mismatch');
+
+    expect(await resumeLocalWorkItemOperation(binding, operation)).toMatchObject({
+      status: 'needs_reconciliation',
+      reason: 'journal status differs from its publication phase',
+    });
+    expect(access.readText(target, 'C27 retained invalid journal')).toBe(corrupted);
+    expect(access.readText(counterPath, 'C27 unchanged counter')).toBe(counterBefore);
+    expect(readIfPresent(access, 'work/index.md')).toBeNull();
+    expectRecordAbsent(access, id);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native refuses to republish a completed WorkItem mutation',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const created = await createLocalWorkItem(binding, {
+      operation_id: 'c28-create',
+      type_code: 'TASK',
+      title: 'Record before reclassification',
+    });
+    if (created.status !== 'applied') throw new Error('C28 initial create failed');
+    const recordPath = `work/items/${created.item.internal_id}.md`;
+    const before = access.readText(recordPath, 'C28 original record');
+    const operation = 'c28-reclassify';
+    const changed = await reclassifyLocalWorkItem(binding, {
+      operation_id: operation,
+      internal_id: created.item.internal_id,
+      expected_revision: 1,
+      type_code: 'BUG',
+    });
+    if (changed.status !== 'applied') throw new Error('C28 reclassification failed');
+    const after = access.readText(recordPath, 'C28 reclassified record');
+    await access.replaceAtomicAsync(recordPath, digest(after), before, 'C28 controlled record rewind');
+    const journal = access.readText(journalPath(operation), 'C28 completed journal');
+    const index = access.readText('work/index.md', 'C28 index preimage');
+
+    expect(await resumeLocalWorkItemOperation(binding, operation)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: operation,
+      reason: 'completed record differs from its published postimage',
+    });
+    expect(access.readText(recordPath, 'C28 retained record')).toBe(before);
+    expect(access.readText(journalPath(operation), 'C28 unchanged journal')).toBe(journal);
+    expect(access.readText('work/index.md', 'C28 unchanged index')).toBe(index);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native refuses to reserve a rewound counter for completed creates',
   async () => {
     const { binding } = await createLocalWorkItemFixture();
