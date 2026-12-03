@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -796,6 +797,44 @@ v8CoverageTest(
   },
   30_000,
 );
+
+test('fresh initialization refuses changed pending intent before publishing the receipt', async () => {
+  const projectRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-pending-change-')));
+  const pending = path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json');
+  const receipt = path.join(projectRoot, '.agent/runtime-initialization.v1.json');
+  const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+  let changed: Buffer | undefined;
+  let completed = false;
+  const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((accessRoot) => {
+    const nativeAccess = originalRequire(accessRoot);
+    if (path.resolve(accessRoot) !== projectRoot) return nativeAccess;
+    return {
+      ...nativeAccess,
+      readBytes(target, label) {
+        const result = nativeAccess.readBytes(target, label);
+        if (label === 'newly initialized runtime configuration') {
+          changed = Buffer.concat([readFileSync(pending), Buffer.from('\n')]);
+          writeFileSync(pending, changed);
+        }
+        return result;
+      },
+    };
+  });
+  try {
+    await expectRejection(
+      initializeProjectFromBundle({ projectRoot, repository: 'pending-change', projectMappings: ['app'] }, source),
+      'Pending initialization intent changed before receipt publication',
+    );
+    if (!changed) throw new Error('Pending intent fixture was not changed');
+    expect((await readFile(pending)).equals(changed)).toBe(true);
+    expect(await rejectionReason(readFile(receipt))).toMatchObject({ code: 'ENOENT' });
+    completed = true;
+  } finally {
+    spy.mockRestore();
+    if (completed) await rm(projectRoot, { recursive: true, force: true });
+    else console.error(`Retained failed fresh pending fixture: ${projectRoot}`);
+  }
+}, 30_000);
 
 test('pending initialization intent changed at the final resume guard prevents canonical receipt publication', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-pending-cas-'));

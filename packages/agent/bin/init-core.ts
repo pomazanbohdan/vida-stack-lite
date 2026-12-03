@@ -1211,7 +1211,9 @@ async function publishInitialization(
     throw new Error('Project configuration changed during initialization');
   reportCleanInitializationPhase('publish-config-readback', startedAt);
   assertActive();
-  await creator.ensureDirectory('.agent', 'initialization receipt directory');
+  const pendingBytes = Buffer.from(intent);
+  if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(pendingBytes))
+    throw new Error('Pending initialization intent changed before receipt publication');
   assertActive();
   await creator.writeExclusive(
     initializationReceiptPath(),
@@ -1219,7 +1221,7 @@ async function publishInitialization(
     'initialization receipt',
   );
   reportCleanInitializationPhase('publish-terminal-receipt', startedAt);
-  await archivePendingIntent(access, Buffer.from(intent), receipt, assertActive);
+  await archivePendingIntent(access, pendingBytes, receipt, assertActive);
   reportCleanInitializationPhase('publish-archive-pending', startedAt);
   return {
     status: 'initialized',
@@ -1308,15 +1310,9 @@ function renderFreshInitialization(
 
 async function initializeProjectUnderAdmission(
   request: InitializationRequest,
-  bundleRoot: string,
+  context: InitializationContext,
   assertActive: () => void,
 ): Promise<{ status: string; receipt?: string; config_digest?: string; existing?: string[]; next_action?: string }> {
-  const context = initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: request.projectMappings,
-    bundleRoot,
-  });
   const { access, packageAccess, bundle, canonicalRoot, selectedProjects } = context;
   assertActive();
   if (request.reconcileExisting)
@@ -1894,7 +1890,7 @@ export async function initializeProjectFromBundle(
         current.packageAccess.directoryIdentity('.', 'runtime package') !== bundleIdentity
       )
         throw new Error('Initialization root or executing bundle changed before admission');
-      const result = await initializeProjectUnderAdmission(request, bundleRoot, assertActive);
+      const result = await initializeProjectUnderAdmission(request, current, assertActive);
       assertActive();
       return result;
     },
