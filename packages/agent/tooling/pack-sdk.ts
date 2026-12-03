@@ -234,7 +234,7 @@ export function sdkCompatibilityManifest(input: { root: string }): { value: Pack
     if (/standalone|release-notes|release-publish/.test(entry)) return false;
     if (entry === 'TESTING.md' || entry === 'tsconfig.json' || entry === '.oxfmtrc.json') return false;
     if (['oxlint.config.json', 'stryker.config.ts'].includes(entry)) return false;
-    if (entry.startsWith('tests/')) return false;
+    if (firstPathSegment(entry) === 'tests') return false;
     if (entry.startsWith('tooling/')) return verifierFileSet.has(entry);
     return true;
   });
@@ -406,7 +406,7 @@ async function packSdkCompatibilityOperation(input: {
   const temporary = temporaryWorkspace.dir;
   const stage = path.join(temporary, 'package');
   const archiveDirectory = path.join(temporary, 'archives');
-  const excluded = new Set(['node_modules', '.git', '.tmp', '.agent', '.pack-inspect', 'coverage']);
+  const excluded = new Set(['node_modules', '.git', '.tmp', '.agent', '.pack-inspect', 'coverage', 'tests']);
   let publication: string | undefined;
   let publicationIdentity: OwnedDirectoryIdentity | undefined;
   let primaryFailure: { error: unknown } | undefined;

@@ -139,14 +139,16 @@ test('SDK package publication inventories contain every captured schema at sourc
   expect(value.files).toContain('dist/schemas/local-work-item.v1.schema.json');
 });
 
-test('SDK compatibility manifest omits root bun.lock while retaining the portable lock', () => {
+test('SDK compatibility manifest omits the root lock and tests while retaining the portable lock', () => {
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-lock-projection-'));
   try {
     const versions = sourceVersions();
-    writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock']);
+    writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock', 'tests', 'tests/**']);
     const { value } = sdkCompatibilityManifest({ root: temporary });
     expect(value.files).not.toContain('bun.lock');
     expect(value.files).toContain('dist/portable/bun.lock');
+    expect(value.files).not.toContain('tests');
+    expect(value.files).not.toContain('tests/**');
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
