@@ -86,6 +86,12 @@ qualification, delivery or Runtime acceptance.
 JUnit suite and testcase attribution normalizes Windows path separators only;
 different file names, case and traversal components remain distinct bindings.
 
+The Windows disappeared-lock case runs only on Windows. That case and the
+cross-process receipt-binding case each declare a 20,000 ms test deadline.
+The latter starts both contenders before awaiting either lock attempt and
+releases the holder after both attempts. The default for ordinary cases is
+5,000 ms. Runtime lock admission and child exit follow their own bounds.
+
 A Linux or Windows Source push follows current Source checks and review; CI
 assurance follows push. Publication requires one completed successful dedicated
 Linux release-assurance job before Linux native formation in the same original
