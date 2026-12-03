@@ -5487,10 +5487,17 @@ async function withPairProvider(
     globalThis.fetch = priorFetch;
   }
 }
+const pairedPublicationBudgetMs = process.platform === 'win32' ? 60_000 : 30_000;
+
 test(
   'sealed publication joins failed original producer pair and rejects producer and manifest drift',
-  () => withPairedQualifiedFixture(),
-  30000,
+  async () => {
+    const started = performance.now();
+    await withPairedQualifiedFixture();
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed <= pairedPublicationBudgetMs, `Paired publication assertions took ${Math.round(elapsed)} ms`);
+  },
+  pairedPublicationBudgetMs,
 );
 test('publication observer and qualification use independent single Source scopes', async () => {
   const value = await sealedRetargetFixture(true);

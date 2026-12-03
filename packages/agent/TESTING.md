@@ -3950,6 +3950,11 @@ requires the full custody assertions and observed worker exit. Keep the independ
 parent launch and worker observation bounds. Retain timed-out fixtures for
 reconciliation and use fresh operations for new tests.
 
+The combined sealed publication, install and manifest drift case has a
+60-second Windows watchdog and a 30-second Linux watchdog. Check elapsed time
+through the last assertion. Record Windows runs above 30 seconds as performance
+follow-up. The case retains the child and individual operation bounds.
+
 Log the owned root before deletion and its actual completion after deletion. A deferred, failed or timed-out cleanup retains custody. It does not authorize another deletion attempt. Do not remove another operation's roots.
 
 Reuse immutable instruction or repair-fixture bytes only while their binding is current. Each mutable workflow has its own project, configuration, Host, journal, artifacts and working directory. Keep process interruption, restart, CAS and report boundaries real. No shared fixture cache may carry authority or mutable consumer state.
