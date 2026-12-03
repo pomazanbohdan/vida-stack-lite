@@ -152,7 +152,7 @@ async function runStandaloneExecution({ payload, index, payloadId, version }: St
   clearStandaloneEnvironment();
   process.env.BUN_BE_BUN = '1';
   process.env.VIDA_STANDALONE_ROOT = root;
-  process.env.VIDA_STANDALONE_EXECUTABLE = realpathSync(process.execPath);
+  process.env.VIDA_STANDALONE_EXECUTABLE = realpathSync.native(process.execPath);
   // Reuse the current CLI in this process. Its command routes already launch the same executable as Bun when needed.
   await import(pathToFileURL(path.join(root, 'bin/vida-agent.ts')).href);
 }

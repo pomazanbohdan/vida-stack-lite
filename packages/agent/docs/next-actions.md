@@ -382,11 +382,17 @@ on a warm cache only — see
 `.agent/work/installer-qualification-v0.1.20-20261117/WORK.md`. A separate
 v0.1.20 cold-cache run is observed in `COLD-CACHE-PROOF.md` in the same
 directory: Luna's narrow PASS carries a raw subprocess environment snapshot
-gap. Offline resource discovery and Windows rollback through the maintained
-installer owner remain open; the installer has no isolation mode, so mutating
-install/update/rollback/uninstall cases stay unexercised. Reuse matching
-Task 6 evidence for shared scenarios. Preserve ambiguous installer/process
-effects for their reconciliation owner.
+gap. A v0.1.28 Windows AppContainer run published 27 embedded resources and
+then failed when it resolved its executable path. The Source correction
+passed cold and warm offline instruction lookup and rejected a same-length
+cache change using the verified executable's pinned Bun. See
+`.agent/work/task6-windows-native-20261203/WORK.md#offline-windows-resource-discovery`.
+
+Repeat offline discovery with a native package that includes the correction.
+Windows rollback through the maintained installer owner also remains open.
+The installer has no isolation mode, so mutating install, update, rollback
+and uninstall cases stay unexercised. Reuse matching Task 6 evidence for
+shared scenarios. Preserve ambiguous effects for their reconciliation owner.
 
 Completion: each claimed recovery/offline path has attributable native evidence.
 
