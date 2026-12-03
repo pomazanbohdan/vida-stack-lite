@@ -54,8 +54,6 @@ interface HelpRequest {
   modes: string[];
 }
 
-export const commands = cliCommandSet;
-
 const typescriptCommands = new Set([
   'scope',
   'run',
@@ -312,7 +310,7 @@ function resolveHelpRequest(argv: string[], manifest: CliManifest) {
   if (args[0] !== '--help') return undefined;
   const commandAliases = commandAliasMap(manifest);
   const canonical = commandAliases.get(command) ?? command;
-  if (!(commands.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
+  if (!(cliCommandSet.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
   if (args.length > 4) throw Error('help accepts at most three nested selectors');
   const selectorLimit =
     cliHelpSelectorLimits.routes[`${canonical}/${args[1]}`] ??
@@ -348,6 +346,8 @@ export function cliMetadataResult(argv: string[], manifest: CliManifest) {
     if (args.length) throw Error('version accepts no arguments');
     return { schema: 'VidaAgentPackage/v1', name: manifest.name, version: manifest.version };
   }
+  if (command !== 'instructions' && !cliCommandSet.has(command))
+    throw new Error('Unsupported public command; run vida-agent --help to list supported commands.');
   return null;
 }
 

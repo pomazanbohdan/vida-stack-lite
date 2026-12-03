@@ -329,7 +329,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           ].includes(name.toUpperCase())
         )
           delete env[name];
-      const invoke = (archive: string, childEnv = env) => {
+      const invoke = (archive: string, childEnv = env, childArgs: readonly string[] = args) => {
         const input = {
           payload: archive,
           index,
@@ -342,7 +342,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           'const {runStandalone}=await import(' +
           JSON.stringify(path.join(root, 'bin/standalone.ts').replaceAll('\\', '/')) +
           '); process.argv=[process.execPath,"TEST SETUP owned entry",...' +
-          JSON.stringify(args) +
+          JSON.stringify(childArgs) +
           ']; await runStandalone(' +
           JSON.stringify(input) +
           ');';
@@ -356,6 +356,20 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
         assert.equal(child.signal, null);
         return child;
       };
+      if (args[0] === 'run') {
+        for (const first of [undefined, '--version', 'unknown-command']) {
+          const refused = invoke(payload, env, first === undefined ? [] : [first]);
+          assert.equal(refused.status, 1);
+          assert.equal(refused.stdout, '');
+          assert.deepEqual(JSON.parse(refused.stderr), {
+            schema: 'VidaAgentCommandResult/v1',
+            status: 'blocked',
+            code: 'GAP-VIDA-CLI-001',
+            message: 'Unsupported public command; run vida-agent --help to list supported commands.',
+          });
+          assert.equal(lstatSync(path.join(home, '.vida-agent'), { throwIfNoEntry: false }), undefined);
+        }
+      }
       const cold = invoke(payload);
       assert.equal(cold.status, 0, cold.stderr);
       assert.equal(cold.stdout, stdout);

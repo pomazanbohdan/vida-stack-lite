@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { resolvePinnedBun, runPinnedBun, standaloneRuntime } from './bun.ts';
-import { commands, cliMetadataResult, cliErrorResult, cliCommandEntrypoint, type CliManifest } from './cli-metadata.ts';
+import { cliMetadataResult, cliErrorResult, cliCommandEntrypoint, type CliManifest } from './cli-metadata.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 
 function isStringMap(value: unknown): value is Record<string, string> {
@@ -165,8 +165,7 @@ export async function main({
       const normalized = commandArguments(args);
       const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
       output(recoverIssuedSourceReport(normalized.slice(2)));
-    } else if (commands.has(command)) exit.exitCode = forwardPublicCommand(context, command, args);
-    else throw new Error('Unsupported public command; run vida-agent --help to list supported commands.');
+    } else exit.exitCode = forwardPublicCommand(context, command, args);
   } catch (error: unknown) {
     process.stderr.write(`${JSON.stringify(cliErrorResult(error))}\n`);
     exit.exitCode = 1;

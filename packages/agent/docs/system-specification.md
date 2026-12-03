@@ -615,8 +615,9 @@ verifies all bytes before using them, so an incomplete cache after interruption 
 rejects. This policy does not alter database, source, approval or release-journal
 durability.
 Version and help use the same public CLI formatter with the immutable compiled
-manifest and do not materialize or read unused runtime resources. They grant no
-work, source-write or Runtime authority. Instructions and the exact read-only
+manifest and do not materialize or read unused runtime resources. Unsupported
+commands report the public CLI error before resource selection. Version and help
+grant no work, source-write or Runtime authority. Instructions and the exact read-only
 install --check route materialize one immutable discovery view: all instructions,
 the existing installer-protected inputs, maintained bunfig.toml and public CLI/formatter. They use
 the same lock, exact inventory and byte checks, with a view-specific payload
