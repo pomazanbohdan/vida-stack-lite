@@ -121,16 +121,18 @@ LocalWorkItem creation refuses a missing owned items directory before
 reserving a journal. Recovery requires the persisted store owner to match.
 Only a pending create in the reserved phase can advance an exact counter
 reservation. A completed or publishing create refuses an equal or lower
-counter before writing it. Explicit root storage uses the existing repository
-directory.
+counter before writing it. Recovery checks the stored record digest before
+changing the counter, record, index or journal. Explicit root storage uses
+the existing repository directory.
 
 On Bun 1.4.5, the Linux matrix recorded 32 passes and five failures. All five
 failed cases passed in fresh isolated runs, with the test updated to recognize
 the Linux `ENOTDIR` response for a no-follow directory open. Windows passed
 all seven focused counter, recovery and root-storage cases. Its two-product
 case reached the 15 s deadline. The retained second store has its owner and
-lock with the counter absent. The receipts and original outcomes are in
-`.agent/work/task6-workitem-counter-20261203/WORK.md`.
+lock with the counter absent. The journal digest correction then passed
+all 13 Linux recovery cases and six focused Windows controls. The receipts
+and original outcomes are in `.agent/work/task6-workitem-counter-20261203/WORK.md`.
 
 ## Execution catalog architecture
 

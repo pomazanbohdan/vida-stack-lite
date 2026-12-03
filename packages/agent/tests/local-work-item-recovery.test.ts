@@ -483,6 +483,49 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native refuses a changed reserved WorkItem postimage before writing',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const access = binding.access;
+    const request: CreateLocalWorkItemRequest = {
+      operation_id: 'c21-changed-postimage',
+      type_code: 'TASK',
+      title: 'Reserved record',
+      description: 'Original body',
+    };
+    const interrupted = withAccess(binding, {
+      async replaceAtomicAsync(target, expected, next, label) {
+        if (target === counterPath) throw new Error('counter reservation interruption');
+        await access.replaceAtomicAsync(target, expected, next, label);
+      },
+    });
+    expect(await createLocalWorkItem(interrupted, request)).toMatchObject({ status: 'needs_reconciliation' });
+    const saved = journalPath(request.operation_id);
+    const original = access.readText(saved, 'C21 reserved journal');
+    const journal = objectFromJson(original);
+    if (typeof journal.record_text !== 'string') throw new Error('C21 reserved record text is missing');
+    expect(journal.phase).toBe('reserved');
+    const changed =
+      JSON.stringify({ ...journal, record_text: journal.record_text + '\nChanged persisted body.' }) + '\n';
+    const item = journalItemId(access, request.operation_id);
+    await access.replaceAtomicAsync(saved, digest(original), changed, 'C21 controlled postimage drift');
+    const counter = readIfPresent(access, counterPath);
+    const index = readIfPresent(access, 'work/index.md');
+
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'journal record bytes differ from the recorded postimage',
+    });
+    expect(readIfPresent(access, counterPath)).toBe(counter);
+    expect(readIfPresent(access, 'work/index.md')).toBe(index);
+    expect(access.readText(saved, 'C21 unchanged journal')).toBe(changed);
+    expectRecordAbsent(access, item);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native transitions reordered and whitespace journal preimages',
   async () => {
     const fixture = await createLocalWorkItemFixture();

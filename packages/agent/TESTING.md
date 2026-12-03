@@ -4170,6 +4170,8 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after derived index publication                  | 30000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
+| native refuses to reserve a rewound counter for completed creates                   | 30000ms |
+| native refuses a changed reserved WorkItem postimage before writing                 | 30000ms |
 | native transitions reordered and whitespace journal preimages                       | 15000ms |
 | native refuses journal byte drift at CAS without overwrite                          | 15000ms |
 | native fences pending and ambiguous publication without replay                      | 30000ms |
@@ -4180,6 +4182,12 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native diagnoses unowned legacy data without adoption                               | 15000ms |
 
 Keep pure key and the six fixture-custody controls at5000ms. Replace the old uncommitted one-record diagnostic test with the strict-record case while preserving phase/target/key/UUID assertions. Replace the old lost-publication-ack test with the after-record-publication case, preserving same UUID/number, ready/no-pending and exact-retry assertions. Historical reports retain their old names/results.
+
+The rewound-counter regression creates two records, changes the counter once
+and verifies both refusals preserve their journals and the counter. The
+postimage regression interrupts counter reservation and changes reserved
+record bytes with the original digest. It verifies the refusal preserves the
+journal, counter and index and leaves the record absent.
 
 Retain all new Task2 fixture roots, including passing negative controls. Check finite monotonic completion after the body and after awaited owned cleanup. Timeout or a termination request is not quiescence. Real native positives/recovery and one-shot real-IO fault wrappers remain required; do not substitute mocks or remove assertions. Stop on new failure or timeout, preserve evidence and fix its cause instead of increasing the ceiling.
 

@@ -601,6 +601,12 @@ async function recoverJournal(
     };
   if (expectedDigest && journal.request_digest !== expectedDigest)
     return { status: 'rejected', reason: 'operation_id was reused with different input' };
+  if (hash(journal.record_text) !== journal.after_hash)
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: 'journal record bytes differ from the recorded postimage',
+    };
   const storedOwner = readOwner(binding, p);
   if (!storedOwner || ownerDigest(storedOwner) !== ownerHash)
     return {
@@ -641,18 +647,20 @@ async function recoverJournal(
     }
   }
   const current = read(binding.access, path);
-  if (current === null) {
-    if (journal.before_hash !== null || journal.status === 'applied')
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'updated record is missing',
-      };
+  if (current === null && (journal.before_hash !== null || journal.status === 'applied'))
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: 'updated record is missing',
+    };
+  const currentHash = current === null ? null : hash(current);
+  if (current === null || currentHash === journal.before_hash) {
+    const effect = current === null ? 'publication' : 'replacement';
     if (journal.phase === 'publishing')
       return {
         status: 'needs_reconciliation',
         operation_id: journal.operation_id,
-        reason: 'record publication remains unknown and must not be replayed',
+        reason: `record ${effect} remains unknown and must not be replayed`,
       };
     if (journal.phase === 'reserved') {
       const publishing = { ...journal, phase: 'publishing' as const };
@@ -662,50 +670,21 @@ async function recoverJournal(
         return {
           status: 'needs_reconciliation',
           operation_id: journal.operation_id,
-          reason: 'publication intent transition is uncertain',
+          reason: `${effect} intent transition is uncertain`,
         };
       }
-      journal.phase = 'publishing';
     }
     try {
-      await writeNew(binding.access, path, journal.record_text);
+      if (current === null) await writeNew(binding.access, path, journal.record_text);
+      else await replace(binding.access, path, current, journal.record_text);
     } catch {
       return {
         status: 'needs_reconciliation',
         operation_id: journal.operation_id,
-        reason: 'record publication outcome is uncertain',
+        reason: `record ${effect} outcome is uncertain`,
       };
     }
-  } else if (journal.before_hash !== null && hash(current) === journal.before_hash) {
-    if (journal.phase === 'publishing')
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'record replacement remains unknown and must not be replayed',
-      };
-    if (journal.phase === 'reserved') {
-      const publishing = { ...journal, phase: 'publishing' as const };
-      try {
-        journalRaw = await saveJournal(binding, journalPath, journalRaw, publishing);
-      } catch {
-        return {
-          status: 'needs_reconciliation',
-          operation_id: journal.operation_id,
-          reason: 'replacement intent transition is uncertain',
-        };
-      }
-      journal.phase = 'publishing';
-    }
-    try {
-      await replace(binding.access, path, current, journal.record_text);
-    } catch {
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'record replacement outcome is uncertain',
-      };
-    }
-  } else if (hash(current) !== journal.after_hash) {
+  } else if (currentHash !== journal.after_hash) {
     let records: LocalWorkItemRecord[];
     try {
       records = readItems(binding, p);
@@ -814,13 +793,7 @@ async function applyOperation(
           reason: 'store owner or prefixes drifted',
         };
     }
-    const parentWasRequested =
-      operation === 'create'
-        ? (request as CreateLocalWorkItemRequest).parent_id != null
-        : operation === 'reparent'
-          ? (request as ReparentLocalWorkItemRequest).parent_id !== null
-          : false;
-    if (operation === 'create' && !preexistingOwner && parentWasRequested)
+    if (operation === 'create' && !preexistingOwner && (request as CreateLocalWorkItemRequest).parent_id != null)
       return { status: 'rejected', reason: 'parent does not exist in an absent store' };
     if (p.root === '.') binding.access.assertDirectory(p.root, 'local work item store');
     else await binding.access.ensureDirectoryAsync(p.root, 'local work item store');
