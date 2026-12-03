@@ -10036,16 +10036,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
       }
       if (!workflowSnapshot) fail('GAP-VIDA-RUN-CONTEXT-001', 'The prepared Mastra snapshot is unavailable.');
-      const pendingSourceEffect = ledger
-        .resume(context.work_id, context.attempt)
-        ?.state.items.some((item) => item.host_reservation && item.issue_id && item.observation === null);
-      const retainedSource =
-        pendingSourceEffect && storedScope?.digest !== sourceSnapshot?.digest ? storedScope : sourceSnapshot;
       let journal = requireRunData(
         ledger.resume(context.work_id, context.attempt),
         'Current producer journal is unavailable.',
       );
-      if (!journal || (journal.state.source_scope && journal.state.source_scope.digest !== retainedSource?.digest))
+      const pendingSourceEffect = journal.state.items.some(
+        (item) => item.host_reservation && item.issue_id && item.observation === null,
+      );
+      const retainedSource =
+        pendingSourceEffect && storedScope?.digest !== sourceSnapshot?.digest ? storedScope : sourceSnapshot;
+      if (journal.state.source_scope && journal.state.source_scope.digest !== retainedSource?.digest)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Current producer journal source differs from the prepared scope.');
       let reconciliationRequired = await unresolvedHostEffect(journal);
       let status = created ? 'prepared' : 'resumed';
