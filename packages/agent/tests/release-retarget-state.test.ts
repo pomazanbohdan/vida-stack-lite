@@ -1150,6 +1150,7 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     'bin/vida-agent.ts': '#!/usr/bin/env node\n// inert development fixture entrypoint\n',
     'tooling/maintained-source-inventory.ts': '// inert inventory fixture\n',
     'tooling/build-standalone.ts': '// inert build fixture; never executed\n',
+    'tooling/standalone-dependency-capture.ts': '// inert dependency capture fixture\n',
     'tooling/pack-sdk.ts': '// inert pack fixture; never executed\n',
     'tooling/owned-staging.ts': '// inert staging fixture; never executed\n',
     'src/index.ts': 'export const inert = true;\n',

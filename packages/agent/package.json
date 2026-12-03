@@ -241,6 +241,7 @@
     "bin/standalone.ts",
     "bin/standalone-resources.ts",
     "tooling/build-standalone.ts",
+    "tooling/standalone-dependency-capture.ts",
     "dist/standalone/**",
     "bin/cli-error-properties.ts",
     "tooling/mutation-command-runner.ts",

@@ -1,12 +1,37 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readResource, resourceDigest } from '../bin/standalone-resources.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
 import { verifyDependencyManifests, verifyStandalone } from '../tooling/build-standalone.ts';
+import { captureStandaloneDependencies } from '../tooling/standalone-dependency-capture.ts';
 import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
+
+test('dependency capture preserves the guarded reader and skips launcher shims', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-dependency-capture-'));
+  const modules = path.join(root, 'node_modules');
+  try {
+    mkdirSync(path.join(modules, '.bin'), { recursive: true });
+    writeFileSync(path.join(modules, '.bin', 'excluded'), 'launcher');
+    for (const name of ['one', 'two', 'three', 'four']) writeFileSync(path.join(modules, name), name);
+    const captures = await captureStandaloneDependencies(root);
+    assert.deepEqual(
+      captures.map(({ path, bytes }) => [path, Buffer.from(bytes).toString('utf8')]),
+      [
+        ['node_modules/four', 'four'],
+        ['node_modules/one', 'one'],
+        ['node_modules/three', 'three'],
+        ['node_modules/two', 'two'],
+      ],
+    );
+    linkSync(path.join(modules, 'one'), path.join(modules, 'linked'));
+    await assert.rejects(captureStandaloneDependencies(root), /Resource file must be regular and unlinked/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('standalone checks the captured dependency manifest against its pin and its staged bytes', () => {
   const stage = mkdtempSync(path.join(tmpdir(), 'vida-dependency-manifest-'));
@@ -76,6 +101,7 @@ test('standalone checks the captured dependency manifest against its pin and its
           'bin/main.ts',
           'tooling/maintained-source-inventory.ts',
           'tooling/build-standalone.ts',
+          'tooling/standalone-dependency-capture.ts',
           'tooling/pack-sdk.ts',
           'tooling/owned-staging.ts',
           'schemas/source.json',

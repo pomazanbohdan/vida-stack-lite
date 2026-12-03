@@ -150,6 +150,7 @@ export function standaloneBuildInputInventory(root: string): string[] {
     'bun.lock',
     'bunfig.toml',
     'tooling/build-standalone.ts',
+    'tooling/standalone-dependency-capture.ts',
     'tooling/pack-sdk.ts',
     'tooling/owned-staging.ts',
   ];
