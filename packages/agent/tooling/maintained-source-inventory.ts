@@ -31,6 +31,15 @@ export const standaloneDiscoveryFiles = [
   'tooling/maintained-source-inventory.ts',
 ];
 
+export const standaloneBuildInputFiles = [
+  ...standaloneDiscoveryFiles,
+  'TESTING.md',
+  'tooling/build-standalone.ts',
+  'tooling/standalone-dependency-capture.ts',
+  'tooling/pack-sdk.ts',
+  'tooling/owned-staging.ts',
+] as const;
+
 type InventoryAccess = Pick<SafeRepositoryAccess, 'fileExists' | 'listFiles' | 'readBytes'>;
 type InventoryManifest = { files: unknown[]; bin?: Record<string, unknown> };
 
@@ -142,18 +151,7 @@ function standaloneResourcePaths(root: string, relative: string, files: string[]
 
 /** Complete build input path contract shared by native formation and retarget admission. */
 export function standaloneBuildInputInventory(root: string): string[] {
-  const files = [
-    ...runtimeExecutableInventory(root, 'dist'),
-    ...standaloneDiscoveryFiles,
-    'TESTING.md',
-    '.bun-version',
-    'bun.lock',
-    'bunfig.toml',
-    'tooling/build-standalone.ts',
-    'tooling/standalone-dependency-capture.ts',
-    'tooling/pack-sdk.ts',
-    'tooling/owned-staging.ts',
-  ];
+  const files = [...runtimeExecutableInventory(root, 'dist'), ...standaloneBuildInputFiles];
   const budget = { nodes: 0 };
   for (const directory of ['instructions', 'templates', 'schemas'])
     standaloneResourcePaths(root, directory, files, budget);

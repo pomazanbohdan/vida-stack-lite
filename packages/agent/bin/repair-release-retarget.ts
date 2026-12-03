@@ -2,8 +2,8 @@ import {
   expectedJavascriptFiles,
   isInventorySourceEntry,
   runtimeExecutableInventory,
+  standaloneBuildInputFiles,
   standaloneBuildInputInventory,
-  standaloneDiscoveryFiles,
 } from '../tooling/maintained-source-inventory.ts';
 import {
   assertReconcileOptionKeys,
@@ -552,14 +552,7 @@ function committedReleaseBuildInputs(packageRoot: string): string[] {
     ...executable,
     ...expectedJavascriptFiles.map((file) => 'dist/src/' + file),
     ...schemaJson.map((file) => 'dist/schemas/' + file.slice('schemas/'.length)),
-    ...standaloneDiscoveryFiles,
-    'TESTING.md',
-    '.bun-version',
-    'bun.lock',
-    'bunfig.toml',
-    'tooling/build-standalone.ts',
-    'tooling/pack-sdk.ts',
-    'tooling/owned-staging.ts',
+    ...standaloneBuildInputFiles,
   ];
   const budget = { nodes: 0 };
   for (const directory of ['instructions', 'templates', 'schemas'])
