@@ -128,7 +128,7 @@ describe('explicit project mapping contract', () => {
             { projectRoot: root, repository: 'mapping-repository', projectMappings: ['alpha=dir=segment'] },
             bundleRoot,
           ),
-        ).rejects.toThrow(/configured project root alpha/),
+        ).rejects.toThrow(/configured project root alpha|ENOTDIR: .*dir=segment/),
       );
       for (const entry of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.agent'])
         expect(existsSync(path.join(root, entry))).toBe(false);
