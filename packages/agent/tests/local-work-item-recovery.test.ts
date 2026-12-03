@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { expect } from 'bun:test';
@@ -466,6 +467,91 @@ localWorkItemTest(
       parent_id: parentResult.item.internal_id,
     });
     expect(fixture.binding.access.listFiles('work/items', 'C14 record inventory')).toHaveLength(2);
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native fences WorkItem drift during history index repair',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'c29-create', type_code: 'TASK', title: 'Verified task' } as const;
+    const created = await createLocalWorkItem(binding, request);
+    if (created.status !== 'applied') throw new Error('C29 initial create failed');
+    const successor = 'c29-reclassify';
+    const changed = await reclassifyLocalWorkItem(binding, {
+      operation_id: successor,
+      internal_id: created.item.internal_id,
+      expected_revision: 1,
+      type_code: 'BUG',
+    });
+    if (changed.status !== 'applied') throw new Error('C29 reclassification failed');
+    const recordPath = `work/items/${created.item.internal_id}.md`;
+    const indexPath = 'work/index.md';
+    const verified = access.readText(recordPath, 'C29 verified record');
+    const indexBefore = access.readText(indexPath, 'C29 verified index');
+    const successorPath = journalPath(successor);
+    const journalBefore = access.readText(successorPath, 'C29 completed successor');
+    const edited = verified.replace('title: Verified task', 'title: Modified task');
+    expect(edited).not.toBe(verified);
+    expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(verified));
+    const stableRead = access.readStableBytes;
+
+    let editedDuringHistory = false;
+    function editAfterReadingSuccessor(target: string): void {
+      if (target !== successorPath || editedDuringHistory) return;
+      if (access.readText(recordPath, 'C29 controlled edit preimage') !== verified)
+        throw new Error('C29 controlled edit preimage changed');
+      writeFileSync(path.resolve(root, recordPath), edited, { flag: 'r+' });
+      editedDuringHistory = true;
+    }
+    const duringHistory = withAccess(binding, {
+      readBytes(target, label) {
+        const captured = access.readBytes(target, label);
+        editAfterReadingSuccessor(target);
+        return captured;
+      },
+      ...(stableRead
+        ? {
+            readStableBytes(target: string, label: string) {
+              const captured = stableRead(target, label);
+              editAfterReadingSuccessor(target);
+              return captured;
+            },
+          }
+        : {}),
+    });
+    const early = await createLocalWorkItem(duringHistory, request);
+    const earlyRecord = access.readText(recordPath, 'C29 record after history edit');
+    const earlyIndex = access.readText(indexPath, 'C29 index after history edit');
+    await access.replaceAtomicAsync(recordPath, digest(edited), verified, 'C29 restore controlled record');
+    const staleIndex = '# Index awaiting repair\n';
+    await access.replaceAtomicAsync(indexPath, digest(earlyIndex), staleIndex, 'C29 prepare stale index');
+
+    let editedAfterRepair = false;
+    const afterRepair = withAccess(binding, {
+      async replaceAtomicAsync(target, expectedHash, contents, label) {
+        await access.replaceAtomicAsync(target, expectedHash, contents, label);
+        if (target === indexPath && !editedAfterRepair) {
+          await access.replaceAtomicAsync(recordPath, digest(verified), edited, 'C29 edit after index repair');
+          editedAfterRepair = true;
+        }
+      },
+    });
+    const late = await createLocalWorkItem(afterRepair, request);
+
+    expect({ early: early.status, late: late.status }).toEqual({
+      early: 'needs_reconciliation',
+      late: 'needs_reconciliation',
+    });
+    expect(editedDuringHistory).toBe(true);
+    expect(earlyRecord).toBe(edited);
+    expect(earlyIndex).toBe(indexBefore);
+    expect(editedAfterRepair).toBe(true);
+    expect(access.readText(indexPath, 'C29 index after real repair')).toBe(indexBefore);
+    expect(access.readText(recordPath, 'C29 retained final edit')).toBe(edited);
+    expect(access.readText(successorPath, 'C29 retained completed successor')).toBe(journalBefore);
   },
   { timeout_ms: 45_000, instrument: true },
 );

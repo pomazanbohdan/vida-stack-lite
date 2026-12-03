@@ -258,15 +258,22 @@ function captureRequest(operation: Journal['operation'], input: LocalWorkItemReq
     return reclassifyRequestSchema.parse(structuredClone(input)) as ReclassifyLocalWorkItemRequest;
   return reparentRequestSchema.parse(structuredClone(input)) as ReparentLocalWorkItemRequest;
 }
-function readItems(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>): LocalWorkItemRecord[] {
+function readItems(
+  binding: LocalWorkItemBinding,
+  p: ReturnType<typeof paths>,
+  expectedRecord?: { path: string; text: string },
+): LocalWorkItemRecord[] {
   if (!binding.access.fileExists(p.items, 'local work item store'))
     throw new TypeError('owned store item directory is missing');
   const names = binding.access.listFiles(p.items, 'local work item store');
   const records: LocalWorkItemRecord[] = [];
   for (const name of names) {
     if (!name.endsWith('.md')) throw new TypeError(`foreign item entry: ${name}`);
-    const text = read(binding.access, join(p.items, name));
+    const target = join(p.items, name);
+    const text = read(binding.access, target);
     if (text === null) throw new TypeError(`item disappeared during inspection: ${name}`);
+    if (expectedRecord?.path === target && expectedRecord.text !== text)
+      throw new TypeError('record changed before index publication');
     const item = decodeRecord(text);
     if (`${item.internal_id}.md` !== name) throw new TypeError(`item filename does not match internal_id: ${name}`);
     if (item.repository_id !== binding.repository.repository_id || item.project_id !== binding.product.project_id)
@@ -441,8 +448,12 @@ async function initializeStoreFromReservation(
     `${json({ schema: 'LocalWorkItemCounter/v1', owner_digest: ownerHash, next_number: item.number + 1 })}\n`,
   );
 }
-async function publishIndex(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>): Promise<void> {
-  const next = makeIndex(readItems(binding, p));
+async function publishIndex(
+  binding: LocalWorkItemBinding,
+  p: ReturnType<typeof paths>,
+  records: readonly LocalWorkItemRecord[],
+): Promise<void> {
+  const next = makeIndex(records);
   const before = read(binding.access, p.index);
   if (before === null) await writeNew(binding.access, p.index, next);
   else if (before !== next) await replace(binding.access, p.index, before, next);
@@ -567,13 +578,9 @@ function hasAppliedJournalContinuation(
   ownerHash: string,
   p: ReturnType<typeof paths>,
   original: Journal,
-  liveText: string,
-  liveRecords: readonly LocalWorkItemRecord[],
+  current: { text: string; digest: string },
 ): boolean {
   if (original.status !== 'applied') return false;
-  const live = findRecord(liveRecords, original.item_id);
-  const liveHash = hash(liveText);
-  if (!live || hash(recordText(live)) !== liveHash) return false;
   const names = binding.access.listFiles(p.operations, 'local work item history');
   const candidates: Journal[] = [];
   for (const name of names) {
@@ -584,7 +591,7 @@ function hasAppliedJournalContinuation(
   let prior = decodeRecord(original.record_text);
   const visited = new Set<string>([expectedHash]);
   for (let count = 0; count < candidates.length + 1; count++) {
-    if (expectedHash === liveHash) return true;
+    if (expectedHash === current.digest) return recordText(prior) === current.text;
     const successors = candidates.filter(
       (entry) =>
         entry.operation !== 'create' &&
@@ -716,15 +723,16 @@ async function recoverJournal(
     );
     if (reason !== null) return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason };
   }
-  const current = read(binding.access, path);
+  const currentText = read(binding.access, path);
+  const current = currentText === null ? null : { text: currentText, digest: hash(currentText) };
   if (current === null && (journal.before_hash !== null || journal.status === 'applied'))
     return {
       status: 'needs_reconciliation',
       operation_id: journal.operation_id,
       reason: 'updated record is missing',
     };
-  const currentHash = current === null ? null : hash(current);
-  if (current === null || currentHash === journal.before_hash) {
+  let expectedText = journal.record_text;
+  if (current === null || current.digest === journal.before_hash) {
     const effect = current === null ? 'publication' : 'replacement';
     if (journal.phase !== 'reserved')
       return {
@@ -746,7 +754,7 @@ async function recoverJournal(
     }
     try {
       if (current === null) await writeNew(binding.access, path, journal.record_text);
-      else await replace(binding.access, path, current, journal.record_text);
+      else await replace(binding.access, path, current.text, journal.record_text);
     } catch {
       return {
         status: 'needs_reconciliation',
@@ -754,36 +762,35 @@ async function recoverJournal(
         reason: `record ${effect} outcome is uncertain`,
       };
     }
-  } else if (currentHash !== journal.after_hash) {
-    let records: LocalWorkItemRecord[];
-    try {
-      records = readItems(binding, p);
-    } catch {
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'current records or key aliases are not valid for replay inspection',
-      };
-    }
-    if (!hasAppliedJournalContinuation(binding, ownerHash, p, journal, current, records))
+  } else if (current.digest !== journal.after_hash) {
+    if (!hasAppliedJournalContinuation(binding, ownerHash, p, journal, current))
       return {
         status: 'needs_reconciliation',
         operation_id: journal.operation_id,
         reason: 'record differs from its postimage without a verified applied-operation chain',
       };
-    try {
-      await publishIndex(binding, p);
-    } catch {
-      return {
-        status: 'needs_reconciliation',
-        operation_id: journal.operation_id,
-        reason: 'derived index repair after verified replay is uncertain',
-      };
-    }
-    return { status: 'already_applied', item: decodeRecord(current) };
+    expectedText = current.text;
   }
+
+  let records: LocalWorkItemRecord[];
   try {
-    await publishIndex(binding, p);
+    records = readItems(binding, p, { path, text: expectedText });
+  } catch (error) {
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: error instanceof Error ? error.message : 'record inventory could not be verified for index publication',
+    };
+  }
+  const item = findRecord(records, journal.item_id);
+  if (!item)
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: 'operation record is missing from the index inventory',
+    };
+  try {
+    await publishIndex(binding, p, records);
     if (journal.status !== 'applied')
       journalRaw = await saveJournal(binding, journalPath, journalRaw, {
         ...journal,
@@ -797,14 +804,13 @@ async function recoverJournal(
       reason: 'index or journal publication outcome is uncertain',
     };
   }
-  const itemText = read(binding.access, path);
-  if (itemText === null || hash(itemText) !== journal.after_hash)
+  if (read(binding.access, path) !== expectedText)
     return {
       status: 'needs_reconciliation',
       operation_id: journal.operation_id,
       reason: 'record changed during recovery',
     };
-  return { status: journal.status === 'applied' ? 'already_applied' : 'applied', item: decodeRecord(itemText) };
+  return { status: journal.status === 'applied' ? 'already_applied' : 'applied', item };
 }
 async function applyOperation(
   inputBinding: LocalWorkItemBinding,

@@ -4170,6 +4170,7 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after derived index publication                  | 30000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
+| native fences WorkItem drift during history index repair                            | 45000ms |
 | native fences a relocated WorkItem journal before writes                            | 45000ms |
 | native refuses inconsistent WorkItem journal status and phase                       | 30000ms |
 | native refuses to republish a completed WorkItem mutation                           | 30000ms |
@@ -4200,6 +4201,12 @@ The after-record-publication control changes the caller's enabled types and
 access after the original native lock is acquired. Recovery must finish
 under that lock using the original validated binding and preserve the
 published record identity on exact retry.
+
+The history index control reclassifies one WorkItem and changes the record
+during journal verification and again after an actual index repair. A
+drifted record requires reconciliation in both cases. Drift observed before
+repair preserves the index preimage, and both observations preserve the
+edited record and committed journal.
 
 The relocated-journal control creates and reclassifies one WorkItem, then
 moves that operation's journal to a different filename inside the fixture.

@@ -171,6 +171,13 @@ record has returned to its prior bytes, recovery requires reconciliation.
 On Bun 1.4.5, Linux passed 20 recovery cases and 12 store cases. Windows
 passed the three refusal cases and the reserved-create recovery case.
 
+WorkItem history retry derives the index from one inventory that matches
+the verified record bytes. Recovery rereads the operation record after
+index and journal publication before reporting success.
+On Bun 1.4.5, Linux passed 21 recovery cases and 12 store cases. Windows
+passed controls for record drift, completed history retry and recovery
+after derived index publication.
+
 ## Execution catalog architecture
 
 The user's current design request selects a package baseline and repository-local
