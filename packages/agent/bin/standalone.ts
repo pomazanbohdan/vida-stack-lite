@@ -8,11 +8,19 @@ import {
   materializeResources,
   resourceDigest,
   type ResourceIndexEntry,
+  type ResourceStartupPhase,
 } from './standalone-resources.ts';
 import { cliMetadataResult, cliErrorResult } from './cli-metadata.ts';
 
 // The build injects only its owned payload and inventory. These are not approval markers.
 const nativeIdentityOption = '--vida-internal-native-identity-v1';
+const startupFailureReasons: Record<ResourceStartupPhase, string> = {
+  'prepare-cache': 'cache setup or ownership check failed',
+  unpack: 'archive read or staging failed',
+  'verify-stage': 'staged resources failed verification',
+  publish: 'publication, final verification or cleanup failed',
+  'verify-cache': 'cached resources failed verification',
+};
 
 interface StandaloneInput extends NativeIdentityInput {
   payload: string;
@@ -71,9 +79,43 @@ function handleNativeIdentity(input: NativeIdentityInput): void {
   }
 }
 
+function startupProgress(debug: boolean) {
+  let phase: ResourceStartupPhase = 'prepare-cache';
+  let started = performance.now();
+  let resources: number | undefined;
+  let visible = false;
+
+  function report(status: 'start' | 'complete' | 'failed') {
+    const elapsed = debug && status !== 'start' ? ` (${Math.round(performance.now() - started)} ms)` : '';
+    const count = debug && resources !== undefined ? ` resources=${resources}` : '';
+    const reason = status === 'failed' ? `: ${startupFailureReasons[phase]}` : '';
+    process.stderr.write(`vida-agent: startup ${phase} ${status}${elapsed}${count}${reason}\n`);
+  }
+
+  function complete() {
+    if (visible) report('complete');
+  }
+
+  return {
+    enter(next: ResourceStartupPhase, count: number) {
+      complete();
+      phase = next;
+      started = performance.now();
+      resources = count;
+      visible = debug || phase !== 'verify-cache';
+      if (visible) report('start');
+    },
+    complete,
+    fail() {
+      report('failed');
+    },
+  };
+}
+
 async function runStandaloneExecution({ payload, index, payloadId, version }: StandaloneInput): Promise<void> {
+  const argv = process.argv.slice(2);
   try {
-    const metadata = cliMetadataResult(process.argv.slice(2), { name: 'vida-agent', version });
+    const metadata = cliMetadataResult(argv, { name: 'vida-agent', version });
     if (metadata) {
       process.stdout.write(JSON.stringify(metadata) + '\n');
       return;
@@ -83,23 +125,30 @@ async function runStandaloneExecution({ payload, index, payloadId, version }: St
     process.exitCode = 1;
     return;
   }
-  const argv = process.argv.slice(2);
   const discovery = argv[0] === 'instructions' || (argv.length === 2 && argv[0] === 'install' && argv[1] === '--check');
-  const owned = new Set(standaloneDiscoveryFiles);
-  const selected = discovery ? discoveryResourceIdentity(index) : { index, payloadId };
-  const selectedIndex = selected.index;
-  const selectedPayloadId = selected.payloadId;
-  const root = await materializeResources({
-    cache: path.join(homedir(), '.vida-agent', 'runtime'),
-    privateRoot: path.join(homedir(), '.vida-agent'),
-    version,
-    payloadId: selectedPayloadId,
-    index: selectedIndex,
-    loadFiles: async () => {
-      const archive = new Bun.Archive(await Bun.file(payload).bytes());
-      return discovery ? archive.files([...owned, 'instructions/**']) : archive.files();
-    },
-  });
+  const progress = startupProgress(process.env.VIDA_AGENT_STARTUP_DEBUG === '1');
+  let root: string;
+  try {
+    const selected = discovery ? discoveryResourceIdentity(index) : { index, payloadId };
+    const privateRoot = path.join(homedir(), '.vida-agent');
+    root = await materializeResources({
+      cache: path.join(privateRoot, 'runtime'),
+      privateRoot,
+      version,
+      payloadId: selected.payloadId,
+      index: selected.index,
+      onPhase: (phase) => progress.enter(phase, selected.index.length),
+      loadFiles: async () => {
+        const archive = new Bun.Archive(await Bun.file(payload).bytes());
+        return discovery ? archive.files([...standaloneDiscoveryFiles, 'instructions/**']) : archive.files();
+      },
+    });
+  } catch {
+    progress.fail();
+    process.exitCode = 1;
+    return;
+  }
+  progress.complete();
   clearStandaloneEnvironment();
   process.env.BUN_BE_BUN = '1';
   process.env.VIDA_STANDALONE_ROOT = root;

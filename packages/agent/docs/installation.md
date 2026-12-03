@@ -45,6 +45,13 @@ recovery window, then removes exact owned previous files after success. It
 preserves project configuration, DB/WAL/SHM and npm shims. Version/byte/PATH
 observations record installation; user Runtime acceptance is separate.
 
+On first use, standalone commands report cache preparation, unpacking,
+verification, and publication on stderr. A cache hit stays quiet after
+successful verification. Set `VIDA_AGENT_STARTUP_DEBUG=1` to include phase
+durations and resource counts, including on a warm start. A startup failure
+identifies the failed phase and a short reason. Command results remain on
+stdout.
+
 ## Source development controller
 
 Source-only development may use the package-owned prepare/inspect/verify and

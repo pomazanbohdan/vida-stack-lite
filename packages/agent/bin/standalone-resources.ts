@@ -263,6 +263,8 @@ function assertResourceCacheRoot(cache: string, privateRoot: string) {
   );
 }
 
+export type ResourceStartupPhase = 'prepare-cache' | 'unpack' | 'verify-stage' | 'publish' | 'verify-cache';
+
 export interface MaterializeResourcesOptions {
   cache: string;
   privateRoot?: string;
@@ -271,6 +273,7 @@ export interface MaterializeResourcesOptions {
   index: unknown;
   loadFiles: () => Promise<unknown>;
   waitMs?: number;
+  onPhase?: (phase: ResourceStartupPhase) => void;
 }
 
 export async function materializeResources({
@@ -281,6 +284,7 @@ export async function materializeResources({
   index,
   loadFiles,
   waitMs = 30_000,
+  onPhase,
 }: MaterializeResourcesOptions): Promise<string> {
   assert.ok(isResourceIndex(index) && index.length > 0, 'Resource inventory is empty or invalid');
   assertResourceIdentity(version, payloadId);
@@ -301,10 +305,19 @@ export async function materializeResources({
   checkCache();
   const destination = path.join(cache, version + '-' + payloadId),
     lock = destination + '.lock';
+  const verifyCache = () => {
+    onPhase?.('verify-cache');
+    return verifyResourceInventory(destination, expected);
+  };
   const started = performance.now();
   let descriptor;
+  let preparing = false;
   for (;;) {
-    if (resourceEntryExists(destination)) return verifyResourceInventory(destination, expected);
+    if (resourceEntryExists(destination)) return verifyCache();
+    if (!preparing) {
+      onPhase?.('prepare-cache');
+      preparing = true;
+    }
     try {
       descriptor = openSync(lock, 'wx', 0o600);
       break;
@@ -330,10 +343,11 @@ export async function materializeResources({
   let publicationStarted = false;
   let retainLock = false;
   try {
-    if (resourceEntryExists(destination)) return verifyResourceInventory(destination, expected);
+    if (resourceEntryExists(destination)) return verifyCache();
     stage = mkdtempSync(path.join(cache, '.pending-' + version + '-'));
     stageIdentity = ownedDirectoryIdentity(stage);
     const ownedStage = stage;
+    onPhase?.('unpack');
     const loadedFiles = await loadFiles();
     if (!isEmbeddedResourceFiles(loadedFiles) || loadedFiles.size !== expected.files.size)
       throw new Error('Embedded archive inventory differs');
@@ -359,7 +373,9 @@ export async function materializeResources({
       const failed = outcomes.find((result) => result.status === 'rejected');
       if (failed) throw failed.reason;
     }
+    onPhase?.('verify-stage');
     verifyResourceInventory(ownedStage, expected);
+    onPhase?.('publish');
     checkCache();
     if (resourceEntryExists(destination)) throw Error('Conflicting resource publication; no replacement permitted');
     stagingCleanupAllowed = false;
