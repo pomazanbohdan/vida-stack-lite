@@ -1739,6 +1739,61 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
 }
 
 describe('unprepared recovery', () => {
+  test('public inspection diagnoses incomplete preparation without changing retained state', async () => {
+    const fixture = unpreparedRecoveryFixture(performance.now() + 5_000);
+    try {
+      const before = fixture.observed();
+      const engineBefore = readFileSync(fixture.engineFile);
+      const args = [
+        '--project-root',
+        fixture.root,
+        '--repository',
+        fixture.identity.repository_id,
+        '--project',
+        'project',
+        '--work-path',
+        'task.ts',
+        '--work-id',
+        fixture.context.work_id,
+        '--attempt',
+        String(fixture.context.attempt),
+        '--scope-digest',
+        fixture.context.scope_digest,
+        '--team',
+        'default-development',
+        '--kind',
+        'task',
+        '--intent',
+        'task_execution',
+        '--workflow',
+        'task_execution',
+      ];
+      const result = await runSuccessfully([...args, '--inspect', 'true']);
+      expect(result).toMatchObject({
+        schema: 'VidaLocalSessionInspection/v1',
+        status: 'inspected',
+        work_id: fixture.context.work_id,
+        work_version: before.work[0]?.version,
+        ledger_version: before.ledger_version,
+        journal_version: null,
+        diagnosis: {
+          reason: 'preparation_incomplete',
+          advisory_routes: ['recover-unprepared-work'],
+          rights_granted: false,
+        },
+      });
+      await assert.rejects(run(args), { code: 'GAP-VIDA-RUN-PREPARATION-001' });
+      expect(fixture.observed()).toEqual(before);
+      expect(readFileSync(fixture.engineFile)).toEqual(engineBefore);
+      fixture.complete();
+    } catch (error) {
+      fixture.fail(error);
+      throw error;
+    } finally {
+      fixture.close();
+    }
+  });
+
   test('read-only recovery refuses Host hard links before open and after close', async () => {
     const deadline = performance.now() + 5_000;
     const f = unpreparedRecoveryFixture(deadline);

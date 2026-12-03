@@ -8156,7 +8156,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
   }
-  {
+  if (!values.inspect) {
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
     const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
     const access = requireSafeRepositoryAccess(values.project_root);
