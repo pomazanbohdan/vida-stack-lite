@@ -7552,39 +7552,46 @@ export async function run(args: string[] = process.argv.slice(2)) {
     const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
       pathProject.project_id,
     ]);
-    const selectionLedger = openConfiguredMastraSessionLedger(values.project_root);
-    let selectionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
-    try {
-      const work = selectionLedger.hostState.readHostStateSnapshot({
-        repository_id: project.repository_id,
-        project_ids: project.project_ids,
-        integrations_digest: project.integrations_digest,
-        work_id: values.work_id,
-      }).work;
-      if (work) {
-        const ref = work.artifacts.find(
-          (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
+    const selectionLedger = values.inspect
+      ? openConfiguredMastraSessionLedger(values.project_root, { config })
+      : openConfiguredMastraSessionLedger(values.project_root);
+    if (selectionLedger) {
+      let selectionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+      try {
+        const work = selectionLedger.hostState.readHostStateSnapshot({
+          repository_id: project.repository_id,
+          project_ids: project.project_ids,
+          integrations_digest: project.integrations_digest,
+          work_id: values.work_id,
+        }).work;
+        if (work) {
+          const ref = work.artifacts.find(
+            (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
+          );
+          if (!ref) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake is missing.');
+          const bytes = requireSafeRepositoryAccess(values.project_root).readBytes(
+            ref.path,
+            'current selection intake',
+          );
+          if (bytes.length > 32768 || digest(bytes) !== ref.sha256)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
+          /** @type {unknown} */
+          const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
+          selectedWorkItem = parseAdmittedIntakeWorkItem(workflowWorkItemSchema, intakeValue);
+          if (canonicalJsonDigest(selectedWorkItem) !== work.binding.work_item_digest)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted work item changed.');
+        }
+      } catch (error) {
+        selectionCloseOutcome = { ok: false, error };
+        throw error;
+      } finally {
+        finishWorkspaceDatabaseClose(
+          selectionLedger,
+          selectionCloseOutcome,
+          (owner) => owner.close(),
+          'Run operation and owned ledger close both failed',
         );
-        if (!ref) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake is missing.');
-        const bytes = requireSafeRepositoryAccess(values.project_root).readBytes(ref.path, 'current selection intake');
-        if (bytes.length > 32768 || digest(bytes) !== ref.sha256)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
-        /** @type {unknown} */
-        const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
-        selectedWorkItem = parseAdmittedIntakeWorkItem(workflowWorkItemSchema, intakeValue);
-        if (canonicalJsonDigest(selectedWorkItem) !== work.binding.work_item_digest)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted work item changed.');
       }
-    } catch (error) {
-      selectionCloseOutcome = { ok: false, error };
-      throw error;
-    } finally {
-      finishWorkspaceDatabaseClose(
-        selectionLedger,
-        selectionCloseOutcome,
-        (owner) => owner.close(),
-        'Run operation and owned ledger close both failed',
-      );
     }
   }
   const selectionBase = workflowSelectionBase(
@@ -8208,7 +8215,31 @@ export async function run(args: string[] = process.argv.slice(2)) {
     };
     const selection = { ...selectionBase, project: pathProject.project_id };
     const reportValue = values.report ? readBoundedReport(values.report) : undefined;
-    const ledger = openConfiguredMastraSessionLedger(values.project_root);
+    const ledger = values.inspect
+      ? openConfiguredMastraSessionLedger(values.project_root, { config })
+      : openConfiguredMastraSessionLedger(values.project_root);
+    if (!ledger) {
+      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+      const { inspectLocalSessionSnapshot } = await import('../src/orchestration/inspect-local-session.ts');
+      const project = loadProjectSetContext(
+        values.project_root,
+        config,
+        config.repository.repository_id,
+        values.projects,
+      );
+      return inspectLocalSessionSnapshot(
+        {
+          repositoryRoot: values.project_root,
+          config,
+          projectIds: project.project_ids,
+          integrationsDigest: project.integrations_digest,
+          workId: context.work_id,
+          attempt: context.attempt,
+        },
+        initialization.workspace_id,
+        null,
+      );
+    }
     if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
       try {
         const observation = parseSessionBridgeObservation(reportValue);
@@ -8323,6 +8354,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
     let admissionHost;
+    let continuationLookup;
     const admissionIdentity = {
       repository_id: admissionProject.repository_id,
       project_ids: admissionProject.project_ids,
@@ -8331,6 +8363,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
     };
     try {
       admissionHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+      continuationLookup = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
     } catch (error) {
       return finishWorkspaceDatabaseClose(
         ledger,
@@ -8339,7 +8372,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
         'Run operation and owned ledger close both failed',
       );
     }
-    const continuationLookup = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
     if (continuationLookup?.receipt.request.action.kind === 'configured_frontier') {
       const admissionWork = requireHostWork(
         admissionHost,
@@ -8825,16 +8857,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
     }
     if (values.inspect) {
-      ledger.close();
-      const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
-      return inspectLocalSession({
-        repositoryRoot: values.project_root,
-        config,
-        projectIds: admissionProject.project_ids,
-        integrationsDigest: admissionProject.integrations_digest,
-        workId: values.work_id,
-        attempt: Number(values.attempt),
-      });
+      return withWorkspaceDatabaseClose(
+        ledger,
+        () =>
+          ledger.inspectSession({
+            projectIds: admissionProject.project_ids,
+            integrationsDigest: admissionProject.integrations_digest,
+            workId: context.work_id,
+            attempt: context.attempt,
+          }),
+        (owner) => owner.close(),
+        'Run inspection and owned ledger close both failed',
+      );
     }
     let finalJournal = ledger.hostState.readFinalAssurance(admissionIdentity, context.attempt);
     if (values.prepare_assurance || (finalJournal && !values.correct)) {

@@ -28,6 +28,7 @@ import {
 export { STORAGE_ADMISSION_GATE_FILE };
 const gateRelative = '.vida/' + STORAGE_ADMISSION_GATE_FILE;
 const gateLabel = 'project storage admission';
+const sqliteSidecars = ['-wal', '-shm', '-journal'] as const;
 const gateSchema = 'VidaStorageAdmission/v1';
 const busyTimeoutMs = 250;
 const gateSql =
@@ -50,7 +51,7 @@ function requireAdmission(value: unknown, message: string): asserts value {
 
 function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAccess>): void {
   const observation = repositoryReadOnlyObservation(access);
-  for (const suffix of ['-wal', '-shm', '-journal'])
+  for (const suffix of sqliteSidecars)
     requireAdmission(!observation.fileExists(gateRelative + suffix, gateLabel), 'gate sidecar is present: ' + suffix);
 }
 
@@ -444,6 +445,36 @@ export function closeWorkspaceDatabaseWithAdmission(database: Database): void {
   }
 }
 
+/** Observe a fresh workspace without creating a database or initializing its storage gate. */
+export function observeMissingWorkspaceDatabase(
+  root: string,
+  relative: string,
+  workspaceId: string,
+  validate: () => undefined,
+): boolean {
+  assertSupportedArguments(root, workspaceId);
+  assertWorkspaceDatabaseRelativePath(relative);
+  const access = requireSafeRepositoryAccess(root);
+  const observation = repositoryReadOnlyObservation(access);
+  if (observation.fileExists(relative, 'workspace database inspection')) return false;
+  const observe = () => {
+    validate();
+    if (observation.fileExists(relative, 'workspace database inspection')) return false;
+    for (const suffix of sqliteSidecars)
+      requireAdmission(
+        !observation.fileExists(relative + suffix, 'workspace database sidecar inspection'),
+        'workspace database is absent with retained sidecar: ' + suffix,
+      );
+    return true;
+  };
+  const observeWithGate = () => withWorkspaceDatabaseReadAdmission(root, workspaceId, relative, observe);
+  if (observation.fileExists(gateRelative, gateLabel)) return observeWithGate();
+  assertNoGateSidecars(access);
+  assertConsumerCleanInitializationInactive(observation);
+  const missing = observe();
+  return observation.fileExists(gateRelative, gateLabel) ? observeWithGate() : missing;
+}
+
 /** Acquire before the existing-only source open, with paired cleanup on any open/validation error. */
 export function openAdmittedWorkspaceDatabase(
   root: string,
@@ -452,6 +483,7 @@ export function openAdmittedWorkspaceDatabase(
   readonly: boolean,
   safeIntegers = false,
   validateBeforeOpen?: () => undefined,
+  admissionMode: 'initialize' | 'existing' = 'initialize',
 ): Database {
   assertSupportedArguments(root, workspaceId, readonly, safeIntegers);
   assertWorkspaceDatabaseRelativePath(relative);
@@ -461,6 +493,7 @@ export function openAdmittedWorkspaceDatabase(
     relative,
     (capture) => openUnadmittedWorkspaceDatabase(root, relative, readonly, safeIntegers, capture),
     validateBeforeOpen,
+    admissionMode,
   );
 }
 
@@ -488,11 +521,12 @@ export function openDatabaseWithStorageAdmission<T extends Database>(
   relative: string,
   open: (capture: (database: T) => void) => T,
   validateBeforeOpen?: () => undefined,
+  admissionMode: 'initialize' | 'existing' = 'initialize',
 ): T {
   assertSupportedArguments(root, workspaceId);
   assertWorkspaceDatabaseRelativePath(relative);
   requireAdmission(typeof open === 'function', 'database opener callback is required');
-  const admission = acquireStorageReadAdmission(root, workspaceId, relative);
+  const admission = acquireStorageReadAdmissionForGate(root, workspaceId, relative, admissionMode);
   try {
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(requireSafeRepositoryAccess(root)));
     if (validateBeforeOpen !== undefined) {

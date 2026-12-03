@@ -20,7 +20,12 @@ import {
   type WorkItemSelection,
 } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { closeWorkspaceDatabaseWithAdmission } from '../config/storage-read-admission.js';
+import {
+  closeWorkspaceDatabaseWithAdmission,
+  observeMissingWorkspaceDatabase,
+  openAdmittedWorkspaceDatabase,
+} from '../config/storage-read-admission.js';
+import { inspectLocalSessionSnapshot, type LocalSessionInspectionInput } from './inspect-local-session.js';
 import { finishWorkspaceDatabaseClose } from '../config/workspace-database-raw.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 import {
@@ -1308,6 +1313,7 @@ export class MastraSessionLedger {
   readonly #configDigest: string;
   readonly #repositoryRoot: string;
   readonly #openedMaintenanceGeneration: number;
+  readonly #inspection: boolean;
   #producerSync: SessionProducerHandle | undefined;
 
   constructor(
@@ -1316,8 +1322,10 @@ export class MastraSessionLedger {
     config: AgentRuntimeConfig,
     repositoryRoot: string,
     hostState: HostStateStore,
+    inspection = false,
   ) {
     this.#database = database;
+    this.#inspection = inspection;
     this.#workspaceId = workspaceId;
     this.#config = config;
     this.#configDigest = runtimeConfigDigest(config);
@@ -1325,14 +1333,25 @@ export class MastraSessionLedger {
     this.hostState = hostState;
     Object.defineProperty(this, 'hostState', { writable: false, configurable: false });
     this.#openedMaintenanceGeneration = this.#maintenanceState().generation;
-    database.exec('PRAGMA synchronous=FULL');
-    database.exec(
-      'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id, work_id, attempt))',
-    );
+    if (!inspection) {
+      database.exec('PRAGMA synchronous=FULL');
+      database.exec(
+        'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id, work_id, attempt))',
+      );
+    }
   }
 
   close(): void {
     closeWorkspaceDatabaseWithAdmission(this.#database);
+  }
+
+  inspectSession(input: Omit<LocalSessionInspectionInput, 'repositoryRoot' | 'config'>) {
+    requireState(this.#inspection, 'Mastra session inspection requires its read-only ledger');
+    return inspectLocalSessionSnapshot(
+      { ...input, repositoryRoot: this.#repositoryRoot, config: this.#config },
+      this.#workspaceId,
+      this.#database,
+    );
   }
 
   /** Read the Host-owned receipt only for this fresh, exact ProjectContext. */
@@ -2476,32 +2495,58 @@ export class MastraSessionLedger {
   }
 }
 
-export function openConfiguredMastraSessionLedger(repositoryRoot: string): MastraSessionLedger {
-  const config = loadRuntimeConfig(repositoryRoot);
+export function openConfiguredMastraSessionLedger(
+  repositoryRoot: string,
+  inspection: { readonly config: AgentRuntimeConfig },
+): MastraSessionLedger | null;
+export function openConfiguredMastraSessionLedger(repositoryRoot: string): MastraSessionLedger;
+export function openConfiguredMastraSessionLedger(
+  repositoryRoot: string,
+  inspection?: { readonly config: AgentRuntimeConfig },
+): MastraSessionLedger | null {
+  const config = inspection?.config ?? loadRuntimeConfig(repositoryRoot);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const validate = configuredHostPreOpenValidator(repositoryRoot, config);
-  const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
-  try {
-    const stats = lstatSync(databasePath);
-    requireState(
-      stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1,
-      'Mastra session ledger database path is unsafe',
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  const relative = sessionHandoffDatabaseRelativePath(config);
+  if (inspection) {
+    if (observeMissingWorkspaceDatabase(repositoryRoot, relative, workspaceId, validate)) return null;
+  } else {
+    const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
+    try {
+      const stats = lstatSync(databasePath);
+      requireState(
+        stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1,
+        'Mastra session ledger database path is unsafe',
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
   }
-  const database = openHostStateDatabase(
-    repositoryRoot,
-    sessionHandoffDatabaseRelativePath(config),
-    workspaceId,
-    () => {
-      validate();
-      access.ensureDirectory(config.control.work_root, 'Mastra session ledger root');
-      return undefined;
-    },
-  );
+  const database = inspection
+    ? openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, true, false, validate, 'existing')
+    : openHostStateDatabase(repositoryRoot, relative, workspaceId, () => {
+        validate();
+        access.ensureDirectory(config.control.work_root, 'Mastra session ledger root');
+        return undefined;
+      });
   try {
+    if (inspection) {
+      const host = new HostStateStore(
+        database,
+        workspaceId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        repositoryRoot,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      return new MastraSessionLedger(database, workspaceId, config, repositoryRoot, host, true);
+    }
     let hostState!: HostStateStore, ledger!: MastraSessionLedger;
     const approvalVerifier = createLocalSourceWriteApprovalVerifier(
       repositoryRoot,
