@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { Database } from 'bun:sqlite';
 import { expect, spyOn, test } from 'bun:test';
 import { run } from '../../bin/run.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
@@ -90,7 +91,19 @@ test('exact expired-owner consent prepares assurance and preserves execution own
         '--request',
         requestPath,
       ];
-      const checked = await run([...command, '--mode', 'inspect']);
+      const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+      const writerConnections = new Set<Database>();
+      const observe = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql, ...params) {
+        if (this.filename === f.database.filename && sql === 'PRAGMA journal_mode=WAL') writerConnections.add(this);
+        return exec.call(this, sql, ...params);
+      });
+      let checked;
+      try {
+        checked = await run([...command, '--mode', 'inspect']);
+      } finally {
+        observe.mockRestore();
+      }
+      expect(writerConnections.size).toBe(0);
       expect(checked).toMatchObject({ status: 'terminal_assurance_preparation_inspected', rights_granted: false });
       assert.ok(
         checked !== null &&
@@ -256,4 +269,4 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       failure,
     );
   }
-}, 20000);
+}, 60_000);

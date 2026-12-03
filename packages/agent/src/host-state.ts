@@ -9250,7 +9250,7 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => {
       const { requestDigest, evidence } = this.#expiredTerminalAssuranceRequestBinding(input);
       return { requestDigest, evidence };
-    }).immediate();
+    }).deferred();
   }
 
   /** The local controller obtains attributable owner consent for this exact operation. */

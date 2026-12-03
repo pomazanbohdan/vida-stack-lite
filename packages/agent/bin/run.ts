@@ -7313,10 +7313,15 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
     .strict()
     .parse(JSON.parse(access.readCapturedBytes(requestPath, 'terminal assurance request', 32768).toString('utf8')));
   const config = loadRuntimeConfig(root);
-  if (!access.fileExists(sessionHandoffDatabaseRelativePath(config), 'terminal assurance Host ledger')) {
-    throw Error('Terminal assurance preparation requires an existing Host ledger');
-  }
-  const ledger = openConfiguredMastraSessionLedger(root);
+  const missingLedger = 'Terminal assurance preparation requires an existing Host ledger';
+  if (
+    mode === 'apply' &&
+    !access.fileExists(sessionHandoffDatabaseRelativePath(config), 'terminal assurance Host ledger')
+  )
+    throw Error(missingLedger);
+  const ledger =
+    mode === 'inspect' ? openConfiguredMastraSessionLedger(root, { config }) : openConfiguredMastraSessionLedger(root);
+  if (!ledger) throw Error(missingLedger);
   return withWorkspaceDatabaseClose(
     ledger,
     () => {
