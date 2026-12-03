@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: runtime maintainers. Updated: 2026-12-03.
+Owner: runtime maintainers. Updated: 2026-12-04.
 Class: derived task queue. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -133,6 +133,16 @@ case reached the 15 s deadline. The retained second store has its owner and
 lock with the counter absent. The journal digest correction then passed
 all 13 Linux recovery cases and six focused Windows controls. The receipts
 and original outcomes are in `.agent/work/task6-workitem-counter-20261203/WORK.md`.
+
+First WorkItem creation now persists its reservation before writing the owner
+and counter. The first counter write reserves number 1. Exact recovery can
+finish an interrupted initialization from the recorded reservation. Linux
+passed all 15 recovery cases and six store controls on Bun 1.4.5. Windows
+passed five initialization, recovery and root-storage controls. The
+reordered-journal control still reached its 15 s limit and retained a
+publishing journal with its record and index. The earlier two-product
+timeout predates the initialization journal. Both fixtures remain available
+for reconciliation.
 
 ## Execution catalog architecture
 

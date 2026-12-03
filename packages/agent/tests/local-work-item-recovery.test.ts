@@ -70,15 +70,13 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let fired = false;
-    let counterAtFault: string | null = null;
     const binding = withAccess(fixture.binding, {
-      replaceAtomicAsync: async (target, expectedHash, contents, label) => {
+      writeExclusiveAtomicAsync: async (target, contents, label) => {
         if (target === counterPath && !fired) {
           fired = true;
-          counterAtFault = native.readText(counterPath, 'C9 counter preimage');
           throw new Error('injected before real counter reservation');
         }
-        await native.replaceAtomicAsync(target, expectedHash, contents, label);
+        await native.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
     const first = await createLocalWorkItem(binding, {
@@ -95,13 +93,12 @@ localWorkItemTest(
     const journal = objectFromJson(journalBefore);
     expect(journal.phase).toBe('reserved');
     expect(journal.status).toBe('pending');
-    expect(counterAtFault).not.toBeNull();
-    expect(readIfPresent(native, counterPath)).toBe(counterAtFault);
+    expect(readIfPresent(native, counterPath)).toBeNull();
     expectRecordAbsent(native, id);
     const pending = await inspectLocalWorkItemStore(binding);
     expect(pending.status).toBe('needs_reconciliation');
     if (pending.status !== 'needs_reconciliation') throw new Error('unindexed pending store was not fenced');
-    expect(pending.reason).toContain('derived index');
+    expect(pending.reason).toContain('missing its counter');
 
     const items = path.resolve(fixture.root, 'work/items');
     const heldItems = path.resolve(fixture.root, 'work/items.held');
@@ -112,7 +109,7 @@ localWorkItemTest(
     }
     await rename(items, heldItems);
     expect((await resumeLocalWorkItemOperation(binding, 'c9-create')).status).toBe('needs_reconciliation');
-    expect(readIfPresent(native, counterPath)).toBe(counterAtFault);
+    expect(readIfPresent(native, counterPath)).toBeNull();
     expect(native.readText(journalPath('c9-create'), 'unchanged reserved journal')).toBe(journalBefore);
     expect(native.fileExists('work/items', 'unchanged missing item directory')).toBe(false);
     await rename(heldItems, items);
@@ -148,8 +145,8 @@ localWorkItemTest(
     const native = fixture.binding.access;
     let fired = false;
     const binding = withAccess(fixture.binding, {
-      replaceAtomicAsync: async (target, expectedHash, contents, label) => {
-        await native.replaceAtomicAsync(target, expectedHash, contents, label);
+      writeExclusiveAtomicAsync: async (target, contents, label) => {
+        await native.writeExclusiveAtomicAsync(target, contents, label);
         if (target === counterPath && !fired) {
           fired = true;
           throw new Error('injected after real counter reservation');
@@ -302,15 +299,13 @@ localWorkItemTest(
     const fixture = await createLocalWorkItemFixture();
     const native = fixture.binding.access;
     let fired = false;
-    let counterAtFault: string | null = null;
     const binding = withAccess(fixture.binding, {
-      replaceAtomicAsync: async (target, expectedHash, contents, label) => {
+      writeExclusiveAtomicAsync: async (target, contents, label) => {
+        await native.writeExclusiveAtomicAsync(target, contents, label);
         if (target === counterPath && !fired) {
           fired = true;
-          counterAtFault = native.readText(counterPath, 'C13 counter preimage');
-          throw new Error('injected before counter reservation for drift fixture');
+          throw new Error('injected after counter reservation for drift fixture');
         }
-        await native.replaceAtomicAsync(target, expectedHash, contents, label);
       },
     });
     const first = await createLocalWorkItem(binding, {
@@ -331,7 +326,8 @@ localWorkItemTest(
     expect(initial.status).toBe('needs_reconciliation');
     if (initial.status !== 'needs_reconciliation') throw new Error('unindexed drift fixture was not fenced');
     expect(initial.reason).toContain('derived index');
-    expect(counterAtFault).not.toBeNull();
+    expect(fired).toBe(true);
+    expect(objectFromJson(counterBefore).next_number).toBe(2);
 
     const changedPolicy: ProductDefinition['work_items']['hierarchy'] = {
       mode: 'custom',
@@ -494,9 +490,9 @@ localWorkItemTest(
       description: 'Original body',
     };
     const interrupted = withAccess(binding, {
-      async replaceAtomicAsync(target, expected, next, label) {
+      async writeExclusiveAtomicAsync(target, contents, label) {
         if (target === counterPath) throw new Error('counter reservation interruption');
-        await access.replaceAtomicAsync(target, expected, next, label);
+        await access.writeExclusiveAtomicAsync(target, contents, label);
       },
     });
     expect(await createLocalWorkItem(interrupted, request)).toMatchObject({ status: 'needs_reconciliation' });
@@ -526,6 +522,130 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native resumes first create after owner and counter initialization interruptions',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const access = binding.access;
+    const request: CreateLocalWorkItemRequest = {
+      operation_id: 'c22-store-bootstrap',
+      type_code: 'TASK',
+      title: 'First WorkItem after interruption',
+    };
+    const interruptOwner = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        if (target === ownerPath) throw new Error('first owner publication interrupted');
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+      },
+    });
+    const initial = await createLocalWorkItem(interruptOwner, request);
+    expect(initial).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'first owner publication interrupted',
+    });
+    const saved = journalPath(request.operation_id);
+    const journal = access.readText(saved, 'C22 durable initialization journal');
+    const id = journalItemId(access, request.operation_id);
+    expect(objectFromJson(journal)).toMatchObject({ phase: 'reserved', status: 'pending', initializes_store: true });
+    expect(readIfPresent(access, ownerPath)).toBeNull();
+    expect(readIfPresent(access, counterPath)).toBeNull();
+    expectRecordAbsent(access, id);
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({ status: 'needs_reconciliation' });
+    expect(await createLocalWorkItem(binding, { ...request, title: 'Different request' })).toMatchObject({
+      status: 'rejected',
+      reason: 'operation_id was reused with different input',
+    });
+    expect(readIfPresent(access, ownerPath)).toBeNull();
+
+    const interruptCounter = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        if (target === counterPath) throw new Error('first counter publication interrupted');
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+      },
+    });
+    expect(await resumeLocalWorkItemOperation(interruptCounter, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'first counter publication interrupted',
+    });
+    const owner = access.readText(ownerPath, 'C22 owner');
+    expect(access.readText(saved, 'C22 retained initialization journal')).toBe(journal);
+    expect(readIfPresent(access, counterPath)).toBeNull();
+    expectRecordAbsent(access, id);
+
+    const resumed = await resumeLocalWorkItemOperation(binding, request.operation_id);
+    expect(resumed).toMatchObject({
+      status: 'applied',
+      item: { internal_id: id, number: 1, title: request.title },
+    });
+    expect(await createLocalWorkItem(binding, request)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: id, number: 1 },
+    });
+    expect(access.readText(ownerPath, 'C22 unchanged owner')).toBe(owner);
+    expect(objectFromJson(access.readText(counterPath, 'C22 counter'))).toMatchObject({ next_number: 2 });
+    const applied = objectFromJson(access.readText(saved, 'C22 applied journal'));
+    expect(applied).toMatchObject({ status: 'applied', phase: 'published' });
+    expect(applied).not.toHaveProperty('initializes_store');
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({ status: 'ready', pending_operations: [] });
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native refuses store initialization without exact custody',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const access = binding.access;
+    const request: CreateLocalWorkItemRequest = {
+      operation_id: 'c23-bootstrap-custody',
+      type_code: 'TASK',
+      title: 'Preserve the store preimage',
+    };
+    const interruptCounter = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        if (target === counterPath) throw new Error('first counter publication interrupted');
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+      },
+    });
+    expect(await createLocalWorkItem(interruptCounter, request)).toMatchObject({
+      status: 'needs_reconciliation',
+      reason: 'first counter publication interrupted',
+    });
+    const saved = journalPath(request.operation_id);
+    const journal = access.readText(saved, 'C23 durable initialization journal');
+    const id = journalItemId(access, request.operation_id);
+    const owner = access.readText(ownerPath, 'C23 store owner preimage');
+    const index = '# Foreign index\n';
+    await access.writeExclusiveAtomicAsync('work/index.md', index, 'C23 foreign index');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'store initialization conflicts with existing work item data',
+    });
+    expect(readIfPresent(access, counterPath)).toBeNull();
+    expect(access.readText(saved, 'C23 unchanged marked journal')).toBe(journal);
+    expectRecordAbsent(access, id);
+
+    const older = objectFromJson(journal);
+    delete older.initializes_store;
+    const unproved = JSON.stringify(older) + '\n';
+    await access.replaceAtomicAsync(saved, digest(journal), unproved, 'C23 journal without initialization proof');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'product counter is missing',
+    });
+    expect(readIfPresent(access, counterPath)).toBeNull();
+    expect(access.readText('work/index.md', 'C23 unchanged index')).toBe(index);
+    expect(access.readText(ownerPath, 'C23 unchanged owner')).toBe(owner);
+    expect(access.readText(saved, 'C23 unchanged unproved journal')).toBe(unproved);
+    expectRecordAbsent(access, id);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native transitions reordered and whitespace journal preimages',
   async () => {
     const fixture = await createLocalWorkItemFixture();
@@ -535,13 +655,15 @@ localWorkItemTest(
     let journalWrites = 0;
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
-        await native.writeExclusiveAtomicAsync(target, contents, label);
         if (target === journalPath('c15-create') && rewrittenRaw === undefined) {
+          if (typeof contents !== 'string') throw new TypeError('C15 journal fixture requires text');
           journalWrites += 1;
-          const raw = native.readText(target, 'C15 initial raw journal');
-          rewrittenRaw = reorderJson(raw);
-          await native.replaceAtomicAsync(target, digest(raw), rewrittenRaw, 'C15 real raw-preimage CAS');
+          rewrittenRaw = reorderJson(contents);
+          expect(rewrittenRaw).not.toBe(contents);
+          await native.writeExclusiveAtomicAsync(target, rewrittenRaw, label);
+          return;
         }
+        await native.writeExclusiveAtomicAsync(target, contents, label);
       },
       replaceAtomicAsync: async (target, expectedHash, contents, label) => {
         if (target === journalPath('c15-create') && consumedExpectedHash === undefined)

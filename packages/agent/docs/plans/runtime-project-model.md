@@ -80,6 +80,17 @@ Record includes schema, internal_id, key, kind/code, product ID, number, parent_
 - Delivered scope includes typed creation/lookup, shared counters, disabled-type refusal, legacy references, configurable hierarchy, UUID identity, aliases and identity-preserving reclassification. Invalid operations preserve records; no actual user-store effects are inferred.
 - Retained acceptance covers cycle/self/multi-parent/cross-product rejection, parent/child reclassification checks, parallel creation and counter/record/index faults, unique numbers, exact retry and recoverable gaps. Keep focused and work-admission/provider-binding regression and independent review criteria. The check limits above remain authoritative; no all-green suite or repeated implementation is inferred.
 
+First create persists its reserved operation journal before publishing the
+store owner and counter. Recovery can finish initialization from that sole
+pending reservation after verifying its store binding, request and record
+digest. It requires an empty records directory and an absent index before
+recreating missing initialization metadata. A missing counter without that
+proof requires reconciliation. Publication clears the initialization marker
+and retains the ordinary completed journal.
+
+The first counter write advances directly past the journal's reserved number
+1. Later creates reserve against the captured counter with compare-and-swap.
+
 ## Task 3 — clean-init/archive/repair effect owner
 
 Root preflight disposition: follow the [versioned v2/preservation contract](../decisions/configuration/runtime-project-model.md#engineering-contract-clean-init-v2). C1 first adds only a pure v2 codec/schema and behavioral contract tests; v1 remains byte-identical/read-only. C2 resolves the native maintenance/admission verifier and initializer preservation seam before effects; C3 completes recovery/public CLI/help/inventory. Do not add partial-operation retire/unfence or infer native quiescence from caller data. The real repository now uses the delivered Task4/5 Host-present adoption route recorded under Task6.

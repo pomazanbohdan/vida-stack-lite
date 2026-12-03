@@ -137,6 +137,7 @@ interface Journal {
   request: LocalWorkItemRequest;
   policy_digest: string;
   owner_digest: string;
+  initializes_store?: true | undefined;
   status: 'pending' | 'applied';
   phase: 'reserved' | 'publishing' | 'published';
   item_id: string;
@@ -170,13 +171,15 @@ function canonicalJson(value: unknown): string {
 
 function paths(binding: LocalWorkItemBinding) {
   const root = binding.product.work_items.storage_root;
+  const operations = join(root, '.local-work-item-operations');
   return {
     root,
     items: join(root, 'items'),
     owner: join(root, '.local-work-item-owner.v1.json'),
     counter: join(root, '.local-work-item-counter.v1.json'),
     lock: join(root, '.local-work-item-store-lock'),
-    journal: (id: string) => join(root, '.local-work-item-operations', `${encodeURIComponent(id)}.json`),
+    operations,
+    journal: (id: string) => join(operations, `${encodeURIComponent(id)}.json`),
     record: (id: string) => join(root, 'items', `${id}.md`),
     index: join(root, 'index.md'),
   };
@@ -406,26 +409,47 @@ function readOwner(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>): 
         })
         .parse(JSON.parse(text));
 }
-async function ensureOwner(binding: LocalWorkItemBinding, owner: Owner, p: ReturnType<typeof paths>): Promise<void> {
-  const existing = readOwner(binding, p);
-  if (existing) {
-    if (ownerDigest(existing) !== ownerDigest(owner))
-      throw new TypeError('store ownership or prefix drift requires explicit adoption');
-    return;
-  }
-  const hasAny =
-    binding.access.fileExists(p.index, 'local work item store') ||
-    binding.access.fileExists(p.counter, 'local work item store') ||
-    (binding.access.fileExists(p.items, 'local work item store') &&
-      binding.access.listFiles(p.items, 'local work item store').length > 0);
-  if (hasAny) throw new TypeError('unowned or legacy work item data is preserved; explicit adoption is required');
-  await binding.access.ensureDirectoryAsync(p.items, 'local work item store');
-  await binding.access.ensureDirectoryAsync(join(p.root, '.local-work-item-operations'), 'local work item store');
-  await writeNew(binding.access, p.owner, `${json(owner)}\n`);
+function hasUnownedStoreData(access: SafeRepositoryAccess, p: ReturnType<typeof paths>): boolean {
+  return (
+    access.fileExists(p.index, 'local work item store') ||
+    access.fileExists(p.counter, 'local work item store') ||
+    [p.items, p.operations].some(
+      (target) =>
+        access.fileExists(target, 'local work item store') &&
+        access.listFiles(target, 'local work item store').length > 0,
+    )
+  );
+}
+async function initializeStoreFromJournal(
+  binding: LocalWorkItemBinding,
+  { owner, ownerHash, p }: ReturnType<typeof validateBinding>,
+  journal: Journal,
+  journalPath: string,
+  storedOwner: Owner | null,
+): Promise<void> {
+  const { access } = binding;
+  const item = decodeRecord(journal.record_text);
+  if (
+    item.number !== 1 ||
+    item.internal_id !== journal.item_id ||
+    item.repository_id !== owner.repository_id ||
+    item.project_id !== owner.project_id ||
+    p.journal(journal.operation_id) !== journalPath
+  )
+    throw new TypeError('store initialization journal has a different record identity');
+  const operations = access.listFiles(p.operations, 'local work item store initialization');
+  if (
+    operations.length !== 1 ||
+    join(p.operations, operations[0] ?? '') !== journalPath ||
+    access.listFiles(p.items, 'local work item store initialization').length !== 0 ||
+    access.fileExists(p.index, 'local work item store initialization')
+  )
+    throw new TypeError('store initialization conflicts with existing work item data');
+  if (!storedOwner) await writeNew(access, p.owner, `${json(owner)}\n`);
   await writeNew(
-    binding.access,
+    access,
     p.counter,
-    `${json({ schema: 'LocalWorkItemCounter/v1', owner_digest: ownerDigest(owner), next_number: 1 })}\n`,
+    `${json({ schema: 'LocalWorkItemCounter/v1', owner_digest: ownerHash, next_number: item.number + 1 })}\n`,
   );
 }
 async function publishIndex(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>): Promise<void> {
@@ -444,6 +468,7 @@ function parseJournal(text: string): Journal {
       request: z.union([createRequestSchema, reclassifyRequestSchema, reparentRequestSchema]),
       owner_digest: z.string(),
       policy_digest: z.string(),
+      initializes_store: z.literal(true).optional(),
       status: z.enum(['pending', 'applied']),
       phase: z.enum(['reserved', 'publishing', 'published']),
       item_id: z.string().uuid(),
@@ -455,6 +480,14 @@ function parseJournal(text: string): Journal {
   const request = captureRequest(parsed.operation, parsed.request as LocalWorkItemRequest);
   if (request.operation_id !== parsed.operation_id)
     throw new TypeError('journal operation id differs from its request');
+  if (
+    parsed.initializes_store &&
+    (parsed.operation !== 'create' ||
+      parsed.before_hash !== null ||
+      parsed.status !== 'pending' ||
+      parsed.phase !== 'reserved')
+  )
+    throw new TypeError('only a pending first create reservation can initialize a store');
   return { ...parsed, request };
 }
 async function saveJournal(
@@ -576,15 +609,15 @@ function hasAppliedJournalContinuation(
 }
 async function recoverJournal(
   binding: LocalWorkItemBinding,
-  ownerHash: string,
-  p: ReturnType<typeof paths>,
+  validated: ReturnType<typeof validateBinding>,
   journalPath: string,
+  raw: string | null,
   expectedDigest?: string,
 ): Promise<LocalWorkItemOutcome> {
-  const raw = read(binding.access, journalPath);
   if (raw === null) return { status: 'rejected', reason: 'operation not found' };
+  const { ownerHash, p } = validated;
   let journalRaw = raw;
-  const journal = parseJournal(raw);
+  const { initializes_store: initializing, ...journal } = parseJournal(raw);
   if (journal.owner_digest !== ownerHash)
     return { status: 'needs_reconciliation', operation_id: journal.operation_id, reason: 'operation owner changed' };
   if (journal.policy_digest !== policyDigest(binding))
@@ -608,7 +641,7 @@ async function recoverJournal(
       reason: 'journal record bytes differ from the recorded postimage',
     };
   const storedOwner = readOwner(binding, p);
-  if (!storedOwner || ownerDigest(storedOwner) !== ownerHash)
+  if (storedOwner ? ownerDigest(storedOwner) !== ownerHash : !initializing)
     return {
       status: 'needs_reconciliation',
       operation_id: journal.operation_id,
@@ -617,7 +650,25 @@ async function recoverJournal(
   const path = p.record(journal.item_id);
   if (journal.operation === 'create') {
     binding.access.assertDirectory(p.items, 'owned store item directory');
-    const counterRaw = read(binding.access, p.counter);
+    let counterRaw = read(binding.access, p.counter);
+    if (!storedOwner && counterRaw !== null)
+      return {
+        status: 'needs_reconciliation',
+        operation_id: journal.operation_id,
+        reason: 'store initialization counter exists without its owner',
+      };
+    if (counterRaw === null && initializing) {
+      try {
+        await initializeStoreFromJournal(binding, validated, journal, journalPath, storedOwner);
+        counterRaw = read(binding.access, p.counter);
+      } catch (error) {
+        return {
+          status: 'needs_reconciliation',
+          operation_id: journal.operation_id,
+          reason: error instanceof Error ? error.message : 'store initialization outcome is uncertain',
+        };
+      }
+    }
     if (counterRaw === null)
       return {
         status: 'needs_reconciliation',
@@ -771,18 +822,13 @@ async function applyOperation(
   } catch (error) {
     return { status: 'rejected', reason: error instanceof Error ? error.message : 'invalid binding or operation id' };
   }
-  const { owner, ownerHash, p } = validated;
+  const { ownerHash, p } = validated;
   const requestDigest = digestRequest(binding, operation, request);
   try {
     const preexistingOwner = readOwner(binding, p);
     if (operation !== 'create') {
       if (!preexistingOwner) {
-        const foreignState =
-          binding.access.fileExists(p.index, 'local work item preflight') ||
-          binding.access.fileExists(p.counter, 'local work item preflight') ||
-          (binding.access.fileExists(p.items, 'local work item preflight') &&
-            binding.access.listFiles(p.items, 'local work item preflight').length > 0);
-        return foreignState
+        return hasUnownedStoreData(binding.access, p)
           ? { status: 'needs_reconciliation', operation_id: request.operation_id, reason: 'unowned data is present' }
           : { status: 'rejected', reason: 'store is absent; mutation did not initialize it' };
       }
@@ -802,20 +848,34 @@ async function applyOperation(
       'local work item store',
       async () => {
         effectUnknown = true;
-        await ensureOwner(binding, owner, p);
-        effectUnknown = preexistingOwner === null;
+        const storedOwner = readOwner(binding, p);
+        if (storedOwner && ownerDigest(storedOwner) !== ownerHash)
+          return {
+            status: 'needs_reconciliation',
+            operation_id: request.operation_id,
+            reason: 'store owner or prefixes drifted',
+          };
         const journalPath = p.journal(request.operation_id);
         const previousText = read(binding.access, journalPath);
-        if (previousText !== null) {
-          effectUnknown = true;
-          return recoverJournal(binding, ownerHash, p, journalPath, requestDigest);
-        }
-        for (const name of binding.access.listFiles(
-          join(p.root, '.local-work-item-operations'),
-          'local work item store',
-        )) {
+        if (previousText !== null) return recoverJournal(binding, validated, journalPath, previousText, requestDigest);
+        const initializesStore = storedOwner === null;
+        if (initializesStore && preexistingOwner)
+          return {
+            status: 'needs_reconciliation',
+            operation_id: request.operation_id,
+            reason: 'store owner is missing',
+          };
+        if (initializesStore && hasUnownedStoreData(binding.access, p))
+          return {
+            status: 'needs_reconciliation',
+            operation_id: request.operation_id,
+            reason: 'unowned or legacy work item data is preserved; explicit adoption is required',
+          };
+        effectUnknown = false;
+        const operations = initializesStore ? [] : binding.access.listFiles(p.operations, 'local work item store');
+        for (const name of operations) {
           if (!name.endsWith('.json')) throw new TypeError(`foreign operation entry: ${name}`);
-          const pendingText = read(binding.access, join(p.root, '.local-work-item-operations', name));
+          const pendingText = read(binding.access, join(p.operations, name));
           if (!pendingText) continue;
           const pending = parseJournal(pendingText);
           if (pending.status === 'pending')
@@ -825,16 +885,22 @@ async function applyOperation(
               reason: 'an earlier operation must be resumed first',
             };
         }
-        const items = readItems(binding, p);
-        const counterRaw = read(binding.access, p.counter);
-        if (counterRaw === null) throw new TypeError('owned store counter is missing');
-        const counter = counterSchema.parse(JSON.parse(counterRaw));
-        if (counter.owner_digest !== ownerHash) throw new TypeError('counter is bound to another store owner');
-        const number = operation === 'create' ? counter.next_number : 0;
+        const items = initializesStore ? [] : readItems(binding, p);
+        const counterRaw = initializesStore ? null : read(binding.access, p.counter);
+        if (!initializesStore && counterRaw === null)
+          return {
+            status: 'needs_reconciliation',
+            operation_id: request.operation_id,
+            reason: 'owned store counter is missing',
+          };
+        const counter = counterRaw === null ? null : counterSchema.parse(JSON.parse(counterRaw));
+        if (counter && counter.owner_digest !== ownerHash)
+          throw new TypeError('counter is bound to another store owner');
+        const number = operation === 'create' ? (counter?.next_number ?? 1) : 0;
         const item = build(binding, items, number, request, policy);
         const afterText = recordText(item);
         const target = p.record(item.internal_id);
-        const before = read(binding.access, target);
+        const before = initializesStore ? null : read(binding.access, target);
         if ((operation === 'create') !== (before === null))
           throw new TypeError('record existence does not match mutation kind');
         const journal: Journal = {
@@ -845,6 +911,7 @@ async function applyOperation(
           request,
           policy_digest: policyDigest(binding),
           owner_digest: ownerHash,
+          ...(initializesStore ? { initializes_store: true } : {}),
           status: 'pending',
           phase: 'reserved',
           item_id: item.internal_id,
@@ -853,11 +920,21 @@ async function applyOperation(
           record_text: afterText,
         };
         effectUnknown = true;
+        if (initializesStore) {
+          await binding.access.ensureDirectoryAsync(p.items, 'local work item store');
+          await binding.access.ensureDirectoryAsync(p.operations, 'local work item store');
+        }
         await writeNew(binding.access, journalPath, `${json(journal)}\n`);
-        if (operation === 'create')
+        if (operation === 'create' && counterRaw !== null)
           await replace(binding.access, p.counter, counterRaw, `${json({ ...counter, next_number: number + 1 })}\n`);
-        const result = await recoverJournal(binding, ownerHash, p, journalPath, requestDigest);
-        return result;
+        const recorded = read(binding.access, journalPath);
+        if (recorded === null)
+          return {
+            status: 'needs_reconciliation',
+            operation_id: request.operation_id,
+            reason: 'reserved operation journal is missing',
+          };
+        return recoverJournal(binding, validated, journalPath, recorded, requestDigest);
       },
     );
     effectUnknown = false;
@@ -980,11 +1057,7 @@ export async function resolveLocalWorkItem(
   const { ownerHash, p } = validateBinding(binding);
   const owner = readOwner(binding, p);
   if (!owner) {
-    const foreignState =
-      binding.access.fileExists(p.items, 'local work item lookup') ||
-      binding.access.fileExists(p.index, 'local work item lookup') ||
-      binding.access.fileExists(p.counter, 'local work item lookup');
-    if (foreignState) throw new TypeError('unowned work item data is present');
+    if (hasUnownedStoreData(binding.access, p)) throw new TypeError('unowned work item data is present');
     return null;
   }
   if (ownerDigest(owner) !== ownerHash) throw new TypeError('store owner or prefixes drifted');
@@ -996,42 +1069,31 @@ export async function resolveLocalWorkItem(
 export async function inspectLocalWorkItemStore(binding: LocalWorkItemBinding): Promise<LocalWorkItemInspection> {
   try {
     const { ownerHash, p } = validateBinding(binding);
-    if (!binding.access.fileExists(p.owner, 'local work item inspection')) {
-      const foreignState =
-        binding.access.fileExists(p.index, 'local work item inspection') ||
-        binding.access.fileExists(p.counter, 'local work item inspection') ||
-        (binding.access.fileExists(p.items, 'local work item inspection') &&
-          binding.access.listFiles(p.items, 'local work item inspection').length > 0);
-      return foreignState
+    const stored = readOwner(binding, p);
+    if (!stored) {
+      return hasUnownedStoreData(binding.access, p)
         ? { status: 'needs_reconciliation', reason: 'unowned work item data is present' }
         : { status: 'absent' };
     }
-    const stored = readOwner(binding, p);
-    if (!stored || ownerDigest(stored) !== ownerHash)
+    if (ownerDigest(stored) !== ownerHash)
       return { status: 'needs_reconciliation', reason: 'store owner or prefixes drifted' };
-    if (
-      !binding.access.fileExists(p.counter, 'local work item inspection') ||
-      !binding.access.fileExists(p.index, 'local work item inspection')
-    ) {
+    const counterText = read(binding.access, p.counter);
+    if (counterText === null || !binding.access.fileExists(p.index, 'local work item inspection')) {
       return {
         status: 'needs_reconciliation',
         reason: 'owned store is missing its counter, items directory or derived index',
       };
     }
-    const counterText = read(binding.access, p.counter);
-    const counter = counterSchema.parse(JSON.parse(counterText ?? 'null'));
+    const counter = counterSchema.parse(JSON.parse(counterText));
     if (counter.owner_digest !== ownerHash) return { status: 'needs_reconciliation', reason: 'counter owner drifted' };
     const records = readItems(binding, p);
     if (records.some((record) => record.number >= counter.next_number))
       return { status: 'needs_reconciliation', reason: 'counter does not exceed allocated numbers' };
     const pending: string[] = [];
-    for (const name of binding.access.listFiles(
-      join(p.root, '.local-work-item-operations'),
-      'local work item inspection',
-    )) {
+    for (const name of binding.access.listFiles(p.operations, 'local work item inspection')) {
       if (!name.endsWith('.json'))
         return { status: 'needs_reconciliation', reason: `foreign operation entry: ${name}` };
-      const raw = read(binding.access, join(p.root, '.local-work-item-operations', name));
+      const raw = read(binding.access, join(p.operations, name));
       if (!raw) continue;
       const op = parseJournal(raw);
       if (op.owner_digest !== ownerHash)
@@ -1058,10 +1120,11 @@ export async function resumeLocalWorkItemOperation(
   operation_id: string,
 ): Promise<LocalWorkItemOutcome> {
   try {
-    const { ownerHash, p } = validateBinding(binding);
+    const validated = validateBinding(binding);
     operationIdSchema.parse(operation_id);
-    return await binding.access.withExclusiveLockAsync(p.lock, 'local work item recovery', async () =>
-      recoverJournal(binding, ownerHash, p, p.journal(operation_id)),
+    const journalPath = validated.p.journal(operation_id);
+    return await binding.access.withExclusiveLockAsync(validated.p.lock, 'local work item recovery', () =>
+      recoverJournal(binding, validated, journalPath, read(binding.access, journalPath)),
     );
   } catch (error) {
     if (error instanceof SafeRepositoryLockContentionError) return { status: 'busy', operation_id };
