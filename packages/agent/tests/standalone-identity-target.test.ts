@@ -1,8 +1,10 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readResource, resourceDigest } from '../bin/standalone-resources.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
 import { verifyDependencyManifests, verifyStandalone } from '../tooling/build-standalone.ts';
@@ -162,3 +164,50 @@ test('standalone checks the captured dependency manifest against its pin and its
     }
   },
 );
+
+test('embedded WorkItem dispatch uses the packaged command under pinned Bun', () => {
+  const base = realpathSync(tmpdir());
+  const root = realpathSync(mkdtempSync(path.join(base, 'vida-embedded-work-item-')));
+  assert.equal(path.dirname(root), base);
+  let complete = false;
+  try {
+    writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'vida-agent',
+        version: '0.0.0',
+        packageManager: 'bun@' + Bun.version,
+        engines: { bun: Bun.version },
+      }),
+    );
+    writeFileSync(path.join(root, '.bun-version'), Bun.version + '\n');
+    writeFileSync(path.join(root, 'bunfig.toml'), '');
+    mkdirSync(path.join(root, 'bin'));
+    writeFileSync(
+      path.join(root, 'bin/work-item.ts'),
+      "console.log(JSON.stringify({ status: 'absent', args: process.argv.slice(2) }));\n",
+    );
+    const entrypoint = fileURLToPath(new URL('../bin/vida-agent.ts', import.meta.url));
+    const args = ['inspect', '--project-root', root, '--repository', 'example', '--project', 'agent'];
+    const executable = realpathSync.native(process.execPath);
+    const child = spawnSync(executable, ['--no-env-file', '--no-install', entrypoint, 'work-item', ...args], {
+      cwd: root,
+      env: {
+        ...process.env,
+        BUN_BE_BUN: '1',
+        VIDA_STANDALONE_ROOT: root,
+        VIDA_STANDALONE_EXECUTABLE: executable,
+      },
+      encoding: 'utf8',
+      timeout: 4_000,
+      windowsHide: true,
+    });
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), { status: 'absent', args });
+    complete = true;
+  } finally {
+    if (complete) rmSync(root, { recursive: true, force: true });
+    else console.error('Retained embedded WorkItem fixture: ' + root);
+  }
+});

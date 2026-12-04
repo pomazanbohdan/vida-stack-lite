@@ -160,7 +160,7 @@ export async function main({
     const metadata = cliMetadataResult([command, ...args], context.manifest);
     if (metadata) output(metadata);
     else if (command === 'instructions') output(instructionResult(context, args));
-    else if (command === 'work-item') {
+    else if (command === 'work-item' && !context.embedded) {
       const { runWorkItemCommand, workItemExitCode } = await import('./work-item.ts');
       const result = await runWorkItemCommand(args);
       output(result);
