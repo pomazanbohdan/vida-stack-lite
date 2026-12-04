@@ -19,7 +19,7 @@ import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { pinnedEnvironment, boundedSpawnSync, executionBudget } from '../bin/bun.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runRuntimeCodeRebind, assertCommittedSourceChanges } from '../bin/runtime-code-rebind.ts';
@@ -459,7 +459,7 @@ test.each([0, 12])(
     expect(acceptedContractSourceRevision(recoveredWork, recoveredJournal)).toBe(changed.digest);
     expect(() =>
       acceptedContractSourceRevision(recoveredWork, recoveredJournal, { ...recoveryView, recovery: null }),
-    ).toThrow(h1 ? /protected same-attempt descendant/ : /original admission/);
+    ).toThrow(h1 ? /protected same-attempt descendant/ : /configured code history does not preserve its successor/);
     expect(() =>
       acceptedContractSourceRevision(
         recoveredWork,
@@ -876,6 +876,11 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
       'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
     )
     .run(canonicalJson(updatedJournal), canonicalJsonDigest(updatedJournal), workspaceId, f.identity.work_id);
+  f.db.exec('CREATE TABLE fixture_host_size (padding BLOB)');
+  f.db.exec('INSERT INTO fixture_host_size VALUES (zeroblob(9437184))');
+  f.db.exec('DROP TABLE fixture_host_size');
+  f.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  expect(statSync(databasePath).size).toBeGreaterThan(8 * 1024 * 1024);
   const before = f.store.readHostStateSnapshot(f.identity),
     originalBytes = canonicalJson(receipt);
   const requestPath = '.agent/owner-recovery-request.json',

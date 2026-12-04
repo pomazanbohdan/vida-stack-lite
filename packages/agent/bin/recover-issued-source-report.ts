@@ -2,8 +2,8 @@ import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
   openCliWorkspaceDatabase,
+  assertCliWorkspaceDatabaseFile,
 } from './workspace-database-cli.ts';
-import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { cliErrorResult } from './cli-metadata.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
@@ -207,14 +207,7 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
   );
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const file = sessionHandoffDatabasePath(root, config);
-  const relativeFile = path.relative(root, file).split(path.sep).join('/');
-  const fileStat = access.fileExists(relativeFile, 'configured Host database')
-    ? lstatSync(file, { bigint: true, throwIfNoEntry: false })
-    : undefined;
-  requireRecovery(
-    fileStat?.isFile() && fileStat.nlink === 1n,
-    'configured Host database must be an existing regular single-link file',
-  );
+  assertCliWorkspaceDatabaseFile(access, file, 'issued Source report recovery');
   const reportBytes = access.readBytes(request.reportPath, 'issued Source report artifact');
   requireRecovery(reportBytes.length > 0 && reportBytes.length <= 65536, 'report artifact exceeds bound');
   const report: unknown = JSON.parse(reportBytes.toString('utf8'));

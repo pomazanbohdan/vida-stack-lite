@@ -2,6 +2,7 @@ import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
   openCliWorkspaceDatabase,
+  assertCliWorkspaceDatabaseFile,
 } from './workspace-database-cli.ts';
 import path from 'node:path';
 import type { Buffer } from 'node:buffer';
@@ -635,12 +636,7 @@ export function continueInitialSource(args: readonly string[]) {
   const { config } = loadBoundProject(root, identity);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const hostFile = sessionHandoffDatabasePath(root, config);
-  const hostRelative = path.relative(root, hostFile).split(path.sep).join('/');
-  requireInitial(
-    hostRelative && hostRelative !== '..' && !hostRelative.startsWith('../') && !path.isAbsolute(hostRelative),
-    'configured Host database is outside the project root',
-  );
-  access.readBytes(hostRelative, 'configured Host database');
+  assertCliWorkspaceDatabaseFile(access, hostFile, 'initial source continuation');
   const database = openCliWorkspaceDatabase(root, hostFile, workspaceId, inspecting);
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);

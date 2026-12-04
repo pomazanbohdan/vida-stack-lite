@@ -1,5 +1,7 @@
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import type { Database } from 'bun:sqlite';
+import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { openExistingWorkspaceDatabase } from '../src/config/workspace-database.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import {
@@ -29,6 +31,20 @@ function databaseRelativePath(repositoryRoot: string, absoluteFile: string): str
   const posixRelative = relative.split(path.sep).join('/');
   assertWorkspaceDatabaseRelativePath(posixRelative);
   return posixRelative;
+}
+
+export function assertCliWorkspaceDatabaseFile(
+  access: SafeRepositoryAccess,
+  absoluteFile: string,
+  operation: string,
+): void {
+  const relative = databaseRelativePath(access.repository_root, absoluteFile);
+  const stat = access.fileExists(relative, 'configured Host database')
+    ? lstatSync(absoluteFile, { bigint: true, throwIfNoEntry: false })
+    : undefined;
+  if (!stat?.isFile() || stat.nlink !== 1n) {
+    throw new Error(operation + ': configured Host database must be an existing regular single-link file');
+  }
 }
 
 export function openCliWorkspaceDatabase(
