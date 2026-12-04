@@ -1104,7 +1104,7 @@ test('ordinary command failures retain bounded stdout and stderr diagnostics wit
   assert.equal(success.stderr, 'ordinary warning');
 });
 // Tiny inert archive members are state-machine fixtures; no build, package command or installation is executed.
-async function fixture({ success = false }: { success?: boolean } = {}): Promise<RetargetFixture> {
+function createRetargetFixtureSource() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
   roots.add(root);
   const manifest = {
@@ -1189,6 +1189,18 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     write(root, file, '{}\n');
   for (const file of ['packages/codex/fixture.ts', 'tests/agent/fixture.ts', '.githooks/fixture.ts'])
     write(root, file, 'export const fixture = true;\n');
+  return { root, manifest };
+}
+
+function writeRetargetFixtureEvidence(root: string): void {
+  write(root, '.tmp/old-log.json', { command: 'inert', exit_code: 1 });
+  write(root, '.tmp/old-input.json', { observed: 'UNKNOWN' });
+  write(root, folder + '/tests.json', { tests: [{ path: '.tmp/old-log.json', inputs: ['.tmp/old-input.json'] }] });
+  write(root, folder + '/source-seal.json', { entries: [{ path: 'packages/agent/lib.js', sha256: sha('old') }] });
+}
+
+async function fixture({ success = false }: { success?: boolean } = {}): Promise<RetargetFixture> {
+  const { root, manifest } = createRetargetFixtureSource();
   const oldBytes = Buffer.from('retained inert SDK provenance');
   const original = {
     schema: 'VidaLocalReleaseState/v1',
@@ -1211,16 +1223,14 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
       status: 'successful',
     });
   write(root, archive, oldBytes);
-  write(root, '.tmp/old-log.json', { command: 'inert', exit_code: 1 });
-  write(root, '.tmp/old-input.json', { observed: 'UNKNOWN' });
-  write(root, folder + '/tests.json', { tests: [{ path: '.tmp/old-log.json', inputs: ['.tmp/old-input.json'] }] });
-  write(root, folder + '/source-seal.json', { entries: [{ path: 'packages/agent/lib.js', sha256: sha('old') }] });
+  writeRetargetFixtureEvidence(root);
   const asset = Buffer.from('inert bytes; never execute'),
     file = 'vida-agent-bun-linux-x64';
-  const inputs = standaloneBuildInputInventory(path.join(root, 'packages/agent')).map((file) => {
-    const bytes = read(root, 'packages/agent/' + file);
-    return { path: file, bytes: bytes.length, sha256: sha(bytes) };
-  });
+  const inputFiles = standaloneBuildInputInventory(path.join(root, 'packages/agent')).map((file) => ({
+    path: file,
+    bytes: read(root, 'packages/agent/' + file),
+  }));
+  const inputs = inputFiles.map(({ path: file, bytes }) => ({ path: file, bytes: bytes.length, sha256: sha(bytes) }));
   const native = {
     schema: 'VidaStandaloneBuild/v1',
     version,
@@ -1235,7 +1245,7 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
     'package/lib.js': read(root, 'packages/agent/lib.js'),
     'package/dist/src/index.d.ts': read(root, 'packages/agent/dist/src/index.d.ts'),
     'package/dist/src/trusted-host.d.ts': read(root, 'packages/agent/dist/src/trusted-host.d.ts'),
-    ...Object.fromEntries(inputs.map(({ path: file }) => ['package/' + file, read(root, 'packages/agent/' + file)])),
+    ...Object.fromEntries(inputFiles.map(({ path: file, bytes }) => ['package/' + file, bytes])),
     'package/dist/standalone/manifest.json': json(native),
     ['package/dist/standalone/' + file]: asset,
   };
@@ -3420,53 +3430,43 @@ test('approved native pair rejects a published successor with changed committed 
  * Full retarget fixture sealed by an ordinary preparation receipt, a committed
  * Source tree and an issued durable native-pair selection.
  */
-async function sealedRetargetFixture(withSdkProducer = false) {
-  const value = await fixture();
+async function sealedRetargetFixture() {
+  const { root, manifest } = createRetargetFixtureSource();
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
-  write(value.root, 'agent-runtime.config.v1.yaml', read(sourceRoot, 'agent-runtime.config.v1.yaml'));
-  write(value.root, 'AGENTS.md', 'fixture policy\n');
-  const maintained: unknown = JSON.parse(read(sourceRoot, 'packages/agent/package.json').toString());
-  const declared: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString());
-  assert.ok(isFixtureRecord(maintained) && isFixtureRecord(maintained.dependencies) && isFixtureRecord(declared));
-  write(value.root, 'packages/agent/package.json', {
-    ...declared,
-    ...(withSdkProducer ? { engines: { bun: '1.4.2', npm: '10.x', node: '22.0.0' }, scripts: {} } : {}),
+  const maintained: unknown = JSON.parse(read(sourceRoot, 'packages/agent/package.json').toString('utf8'));
+  assert.ok(isFixtureRecord(maintained) && isFixtureRecord(maintained.dependencies));
+  const candidateManifest = {
+    ...manifest,
+    engines: { bun: '1.4.2', npm: '10.x', node: '22.0.0' },
+    scripts: {},
     dependencies: { '@openclaw/fs-safe': maintained.dependencies['@openclaw/fs-safe'] },
-  });
-  write(value.root, 'packages/agent/bun.lock', read(sourceRoot, 'packages/agent/bun.lock'));
-  const journalBytes = read(value.root, folder + '/release.json');
-  const testsBytes = read(value.root, folder + '/tests.json');
-  const sealBytes = read(value.root, folder + '/source-seal.json');
-  const archiveBytes = read(value.root, archive);
-  rmSync(path.join(value.root, folder), { recursive: true, force: true });
-  rmSync(path.join(value.root, '.tmp/releases', operation), { recursive: true, force: true });
-  const manifest: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8'));
-  await withReleaseAdmission(value.root, () =>
+  };
+  write(root, 'agent-runtime.config.v1.yaml', read(sourceRoot, 'agent-runtime.config.v1.yaml'));
+  write(root, 'AGENTS.md', 'fixture policy\n');
+  write(root, 'packages/agent/package.json', candidateManifest);
+  write(root, 'packages/agent/bun.lock', read(sourceRoot, 'packages/agent/bun.lock'));
+  await withReleaseAdmission(root, () =>
     releasePreparation.publishReleasePreparation(
-      value.root,
+      root,
       {
         schema: 'VidaLocalReleaseState/v1',
         operation_id: operation,
         version,
         status: 'awaiting_assurance',
       },
-      manifest,
+      candidateManifest,
       null,
     ),
   );
-  if (!withSdkProducer) write(value.root, folder + '/release.json', journalBytes);
-  write(value.root, folder + '/tests.json', testsBytes);
-  write(value.root, folder + '/source-seal.json', sealBytes);
-  if (!withSdkProducer) write(value.root, archive, archiveBytes);
-  else {
-    for (const name of ['install/install.sh', 'packages/agent/tooling/install-windows.ps1']) {
-      write(value.root, name, read(sourceRoot, name));
-    }
-    write(value.root, 'packages/agent/instructions/development-lifecycle.md', '# Fixture lifecycle\n');
+  writeRetargetFixtureEvidence(root);
+  for (const name of ['install/install.sh', 'packages/agent/tooling/install-windows.ps1']) {
+    write(root, name, read(sourceRoot, name));
   }
-  const commit = commitFixture(value.root);
-  const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
-  return { ...value, commit, pair };
+  write(root, 'packages/agent/instructions/development-lifecycle.md', '# Fixture lifecycle\n');
+  const commit = commitFixture(root);
+  const input = { root, operation };
+  const pair = await ciEvidence.issueApprovedNativePair({ ...input, commit });
+  return { root, input, commit, pair };
 }
 
 test('sealed native pair refuses a missing selection for a committed operation before provider access', async () => {
@@ -3597,7 +3597,7 @@ test('sealed native pair stage and observe refuse drifted selection before any p
 });
 
 test('sealed native pair receives a verified Linux SDK before retarget and replays', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
   const inputs = ['packages/agent/lib.js'];
   const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
@@ -4180,11 +4180,11 @@ export function readFixtureManifest(bytes: Buffer) {
 export async function withPairedQualifiedFixture(
   onReady?: (fixture: PairedQualifiedFixture) => Promise<void>,
 ): Promise<void> {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   return withPairProvider(value, operation, version, folder, pending, onReady);
 }
 test('publication qualification refuses incompatible basis before Source and provider effects', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   const journal = path.join(value.root, folder, 'release.json');
   const original = readFileSync(journal);
   const state = releaseState(journal);
@@ -4534,6 +4534,7 @@ async function withPairProvider(
   };
   const retainedInputs = ['packages/agent/lib.js'];
   if (!initialized) {
+    const inputBinding = testInputBinding(value.root, retainedInputs);
     const retainedTests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
       const file = `.tmp/pair-${lane}-fixture.json`;
       write(value.root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
@@ -4542,7 +4543,7 @@ async function withPairProvider(
         path: file,
         inputs: retainedInputs,
         sha256: sha(read(value.root, file)),
-        input_binding: testInputBinding(value.root, retainedInputs),
+        input_binding: inputBinding,
       };
     });
     write(value.root, folder + '/tests.json', { operation_id: operation, version, tests: retainedTests });
@@ -5501,7 +5502,7 @@ test(
   pairedPublicationBudgetMs,
 );
 test('publication observer and qualification use independent single Source scopes', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, true);
 }, 30000);
 test('paired qualification marker retries offline with identical retained bytes', async () => {
@@ -5560,7 +5561,7 @@ for (const [driftGuard, testName] of [
   test(
     testName,
     async () => {
-      const value = await sealedRetargetFixture(true);
+      const value = await sealedRetargetFixture();
       const stageCandidate = retargetOwner.stageNativeRetargetCandidate;
       const protectedPaths = [pending, folder + '/release.json', archive];
       let protectedBefore: Buffer[] | undefined;
@@ -5630,7 +5631,7 @@ for (const [driftGuard, testName] of [
   );
 }
 test('qualified retarget refuses committed Source drift before replacing the SDK archive', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   const apply = retargetOwner.applyReleaseRetarget;
   const protectedPaths = [pending, folder + '/release.json', archive, folder + '/retarget/state.json'];
   let before: Buffer[] | undefined;
@@ -5664,7 +5665,7 @@ test('qualified retarget refuses committed Source drift before replacing the SDK
 }, 30000);
 
 test('qualification refuses committed Source drift after local test evidence before formation writes', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   const verify = ciEvidence.verifyCIDeliveryFormationPair;
   let injected = false;
   const forming = spyOn(ciEvidence, 'verifyCIDeliveryFormationPair').mockImplementation((options) => {
@@ -5698,29 +5699,29 @@ test('qualification refuses committed Source drift after local test evidence bef
 }, 30000);
 
 test('paired publication refuses a swapped transport after provider download', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   await withPairProvider(value, operation, version, folder, pending, undefined, false, false, 'swap');
 }, 30000);
 test('paired publication refuses provider-authenticated invalid candidate bytes', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   await withPairProvider(value, operation, version, folder, pending, undefined, false, false, 'candidate');
 }, 30000);
 for (const probe of ['workflow-count', 'workflow-drift', 'run-drift'] as const) {
   test(
     'paired producer workflow observation ' + probe,
     async () => {
-      const value = await sealedRetargetFixture(true);
+      const value = await sealedRetargetFixture();
       await withPairProvider(value, operation, version, folder, pending, undefined, false, false, probe);
     },
     30000,
   );
 }
 test('qualification rechecks Source and pending after local test evidence before formation writes', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, false, null, 'pending');
 }, 30000);
 test('qualification rechecks local test evidence before formation writes', async () => {
-  const value = await sealedRetargetFixture(true);
+  const value = await sealedRetargetFixture();
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, false, null, 'tests');
 }, 30000);
 
