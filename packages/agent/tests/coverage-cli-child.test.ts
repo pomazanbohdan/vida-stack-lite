@@ -449,8 +449,42 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
     expect(focusedCliCoverage(manifest)).toBe(true);
     expect(focusedCliCoverage({ ...manifest, sources: manifest.sources.slice(1) })).toBe(false);
     expect(focusedCliCoverage({ ...manifest, tests: [...tests, 'tests/unrelated.test.ts'] })).toBe(false);
+
+    const combinedSources = [
+      ...sources,
+      'src/work-items/catalog.ts',
+      'src/work-items/key.ts',
+      'src/work-items/store.ts',
+    ];
+    const combinedTests = [
+      ...tests,
+      'tests/local-work-item-fixture-custody.test.ts',
+      'tests/local-work-item-hardening.test.ts',
+      'tests/local-work-item-recovery.test.ts',
+      'tests/local-work-item-store.test.ts',
+      'tests/work-item-catalog.test.ts',
+    ];
+    const combined = {
+      ...manifest,
+      sources: combinedSources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+      tests: combinedTests,
+      test_selection: {
+        ...manifest.test_selection,
+        contour: 'work-item-source',
+        sources: combinedSources,
+        tests: combinedTests,
+      },
+    };
+    expect(focusedCliCoverage(combined)).toBe(true);
+    expect(focusedCliCoverage({ ...combined, tests: combinedTests.slice(1) })).toBe(false);
+    expect(
+      focusedCliCoverage({
+        ...combined,
+        test_selection: { ...combined.test_selection, sources: [...combinedSources, 'src/foreign.ts'] },
+      }),
+    ).toBe(false);
     const observer = createCliCoverageObserver(
-      { ...base, manifest },
+      { ...base, manifest: combined },
       {
         spawnSync: () => {
           throw new Error('ordinary child dispatch');

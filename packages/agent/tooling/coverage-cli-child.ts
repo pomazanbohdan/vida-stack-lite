@@ -117,6 +117,20 @@ const toolchainSources = ['bin/bun.ts'];
 const toolchainTests = ['tests/bun-toolchain.test.ts', 'tests/bun-cache-routing.test.ts'];
 const workItemSources = ['bin/vida-agent.ts', 'bin/work-item.ts'];
 const workItemTests = ['tests/work-item-cli.test.ts'];
+const workItemCombinedSources = [
+  ...workItemSources,
+  'src/work-items/catalog.ts',
+  'src/work-items/key.ts',
+  'src/work-items/store.ts',
+];
+const workItemCombinedTests = [
+  ...workItemTests,
+  'tests/local-work-item-fixture-custody.test.ts',
+  'tests/local-work-item-hardening.test.ts',
+  'tests/local-work-item-recovery.test.ts',
+  'tests/local-work-item-store.test.ts',
+  'tests/work-item-catalog.test.ts',
+];
 const preload = 'tooling/bun-coverage-preload.ts';
 const launchEnvironment = 'VIDA_BUN_COVERAGE_CLI_LAUNCH';
 const maxProofBytes = 4 * 1024 * 1024;
@@ -262,6 +276,12 @@ const cliProfiles = [
     subject: { role: 'run-help', source: 'bin/run.ts', argument: '--help', exit_code: 0 },
   },
   { contour: 'work-item-cli', sources: workItemSources, tests: workItemTests, subject: workItemSubjects[0]! },
+  {
+    contour: 'work-item-source',
+    sources: workItemCombinedSources,
+    tests: workItemCombinedTests,
+    subject: workItemSubjects[0]!,
+  },
 ] as const;
 
 function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
@@ -322,27 +342,6 @@ function cliSubjects(manifest: CliCoverageManifest): CliSubject[] {
 
 function subjectKey(subject: CliSubject): string {
   return subject.role;
-}
-
-function launchSubject(
-  context: CliCoverageContext,
-  entry: unknown,
-  argv: unknown,
-  role: unknown,
-  prepared?: unknown,
-): CliSubject {
-  const selected = cliSubjects(context.manifest).find(
-    (subject) =>
-      subject.role === role &&
-      subject.source === proofRecord(entry).path &&
-      (subject.role === 'run-issue-wave'
-        ? validIssueArgv(context, argv, prepared)
-        : subject.role === 'run-admission-prepared'
-          ? validPreparedArgv(context, argv)
-          : isDeepStrictEqual(argv, nativeArgv(context, subject))),
-  );
-  assert.ok(selected, 'Foreign focused CLI subject.');
-  return selected;
 }
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
@@ -578,8 +577,8 @@ function jsonBytes(value: unknown): Buffer {
   return Buffer.from(JSON.stringify(value) + '\n');
 }
 
-function checkedLaunch(context: CliCoverageContext, value: unknown): CliChildLaunch {
-  assert.ok(focusedCliCoverage(context.manifest), 'CLI counters require an exact supported focused selection.');
+function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = cliSubjects(context.manifest)) {
+  assert.ok(subjects.length, 'CLI counters require an exact supported focused selection.');
   const row = proofRecord(value);
   assert.equal(row.schema, 'VidaBunCoverageCliLaunch/v1');
   assert.equal(typeof row.subject_role, 'string');
@@ -590,7 +589,8 @@ function checkedLaunch(context: CliCoverageContext, value: unknown): CliChildLau
   assert.equal(row.executable, process.execPath);
   assert.equal(row.runtime_executable_sha256, context.manifest.runtime_executable_sha256);
   assert.equal(row.manifest_sha256, context.manifest_sha256);
-  const subject = launchSubject(context, row.entry, row.original_argv, row.subject_role, row.prepared);
+  const subject = subjects.find((candidate) => candidate.role === row.subject_role);
+  assert.ok(subject && subject.source === proofRecord(row.entry).path, 'Foreign focused CLI subject.');
   assert.deepEqual(
     row.entry,
     context.manifest.sources.find((entry) => entry.path === subject.source),
@@ -598,13 +598,20 @@ function checkedLaunch(context: CliCoverageContext, value: unknown): CliChildLau
   const expectedPreload = context.manifest.tool_inputs.find((item) => item.path === preload);
   assert.ok(expectedPreload, 'CLI preload is absent from captured tools.');
   assert.deepEqual(row.preload, expectedPreload);
-  const args = runOperationRoles.has(subject.role) ? (row.original_argv as string[]) : nativeArgv(context, subject);
-  let checkedPrepared: CliPreparedBinding | undefined;
-  if (subject.role === 'run-admission-prepared') assert.ok(validPreparedArgv(context, args));
-  else if (subject.role === 'run-issue-wave') {
-    assert.ok(validIssueArgv(context, args, row.prepared));
-    checkedPrepared = checkedPreparedBinding(context, row.prepared, String(row.id));
-  } else assert.deepEqual(row.original_argv, args);
+  const originalArgv = row.original_argv;
+  assert.ok(Array.isArray(originalArgv), 'Foreign focused CLI subject.');
+  const args: readonly unknown[] = originalArgv;
+  const validArgv =
+    subject.role === 'run-issue-wave'
+      ? validIssueArgv(context, args, row.prepared)
+      : subject.role === 'run-admission-prepared'
+        ? validPreparedArgv(context, args)
+        : isDeepStrictEqual(args, nativeArgv(context, subject));
+  assert.ok(validArgv, 'Foreign focused CLI subject.');
+  const checkedPrepared =
+    subject.role === 'run-issue-wave'
+      ? checkedPreparedBinding(context, row.prepared, String(row.id), subjects)
+      : undefined;
   assert.deepEqual(row.effective_argv, ['--preload', path.join(context.snapshot, preload), ...args]);
   assert.equal(row.original_encoding, 'utf8');
   assert.equal(row.capture_encoding, 'buffer');
@@ -645,7 +652,8 @@ function checkedLaunch(context: CliCoverageContext, value: unknown): CliChildLau
     assert.equal(row.deadline_ms, null);
   }
   const checkedRow = row as CliChildLaunch;
-  return checkedPrepared ? { ...checkedRow, prepared: checkedPrepared } : checkedRow;
+  const launch = checkedPrepared ? { ...checkedRow, prepared: checkedPrepared } : checkedRow;
+  return { launch, subject };
 }
 
 export function preparedCliOutputHasRepositorySourceWriter(value: unknown): boolean {
@@ -680,7 +688,12 @@ export function assertRunOperationModulesLoaded(
     assert.ok(loaded.has(file), `Prepared run operation module was not loaded (${role}): ${file}`);
 }
 
-function checkedPreparedBinding(context: CliCoverageContext, value: unknown, issueId: string): CliPreparedBinding {
+function checkedPreparedBinding(
+  context: CliCoverageContext,
+  value: unknown,
+  issueId: string,
+  subjects: CliSubject[],
+): CliPreparedBinding {
   const binding = proofRecord(value);
   assert.equal(typeof binding.id, 'string');
   const id = String(binding.id);
@@ -691,7 +704,7 @@ function checkedPreparedBinding(context: CliCoverageContext, value: unknown, iss
     JSON.parse(referencedBytes(context, binding.launch, proofPath(id, 'launch.json')).toString('utf8')),
   );
   assert.equal(rawLaunch.subject_role, 'run-admission-prepared');
-  const launch = checkedLaunch(context, rawLaunch);
+  const { launch } = checkedLaunch(context, rawLaunch, subjects);
   assert.equal(launch.id, id);
   assert.deepEqual(binding.argv, launch.original_argv);
   const terminal = proofRecord(
@@ -762,10 +775,9 @@ export function readCliCoverageLaunch(context: CliCoverageContext): CliChildLaun
     (process.platform === 'win32' || !isRecord(raw.native_options) || raw.native_options.detached !== true)
   )
     return undefined;
-  const launch = checkedLaunch(context, raw);
+  const { launch, subject } = checkedLaunch(context, raw);
   assert.equal(relative, proofPath(launch.id, 'launch.json'));
   assert.equal(launch.parent_pid, process.ppid);
-  const subject = launchSubject(context, launch.entry, launch.original_argv, launch.subject_role, launch.prepared);
   assertCliProcessArguments(context, launch, process.argv, process.execArgv);
   assert.equal(process.cwd(), launch.cwd);
   assert.equal((process.env.BUN_OPTIONS ?? '').trim(), '');
@@ -788,9 +800,12 @@ export function readCliCoverageLaunch(context: CliCoverageContext): CliChildLaun
   return launch;
 }
 
-export function cliCoverageFiles(root: string, launch: CliChildLaunch): string[] {
-  const sources = launch.work_item_inputs ? workItemSources : [launch.entry.path];
-  return sources.map((file) => path.join(root, file));
+function cliCoverageSources(context: CliCoverageContext, launch: CliChildLaunch): string[] {
+  return launch.work_item_inputs ? context.manifest.sources.map((source) => source.path) : [launch.entry.path];
+}
+
+export function cliCoverageFiles(context: CliCoverageContext, launch: CliChildLaunch): string[] {
+  return cliCoverageSources(context, launch).map((file) => path.join(context.root, file));
 }
 
 export function writeCliCoverageReceipt(
@@ -808,7 +823,7 @@ export function writeCliCoverageReceipt(
 ): void {
   assert.deepEqual(
     Object.keys(captured.coverage),
-    cliCoverageFiles(context.root, launch),
+    cliCoverageFiles(context, launch),
     'CLI Source was not instrumented.',
   );
   writeProof(
@@ -1145,7 +1160,7 @@ export function createCliCoverageObserver(
           : {}),
         ...(workItemInputs ? { work_item_inputs: workItemInputs } : {}),
       };
-      if (subject.role !== 'run-admission-prepared') checkedLaunch(context, launch);
+      if (subject.role !== 'run-admission-prepared') checkedLaunch(context, launch, subjects);
       const launchReference = writeProof(context, proofPath(id, 'launch.json'), jsonBytes(launch));
       let result: SpawnSyncReturns<string | Buffer>;
       try {
@@ -1359,11 +1374,11 @@ export function cliCoverageChildMaps(
     const id = String(observation.id);
     assert.ok(!admittedIds.has(id), 'Duplicate focused CLI proof.');
     admittedIds.add(id);
-    const launch = checkedLaunch(
+    const { launch, subject } = checkedLaunch(
       context,
       JSON.parse(referencedBytes(context, observation.launch, proofPath(id, 'launch.json')).toString('utf8')),
+      subjects,
     );
-    const subject = launchSubject(context, launch.entry, launch.original_argv, launch.subject_role, launch.prepared);
     const key = subjectKey(subject);
     assert.ok(!admittedSubjects.has(key), 'Duplicate focused CLI subject.');
     admittedSubjects.add(key);
@@ -1831,8 +1846,9 @@ export function cliCoverageChildMaps(
     const loaded = validateLoaded(receipt.loaded_inputs);
     for (const test of context.manifest.tests)
       assert.ok(!loaded.has(test), 'CLI child loaded a selected Bun Test file: ' + test);
-    assert.ok(loaded.has(subject.source) && loaded.has(preload) && loaded.has('tooling/coverage-cli-child.ts'));
-    if (subject.workItem) assert.ok(loaded.has('bin/work-item.ts'), 'WorkItem CLI command module was not loaded.');
+    assert.ok(loaded.has(preload) && loaded.has('tooling/coverage-cli-child.ts'));
+    const sources = cliCoverageSources(context, launch);
+    for (const file of sources) assert.ok(loaded.has(file), 'CLI counter Source was not loaded: ' + file);
     if (subject.role === 'documentation-help')
       for (const file of [
         'bin/cli-metadata.ts',
@@ -1854,7 +1870,7 @@ export function cliCoverageChildMaps(
     const coverage = proofRecord(receipt.coverage);
     assert.deepEqual(
       Object.keys(coverage),
-      cliCoverageFiles(context.root, launch),
+      sources.map((file) => path.join(context.root, file)),
       'Foreign or unloaded CLI Source counter.',
     );
     return coverage;

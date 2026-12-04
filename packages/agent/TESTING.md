@@ -4257,6 +4257,14 @@ case also binds its marker. Validation rebuilds both Source maps from the same
 terminal and child receipts used by the producer. The diagnostic leaves frozen
 CRAP and mutation qualification pending.
 
+The serial `work-item-source` diagnostic includes that CLI test and the five
+store, recovery, hardening, fixture custody and catalog test files. It measures
+the two CLI sources together with `src/work-items/catalog.ts`,
+`src/work-items/key.ts` and `src/work-items/store.ts`. The same fourteen native
+children attest counters for all five sources. The runner merges those counters
+with the Bun Test process counters in one report under the existing 300 s budget.
+The exact source and test allowlist lives in the CLI coverage collector.
+
 ### LocalWorkItem hardening controls
 
 Root's full-review Minor disposition adds the following finite controls in `tests/local-work-item-hardening.test.ts`. Existing22case allowances, the5000ms default and the300000ms numeric wall remain unchanged. These are ordinary behavior ceilings, not numeric admission.

@@ -599,7 +599,7 @@ if (cliLaunch) {
           : {}),
         external_module_inputs: [...externalModules].map(([file, sha256]) => ({ path: file, sha256 })),
         coverage: Object.fromEntries(
-          cliCoverageFiles(root, cliLaunch)
+          cliCoverageFiles(cliContext, cliLaunch)
             .filter((file) => loadedFiles.has(file))
             .map((file) => [file, coverage[file]]),
         ),
