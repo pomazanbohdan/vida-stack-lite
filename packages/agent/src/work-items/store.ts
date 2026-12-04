@@ -631,6 +631,7 @@ async function reserveCreateNumber(
   try {
     const item = decodeRecord(journal.record_text);
     if (
+      journal.before_hash !== null ||
       item.internal_id !== journal.item_id ||
       item.repository_id !== owner.repository_id ||
       item.project_id !== owner.project_id
@@ -650,6 +651,9 @@ async function reserveCreateNumber(
     if (counter.next_number > item.number) return null;
     if (counter.next_number !== item.number || journal.status !== 'pending' || journal.phase !== 'reserved')
       return 'product counter is behind the recorded reservation';
+    const currentRecordText = read(access, p.record(item.internal_id));
+    if (currentRecordText !== null && currentRecordText !== journal.record_text)
+      return 'record differs from its postimage without a verified applied-operation chain';
     await replace(access, p.counter, counterRaw, `${json({ ...counter, next_number: item.number + 1 })}\n`);
     return null;
   } catch {

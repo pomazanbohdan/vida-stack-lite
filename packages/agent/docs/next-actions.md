@@ -122,9 +122,10 @@ LocalWorkItem creation refuses a missing owned items directory before
 reserving a journal. Recovery requires the persisted store owner to match.
 Only a pending create in the reserved phase can advance an exact counter
 reservation. A completed or publishing create refuses an equal or lower
-counter before writing it. Recovery checks the stored record digest before
-changing the counter, record, index or journal. Explicit root storage uses
-the existing repository directory.
+counter before writing it. Before advancing a pending reservation, recovery
+checks that the target record is absent or matches the journal postimage. It
+reads the target again before proceeding with publication. Explicit root
+storage uses the existing repository directory.
 
 On Bun 1.4.5, the Linux matrix recorded 32 passes and five failures. All five
 failed cases passed in fresh isolated runs, with the test updated to recognize

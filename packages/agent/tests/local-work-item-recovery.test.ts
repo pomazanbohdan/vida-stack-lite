@@ -14,7 +14,7 @@ import {
   type LocalWorkItemBinding,
 } from '../src/work-items/store.js';
 import type { ProductDefinition } from '../src/config/product-model.js';
-import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
+import { readRepositoryTextImage, type SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { createLocalWorkItemFixture, localWorkItemTest } from './helpers/local-work-item-fixture.js';
 
 const counterPath = 'work/.local-work-item-counter.v1.json';
@@ -48,9 +48,7 @@ function journalItemId(access: SafeRepositoryAccess, operationId: string): strin
 }
 
 function readIfPresent(access: SafeRepositoryAccess, target: string): string | null {
-  return access.fileExists(target, 'recovery test bounded snapshot')
-    ? access.readText(target, 'recovery test bounded snapshot')
-    : null;
+  return readRepositoryTextImage(access, target, 'recovery test bounded snapshot');
 }
 
 function expectRecordAbsent(access: SafeRepositoryAccess, id: string): void {
@@ -1078,7 +1076,24 @@ localWorkItemTest(
     expect(access.readText('work/index.md', 'C25 unchanged index')).toBe(index);
     if (writtenJournal === undefined) throw new Error('C25 did not save the reservation');
     expect(access.readText(saved, 'C25 retained journal')).toBe(writtenJournal);
-    expectRecordAbsent(access, journalItemId(access, request.operation_id));
+    const reservation = objectFromJson(writtenJournal);
+    if (typeof reservation.item_id !== 'string' || typeof reservation.record_text !== 'string')
+      throw new Error('C25 reserved record witness is missing');
+    expectRecordAbsent(access, reservation.item_id);
+
+    const recordPath = `work/items/${reservation.item_id}.md`;
+    const divergentRecord = reservation.record_text + '\nChanged published body.';
+    await access.writeExclusiveAtomicAsync(recordPath, divergentRecord, 'C25 controlled record drift');
+
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'record differs from its postimage without a verified applied-operation chain',
+    });
+    expect(access.readText(counterPath, 'C25 unchanged counter reservation')).toBe(drifted);
+    expect(access.readText('work/index.md', 'C25 unchanged index after resume')).toBe(index);
+    expect(access.readText(saved, 'C25 exact pending journal')).toBe(writtenJournal);
+    expect(access.readText(recordPath, 'C25 unchanged conflicting record')).toBe(divergentRecord);
   },
   { timeout_ms: 30_000, instrument: true },
 );

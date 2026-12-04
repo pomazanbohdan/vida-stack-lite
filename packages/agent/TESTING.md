@@ -4233,8 +4233,9 @@ proof. Both refusals preserve the disk preimage.
 In an initialized store, one control changes the newly persisted journal
 before counter reservation. It checks that the damaged journal is retained
 and the counter, existing record and index stay intact. A second control
-changes only the counter's bytes at the same boundary. It checks that the
-operation preserves the observed counter and leaves the reservation pending.
+changes the counter's bytes at the same boundary and checks that the
+reservation remains pending. It then resumes with a conflicting target record
+and verifies that the counter, index, journal and record retain their bytes.
 
 Retain all new Task2 fixture roots, including passing negative controls. Check finite monotonic completion after the body and after awaited owned cleanup. Timeout or a termination request is not quiescence. Real native positives/recovery and one-shot real-IO fault wrappers remain required; do not substitute mocks or remove assertions. Stop on new failure or timeout, preserve evidence and fix its cause instead of increasing the ceiling.
 
