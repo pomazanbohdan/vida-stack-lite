@@ -81,6 +81,7 @@ export interface LocalWorkItemBinding {
   readonly access: SafeRepositoryAccess;
   readonly repository: ProductModelDefinition['repository'];
   readonly product: ProductDefinition;
+  readonly verifyConfiguration?: () => void;
 }
 export interface CreateLocalWorkItemRequest {
   readonly operation_id: string;
@@ -238,7 +239,12 @@ function validateBinding(
   });
   const product = model.projects[0];
   if (!product) throw new TypeError('product binding is missing');
-  const binding = Object.freeze({ access, repository: model.repository, product });
+  const binding: LocalWorkItemBinding = Object.freeze({
+    access,
+    repository: model.repository,
+    product,
+    ...(input.verifyConfiguration && { verifyConfiguration: input.verifyConfiguration }),
+  });
   const owner: Owner = {
     schema: 'LocalWorkItemStore/v1',
     repository_id: binding.repository.repository_id,
@@ -252,7 +258,7 @@ function validateBinding(
 function captureBinding(input: LocalWorkItemBinding): ReturnType<typeof validateBinding> {
   return validateBinding(input, Object.freeze({ ...input.access }));
 }
-function captureRequest(operation: Journal['operation'], input: LocalWorkItemRequest): LocalWorkItemRequest {
+function captureRequest(operation: Journal['operation'], input: unknown): LocalWorkItemRequest {
   if (operation === 'create') return createRequestSchema.parse(structuredClone(input)) as CreateLocalWorkItemRequest;
   if (operation === 'reclassify')
     return reclassifyRequestSchema.parse(structuredClone(input)) as ReclassifyLocalWorkItemRequest;
@@ -811,7 +817,7 @@ async function recoverJournal(
 async function applyOperation(
   inputBinding: LocalWorkItemBinding,
   operation: Journal['operation'],
-  inputRequest: LocalWorkItemRequest,
+  inputRequest: unknown,
   build: (
     binding: LocalWorkItemBinding,
     items: LocalWorkItemRecord[],
@@ -877,7 +883,10 @@ async function applyOperation(
           };
         const journalPath = p.journal(request.operation_id);
         const previousText = read(binding.access, journalPath);
-        if (previousText !== null) return recoverJournal(binding, validated, journalPath, previousText, requestDigest);
+        if (previousText !== null) {
+          binding.verifyConfiguration?.();
+          return recoverJournal(binding, validated, journalPath, previousText, requestDigest);
+        }
         const initializesStore = storedOwner === null;
         if (initializesStore && preexistingOwner)
           return {
@@ -927,6 +936,7 @@ async function applyOperation(
         const item = build(binding, inventory?.records ?? [], number, request, policy);
         const afterText = recordText(item);
         const target = p.record(item.internal_id);
+        binding.verifyConfiguration?.();
         const before = initializesStore ? null : read(binding.access, target);
         if (selectedPath !== undefined && (target !== selectedPath || before !== inventory?.selected?.text))
           return {
@@ -981,10 +991,7 @@ async function applyOperation(
   }
 }
 
-export function createLocalWorkItem(
-  binding: LocalWorkItemBinding,
-  request: CreateLocalWorkItemRequest,
-): Promise<LocalWorkItemOutcome> {
+export function createLocalWorkItem(binding: LocalWorkItemBinding, request: unknown): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'create', request, (capturedBinding, items, number, captured, policy) => {
     const requested = captured as CreateLocalWorkItemRequest;
     const type = codeFor(requested.type_code);
@@ -1027,7 +1034,7 @@ export function createLocalWorkItem(
 }
 export function reclassifyLocalWorkItem(
   binding: LocalWorkItemBinding,
-  request: ReclassifyLocalWorkItemRequest,
+  request: unknown,
 ): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'reclassify', request, (capturedBinding, items, _number, captured, policy) => {
     const requested = captured as ReclassifyLocalWorkItemRequest;
@@ -1064,10 +1071,7 @@ export function reclassifyLocalWorkItem(
     return next;
   });
 }
-export function reparentLocalWorkItem(
-  binding: LocalWorkItemBinding,
-  request: ReparentLocalWorkItemRequest,
-): Promise<LocalWorkItemOutcome> {
+export function reparentLocalWorkItem(binding: LocalWorkItemBinding, request: unknown): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'reparent', request, (capturedBinding, items, _number, captured, policy) => {
     const requested = captured as ReparentLocalWorkItemRequest;
     const prior = findRecord(items, requested.internal_id);
@@ -1151,9 +1155,10 @@ export async function resumeLocalWorkItemOperation(
     const { binding, p } = validated;
     operationIdSchema.parse(operation_id);
     const journalPath = p.journal(operation_id);
-    return await binding.access.withExclusiveLockAsync(p.lock, 'local work item recovery', () =>
-      recoverJournal(binding, validated, journalPath, read(binding.access, journalPath)),
-    );
+    return await binding.access.withExclusiveLockAsync(p.lock, 'local work item recovery', () => {
+      binding.verifyConfiguration?.();
+      return recoverJournal(binding, validated, journalPath, read(binding.access, journalPath));
+    });
   } catch (error) {
     if (error instanceof SafeRepositoryLockContentionError) return { status: 'busy', operation_id };
     return {

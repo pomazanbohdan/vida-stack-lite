@@ -160,7 +160,12 @@ export async function main({
     const metadata = cliMetadataResult([command, ...args], context.manifest);
     if (metadata) output(metadata);
     else if (command === 'instructions') output(instructionResult(context, args));
-    else if (command === 'run' && args[0] === '--recover-issued-source-report') {
+    else if (command === 'work-item') {
+      const { runWorkItemCommand, workItemExitCode } = await import('./work-item.ts');
+      const result = await runWorkItemCommand(args);
+      output(result);
+      exit.exitCode = workItemExitCode(result);
+    } else if (command === 'run' && args[0] === '--recover-issued-source-report') {
       if (args[1] !== 'true') throw new Error('Issued Source report recovery requires its exact separate signal');
       const normalized = commandArguments(args);
       const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');

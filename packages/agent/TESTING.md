@@ -4175,6 +4175,7 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native refuses inconsistent WorkItem journal status and phase                       | 30000ms |
 | native refuses to republish a completed WorkItem mutation                           | 30000ms |
 | native fences WorkItem drift during mutation planning                               | 30000ms |
+| native refuses stale configuration before WorkItem reservation and replay           | 30000ms |
 | native refuses to reserve a rewound counter for completed creates                   | 30000ms |
 | native refuses a changed reserved WorkItem postimage before writing                 | 30000ms |
 | native resumes first create after owner and counter initialization interruptions    | 30000ms |
@@ -4237,6 +4238,12 @@ operation preserves the observed counter and leaves the reservation pending.
 Retain all new Task2 fixture roots, including passing negative controls. Check finite monotonic completion after the body and after awaited owned cleanup. Timeout or a termination request is not quiescence. Real native positives/recovery and one-shot real-IO fault wrappers remain required; do not substitute mocks or remove assertions. Stop on new failure or timeout, preserve evidence and fix its cause instead of increasing the ceiling.
 
 A case split retains its aggregate mutation/read/preparation/fault allowances and may not increase the sum of its ceilings. Ordinary behavior runs record whole-command and per-case timing under a finite selected-case-sum plus30000ms outer reserve. This is not coverage admission: the named ceiling sum exceeds300000ms, so the frozen coverage producer stays unadmitted until measured stable selection fits or an independently reviewed existing-owner partition/counter-union plan exists. Do not increase the numeric wall or claim100% from focused behavior.
+
+The public WorkItem test in `tests/work-item-cli.test.ts` uses a fresh project
+created by `vida-agent init`. Its 120 s case includes initialization and all
+command invocations. Each process has a 25 s bound. Check the selected store,
+stable record identity, stale revision refusal, exact resume, product isolation
+and the pending clean-init fence through the public CLI.
 
 ### LocalWorkItem hardening controls
 

@@ -371,6 +371,11 @@ the edit in place. A fresh retry uses the new record. Linux passed 22 recovery
 cases and 12 store cases. Windows passed both record-drift checks and the
 completed-history retry.
 
+Current Source exposes the [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
+over the existing product store. Public `init` supplies the repository
+and product binding. The command uses the existing journal for changes
+and recovery. This Source increment still needs native delivery.
+
 ### Retained v0.1.21 delivery evidence
 
 The earlier delivery published and installed

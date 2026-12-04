@@ -87,6 +87,52 @@ function ownerDriftedBinding(binding: LocalWorkItemBinding): LocalWorkItemBindin
 }
 
 localWorkItemTest(
+  'native refuses stale configuration before WorkItem reservation and replay',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const native = binding.access;
+    const stale = {
+      ...binding,
+      verifyConfiguration() {
+        throw new Error('bound configuration changed');
+      },
+    };
+    const request = { operation_id: 'cfg-bound-create', type_code: 'TASK', title: 'Bound creation' };
+    expect(await createLocalWorkItem(stale, request)).toEqual({
+      status: 'rejected',
+      reason: 'bound configuration changed',
+    });
+    expect(readIfPresent(native, journalPath(request.operation_id))).toBeNull();
+    expect(readIfPresent(native, ownerPath)).toBeNull();
+    expect(readIfPresent(native, counterPath)).toBeNull();
+
+    const created = await createLocalWorkItem(binding, request);
+    if (created.status !== 'applied') throw new Error('Fresh configuration did not apply the create.');
+    const fixturePaths = [
+      journalPath(request.operation_id),
+      counterPath,
+      `work/items/${created.item.internal_id}.md`,
+      'work/index.md',
+    ];
+    const snapshots = fixturePaths.map((file) => readIfPresent(native, file));
+    expect(await createLocalWorkItem(stale, request)).toMatchObject({
+      status: 'needs_reconciliation',
+      reason: 'bound configuration changed',
+    });
+    expect(await resumeLocalWorkItemOperation(stale, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      reason: 'bound configuration changed',
+    });
+    expect(fixturePaths.map((file) => readIfPresent(native, file))).toEqual(snapshots);
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toEqual({
+      status: 'already_applied',
+      item: created.item,
+    });
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native recovers create interrupted before counter reservation',
   async () => {
     const fixture = await createLocalWorkItemFixture();

@@ -33,6 +33,7 @@
     "bin/reconcile-cli-contracts.ts",
     "bin/project-mapping-contract.ts",
     "bin/scope.ts",
+    "bin/work-item.ts",
     "bin/init-core.ts",
     "bin/init-configuration.ts",
     "bin/consumer-project-relocation.ts",
