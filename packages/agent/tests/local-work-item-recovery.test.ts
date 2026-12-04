@@ -1440,7 +1440,7 @@ localWorkItemTest(
         throw new Error('live replacement capability must not be used by captured operation');
       },
     });
-    const creating = createLocalWorkItem(binding, request);
+    const creating = createLocalWorkItem(binding, Object.assign(request, { parent_id: undefined }));
     await started;
     request.title = 'mutated while awaiting lock';
     request.description = 'mutated body';
