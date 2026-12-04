@@ -7,6 +7,7 @@ import {
 } from './published-baseline-reference.js';
 import coverageApi from 'istanbul-lib-coverage';
 import { validateIstanbulFileCoverage as validateFileCoverage } from './coverage-counters.js';
+import { cliCoverageChildMaps, focusedCliCoverage, type CliCoverageContext } from './coverage-cli-child.ts';
 import {
   decodeCoverageShardInvocations,
   decodeCoverageShardPlan,
@@ -638,10 +639,7 @@ function verifyLoadedInputs(
   );
   verifyLoadedIdentity(child, current, manifest, report);
   verifyExternalModules(child.external_module_inputs);
-  const expected = new Map(
-    [...current.sources, ...current.test_inputs, ...current.tool_inputs].map((entry) => [entry.path, entry.sha256]),
-  );
-  const observed = loadedInputPaths(child.loaded_inputs, expected);
+  const observed = loadedInputPaths(child.loaded_inputs, inputDigests(current));
   for (const source of sourcePaths)
     if (!observed.has(source)) throw new Error('Coverage process counters include an unloaded Source: ' + source);
   const requiredTests =
@@ -670,6 +668,12 @@ function verifyLoadedInputs(
       : []),
   ])
     if (!observed.has(required)) throw new Error('Snapshot bootstrap dependency was not attested: ' + required);
+}
+
+function inputDigests(current: CoverageInputs): Map<string, string> {
+  return new Map(
+    [...current.sources, ...current.test_inputs, ...current.tool_inputs].map((entry) => [entry.path, entry.sha256]),
+  );
 }
 
 function stringArray(value: unknown, label: string): string[] {
@@ -947,6 +951,7 @@ function mergeProcessCoverage(
     const receiptPids = new Set<number>();
     for (const rawReceipt of report.processes) {
       const { receipt, child } = readProcessReceipt(root, report, rawReceipt, receiptNames, receiptPids, true);
+      if (child.cli_children !== undefined) throw new Error('Coverage shards cannot carry serial CLI child counters.');
       requireSameTestSelection(child.test_selection, current.test_selection);
       if (JSON.stringify(child.sources) !== JSON.stringify(current.sources))
         throw new Error('Coverage process source inventory differs from the captured source inventory.');
@@ -996,6 +1001,19 @@ function mergeProcessCoverage(
   const merged = createCoverageMap(structuredClone(expectedSourceMaps));
   const receiptNames = new Set<string>();
   const receiptPids = new Set<number>();
+  const cliContext: CliCoverageContext | undefined =
+    manifest.schema === 'VidaBunCoverageRun/v2' && current.test_selection.mode === 'focused-diagnostic'
+      ? {
+          root,
+          snapshot: path.join(root, manifest.snapshot_directory),
+          directory: path.join(root, coverageRunPath(report, 'processes')),
+          manifest: manifest as RunManifest,
+          manifest_sha256: String(report.manifest_sha256),
+        }
+      : undefined;
+  const cliInputs = cliContext && focusedCliCoverage(cliContext.manifest) ? inputDigests(current) : undefined;
+  if (cliInputs && report.processes.length !== 1)
+    throw new Error('Focused CLI counters require exactly one parent coverage process.');
   let historicalObserved = false;
   for (const rawReceipt of report.processes) {
     const { receipt, child } = readProcessReceipt(root, report, rawReceipt, receiptNames, receiptPids);
@@ -1013,6 +1031,13 @@ function mergeProcessCoverage(
         throw new Error('Historical reference inventory process binding differs.');
       historicalObserved = true;
     }
+    if (cliContext && cliInputs) {
+      for (const coverage of cliCoverageChildMaps(cliContext, child.cli_children, receipt.pid, 0, (rows) =>
+        loadedInputPaths(rows, cliInputs),
+      ))
+        mergeChildCoverage(merged, coverage, expectedPaths, expectedSourceMaps);
+    } else if (child.cli_children !== undefined)
+      throw new Error('Unselected coverage cannot carry CLI child counters.');
     mergeChildCoverage(merged, childCoverage, expectedPaths, expectedSourceMaps);
   }
   if (historical && !historicalObserved) throw new Error('Historical reference inventory process is missing.');

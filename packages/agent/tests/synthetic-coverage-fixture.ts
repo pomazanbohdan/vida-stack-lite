@@ -24,6 +24,7 @@ type CoverageMap = Record<string, InstrumentedFile>;
 type JsonRecord = Record<string, unknown>;
 
 const sourcePaths = [
+  'bin/cli-metadata.ts',
   'src/host-state.ts',
   'src/lifecycle/lifecycle-state.ts',
   'src/orchestration/persistent-session-handoff.ts',
@@ -31,11 +32,7 @@ const sourcePaths = [
   'src/runtime-kernel.ts',
 ];
 export const syntheticFixtureSourcePaths = [
-  ...new Set([
-    ...sourcePaths,
-    'bin/cli-metadata.ts',
-    ...coverageToolInputs.filter((file) => /^(?:src|bin)\/.+\.ts$/u.test(file)),
-  ]),
+  ...new Set([...sourcePaths, ...coverageToolInputs.filter((file) => /^(?:src|bin)\/.+\.ts$/u.test(file))]),
 ].sort();
 const bootstrapPaths = [
   'tooling/bun-coverage-preload.ts',
@@ -88,7 +85,6 @@ export async function createSyntheticCoverageFixture(
       ? 'export function fixture(): boolean { return true; }\n'
       : 'export const fixture = true;\n';
     for (const source of sourcePaths) write(root, source, fixtureSource);
-    write(root, 'bin/cli-metadata.ts', fixtureSource);
     write(root, syntheticFixtureTestPath, "import { test } from 'bun:test'; test('inert fixture', () => {});\n");
     if (options.versionedShards)
       write(
@@ -97,7 +93,7 @@ export async function createSyntheticCoverageFixture(
         "import { test } from 'bun:test'; test('second inert fixture', () => {});\n",
       );
     for (const file of coverageToolInputs) {
-      if (file === '.bun-version' || file === 'package.json') continue;
+      if (file === '.bun-version' || file === 'package.json' || sourcePaths.includes(file)) continue;
       write(
         root,
         file,
@@ -117,7 +113,7 @@ export async function createSyntheticCoverageFixture(
         ? {
             mode: 'focused-diagnostic',
             contour: 'synthetic-validator-contour',
-            sources: [...sourcePaths, 'bin/cli-metadata.ts'].sort(),
+            sources: sourcePaths,
             tests: options.versionedShards
               ? [syntheticFixtureTestPath, 'tests/fixture-extra.spec.ts']
               : [syntheticFixtureTestPath],

@@ -433,6 +433,64 @@ test('documentation CLEAR CLI custody requires its complete focused selection', 
     expect(focusedCliCoverage(changed)).toBe(false);
 });
 
+test('WorkItem CLI custody rejects a partial selection and unexpected operation before launching', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'work-item-cli-observer-'));
+  let passed = false;
+  try {
+    const base = preparedObserverContext(directory);
+    const sources = ['bin/vida-agent.ts', 'bin/work-item.ts'];
+    const tests = ['tests/work-item-cli.test.ts'];
+    const manifest = {
+      ...base.manifest,
+      sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+      tests,
+      test_selection: { mode: 'focused-diagnostic', contour: 'work-item-cli', sources, tests },
+    };
+    expect(focusedCliCoverage(manifest)).toBe(true);
+    expect(focusedCliCoverage({ ...manifest, sources: manifest.sources.slice(1) })).toBe(false);
+    expect(focusedCliCoverage({ ...manifest, tests: [...tests, 'tests/unrelated.test.ts'] })).toBe(false);
+    const observer = createCliCoverageObserver(
+      { ...base, manifest },
+      {
+        spawnSync: () => {
+          throw new Error('ordinary child dispatch');
+        },
+      },
+    );
+    const root = path.join(os.tmpdir(), 'vida-work-item-cli-' + manifest.run_id);
+    const prefix = [
+      '--no-env-file',
+      '--no-install',
+      '--config=' + path.join(base.root, 'bunfig.toml'),
+      path.join(base.root, 'bin', 'vida-agent.ts'),
+      'work-item',
+    ];
+    const args = [...prefix, 'inspect', '--project-root', root, '--repository', 'vida-agent', '--project', 'agent'];
+    const options = {
+      cwd: directory,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 25000,
+    };
+    expect(() => observer.spawnSync(process.execPath, [...args, '--unexpected'], options)).toThrow(
+      'Unexpected WorkItem CLI scenario.',
+    );
+    expect(() => observer.spawnSync(process.execPath, args, options)).toThrow(
+      'CLI observation requires the unchanged bounded native invocation.',
+    );
+    expect(() => observer.spawnSync(process.execPath, [...prefix, '--help'], options)).toThrow(
+      'ordinary child dispatch',
+    );
+    expect(() => observer.finish()).toThrow('Focused CLI launches were not all observed.');
+    expect(readdirSync(directory)).toEqual([]);
+    passed = true;
+  } finally {
+    if (passed) rmSync(directory, { recursive: true, force: true });
+    else console.error('Retained WorkItem CLI observer fixture: ' + directory);
+  }
+});
+
 test('documentation CLEAR observer collects only its three exact native roles', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'clear-observer-'));
   let passed = false;

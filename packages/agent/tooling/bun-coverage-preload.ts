@@ -19,6 +19,7 @@ import {
   type InstrumentedSourceDigest,
 } from './coverage-instrumented-sources.ts';
 import {
+  cliCoverageFiles,
   createCliCoverageObserver,
   preparedCliInputRoles,
   issueCliInputRoles,
@@ -598,8 +599,8 @@ if (cliLaunch) {
           : {}),
         external_module_inputs: [...externalModules].map(([file, sha256]) => ({ path: file, sha256 })),
         coverage: Object.fromEntries(
-          [...loadedFiles]
-            .filter((file) => file === path.join(root, cliLaunch.entry.path))
+          cliCoverageFiles(root, cliLaunch)
+            .filter((file) => loadedFiles.has(file))
             .map((file) => [file, coverage[file]]),
         ),
       },

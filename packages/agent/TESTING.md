@@ -2935,10 +2935,11 @@ sidecar before receipt admission, and returns the originally requested UTF-8
 strings to the test. Launch errors, signal/timeout, unavailable capture or absent
 receipts retain their evidence and cannot contribute counters.
 
-Each declared subject must appear once with a distinct launch ID and its own
-one-Source counter map. Identity includes the fixed subject role, exact source and canonical argv;
-the two toolchain scenarios, three run subjects and two CLEAR subjects each share their selected Source. Missing, duplicate and foreign
-scenarios deny admission. The clock witness requires an exact copy of parent
+Each declared subject must appear once with a distinct launch ID and a sparse
+counter map of its assigned Source. Identity includes the fixed subject role,
+exact source and canonical argv. The toolchain, run and CLEAR scenarios reuse
+their respective Source. Missing, duplicate and foreign scenarios deny admission.
+The clock witness requires an exact copy of parent
 environment with only its two fixed clock replacements; all other subjects keep
 their existing environment. Child startup verifies the bound clock values.
 The controller's expected child exit1 is a tested blocked envelope, admitted only
@@ -4244,6 +4245,17 @@ created by `vida-agent init`. Its 120 s case includes initialization and all
 command invocations. Each process has a 25 s bound. Check the selected store,
 stable record identity, stale revision refusal, exact resume, product isolation
 and the pending clean-init fence through the public CLI.
+
+The exact serial `work-item-cli` diagnostic selects that test file and
+`bin/vida-agent.ts` plus `bin/work-item.ts`. The snapshot walks the public
+entrypoint's declared import closure. The CLI observer records the fourteen
+operation children in order. Fixture initialization and the help check use
+ordinary dispatch. Each observed operation binds the run-owned temporary
+fixture, canonical argv, expected result, and configuration and request
+fingerprints at the launch and child-startup boundaries. The pending clean-init
+case also binds its marker. Validation rebuilds both Source maps from the same
+terminal and child receipts used by the producer. The diagnostic leaves frozen
+CRAP and mutation qualification pending.
 
 ### LocalWorkItem hardening controls
 

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,23 +10,28 @@ import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/projec
 import type { ReclassifyLocalWorkItemRequest, ReparentLocalWorkItemRequest } from '../src/work-items/store.ts';
 
 const entrypoint = path.join(import.meta.dirname, '../bin/vida-agent.ts');
+const bunConfig = path.join(import.meta.dirname, '../bunfig.toml');
 const proposedModel = new URL('../docs/decisions/configuration/project-config.proposed.yaml', import.meta.url);
 
 function cli(root: string, args: string[]) {
-  const child = Bun.spawnSync([process.execPath, '--no-env-file', '--no-install', entrypoint, ...args], {
-    cwd: root,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-    timeout: 25_000,
-  });
-  const stdout = child.stdout.toString('utf8');
-  const stderr = child.stderr.toString('utf8');
-  if (!(stdout || stderr)) throw new Error(`${args[0]} returned no CLI result (exit ${child.exitCode}).`);
+  const child = spawnSync(
+    process.execPath,
+    ['--no-env-file', '--no-install', '--config=' + bunConfig, entrypoint, ...args],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 25_000,
+    },
+  );
+  if (child.error) throw child.error;
+  const { stdout, stderr, status } = child;
+  if (!(stdout || stderr)) throw new Error(`${args[0]} returned no CLI result (exit ${status}).`);
   const result: unknown = JSON.parse(stdout || stderr);
   expect(isPlainRecord(result)).toBe(true);
   if (!isPlainRecord(result)) throw new Error('Expected a JSON CLI result.');
-  return { exit: child.exitCode, result };
+  return { exit: status, result };
 }
 
 function record(result: Record<string, unknown>) {
@@ -53,7 +59,12 @@ test('public help declares the WorkItem command without project state', () => {
 });
 
 test('public WorkItem commands use the initialized product, hierarchy, stable identity and owner retry', () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-work-item-cli-')));
+  const runId = process.env.VIDA_BUN_COVERAGE_RUN_ID;
+  if (runId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(runId))
+    throw new Error('Coverage run ID is invalid.');
+  const prefix = path.join(tmpdir(), 'vida-work-item-cli-');
+  const root = runId ? prefix + runId : realpathSync(mkdtempSync(prefix));
+  if (runId) mkdirSync(root, { mode: 0o700 });
   let complete = false;
   try {
     initialize(root);
