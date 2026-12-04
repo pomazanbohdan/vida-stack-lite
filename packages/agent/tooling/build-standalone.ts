@@ -99,8 +99,7 @@ function isStandalonePayloadInput(entry: SourceInput): boolean {
   return (
     !entry.path.startsWith('tooling/build-standalone') &&
     entry.path !== 'tooling/standalone-dependency-capture.ts' &&
-    !entry.path.startsWith('tooling/pack-sdk') &&
-    !entry.path.startsWith('tooling/owned-staging')
+    !entry.path.startsWith('tooling/pack-sdk')
   );
 }
 
