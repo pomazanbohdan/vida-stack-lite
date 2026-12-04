@@ -470,6 +470,12 @@ The release owner retains the manifest afterimage as `manifest_after` (base64)
 in the successor's `committed-source.json` beside its preparation receipt.
 Apply those exact bytes to the isolated candidate before committing it.
 
+If a correction lands before a committed preparation has issued requests or
+started work, prepare the already-versioned descendant with
+`bun run release:local -- --prepare-independent-successor PENDING_OPERATION VERSIONED_COMMIT`.
+The new operation keeps the candidate version and leaves the earlier preparation
+in custody. Use the returned operation with the same commit to issue the pair.
+
 Produce the native requests with
 `bun run release:local -- --issue-native-pair OPERATION COMMIT`.
 Use the returned `windows` and `linux` JSON objects for the workflow inputs. Pass

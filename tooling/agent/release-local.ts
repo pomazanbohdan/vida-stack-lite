@@ -89,6 +89,7 @@ import {
 import { requireSafeRepositoryAccess } from '../../packages/agent/src/config/safe-repository-access.ts';
 import {
   committedReleaseRecipe,
+  prepareCommittedSourceSuccessor,
   publishCommittedReleasePreparation,
   publishReleasePreparation,
   readCommittedReleaseRecipe,
@@ -5294,7 +5295,7 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
     'Usage: release:local -- --prepare [--minor | --major | --version X.Y.Z] | ' +
     '--prepare-after-disposition --proposal REL [--minor | --major | --version X.Y.Z] | ' +
     '--prepare-after-publication OP BASE_COMMIT | ' +
-    '--prepare-independent-successor ID | ' +
+    '--prepare-independent-successor ID [VERSIONED_COMMIT] | ' +
     '--prepare-system-update | --pack ID | --pack-npm ID | --operation ID | --status ID | --issue-native-pair ID COMMIT | ' +
     '--stage-observe-native-pair OP SOURCE RUN ATTEMPT LREQ LART LZIP WREQ WART WZIP ACTOR | ' +
     '--qualify-published-pair OP RUN ATTEMPT';
@@ -5431,6 +5432,8 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   }
   if (args.length === 2 && args[0] === '--prepare-independent-successor' && args[1])
     return prepareIndependentSuccessor(repositoryRoot, args[1]);
+  if (args.length === 3 && args[0] === '--prepare-independent-successor' && args[1] && args[2])
+    return prepareCommittedSourceSuccessor(issueRoot, args[1], args[2]);
   if (args[0] === '--prepare') return prepareRelease(repositoryRoot, parseVersionSelection(args.slice(1)));
   if (args.length === 1 && args[0] === '--prepare-system-update') return prepareSystemUpdate();
   const commandName = requireString(args[0], usageMessage);

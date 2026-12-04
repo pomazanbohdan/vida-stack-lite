@@ -538,6 +538,55 @@ describe('published version baseline', () => {
         Buffer.from(recipe.manifest_after, 'base64').toString(),
         releaseJSON({ ...manifest, version: '0.1.7' }),
       );
+      const versionedManifest = Buffer.from(recipe.manifest_after, 'base64');
+      write(manifestFile, versionedManifest);
+      write('packages/agent/patch.txt', 'reviewed corrections\n');
+      git('add', '--', manifestFile, 'packages/agent/patch.txt');
+      git('commit', '-qm', 'versioned correction');
+      const revisedSource = git('rev-parse', 'HEAD');
+      write(manifestFile, wip);
+      const successorRoot = `${custody}/${successor.operation_id}`;
+      const successorImages = ['committed-source.json', 'disposition.json', 'preparation.json', 'release.json'].map(
+        (name) => [name, readFileSync(path.join(root, successorRoot, name))] as const,
+      );
+      const priorPending = readFileSync(path.join(root, custody, 'pending.json'));
+      const issue = (operation: string) => releaseMain(['--issue-native-pair', operation, revisedSource], root);
+      const revise = () =>
+        releaseMain(['--prepare-independent-successor', successor.operation_id, revisedSource], root);
+      await assert.rejects(
+        issue(successor.operation_id),
+        /committed Source differs from the prepared release afterimage/,
+      );
+      write(`${successorRoot}/worker.sqlite`, 'retained worker custody');
+      await assert.rejects(revise(), /worker, request, or archive custody/);
+      assert.deepEqual(readFileSync(path.join(root, custody, 'pending.json')), priorPending);
+      unlinkSync(path.join(root, successorRoot, 'worker.sqlite'));
+
+      const revised = await revise();
+      const current = releaseState(path.join(root, custody, 'pending.json'));
+      const currentRecipe = readCommittedReleaseRecipe(root, current) ?? assert.fail('missing revised recipe');
+      assert.notEqual(current.operation_id, successor.operation_id);
+      assert.equal(current.version, successor.version);
+      assert.equal(currentRecipe.commit, revisedSource);
+      assert.equal(currentRecipe.predecessor_operation_id, predecessor.operation_id);
+      assert.deepEqual(Buffer.from(currentRecipe.manifest_before, 'base64'), versionedManifest);
+      assert.equal(currentRecipe.manifest_after, currentRecipe.manifest_before);
+      assert.deepEqual(await revise(), revised);
+      await assert.rejects(
+        releaseMain(['--prepare-independent-successor', successor.operation_id, base], root),
+        /unissued preparation retry differs/,
+      );
+      await assert.rejects(issue(successor.operation_id), /request operation differs/);
+      const requests = await issue(current.operation_id);
+      assert.ok(requests !== null && 'windows' in requests && 'linux' in requests);
+      assert.deepEqual(await issue(current.operation_id), requests);
+      await assert.rejects(
+        releaseMain(['--prepare-independent-successor', current.operation_id, revisedSource], root),
+        /worker, request, or archive custody/,
+      );
+      for (const [name, bytes] of successorImages) {
+        assert.deepEqual(readFileSync(path.join(root, successorRoot, name)), bytes);
+      }
       assert.deepEqual(readFileSync(path.join(root, manifestFile)), wip);
       assert.deepEqual(readFileSync(predecessorJournal), oldJournal);
       assert.deepEqual(api.mutations, beforeRemote);

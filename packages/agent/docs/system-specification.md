@@ -1271,6 +1271,19 @@ predecessor journal, preparation and request evidence remain in custody and its
 UNKNOWN effects are not resolved. Old requests are not replayed. The new
 attempt must meet all ordinary Source, build, publication and assurance gates.
 
+For a committed preparation after publication, an explicitly authorized
+independent successor may select an exact, already-versioned descendant commit
+at the same candidate version. The current pointer and its journal must match
+the exact prepared state. Its operation directory retains only the preparation,
+recipe, baseline witness and journal. Worker, request, archive or other effect
+custody, and local formation or success at the same or a newer version, block
+replacement. The published baseline journal and the superseded preparation
+digest bind the new preparation. Recovery rechecks both before publishing the
+pointer. The successor has a new operation identity and retains the prior
+journal and recipe byte for byte. An exact retry returns the same successor.
+Both native requests still require selection and qualification of the new
+Source through the existing delivery owner.
+
 The pending, per-operation and successful receipts use the strict current
 `VidaLocalReleaseState/v1` contract: package version, operation identity and
 status are required; worker PID, timing, source/archive bindings, exact npm
