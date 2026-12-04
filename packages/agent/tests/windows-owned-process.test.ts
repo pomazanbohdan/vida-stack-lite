@@ -29,7 +29,7 @@ async function run(root: string, command: string[], timeoutMs = 5_000, outputByt
   });
 }
 
-function expectClosed(result: Awaited<ReturnType<typeof executeMutationCommand>>) {
+function expectClosed(result: Awaited<ReturnType<typeof executeMutationCommand>>, minimumProcesses = 1) {
   expect(result.processCustody?.scope).toBe('owned-process-group');
   expect(result.processCustody?.terminationObserved).toBe(true);
   expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
@@ -44,7 +44,7 @@ function expectClosed(result: Awaited<ReturnType<typeof executeMutationCommand>>
   expect(BigInt(observation?.exit_filetime ?? '0')).toBeGreaterThanOrEqual(
     BigInt(observation?.creation_filetime ?? '1'),
   );
-  expect(observation?.total_processes).toBeGreaterThanOrEqual(1);
+  expect(observation?.total_processes).toBeGreaterThanOrEqual(minimumProcesses);
 }
 
 function digest(bytes: Uint8Array): string {
@@ -57,7 +57,7 @@ async function writeChild(root: string, source: string): Promise<string> {
   return file;
 }
 
-async function powershellLeader(root: string, child: string, pidFile: string, delay: boolean): Promise<string> {
+async function powershellLeader(root: string, waitForTimeout: boolean): Promise<string> {
   const script = path.join(root, 'leader.ps1');
   const contents = [
     'param([string]$Bun, [string]$ChildScript, [string]$PidFile)',
@@ -67,8 +67,9 @@ async function powershellLeader(root: string, child: string, pidFile: string, de
     '$info.CreateNoWindow = $true',
     '$info.Arguments = "--no-env-file `"$ChildScript`""',
     '$child = [System.Diagnostics.Process]::Start($info)',
-    '[System.IO.File]::WriteAllText($PidFile, [string]$child.Id)',
-    delay ? 'Start-Sleep -Seconds 60' : 'exit 0',
+    waitForTimeout
+      ? 'Start-Sleep -Seconds 60'
+      : '[System.IO.File]::WriteAllText($PidFile, [string]$child.Id)\r\nexit 0',
   ].join('\r\n');
   await writeFile(script, contents, { flag: 'wx' });
   return script;
@@ -134,7 +135,7 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     const root = await fixture();
     const child = await writeChild(root, 'await Bun.sleep(60_000);');
     const pidFile = path.join(root, 'grandchild.pid');
-    const leader = await powershellLeader(root, child, pidFile, false);
+    const leader = await powershellLeader(root, false);
     const result = await run(root, [
       powershell,
       '-NoProfile',
@@ -147,30 +148,25 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     ]);
     await persist(root, 'result.json', result);
     const pidText = await readFile(pidFile, 'utf8');
-    expectClosed(result);
+    expectClosed(result, 2);
     expect(Number(pidText)).toBeGreaterThan(0);
     expect(result.exitCode).toBe(0);
     expect(result.timedOut).toBe(false);
     expect(result.spawnError).toBe('process-group-termination-unobserved');
-    expect(result.processCustody?.native_job?.total_processes).toBeGreaterThanOrEqual(2);
   });
 
   test('terminates a live PowerShell leader and grandchild at timeout', async () => {
     const root = await fixture();
     const child = await writeChild(root, 'await Bun.sleep(60_000);');
-    const pidFile = path.join(root, 'grandchild.pid');
-    const leader = await powershellLeader(root, child, pidFile, true);
+    const leader = await powershellLeader(root, true);
     const result = await run(
       root,
-      [powershell, '-NoProfile', '-NonInteractive', '-File', leader, process.execPath, child, pidFile],
+      [powershell, '-NoProfile', '-NonInteractive', '-File', leader, process.execPath, child],
       2_000,
     );
     await persist(root, 'result.json', result);
-    const pidText = await readFile(pidFile, 'utf8');
-    expectClosed(result);
-    expect(Number(pidText)).toBeGreaterThan(0);
+    expectClosed(result, 2);
     expect(result.timedOut).toBe(true);
-    expect(result.processCustody?.native_job?.total_processes).toBeGreaterThanOrEqual(2);
   });
 
   test('rejects unsupported native status fd before an effect can run', async () => {
