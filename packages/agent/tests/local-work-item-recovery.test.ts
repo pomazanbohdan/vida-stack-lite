@@ -725,6 +725,60 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native refuses a rehashed mutation that changes unrelated record fields',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const created = await createLocalWorkItem(binding, {
+      operation_id: 'c31-create',
+      type_code: 'TASK',
+      title: 'Record with a protected description',
+      description: 'Original description',
+    });
+    if (created.status !== 'applied') throw new Error('C31 could not create the original WorkItem');
+    const recordPath = `work/items/${created.item.internal_id}.md`;
+    const before = access.readText(recordPath, 'C31 original record');
+    const counter = access.readText(counterPath, 'C31 original counter');
+    const index = access.readText('work/index.md', 'C31 original index');
+    const operationId = 'c31-reclassify';
+    const saved = journalPath(operationId);
+    const stopped = withAccess(binding, {
+      async replaceAtomicAsync(target, expectedHash, contents, label) {
+        if (target === saved) throw new Error('C31 stop before publishing the mutation');
+        await access.replaceAtomicAsync(target, expectedHash, contents, label);
+      },
+    });
+    expect(
+      await reclassifyLocalWorkItem(stopped, {
+        operation_id: operationId,
+        internal_id: created.item.internal_id,
+        expected_revision: 1,
+        type_code: 'BUG',
+      }),
+    ).toMatchObject({ status: 'needs_reconciliation', reason: 'replacement intent transition is uncertain' });
+
+    const raw = access.readText(saved, 'C31 reserved journal');
+    const journal = objectFromJson(raw);
+    expect(journal).toMatchObject({ status: 'pending', phase: 'reserved', before_hash: digest(before) });
+    if (typeof journal.record_text !== 'string') throw new Error('C31 reserved postimage is missing');
+    const recordText = journal.record_text + '\nUnexpected description edit.';
+    const recomputed = JSON.stringify({ ...journal, record_text: recordText, after_hash: digest(recordText) }) + '\n';
+    await access.replaceAtomicAsync(saved, digest(raw), recomputed, 'C31 recomputed postimage digest');
+
+    expect(await resumeLocalWorkItemOperation(binding, operationId)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: operationId,
+      reason: 'journal postimage does not match its recorded request',
+    });
+    expect(access.readText(recordPath, 'C31 unchanged record')).toBe(before);
+    expect(access.readText(counterPath, 'C31 unchanged counter')).toBe(counter);
+    expect(access.readText('work/index.md', 'C31 unchanged index')).toBe(index);
+    expect(access.readText(saved, 'C31 retained recomputed journal')).toBe(recomputed);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native fences WorkItem drift during mutation planning',
   async () => {
     const { root, binding } = await createLocalWorkItemFixture();
@@ -857,6 +911,19 @@ localWorkItemTest(
     expect(readIfPresent(access, counterPath)).toBe(counter);
     expect(readIfPresent(access, 'work/index.md')).toBe(index);
     expect(access.readText(saved, 'C21 unchanged journal')).toBe(changed);
+    expectRecordAbsent(access, item);
+
+    const recordText = journal.record_text + '\nChanged persisted body.';
+    const recomputed = JSON.stringify({ ...journal, record_text: recordText, after_hash: digest(recordText) }) + '\n';
+    await access.replaceAtomicAsync(saved, digest(changed), recomputed, 'C21 recomputed postimage digest');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'journal postimage does not match its recorded request',
+    });
+    expect(readIfPresent(access, counterPath)).toBe(counter);
+    expect(readIfPresent(access, 'work/index.md')).toBe(index);
+    expect(access.readText(saved, 'C21 retained recomputed journal')).toBe(recomputed);
     expectRecordAbsent(access, item);
   },
   { timeout_ms: 30_000, instrument: true },

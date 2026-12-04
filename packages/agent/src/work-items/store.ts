@@ -107,6 +107,7 @@ export type LocalWorkItemRequest =
   | CreateLocalWorkItemRequest
   | ReclassifyLocalWorkItemRequest
   | ReparentLocalWorkItemRequest;
+type WorkItemMutationRequest = ReclassifyLocalWorkItemRequest | ReparentLocalWorkItemRequest;
 export type LocalWorkItemOutcome<T = LocalWorkItemRecord> =
   | { readonly status: 'applied' | 'already_applied'; readonly item: T }
   | { readonly status: 'rejected'; readonly reason: string }
@@ -149,6 +150,7 @@ interface Journal {
 interface PreparedJournal {
   journal: Journal;
   counterRaw: string | null;
+  item: LocalWorkItemRecord;
 }
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -196,6 +198,57 @@ function codeFor(code: string): { code: WorkItemCode; kind: WorkItemKind } {
   const entry = getWorkItemType(code);
   if (!entry || entry.code !== code) throw new TypeError('type_code must be an exact supported uppercase code');
   return entry;
+}
+function boundWorkItemKey(binding: LocalWorkItemBinding, typeCode: WorkItemCode, number: number): string {
+  return formatWorkItemKey({
+    repository_prefix: binding.repository.prefix,
+    project_prefix: binding.product.prefix,
+    type_code: typeCode,
+    number,
+  });
+}
+function recordForCreate(
+  binding: LocalWorkItemBinding,
+  request: CreateLocalWorkItemRequest,
+  id: string,
+  number: number,
+): LocalWorkItemRecord {
+  const type = codeFor(request.type_code);
+  return {
+    type: 'Work Item',
+    schema: 'LocalWorkItem/v1',
+    version: 1,
+    internal_id: id,
+    repository_id: binding.repository.repository_id,
+    project_id: binding.product.project_id,
+    number,
+    canonical_kind: type.kind,
+    type_code: type.code,
+    key: boundWorkItemKey(binding, type.code, number),
+    aliases: [],
+    parent_id: request.parent_id ?? null,
+    revision: 1,
+    title: request.title.trim(),
+    provider_refs: { ...(request.provider_refs ?? {}) },
+    description: request.description ?? '',
+  };
+}
+function recordAfterMutation(
+  binding: LocalWorkItemBinding,
+  prior: LocalWorkItemRecord,
+  request: WorkItemMutationRequest,
+): LocalWorkItemRecord {
+  if (!('type_code' in request)) return { ...prior, parent_id: request.parent_id, revision: prior.revision + 1 };
+  const type = codeFor(request.type_code);
+  const key = boundWorkItemKey(binding, type.code, prior.number);
+  return {
+    ...prior,
+    canonical_kind: type.kind,
+    type_code: type.code,
+    key,
+    aliases: [...new Set([...prior.aliases, prior.key])].filter((alias) => alias !== key),
+    revision: prior.revision + 1,
+  };
 }
 function recordText(record: LocalWorkItemRecord): string {
   const { description, ...frontmatter } = record;
@@ -279,12 +332,7 @@ function readItemInventory(binding: LocalWorkItemBinding, p: ReturnType<typeof p
     if (`${item.internal_id}.md` !== name) throw new TypeError(`item filename does not match internal_id: ${name}`);
     if (item.repository_id !== binding.repository.repository_id || item.project_id !== binding.product.project_id)
       throw new TypeError(`foreign item owner: ${name}`);
-    const expectedKey = formatWorkItemKey({
-      repository_prefix: binding.repository.prefix,
-      project_prefix: binding.product.prefix,
-      type_code: item.type_code,
-      number: item.number,
-    });
+    const expectedKey = boundWorkItemKey(binding, item.type_code, item.number);
     if (item.key !== expectedKey || item.aliases.includes(item.key))
       throw new TypeError(`item key does not match its bound identity: ${name}`);
     assertUniqueKey(records, item);
@@ -513,14 +561,44 @@ async function saveJournal(
   else await replace(binding.access, path, currentRaw, text);
   return text;
 }
-function sameRecordExcept(
-  left: LocalWorkItemRecord,
-  right: LocalWorkItemRecord,
-  excluded: readonly (keyof LocalWorkItemRecord)[],
+function matchesJournalPostimage(binding: LocalWorkItemBinding, journal: Journal, item: LocalWorkItemRecord): boolean {
+  if (
+    item.internal_id !== journal.item_id ||
+    item.repository_id !== binding.repository.repository_id ||
+    item.project_id !== binding.product.project_id
+  )
+    return false;
+  if (journal.operation === 'create') {
+    const request = journal.request as CreateLocalWorkItemRequest;
+    return (
+      journal.before_hash === null &&
+      item.number < Number.MAX_SAFE_INTEGER &&
+      canonicalJson(item) === canonicalJson(recordForCreate(binding, request, journal.item_id, item.number))
+    );
+  }
+  const request = journal.request as WorkItemMutationRequest;
+  return (
+    journal.before_hash !== null &&
+    request.internal_id === item.internal_id &&
+    item.revision === request.expected_revision + 1 &&
+    item.key === boundWorkItemKey(binding, item.type_code, item.number) &&
+    !item.aliases.includes(item.key) &&
+    ('type_code' in request ? item.type_code === request.type_code : item.parent_id === request.parent_id)
+  );
+}
+function matchesMutationFrom(
+  binding: LocalWorkItemBinding,
+  prior: LocalWorkItemRecord,
+  journal: Journal,
+  next: LocalWorkItemRecord,
 ): boolean {
-  const omit = (record: LocalWorkItemRecord): Record<string, unknown> =>
-    Object.fromEntries(Object.entries(record).filter(([key]) => !excluded.includes(key as keyof LocalWorkItemRecord)));
-  return canonicalJson(omit(left)) === canonicalJson(omit(right));
+  if (journal.operation === 'create') return false;
+  const request = journal.request as WorkItemMutationRequest;
+  return (
+    request.internal_id === prior.internal_id &&
+    request.expected_revision === prior.revision &&
+    canonicalJson(recordAfterMutation(binding, prior, request)) === canonicalJson(next)
+  );
 }
 function isJournalTransition(
   binding: LocalWorkItemBinding,
@@ -529,51 +607,16 @@ function isJournalTransition(
   next: LocalWorkItemRecord,
   ownerHash: string,
 ): boolean {
-  if (
-    nextJournal.status !== 'applied' ||
-    nextJournal.owner_digest !== ownerHash ||
-    nextJournal.policy_digest !== policyDigest(binding) ||
-    nextJournal.item_id !== prior.internal_id ||
-    nextJournal.before_hash !== hash(recordText(prior)) ||
-    nextJournal.after_hash !== hash(nextJournal.record_text) ||
-    next.internal_id !== prior.internal_id ||
-    next.number !== prior.number ||
-    next.repository_id !== prior.repository_id ||
-    next.project_id !== prior.project_id ||
-    next.revision !== prior.revision + 1 ||
-    nextJournal.request_digest !== digestRequest(binding, nextJournal.operation, nextJournal.request)
-  )
-    return false;
-  if (nextJournal.operation === 'reclassify') {
-    const request = nextJournal.request as ReclassifyLocalWorkItemRequest;
-    const type = getWorkItemType(request.type_code);
-    const expectedKey = formatWorkItemKey({
-      repository_prefix: binding.repository.prefix,
-      project_prefix: binding.product.prefix,
-      type_code: request.type_code,
-      number: prior.number,
-    });
-    const expectedAliases = [...new Set([...prior.aliases, prior.key])].filter((alias) => alias !== expectedKey);
-    return (
-      request.internal_id === prior.internal_id &&
-      request.expected_revision === prior.revision &&
-      type?.kind === next.canonical_kind &&
-      next.type_code === request.type_code &&
-      next.key === expectedKey &&
-      canonicalJson(next.aliases) === canonicalJson(expectedAliases) &&
-      sameRecordExcept(prior, next, ['canonical_kind', 'type_code', 'key', 'aliases', 'revision'])
-    );
-  }
-  if (nextJournal.operation === 'reparent') {
-    const request = nextJournal.request as ReparentLocalWorkItemRequest;
-    return (
-      request.internal_id === prior.internal_id &&
-      request.expected_revision === prior.revision &&
-      request.parent_id === next.parent_id &&
-      sameRecordExcept(prior, next, ['parent_id', 'revision'])
-    );
-  }
-  return false;
+  return (
+    nextJournal.status === 'applied' &&
+    nextJournal.owner_digest === ownerHash &&
+    nextJournal.policy_digest === policyDigest(binding) &&
+    nextJournal.item_id === prior.internal_id &&
+    nextJournal.before_hash === hash(recordText(prior)) &&
+    nextJournal.after_hash === hash(nextJournal.record_text) &&
+    nextJournal.request_digest === digestRequest(binding, nextJournal.operation, nextJournal.request) &&
+    matchesMutationFrom(binding, prior, nextJournal, next)
+  );
 }
 function hasAppliedJournalContinuation(
   binding: LocalWorkItemBinding,
@@ -618,25 +661,18 @@ async function reserveCreateNumber(
   validated: ReturnType<typeof validateBinding>,
   journal: Journal,
   journalPath: string,
+  item: LocalWorkItemRecord,
   storedOwner: Owner | null,
   expectedCounter?: string | null,
 ): Promise<string | null> {
   const { access } = binding;
-  const { owner, ownerHash, p } = validated;
+  const { ownerHash, p } = validated;
   access.assertDirectory(p.items, 'owned store item directory');
   let counterRaw = read(access, p.counter);
   if (expectedCounter !== undefined && counterRaw !== expectedCounter)
     return 'product counter changed before reservation';
   if (!storedOwner && counterRaw !== null) return 'store initialization counter exists without its owner';
   try {
-    const item = decodeRecord(journal.record_text);
-    if (
-      journal.before_hash !== null ||
-      item.internal_id !== journal.item_id ||
-      item.repository_id !== owner.repository_id ||
-      item.project_id !== owner.project_id
-    )
-      return 'create journal has a different record identity';
     if (counterRaw === null && journal.initializes_store) {
       try {
         await initializeStoreFromReservation(binding, validated, item, journalPath, storedOwner);
@@ -717,6 +753,13 @@ async function recoverJournal(
       operation_id: journal.operation_id,
       reason: 'store owner or prefixes drifted',
     };
+  const item = prepared?.item ?? decodeRecord(journal.record_text);
+  if (!prepared && !matchesJournalPostimage(binding, journal, item))
+    return {
+      status: 'needs_reconciliation',
+      operation_id: journal.operation_id,
+      reason: 'journal postimage does not match its recorded request',
+    };
   const path = p.record(journal.item_id);
   if (journal.operation === 'create') {
     const reason = await reserveCreateNumber(
@@ -724,6 +767,7 @@ async function recoverJournal(
       validated,
       parsed,
       journalPath,
+      item,
       storedOwner,
       prepared?.counterRaw,
     );
@@ -748,6 +792,12 @@ async function recoverJournal(
           journal.phase === 'published'
             ? 'completed record differs from its published postimage'
             : `record ${effect} remains unknown and must not be replayed`,
+      };
+    if (!prepared && current !== null && !matchesMutationFrom(binding, decodeRecord(current.text), journal, item))
+      return {
+        status: 'needs_reconciliation',
+        operation_id: journal.operation_id,
+        reason: 'journal postimage does not match its recorded request',
       };
     try {
       journalRaw = await saveJournal(binding, journalPath, journalRaw, { ...journal, phase: 'publishing' });
@@ -979,7 +1029,7 @@ async function applyOperation(
             operation_id: request.operation_id,
             reason: 'reserved operation journal is missing',
           };
-        return recoverJournal(binding, validated, journalPath, recorded, undefined, { journal, counterRaw });
+        return recoverJournal(binding, validated, journalPath, recorded, undefined, { journal, counterRaw, item });
       },
     );
     effectUnknown = false;
@@ -998,40 +1048,15 @@ async function applyOperation(
 export function createLocalWorkItem(binding: LocalWorkItemBinding, request: unknown): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'create', request, (capturedBinding, items, number, captured, policy) => {
     const requested = captured as CreateLocalWorkItemRequest;
-    const type = codeFor(requested.type_code);
     if (!Number.isSafeInteger(number) || number <= 0 || number === Number.MAX_SAFE_INTEGER)
       throw new RangeError('product work item number exhausted');
     if (items.some((item) => item.number >= number))
       throw new TypeError('product work item counter does not exceed allocated numbers');
-    const id = randomUUID();
     const parentId = requested.parent_id ?? null;
     const parent = parentId ? (findRecord(items, parentId) ?? null) : null;
     if (parentId && !parent) throw new TypeError('parent does not exist in this product');
-    assertEdge(capturedBinding, parent, type.code, policy);
-    const key = formatWorkItemKey({
-      repository_prefix: capturedBinding.repository.prefix,
-      project_prefix: capturedBinding.product.prefix,
-      type_code: type.code,
-      number,
-    });
-    const item: LocalWorkItemRecord = {
-      type: 'Work Item',
-      schema: 'LocalWorkItem/v1',
-      version: 1,
-      internal_id: id,
-      repository_id: capturedBinding.repository.repository_id,
-      project_id: capturedBinding.product.project_id,
-      number,
-      canonical_kind: type.kind,
-      type_code: type.code,
-      key,
-      aliases: [],
-      parent_id: parentId,
-      revision: 1,
-      title: requested.title.trim(),
-      provider_refs: { ...(requested.provider_refs ?? {}) },
-      description: requested.description ?? '',
-    };
+    const item = recordForCreate(capturedBinding, requested, randomUUID(), number);
+    assertEdge(capturedBinding, parent, item.type_code, policy);
     assertUniqueKey(items, item);
     return item;
   });
@@ -1045,32 +1070,12 @@ export function reclassifyLocalWorkItem(
     const prior = findRecord(items, requested.internal_id);
     if (!prior) throw new TypeError('work item does not exist');
     if (prior.revision !== requested.expected_revision) throw new TypeError('stale work item revision');
-    const type = codeFor(requested.type_code);
     const parent = prior.parent_id ? findRecord(items, prior.parent_id) : null;
     if (prior.parent_id && !parent) throw new TypeError('existing parent relation is missing');
-    assertEdge(capturedBinding, parent ?? null, type.code, policy);
+    const next = recordAfterMutation(capturedBinding, prior, requested);
+    assertEdge(capturedBinding, parent ?? null, next.type_code, policy);
     for (const child of items.filter((item) => item.parent_id === prior.internal_id))
-      assertEdge(
-        capturedBinding,
-        { ...prior, canonical_kind: type.kind, type_code: type.code },
-        getWorkItemType(child.canonical_kind)!.code,
-        policy,
-      );
-    const key = formatWorkItemKey({
-      repository_prefix: capturedBinding.repository.prefix,
-      project_prefix: capturedBinding.product.prefix,
-      type_code: type.code,
-      number: prior.number,
-    });
-    const aliases = [...new Set([...prior.aliases, prior.key])].filter((alias) => alias !== key);
-    const next: LocalWorkItemRecord = {
-      ...prior,
-      canonical_kind: type.kind,
-      type_code: type.code,
-      key,
-      aliases,
-      revision: prior.revision + 1,
-    };
+      assertEdge(capturedBinding, next, getWorkItemType(child.canonical_kind)!.code, policy);
     assertUniqueKey(items, next, prior.internal_id);
     return next;
   });
@@ -1085,7 +1090,7 @@ export function reparentLocalWorkItem(binding: LocalWorkItemBinding, request: un
     if (requested.parent_id && !parent) throw new TypeError('parent does not exist in this product');
     assertEdge(capturedBinding, parent, prior.type_code, policy);
     assertAcyclic(items, prior.internal_id, requested.parent_id);
-    return { ...prior, parent_id: requested.parent_id, revision: prior.revision + 1 };
+    return recordAfterMutation(capturedBinding, prior, requested);
   });
 }
 

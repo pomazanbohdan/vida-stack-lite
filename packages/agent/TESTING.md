@@ -4175,6 +4175,7 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native fences a relocated WorkItem journal before writes                            | 45000ms |
 | native refuses inconsistent WorkItem journal status and phase                       | 30000ms |
 | native refuses to republish a completed WorkItem mutation                           | 30000ms |
+| native refuses a rehashed mutation that changes unrelated record fields             | 30000ms |
 | native fences WorkItem drift during mutation planning                               | 30000ms |
 | native refuses stale configuration before WorkItem reservation and replay           | 30000ms |
 | native refuses to reserve a rewound counter for completed creates                   | 30000ms |
@@ -4199,6 +4200,10 @@ and verifies both refusals preserve their journals and the counter. The
 postimage regression interrupts counter reservation and changes reserved
 record bytes with the original digest. It verifies the refusal preserves the
 journal, counter and index and leaves the record absent.
+It also recomputes the digest and verifies that initialization still refuses
+the changed record. The mutation control recomputes the postimage digest
+after changing a field outside the recorded reclassification request. Resume
+preserves the existing record, counter, index and pending journal.
 
 The after-record-publication control changes the caller's enabled types and
 access after the original native lock is acquired. Recovery must finish

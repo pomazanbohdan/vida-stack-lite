@@ -152,6 +152,11 @@ then checks the exact counter bytes used to select the number. Journal or
 counter drift leaves the pending operation available for reconciliation and
 preserves the observed counter, records and index.
 
+WorkItem recovery also checks that the journal postimage matches its
+recorded request before attempting an effect. It derives a create from the
+request and reserved identity. When a mutation's preimage is still present,
+recovery derives the replacement from the request and that preimage.
+
 On Bun 1.4.5, Linux passed all 17 recovery tests and five store controls.
 Windows passed both new drift tests and both counter-interruption controls.
 The Linux two-product control exceeded its 15 s limit. The grouped run
