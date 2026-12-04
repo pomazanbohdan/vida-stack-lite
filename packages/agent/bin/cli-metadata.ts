@@ -57,6 +57,7 @@ interface HelpRequest {
 const typescriptCommands = new Set([
   'scope',
   'work-item',
+  'recover-issued-source-report',
   'run',
   'documentation-clear',
   'reconcile-artifacts',

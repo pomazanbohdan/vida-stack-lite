@@ -165,9 +165,9 @@ test('standalone checks the captured dependency manifest against its pin and its
   },
 );
 
-test('embedded WorkItem dispatch uses the packaged command under pinned Bun', () => {
+test('embedded routes dispatch their packaged WorkItem and Source report commands', () => {
   const base = realpathSync(tmpdir());
-  const root = realpathSync(mkdtempSync(path.join(base, 'vida-embedded-work-item-')));
+  const root = realpathSync(mkdtempSync(path.join(base, 'vida-embedded-command-')));
   assert.equal(path.dirname(root), base);
   let complete = false;
   try {
@@ -183,31 +183,53 @@ test('embedded WorkItem dispatch uses the packaged command under pinned Bun', ()
     writeFileSync(path.join(root, '.bun-version'), Bun.version + '\n');
     writeFileSync(path.join(root, 'bunfig.toml'), '');
     mkdirSync(path.join(root, 'bin'));
-    writeFileSync(
-      path.join(root, 'bin/work-item.ts'),
-      "console.log(JSON.stringify({ status: 'absent', args: process.argv.slice(2) }));\n",
-    );
-    const entrypoint = fileURLToPath(new URL('../bin/vida-agent.ts', import.meta.url));
-    const args = ['inspect', '--project-root', root, '--repository', 'example', '--project', 'agent'];
-    const executable = realpathSync.native(process.execPath);
-    const child = spawnSync(executable, ['--no-env-file', '--no-install', entrypoint, 'work-item', ...args], {
-      cwd: root,
-      env: {
-        ...process.env,
-        BUN_BE_BUN: '1',
-        VIDA_STANDALONE_ROOT: root,
-        VIDA_STANDALONE_EXECUTABLE: executable,
+    const projectRoot = ['--project-root', root];
+    const routes = [
+      {
+        command: 'work-item',
+        filename: 'work-item.ts',
+        args: ['inspect', ...projectRoot, '--repository', 'example', '--project', 'agent'],
       },
-      encoding: 'utf8',
-      timeout: 4_000,
-      windowsHide: true,
-    });
-    assert.equal(child.error, undefined);
-    assert.equal(child.status, 0, child.stderr);
-    assert.deepEqual(JSON.parse(child.stdout), { status: 'absent', args });
+      {
+        command: 'run',
+        filename: 'recover-issued-source-report.ts',
+        args: [
+          '--recover-issued-source-report',
+          'true',
+          '--mode',
+          'inspect',
+          ...projectRoot,
+          '--request',
+          'request.json',
+        ],
+      },
+    ];
+    const entrypoint = fileURLToPath(new URL('../bin/vida-agent.ts', import.meta.url));
+    const executable = realpathSync.native(process.execPath);
+    for (const { command, filename, args } of routes) {
+      writeFileSync(
+        path.join(root, 'bin', filename),
+        'console.log(JSON.stringify({ filename: ' + JSON.stringify(filename) + ', args: process.argv.slice(2) }));\n',
+      );
+      const child = spawnSync(executable, ['--no-env-file', '--no-install', entrypoint, command, ...args], {
+        cwd: root,
+        env: {
+          ...process.env,
+          BUN_BE_BUN: '1',
+          VIDA_STANDALONE_ROOT: root,
+          VIDA_STANDALONE_EXECUTABLE: executable,
+        },
+        encoding: 'utf8',
+        timeout: 2_000,
+        windowsHide: true,
+      });
+      assert.equal(child.error, undefined);
+      assert.equal(child.status, 0, child.stderr);
+      assert.deepEqual(JSON.parse(child.stdout), { filename, args });
+    }
     complete = true;
   } finally {
     if (complete) rmSync(root, { recursive: true, force: true });
-    else console.error('Retained embedded WorkItem fixture: ' + root);
+    else console.error('Retained embedded command fixture: ' + root);
   }
 });

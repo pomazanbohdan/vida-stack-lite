@@ -4,6 +4,7 @@ import {
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
 import path from 'node:path';
+import { cliErrorResult } from './cli-metadata.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
@@ -327,5 +328,17 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
     throw Error('issued Source report recovery: mode invalid');
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);
+  }
+}
+
+if (import.meta.main) {
+  try {
+    const [option, signal, ...args] = process.argv.slice(2);
+    if (option !== '--recover-issued-source-report' || signal !== 'true')
+      throw Error('Issued Source report recovery requires its exact separate signal');
+    process.stdout.write(JSON.stringify(recoverIssuedSourceReport(args)) + '\n');
+  } catch (error: unknown) {
+    process.stderr.write(JSON.stringify(cliErrorResult(error)) + '\n');
+    process.exitCode = 1;
   }
 }

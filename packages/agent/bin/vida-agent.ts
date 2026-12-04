@@ -167,9 +167,12 @@ export async function main({
       exit.exitCode = workItemExitCode(result);
     } else if (command === 'run' && args[0] === '--recover-issued-source-report') {
       if (args[1] !== 'true') throw new Error('Issued Source report recovery requires its exact separate signal');
-      const normalized = commandArguments(args);
-      const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
-      output(recoverIssuedSourceReport(normalized.slice(2)));
+      if (context.embedded) {
+        exit.exitCode = forwardPublicCommand(context, 'recover-issued-source-report', args);
+      } else {
+        const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
+        output(recoverIssuedSourceReport(commandArguments(args.slice(2))));
+      }
     } else exit.exitCode = forwardPublicCommand(context, command, args);
   } catch (error: unknown) {
     process.stderr.write(`${JSON.stringify(cliErrorResult(error))}\n`);
