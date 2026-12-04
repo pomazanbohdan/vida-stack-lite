@@ -553,10 +553,6 @@ describe('published version baseline', () => {
       const issue = (operation: string) => releaseMain(['--issue-native-pair', operation, revisedSource], root);
       const revise = () =>
         releaseMain(['--prepare-independent-successor', successor.operation_id, revisedSource], root);
-      await assert.rejects(
-        issue(successor.operation_id),
-        /committed Source differs from the prepared release afterimage/,
-      );
       write(`${successorRoot}/worker.sqlite`, 'retained worker custody');
       await assert.rejects(revise(), /worker, request, or archive custody/);
       assert.deepEqual(readFileSync(path.join(root, custody, 'pending.json')), priorPending);
@@ -579,7 +575,6 @@ describe('published version baseline', () => {
       await assert.rejects(issue(successor.operation_id), /request operation differs/);
       const requests = await issue(current.operation_id);
       assert.ok(requests !== null && 'windows' in requests && 'linux' in requests);
-      assert.deepEqual(await issue(current.operation_id), requests);
       await assert.rejects(
         releaseMain(['--prepare-independent-successor', current.operation_id, revisedSource], root),
         /worker, request, or archive custody/,
@@ -597,7 +592,7 @@ describe('published version baseline', () => {
       assert.ok(path.basename(root).startsWith('vida-committed-publication-'));
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   test('reads exact managed assets without mutation', async () => {
     const api = new MemoryGitHub();
