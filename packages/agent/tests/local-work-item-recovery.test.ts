@@ -61,6 +61,27 @@ function withAccess(binding: LocalWorkItemBinding, overrides: Partial<SafeReposi
   return { ...binding, access: Object.freeze({ ...binding.access, ...overrides }) };
 }
 
+function observeFixtureRead(binding: LocalWorkItemBinding, afterRead: (target: string) => void): LocalWorkItemBinding {
+  const { access } = binding;
+  const stableRead = access.readStableBytes;
+  return withAccess(binding, {
+    readBytes(target, label) {
+      const captured = access.readBytes(target, label);
+      afterRead(target);
+      return captured;
+    },
+    ...(stableRead
+      ? {
+          readStableBytes(target: string, label: string) {
+            const captured = stableRead(target, label);
+            afterRead(target);
+            return captured;
+          },
+        }
+      : {}),
+  });
+}
+
 function ownerDriftedBinding(binding: LocalWorkItemBinding): LocalWorkItemBinding {
   return { ...binding, repository: { ...binding.repository, prefix: 'ALT' } };
 }
@@ -496,31 +517,14 @@ localWorkItemTest(
     const edited = verified.replace('title: Verified task', 'title: Modified task');
     expect(edited).not.toBe(verified);
     expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(verified));
-    const stableRead = access.readStableBytes;
 
     let editedDuringHistory = false;
-    function editAfterReadingSuccessor(target: string): void {
+    const duringHistory = observeFixtureRead(binding, (target) => {
       if (target !== successorPath || editedDuringHistory) return;
       if (access.readText(recordPath, 'C29 controlled edit preimage') !== verified)
         throw new Error('C29 controlled edit preimage changed');
       writeFileSync(path.resolve(root, recordPath), edited, { flag: 'r+' });
       editedDuringHistory = true;
-    }
-    const duringHistory = withAccess(binding, {
-      readBytes(target, label) {
-        const captured = access.readBytes(target, label);
-        editAfterReadingSuccessor(target);
-        return captured;
-      },
-      ...(stableRead
-        ? {
-            readStableBytes(target: string, label: string) {
-              const captured = stableRead(target, label);
-              editAfterReadingSuccessor(target);
-              return captured;
-            },
-          }
-        : {}),
     });
     const early = await createLocalWorkItem(duringHistory, request);
     const earlyRecord = access.readText(recordPath, 'C29 record after history edit');
@@ -672,6 +676,60 @@ localWorkItemTest(
     expect(access.readText(recordPath, 'C28 retained record')).toBe(before);
     expect(access.readText(journalPath(operation), 'C28 unchanged journal')).toBe(journal);
     expect(access.readText('work/index.md', 'C28 unchanged index')).toBe(index);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native fences WorkItem drift during mutation planning',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const created = await createLocalWorkItem(binding, {
+      operation_id: 'c30-create',
+      type_code: 'TASK',
+      title: 'Verified task',
+    });
+    if (created.status !== 'applied') throw new Error('C30 initial create failed');
+    const recordPath = `work/items/${created.item.internal_id}.md`;
+    const original = access.readText(recordPath, 'C30 mutation preimage');
+    const originalIndex = access.readText('work/index.md', 'C30 index preimage');
+    const originalCounter = access.readText(counterPath, 'C30 counter preimage');
+    const edited = original.replace('title: Verified task', 'title: Modified task');
+    expect(edited).not.toBe(original);
+    expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(original));
+    let editedDuringPlanning = false;
+    const duringPlanning = observeFixtureRead(binding, (target) => {
+      if (target !== counterPath || editedDuringPlanning) return;
+      if (access.readText(recordPath, 'C30 controlled edit preimage') !== original)
+        throw new Error('C30 controlled edit preimage changed');
+      writeFileSync(path.resolve(root, recordPath), edited, { flag: 'r+' });
+      editedDuringPlanning = true;
+    });
+    const operation = 'c30-reclassify';
+    const request = {
+      operation_id: operation,
+      internal_id: created.item.internal_id,
+      expected_revision: 1,
+      type_code: 'BUG',
+    } as const;
+    const result = await reclassifyLocalWorkItem(duringPlanning, request);
+
+    expect(editedDuringPlanning).toBe(true);
+    expect(result).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: operation,
+      reason: 'record changed during mutation planning',
+    });
+    expect(access.readText(recordPath, 'C30 retained edit')).toBe(edited);
+    expect(access.readText('work/index.md', 'C30 unchanged index')).toBe(originalIndex);
+    expect(access.readText(counterPath, 'C30 unchanged counter')).toBe(originalCounter);
+    expect(readIfPresent(access, journalPath(operation))).toBeNull();
+
+    expect(await reclassifyLocalWorkItem(binding, request)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: created.item.internal_id, title: 'Modified task', type_code: 'BUG', revision: 2 },
+    });
   },
   { timeout_ms: 30_000, instrument: true },
 );

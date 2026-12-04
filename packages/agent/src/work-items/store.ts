@@ -258,22 +258,17 @@ function captureRequest(operation: Journal['operation'], input: LocalWorkItemReq
     return reclassifyRequestSchema.parse(structuredClone(input)) as ReclassifyLocalWorkItemRequest;
   return reparentRequestSchema.parse(structuredClone(input)) as ReparentLocalWorkItemRequest;
 }
-function readItems(
-  binding: LocalWorkItemBinding,
-  p: ReturnType<typeof paths>,
-  expectedRecord?: { path: string; text: string },
-): LocalWorkItemRecord[] {
+function readItemInventory(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>, selectedPath?: string) {
   if (!binding.access.fileExists(p.items, 'local work item store'))
     throw new TypeError('owned store item directory is missing');
   const names = binding.access.listFiles(p.items, 'local work item store');
   const records: LocalWorkItemRecord[] = [];
+  let selected: { item: LocalWorkItemRecord; text: string } | undefined;
   for (const name of names) {
     if (!name.endsWith('.md')) throw new TypeError(`foreign item entry: ${name}`);
     const target = join(p.items, name);
     const text = read(binding.access, target);
     if (text === null) throw new TypeError(`item disappeared during inspection: ${name}`);
-    if (expectedRecord?.path === target && expectedRecord.text !== text)
-      throw new TypeError('record changed before index publication');
     const item = decodeRecord(text);
     if (`${item.internal_id}.md` !== name) throw new TypeError(`item filename does not match internal_id: ${name}`);
     if (item.repository_id !== binding.repository.repository_id || item.project_id !== binding.product.project_id)
@@ -288,8 +283,9 @@ function readItems(
       throw new TypeError(`item key does not match its bound identity: ${name}`);
     assertUniqueKey(records, item);
     records.push(item);
+    if (target === selectedPath) selected = { item, text };
   }
-  return records;
+  return { records, selected };
 }
 function findRecord(records: readonly LocalWorkItemRecord[], id: string): LocalWorkItemRecord | undefined {
   return records.find((entry) => entry.internal_id === id);
@@ -772,9 +768,9 @@ async function recoverJournal(
     expectedText = current.text;
   }
 
-  let records: LocalWorkItemRecord[];
+  let inventory: ReturnType<typeof readItemInventory>;
   try {
-    records = readItems(binding, p, { path, text: expectedText });
+    inventory = readItemInventory(binding, p, path);
   } catch (error) {
     return {
       status: 'needs_reconciliation',
@@ -782,12 +778,12 @@ async function recoverJournal(
       reason: error instanceof Error ? error.message : 'record inventory could not be verified for index publication',
     };
   }
-  const item = findRecord(records, journal.item_id);
-  if (!item)
+  const { records, selected } = inventory;
+  if (selected?.text !== expectedText)
     return {
       status: 'needs_reconciliation',
       operation_id: journal.operation_id,
-      reason: 'operation record is missing from the index inventory',
+      reason: 'record changed before index publication',
     };
   try {
     await publishIndex(binding, p, records);
@@ -810,7 +806,7 @@ async function recoverJournal(
       operation_id: journal.operation_id,
       reason: 'record changed during recovery',
     };
-  return { status: journal.status === 'applied' ? 'already_applied' : 'applied', item };
+  return { status: journal.status === 'applied' ? 'already_applied' : 'applied', item: selected.item };
 }
 async function applyOperation(
   inputBinding: LocalWorkItemBinding,
@@ -915,7 +911,8 @@ async function applyOperation(
               reason: 'an earlier operation must be resumed first',
             };
         }
-        const items = initializesStore ? [] : readItems(binding, p);
+        const selectedPath = 'internal_id' in request ? p.record(request.internal_id) : undefined;
+        const inventory = initializesStore ? undefined : readItemInventory(binding, p, selectedPath);
         const counterRaw = initializesStore ? null : read(binding.access, p.counter);
         if (!initializesStore && counterRaw === null)
           return {
@@ -927,10 +924,16 @@ async function applyOperation(
         if (counter && counter.owner_digest !== ownerHash)
           throw new TypeError('counter is bound to another store owner');
         const number = operation === 'create' ? (counter?.next_number ?? 1) : 0;
-        const item = build(binding, items, number, request, policy);
+        const item = build(binding, inventory?.records ?? [], number, request, policy);
         const afterText = recordText(item);
         const target = p.record(item.internal_id);
         const before = initializesStore ? null : read(binding.access, target);
+        if (selectedPath !== undefined && (target !== selectedPath || before !== inventory?.selected?.text))
+          return {
+            status: 'needs_reconciliation',
+            operation_id: request.operation_id,
+            reason: 'record changed during mutation planning',
+          };
         if ((operation === 'create') !== (before === null))
           throw new TypeError('record existence does not match mutation kind');
         const journal: Journal = {
@@ -1089,7 +1092,7 @@ export async function resolveLocalWorkItem(
     return null;
   }
   if (ownerDigest(owner) !== ownerHash) throw new TypeError('store owner or prefixes drifted');
-  const items = readItems(binding, p);
+  const { records: items } = readItemInventory(binding, p);
   if ('uuid' in reference) return findRecord(items, reference.uuid) ?? null;
   const value = 'key' in reference ? reference.key : reference.alias;
   return items.find((item) => item.key === value || item.aliases.includes(value)) ?? null;
@@ -1114,7 +1117,7 @@ export async function inspectLocalWorkItemStore(inputBinding: LocalWorkItemBindi
     }
     const counter = counterSchema.parse(JSON.parse(counterText));
     if (counter.owner_digest !== ownerHash) return { status: 'needs_reconciliation', reason: 'counter owner drifted' };
-    const records = readItems(binding, p);
+    const { records } = readItemInventory(binding, p);
     if (records.some((record) => record.number >= counter.next_number))
       return { status: 'needs_reconciliation', reason: 'counter does not exceed allocated numbers' };
     const pending: string[] = [];

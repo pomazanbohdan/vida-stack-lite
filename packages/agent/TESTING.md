@@ -4174,6 +4174,7 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native fences a relocated WorkItem journal before writes                            | 45000ms |
 | native refuses inconsistent WorkItem journal status and phase                       | 30000ms |
 | native refuses to republish a completed WorkItem mutation                           | 30000ms |
+| native fences WorkItem drift during mutation planning                               | 30000ms |
 | native refuses to reserve a rewound counter for completed creates                   | 30000ms |
 | native refuses a changed reserved WorkItem postimage before writing                 | 30000ms |
 | native resumes first create after owner and counter initialization interruptions    | 30000ms |
@@ -4217,6 +4218,9 @@ the recorded bytes for reconciliation.
 A completed-mutation control restores the record's prior bytes after a
 successful reclassification. Resume preserves the record, journal and index
 for reconciliation.
+The mutation-planning control edits the target after the inventory read.
+Reclassification preserves the edit, index and counter and leaves the
+operation journal absent. A fresh retry uses the edited record.
 
 The first-create recovery case interrupts the owner write and then the
 counter write in the same journal. Recovery must preserve the UUID, allocate

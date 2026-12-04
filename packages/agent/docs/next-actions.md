@@ -7,9 +7,10 @@ Class: derived task queue. The [system specification](system-specification.md),
 
 ## Current delivery cycle
 
-Active work covers Task 6 work operations and interrupted recovery. The Windows
-instruction resolver reports installed runtime 0.1.28. The WorkItem tests
-exercise the current Source checkout.
+Active work covers Task 6 work operations and interrupted recovery. The
+[delivery state](#current-delivery-state) records the published release and
+effective Windows installation. The WorkItem tests exercise the current
+Source checkout.
 Follow [one task per runtime-first delivery cycle](decisions/work-items/runtime-first-development.md).
 
 ### Bun 1.4.5 expired-owner repair
@@ -177,6 +178,10 @@ index and journal publication before reporting success.
 On Bun 1.4.5, Linux passed 21 recovery cases and 12 store cases. Windows
 passed controls for record drift, completed history retry and recovery
 after derived index publication.
+
+New WorkItem mutations compare the target's raw bytes with the same
+inventory that supplied the mutation inputs. Drift before reservation
+requires reconciliation and preserves the edited record.
 
 ## Execution catalog architecture
 
@@ -347,7 +352,28 @@ local vertical slice and its own decision.
 
 ## Current delivery state
 
-Published and installed runtime is
+GitHub lists v0.1.28 as the current published release with nine assets.
+The tag resolves to `555bb9f5e3d900901266f906d946c9e4fa8892d9`.
+[GitHub release](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.28) ·
+[Source commit](https://github.com/pomazanbohdan/vida-stack-lite/commit/555bb9f5e3d900901266f906d946c9e4fa8892d9)
+
+The effective Windows executable reports runtime 0.1.28 and matches the
+published Windows asset SHA-256
+`b77104e5cdda7a4275077c839f8b21791431513abfca8e026282abf29d94fcf6`.
+The current WorkItem changes follow the published Source commit and still
+require qualification and attributable user acceptance on the delivered
+candidate. The readback is recorded in
+`.agent/work/task6-workitem-counter-20261203/task6-current-delivery-readback-20261204.json`.
+
+The WorkItem candidate checks the target's captured record bytes again before
+journal creation. If the record changed during planning, the operation leaves
+the edit in place. A fresh retry uses the new record. Linux passed 22 recovery
+cases and 12 store cases. Windows passed both record-drift checks and the
+completed-history retry.
+
+### Retained v0.1.21 delivery evidence
+
+The earlier delivery published and installed
 [v0.1.21](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.21),
 Source [8a4947a7](https://github.com/pomazanbohdan/vida-stack-lite/commit/8a4947a72ef0e385f8d4e0b661fea9c3a2c73541).
 [CI44425055346](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/44425055346)
