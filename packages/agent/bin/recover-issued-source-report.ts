@@ -207,7 +207,11 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
   );
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const file = sessionHandoffDatabasePath(root, config);
-  assertCliWorkspaceDatabaseFile(access, file, 'issued Source report recovery');
+  assertCliWorkspaceDatabaseFile(
+    access,
+    file,
+    'issued Source report recovery: configured Host database must be an existing regular single-link file',
+  );
   const reportBytes = access.readBytes(request.reportPath, 'issued Source report artifact');
   requireRecovery(reportBytes.length > 0 && reportBytes.length <= 65536, 'report artifact exceeds bound');
   const report: unknown = JSON.parse(reportBytes.toString('utf8'));

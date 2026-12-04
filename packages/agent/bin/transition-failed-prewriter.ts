@@ -242,7 +242,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
   );
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const file = sessionHandoffDatabasePath(root, config);
-  assertCliWorkspaceDatabaseFile(access, file, 'failed prewriter transition');
+  assertCliWorkspaceDatabaseFile(access, file);
   const database = openCliWorkspaceDatabase(root, file, workspaceId, inspecting);
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);

@@ -636,7 +636,7 @@ export function continueInitialSource(args: readonly string[]) {
   const { config } = loadBoundProject(root, identity);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const hostFile = sessionHandoffDatabasePath(root, config);
-  assertCliWorkspaceDatabaseFile(access, hostFile, 'initial source continuation');
+  assertCliWorkspaceDatabaseFile(access, hostFile);
   const database = openCliWorkspaceDatabase(root, hostFile, workspaceId, inspecting);
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);

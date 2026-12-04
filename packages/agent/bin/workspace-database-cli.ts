@@ -36,14 +36,14 @@ function databaseRelativePath(repositoryRoot: string, absoluteFile: string): str
 export function assertCliWorkspaceDatabaseFile(
   access: SafeRepositoryAccess,
   absoluteFile: string,
-  operation: string,
+  failureMessage = 'configured Host database must be an existing regular single-link file',
 ): void {
   const relative = databaseRelativePath(access.repository_root, absoluteFile);
   const stat = access.fileExists(relative, 'configured Host database')
     ? lstatSync(absoluteFile, { bigint: true, throwIfNoEntry: false })
     : undefined;
   if (!stat?.isFile() || stat.nlink !== 1n) {
-    throw new Error(operation + ': configured Host database must be an existing regular single-link file');
+    throw new Error(failureMessage);
   }
 }
 
