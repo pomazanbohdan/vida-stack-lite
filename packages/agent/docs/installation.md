@@ -177,9 +177,10 @@ consent, receipt, journal/CAS, UNKNOWN and recovery rules below still apply.
 ## Update execution profiles on an initialized Host
 
 Check the [current delivered version](next-actions.md#current-delivery-state) and
-its `configure --help` for support. Author repository-relative target YAML with
-the desired `model` and `reasoning` of the executor, correctness reviewer and
-requirements reviewer. Resolve exact existing owner rights before planning.
+its `configure --help` for support. Author repository-relative target YAML.
+The profile target accepts `model` and `reasoning` changes for the executor and
+the correctness and requirements reviewers, and `reasoning` changes for an
+existing architect profile. Resolve exact existing owner rights before planning.
 
 ```text
 vida-agent configure plan --project-root ABS --profile-target TARGET_YAML --operation profile-config-ID --actor ACTOR --instruction-ref REF
