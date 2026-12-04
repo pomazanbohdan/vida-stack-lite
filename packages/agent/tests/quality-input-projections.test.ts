@@ -1048,6 +1048,9 @@ describe('final quality input projections', () => {
 
   test('captures an explicitly focused diagnostic selection and fingerprints only its selected inputs', async () => {
     const root = fixtureRoot();
+    const cliMetadataInputs = ['bin/cli-error-properties.ts', 'bin/cli-metadata.ts', 'bin/reconcile-cli-contracts.ts'];
+    const toolBytes = Buffer.from('export const metadata = true;\n');
+    for (const file of cliMetadataInputs) writeFileSync(path.join(root, file), toolBytes);
     writeFileSync(
       path.join(root, 'tests/fixture.test.mjs'),
       "import '../src/lifecycle/lifecycle-state.ts';\nimport '../tooling/selected-runtime.ts';\nimport './helpers/selected.ts';\ntest('selected', () => {});\n",
@@ -1087,6 +1090,13 @@ describe('final quality input projections', () => {
       tests: ['tests/fixture.test.mjs'],
     });
     expect(selected.sources.map(({ path: file }) => file)).toEqual(['src/host-state.ts']);
+    const toolSha256 = createHash('sha256').update(toolBytes).digest('hex');
+    for (const file of cliMetadataInputs) {
+      const identity = { path: file, sha256: toolSha256 };
+      expect(selected.tool_inputs).toContainEqual(identity);
+      expect(selected.module_inputs).toContainEqual(identity);
+      expect(selected.input_bytes[file]).toEqual(toolBytes);
+    }
     expect(selected.tests).toEqual(['tests/fixture.test.mjs']);
     expect(selected.test_inputs.map(({ path: file }) => file)).toEqual([
       'tests/fixture.test.mjs',
