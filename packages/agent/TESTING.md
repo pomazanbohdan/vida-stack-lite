@@ -3957,6 +3957,14 @@ requires the full custody assertions and observed worker exit. Keep the independ
 parent launch and worker observation bounds. Retain timed-out fixtures for
 reconciliation and use fresh operations for new tests.
 
+The paired ordinary terminal adoption case allows up to 120 seconds on Windows
+for the disposable Host and retained release qualification. The 60-second
+adoption budget starts at the first Runtime inspection and covers the final
+exact retry assertions. The Windows case watchdog covers both phases in 180
+seconds. Linux uses a 60-second watchdog for the complete case. The existing
+initial Source timing diagnostic records both phase boundaries. Verify owned
+process completion and preserve timed-out fixture custody.
+
 The combined sealed publication, install and manifest drift case has a
 60-second Windows watchdog and a 30-second Linux watchdog. Check elapsed time
 through the last assertion. Record Windows runs above 30 seconds as performance
