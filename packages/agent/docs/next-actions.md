@@ -488,7 +488,15 @@ passed cold and warm offline instruction lookup and rejected a same-length
 cache change using the verified executable's pinned Bun. See
 `.agent/work/task6-windows-native-20261203/WORK.md#offline-windows-resource-discovery`.
 
-Repeat offline discovery with a native package that includes the correction.
+The private v0.1.29 Windows x64 executable from `8a9f0661` resolved instructions
+on a cold cache and on warm reuse in a zero-capability AppContainer. It used an
+empty PATH and an unrelated working directory. A same-length cache change was
+refused and preserved. The same executable's `install --check` stopped while
+preparing a child Bun process. Source commit `4ec5f915` runs the read-only
+check inside the dispatcher and passed in the AppContainer. Repeat that check
+on the next qualified Windows executable. The receipts are recorded in
+`.agent/work/task6-workitem-counter-20261203/WORK.md#qualify-offline-windows-discovery-and-repair-install-check`.
+
 The Windows rollback correction restores hash-matching originals after a
 partial executable or receipt replacement. Source checks on PowerShell 5.1
 and 7 verified replacement states and preserved conflicts for reconciliation.
