@@ -145,7 +145,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 **P2 · поставлено, кваліфікація часткова.** [План Task 3](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) · [Нативні докази](#current-delivery-cycle)
 
 1. Розкласти невиконані fault/recovery сценарії по наявних archive, retire і receipt owners.
-2. Відтворити POSIX listing відмову на поточній базі та виміряти Windows timing для 45-секундного clean-init case.
+2. Linux підтвердив відмову при зайнятому Host fence, точний CAS до захоплення fence та чотири сценарії C3. Повторне приймання Windows залежить від завершення в межах чинних 45 с і 120 с відповідно.
 3. Закрити тільки доведений причинний GAP цільовими native перевірками й журналом. Зберегти старі FAIL/UNKNOWN.
 
 #### Runtime Task 4 — залишкова кваліфікація config і context

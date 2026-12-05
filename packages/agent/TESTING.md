@@ -3032,8 +3032,8 @@ product latency or numeric qualification.
 | a real Host reader blocks callback admission and leaves the exact fence and intent held |             45,000ms |
 
 `clean-init refuses pending publication while a profile operation holds Host maintenance`
-uses the Windows 45s fixture bound for both publication paths. Linux's
-baseline read-only root listing currently refuses before publication.
+uses the Windows 45s fixture bound and the Linux 5s default. Both publication
+paths must report the held Host fence and leave the pending intent absent.
 The two `profile configure` recovery/adoption cases and the two
 `public completed Source owner` cases use a 45-second whole-case bound for
 isolated Host setup, multiple entrypoint calls and exact replay. In the
@@ -3044,7 +3044,9 @@ deadlines and the five-second default remain in force.
 The named C3 case `clean-init reviewed publication binds approval and reports
 pristine intent as planned` has an explicit120000ms integration ceiling across
 fresh Host fixture setup, native plan/publication/refusal observations and owned
-close/retained-root recording. It occupies one of the four C3 coupled cases and
+close/retained-root recording. It also changes the approved pending bytes during
+inventory validation and checks that the rejected resume leaves the Host fence
+absent. It occupies one of the four C3 coupled cases and
 uses the existing120s complete-configuration precedent below; it does not qualify
 product latency. A single-case parent has150000ms including close/report reserve;
 at most two C3 coupled cases use270000ms. Other defaults, the four existing R8

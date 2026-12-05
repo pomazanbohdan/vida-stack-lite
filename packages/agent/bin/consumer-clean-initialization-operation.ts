@@ -64,6 +64,7 @@ import { projectMappings } from './project-mapping-contract.ts';
 
 const label = 'Clean initialization operation';
 const maxPendingBytes = 8 * 1024 * 1024;
+const operationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const fixedPrincipal = 'vida-agent:consumer-clean-initialization-v2';
 const tokenDomain = 'vida-agent:consumer-clean-initialization-v2:recovery-token:v1';
 
@@ -459,10 +460,6 @@ function createAcquisitionVerifier(
         current.binding === operation.binding && current.operation_id === operation.operation_id,
         'native acquisition pending operation differs',
       );
-      requireOperation(
-        current.operation_id === operation.operation_id && current.binding === operation.binding,
-        'native acquisition pending operation differs',
-      );
       const currentContext = assertCurrentOperation(root, current, pendingBytes);
       const recalculated = maintenanceBinding(root, current, currentContext.config, currentContext.mappings);
       requireOperation(canonicalJsonDigest(recalculated) === expectedDigest, 'native acquisition identities changed');
@@ -600,10 +597,7 @@ export function planConsumerCleanInitialization(
   readonly expectedState: ConsumerCleanInitializationExpectedState;
 } {
   const request = captureRequest(input);
-  requireOperation(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId),
-    'plan operation identity is invalid',
-  );
+  requireOperation(operationIdPattern.test(operationId), 'plan operation identity is invalid');
   const operation = captureConsumerCleanInitializationV2(request, operationId);
   return freezeJsonValue({
     status: 'planned' as const,
@@ -677,7 +671,7 @@ export async function publishReviewedConsumerCleanInitialization(input: {
   );
   const operation = validateCleanInitializationOperationV2(request.operation);
   requireOperation(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operation.operation_id) &&
+    operationIdPattern.test(operation.operation_id) &&
       operation.phase === 'intent' &&
       operation.prepared === null &&
       operation.initialization === 'not-started' &&
@@ -732,7 +726,7 @@ export async function withAcquiredConsumerCleanInitialization<T>(
       path.isAbsolute(request.repositoryRoot) &&
       path.resolve(request.repositoryRoot) === request.repositoryRoot &&
       typeof request.operationId === 'string' &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(request.operationId),
+      operationIdPattern.test(request.operationId),
     'acquisition request is invalid',
   );
   requireOperation(typeof operationCallback === 'function', 'callback is required');
@@ -743,15 +737,30 @@ export async function withAcquiredConsumerCleanInitialization<T>(
     pending.operation.operation_id === request.operationId,
     'requested operation differs from pending intent',
   );
-  const context = assertCurrentOperation(request.repositoryRoot, pending.operation, pending.bytes);
-  reportCleanInitializationPhase('acquire-current-validation', startedAt);
-  const acquired = acquireFence(
+  return withAcquiredPendingCleanInitialization(
     request.repositoryRoot,
-    pending.operation,
-    pending.bytes,
-    context.config,
-    context.mappings,
+    pending,
+    ({ operation, bytes }, capability, proof, receipt) =>
+      operationCallback(operation, capability, proof, bytes, receipt),
+    startedAt,
   );
+}
+
+async function withAcquiredPendingCleanInitialization<T>(
+  root: string,
+  pending: PendingOwner,
+  operationCallback: (
+    pending: PendingOwner,
+    capability: CleanInitializationHostAdmissionCapability,
+    proof: JoinedInitConfigAdmissionProof<MaintenanceFence>,
+    receipt: MaintenanceFenceReceipt,
+    hostRelative: string,
+  ) => Promise<T>,
+  startedAt: number,
+): Promise<T> {
+  const context = assertCurrentOperation(root, pending.operation, pending.bytes);
+  reportCleanInitializationPhase('acquire-current-validation', startedAt);
+  const acquired = acquireFence(root, pending.operation, pending.bytes, context.config, context.mappings);
   reportCleanInitializationPhase('acquire-native-fence', startedAt);
   let hostClosed = false;
   const closeHostOwner = () => {
@@ -761,15 +770,10 @@ export async function withAcquiredConsumerCleanInitialization<T>(
   };
   try {
     const result = await withCleanInitializationHostAdmission({
-      repositoryRoot: request.repositoryRoot,
+      repositoryRoot: root,
       workspaceId: pending.operation.workspace_id,
       operationId: pending.operation.operation_id,
-      expectedFenceBinding: maintenanceBinding(
-        request.repositoryRoot,
-        pending.operation,
-        context.config,
-        context.mappings,
-      ),
+      expectedFenceBinding: maintenanceBinding(root, pending.operation, context.config, context.mappings),
       receipt: acquired.receipt,
       hostRelative: acquired.hostRelative,
       workflowRelative: acquired.workflowRelative,
@@ -778,22 +782,24 @@ export async function withAcquiredConsumerCleanInitialization<T>(
       operation: async (capability, proof) => {
         assertCleanInitializationHostAdmission(
           capability,
-          request.repositoryRoot,
+          root,
           pending.operation.workspace_id,
           pending.operation.operation_id,
         );
-        const current = assertExactPending(request.repositoryRoot, pending.bytes);
-        const currentContext = assertCurrentOperation(request.repositoryRoot, current, pending.bytes);
+        const current = assertExactPending(root, pending.bytes);
+        const currentContext = assertCurrentOperation(root, current, pending.bytes);
         requireOperation(
-          canonicalJsonDigest(
-            maintenanceBinding(request.repositoryRoot, current, currentContext.config, currentContext.mappings),
-          ) ===
-            canonicalJsonDigest(
-              maintenanceBinding(request.repositoryRoot, pending.operation, context.config, context.mappings),
-            ),
+          canonicalJsonDigest(maintenanceBinding(root, current, currentContext.config, currentContext.mappings)) ===
+            canonicalJsonDigest(maintenanceBinding(root, pending.operation, context.config, context.mappings)),
           'admitted operation identities changed',
         );
-        return operationCallback(current, capability, proof, pending.bytes, acquired.receipt);
+        return operationCallback(
+          { operation: current, bytes: pending.bytes },
+          capability,
+          proof,
+          acquired.receipt,
+          acquired.hostRelative,
+        );
       },
     });
     reportCleanInitializationPhase('acquire-host-admission-and-callback', startedAt);
@@ -1280,12 +1286,11 @@ async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitia
     pendingDigest(before.bytes) === input.expectedState.pending_sha256,
     'expected pending-byte state is stale',
   );
-  const hostContext = assertCurrentOperation(root, before.operation, before.bytes);
-  reportCleanInitializationPhase('apply-current-operation-validation', phaseStartedAt);
-  const hostRelative = sessionHandoffDatabaseRelativePath(hostContext.config);
-  await withAcquiredConsumerCleanInitialization(
-    { repositoryRoot: root, operationId: input.operationId },
-    async (acquiredOperation, capability, proof, pendingBytes, receipt) => {
+  requireOperation(operationIdPattern.test(input.operationId), 'acquisition request is invalid');
+  await withAcquiredPendingCleanInitialization(
+    root,
+    before,
+    async ({ operation: acquiredOperation, bytes: pendingBytes }, capability, proof, receipt, hostRelative) => {
       assertCleanInitializationHostAdmission(
         capability,
         root,
@@ -1307,6 +1312,7 @@ async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitia
       reportCleanInitializationPhase('private-terminal-release-complete', phaseStartedAt);
       return undefined;
     },
+    phaseStartedAt,
   );
   reportCleanInitializationPhase('apply-inspection-complete', phaseStartedAt);
   return inspectConsumerCleanInitialization(root);
