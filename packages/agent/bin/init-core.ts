@@ -273,7 +273,7 @@ function requireInitializationRuntime(): void {
   if (!isBunRuntime) throw new Error('Project initialization requires the pinned Bun runtime.');
 }
 
-function readInitializationConfig(_access: InitializationObservation, root: string): AgentRuntimeConfig {
+function readInitializationConfig(root: string): AgentRuntimeConfig {
   return requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForObservation(root).config;
 }
 
@@ -766,7 +766,7 @@ function validateExistingReceipt(
         repository,
         selectedProjects,
       )
-    : readInitializationConfig(access, projectRoot);
+    : readInitializationConfig(projectRoot);
   validateExistingBindings(config, bundle, repository, selectedProjects);
   const evidence = existingOutputEvidence(access, packageAccess);
   if (
@@ -908,6 +908,7 @@ function preparePendingInitialization(
         throw new Error('Managed AGENTS or empty owner output requires explicit diff resolution');
       return { output: entry.output, output_sha256: hash(bytes) };
     });
+  const missing = rendered.filter((entry) => !existing.some((before) => before.output === entry.output));
   const effectiveConfig = access.fileExists(
     requireEntry(outputs, 2, 'Runtime configuration output')[1],
     'owner runtime configuration',
@@ -921,7 +922,9 @@ function preparePendingInitialization(
           repository,
           selectedProjects,
         )
-      : readInitializationConfig(access, canonicalRoot)
+      : missing.length
+        ? requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForInitializationRecovery(access, missing)
+        : readInitializationConfig(canonicalRoot)
     : validatedConfig;
   validateExistingBindings(effectiveConfig, bundle, repository, selectedProjects);
   const policyTemplate = requireEntry(rendered, 3, 'Documentation policy template');
@@ -930,7 +933,6 @@ function preparePendingInitialization(
     ? access.readText(policyOutput, 'owner documentation policy')
     : policyTemplate.content;
   validateProjectDocumentationPolicy(packageAccess, effectiveConfig, policy);
-  const missing = rendered.filter((entry) => !existing.some((before) => before.output === entry.output));
   validateGeneratedReferences(access, effectiveConfig, missing, packageAccess);
   return { pendingBytes, intent, rawSchema, rendered, existing, existingReceipt: null };
 }
@@ -1046,7 +1048,7 @@ function prepareExistingReconciliation(
     .filter((output) => access.fileExists(output, 'existing project integration file'));
   if (productRequest?.productModel) {
     const actual = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(
-      readInitializationConfig(access, projectRoot),
+      readInitializationConfig(projectRoot),
     );
     if (
       requireRuntimeModule(publicIngress).canonicalJsonDigest(actual ?? null) !==
@@ -1068,7 +1070,7 @@ function prepareExistingReconciliation(
   }
   if (present.length !== outputs.length)
     throw new Error('Reconciliation requires all existing project integration files');
-  const validatedConfig = readInitializationConfig(access, projectRoot);
+  const validatedConfig = readInitializationConfig(projectRoot);
   validateExistingBindings(validatedConfig, bundle, repository, selectedProjects);
   validateProjectDocumentationPolicy(
     packageAccess,

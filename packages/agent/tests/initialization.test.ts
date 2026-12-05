@@ -7,10 +7,11 @@ import { boundedSpawnSync, executionBudget, commandOutcomeUnknown, requireTermin
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { PROJECT_CONFIGURATION_PATHS } from '../src/config/project-paths.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import {
   validateRuntimeInitializationReceipt,
@@ -401,9 +402,35 @@ test('explicit recovery recreates missing generated outputs and the documentatio
     await rm(agentsPath);
     await rm(path.join(projectRoot, 'docs'), { recursive: true, force: true });
 
-    const recovered = await expectAsyncReturned(() =>
-      initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
+    const config = parseRuntimeConfigYaml(originalConfig.toString('utf8'));
+    const externalMarker = 'owner-required.md';
+    await writeFile(
+      configPath,
+      stringifyYaml({
+        ...config,
+        repository: { ...config.repository, root_markers: [...config.repository.root_markers, externalMarker] },
+      }),
     );
+    const reconcile = { ...request, reconcileExisting: true };
+    expect(await rejectionReason(initializeProjectFromBundle(reconcile, source))).toMatchObject({
+      message: 'required reference ' + externalMarker + ' is unavailable',
+    });
+    expect(await readFile(pendingPath)).toEqual(archivedIntent);
+    expect(await rejectionReason(readFile(agentsPath))).toMatchObject({ code: 'ENOENT' });
+    await writeFile(configPath, originalConfig);
+
+    const unactivatedProject = path.join(projectRoot, PROJECT_CONFIGURATION_PATHS.project);
+    await mkdir(path.dirname(unactivatedProject), { recursive: true });
+    await writeFile(unactivatedProject, 'unactivated project configuration\n', { flag: 'wx' });
+    expect(await rejectionReason(initializeProjectFromBundle(reconcile, source))).toMatchObject({
+      message:
+        'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
+    });
+    expect(await readFile(pendingPath)).toEqual(archivedIntent);
+    expect(await rejectionReason(readFile(agentsPath))).toMatchObject({ code: 'ENOENT' });
+    await rm(unactivatedProject);
+
+    const recovered = await expectAsyncReturned(() => initializeProjectFromBundle(reconcile, source));
     expect(recovered).toMatchObject({
       status: 'resumed_initialization',
       receipt: '.agent/runtime-initialization.v1.json',

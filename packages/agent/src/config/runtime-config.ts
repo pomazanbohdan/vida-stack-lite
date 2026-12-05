@@ -1015,10 +1015,12 @@ function assertConfiguredPaths(config: AgentRuntimeConfig): void {
   );
 }
 
+type RuntimeConfigReferenceObservation = Pick<SafeRepositoryObservation, 'fileExists' | 'readText'>;
+
 function assertRequiredRepositoryReferences(
   config: AgentRuntimeConfig,
   repositoryRoot: string,
-  access: SafeRepositoryObservation,
+  access: RuntimeConfigReferenceObservation,
 ): void {
   config.repository.root_markers.forEach((value) => {
     const target = resolveConfigPath(repositoryRoot, value, 'required marker ' + value);
@@ -1747,7 +1749,7 @@ function validateRuntimeConfigWithAccess(
   value: unknown,
   repositoryRoot: string | undefined,
   source: RuntimeConfigurationSource,
-  access: SafeRepositoryObservation | SafeRepositoryAccess | undefined,
+  access: RuntimeConfigReferenceObservation | undefined,
 ): AgentRuntimeConfig {
   assertCondition(
     source === CONFIG_FILE || source === PROJECT_CONFIGURATION_PATHS.project,
@@ -1836,6 +1838,25 @@ export function readRuntimeConfigurationForObservation(repositoryRoot: string): 
   });
 }
 
+/** Validate legacy references against the outputs verified by the pending initialization owner. */
+export function readRuntimeConfigurationForInitializationRecovery(
+  access: SafeRepositoryObservation,
+  missingOutputs: readonly { readonly output: string; readonly content: string }[],
+): AgentRuntimeConfig {
+  const root = access.repository_root;
+  const planned = new Map(missingOutputs.map(({ output, content }) => [resolveConfigPath(root, output), content]));
+  const references: RuntimeConfigReferenceObservation = {
+    fileExists(target, label) {
+      return access.fileExists(target, label) || planned.has(target);
+    },
+    readText(target, label) {
+      const content = planned.get(target);
+      return content !== undefined && !access.fileExists(target, label) ? content : access.readText(target, label);
+    },
+  };
+  return freezeJsonValue(readRuntimeConfigSnapshot(root, access, undefined, references).config);
+}
+
 /** Read and validate configured identity without creating repository CAS sidecars or granting config authority. */
 export function readRuntimeConfigIdentityForObservation(repositoryRoot: string): {
   readonly repository_id: string;
@@ -1894,6 +1915,7 @@ function readRuntimeConfigSnapshot(
   root: string,
   access: SafeRepositoryAccess | SafeRepositoryObservation,
   cached: CachedConfig | undefined,
+  legacyReferences: RuntimeConfigReferenceObservation = access,
 ): {
   readonly config: AgentRuntimeConfig;
   readonly source: RuntimeConfigurationSource;
@@ -1905,7 +1927,7 @@ function readRuntimeConfigSnapshot(
   const source = selection.source;
   const loaded =
     source === CONFIG_FILE
-      ? readLegacyRuntimeConfiguration(access, root, cached)
+      ? readLegacyRuntimeConfiguration(access, root, cached, legacyReferences)
       : readProjectRuntimeConfiguration(projectFiles, root, selection, cached);
   assertConsumerConfigurationInactive(access);
   assertCondition(
@@ -2049,6 +2071,7 @@ function readLegacyRuntimeConfiguration(
   access: SafeRepositoryAccess | SafeRepositoryObservation,
   root: string,
   cached: CachedConfig | undefined,
+  references: RuntimeConfigReferenceObservation,
 ): {
   readonly source_digest: string;
   readonly config: AgentRuntimeConfig;
@@ -2061,7 +2084,12 @@ function readLegacyRuntimeConfiguration(
     source_digest: sourceDigest,
     config: cacheMatches(cached, sourceDigest)
       ? cached!.config
-      : validateRuntimeConfigWithAccess(parseRuntimeConfigDocument(bytes.toString('utf8')), root, CONFIG_FILE, access),
+      : validateRuntimeConfigWithAccess(
+          parseRuntimeConfigDocument(bytes.toString('utf8')),
+          root,
+          CONFIG_FILE,
+          references,
+        ),
   };
 }
 
