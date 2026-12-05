@@ -487,11 +487,17 @@ function readPreparationDisposition(root: string, intent: PreparationIntent): Pr
 }
 
 /** Resume only exact before/after images. An uncertain worker is never launched here. */
-export function resumeReleasePreparation(root: string): PreparedRelease | null {
+export function resumeReleasePreparation(
+  root: string,
+  successor?: Readonly<{ predecessor: string; commit: string }>,
+): PreparedRelease | null {
   const file = releasePath(root, intentPath, true);
   if (!existsSync(file)) return null;
   const { bytes, intent } = readIntent(root, file);
-  if (intent.targets.length === 4) {
+  if (successor) {
+    const witness = referencedRevision(intent, successor.predecessor, successor.commit);
+    verifySupersededPreparation(root, intent, witness);
+  } else if (intent.targets.length === 4) {
     const metadata = intent.targets[1];
     requireRelease(metadata, 'preparation metadata missing');
     const witness: unknown = JSON.parse(decodeImage(metadata.after).toString('utf8'));
@@ -512,6 +518,11 @@ export function resumeReleasePreparation(root: string): PreparedRelease | null {
   };
   // Validate the whole set before the first write; recheck each target at publication.
   intent.targets.forEach((target) => currentImage(target));
+  if (successor)
+    requireRelease(
+      readReleaseBytes(root, intentPath, byteLimit).equals(bytes),
+      'preparation successor intent changed before replay; preserve UNKNOWN',
+    );
   releaseDirectory(root, `.agent/work/agent-local-release/${intent.prepared.operation_id}`);
   releaseDirectory(root, `.tmp/releases/${intent.prepared.operation_id}`);
   for (const target of intent.targets) {
@@ -732,11 +743,8 @@ export function prepareCommittedSourceSuccessor(root: string, predecessor: strin
         !existsSync(releasePath(root, '.vida/project.yaml', true)),
         'independent successor does not support initialized service custody',
       );
-      const pendingIntent = releasePath(root, intentPath, true);
-      if (existsSync(pendingIntent)) {
-        referencedRevision(readIntent(root, pendingIntent).intent, predecessor, commit);
-        return resumeReleasePreparation(root);
-      }
+      const resumed = resumeReleasePreparation(root, { predecessor, commit });
+      if (resumed) return resumed;
       const pointer = readReleaseBytes(root, pendingPath);
       const pending = parsePreparedRelease(JSON.parse(pointer.toString('utf8')));
       if (pending.operation_id !== predecessor) {
