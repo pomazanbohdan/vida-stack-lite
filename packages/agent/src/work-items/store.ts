@@ -538,15 +538,14 @@ function readListedJournal(access: SafeRepositoryAccess, p: ReturnType<typeof pa
   if (raw === null) throw new TypeError(`listed operation journal is missing: ${name}`);
   return parseJournal(raw, target, p);
 }
-async function saveJournal(
+async function replaceJournal(
   binding: LocalWorkItemBinding,
   path: string,
-  currentRaw: string | null,
+  currentRaw: string,
   next: Journal,
 ): Promise<string> {
   const text = `${json(next)}\n`;
-  if (currentRaw === null) await writeNew(binding.access, path, text);
-  else await replace(binding.access, path, currentRaw, text);
+  await replace(binding.access, path, currentRaw, text);
   return text;
 }
 function matchesMutationPostimage(
@@ -817,7 +816,7 @@ async function publishReservedRecord(
     return reconcileJournal(journal, 'journal postimage does not match its recorded request');
   let publishingRaw: string;
   try {
-    publishingRaw = await saveJournal(binding, journalPath, raw, {
+    publishingRaw = await replaceJournal(binding, journalPath, raw, {
       ...journal,
       initializes_store: undefined,
       phase: 'publishing',
@@ -875,13 +874,16 @@ async function finishJournalPublication(
   if (selected?.text !== record.text) return reconcileJournal(journal, 'record changed before index publication');
   try {
     await publishIndex(binding, p, records);
-    if (journal.status !== 'applied')
-      await saveJournal(binding, journalPath, record.journalRaw, {
+    if (journal.status !== 'applied') {
+      if (read(binding.access, recordPath) !== record.text)
+        return reconcileJournal(journal, 'record changed before journal completion');
+      await replaceJournal(binding, journalPath, record.journalRaw, {
         ...journal,
         initializes_store: undefined,
         status: 'applied',
         phase: 'published',
       });
+    }
   } catch {
     return reconcileJournal(journal, 'index or journal publication outcome is uncertain');
   }

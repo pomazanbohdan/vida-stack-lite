@@ -554,6 +554,65 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native keeps WorkItem publication pending when the record changes during index repair',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'pending-index-repair', type_code: 'TASK', title: 'Verified task' };
+    const interrupted = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target.startsWith('work/items/')) throw new Error('interrupted after publishing the record');
+      },
+    });
+    expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
+    const operation = journalPath(request.operation_id);
+    const pending = access.readText(operation, 'pending publication journal');
+    const journal = objectFromJson(pending);
+    expect(journal).toMatchObject({ status: 'pending', phase: 'publishing' });
+    if (typeof journal.item_id !== 'string') throw new Error('Missing pending WorkItem identity');
+    const recordPath = `work/items/${journal.item_id}.md`;
+    const indexPath = 'work/index.md';
+    expect(access.fileExists(indexPath, 'index is still missing')).toBe(false);
+    const original = access.readText(recordPath, 'published WorkItem preimage');
+    const edited = original.replace('title: Verified task', 'title: Modified task');
+    expect(edited).not.toBe(original);
+    expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(original));
+    const counter = access.readText(counterPath, 'reserved counter preimage');
+    let changed = false;
+    const duringIndex = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target !== indexPath || changed) return;
+        await access.replaceAtomicAsync(recordPath, digest(original), edited, 'controlled edit after index repair');
+        changed = true;
+      },
+    });
+    const refused = await resumeLocalWorkItemOperation(duringIndex, request.operation_id);
+    const retained = access.readText(operation, 'retained pending publication');
+    expect({ changed, result: refused.status, journal: objectFromJson(retained).status }).toEqual({
+      changed: true,
+      result: 'needs_reconciliation',
+      journal: 'pending',
+    });
+    expect(retained).toBe(pending);
+    expect(access.readText(counterPath, 'preserved counter')).toBe(counter);
+    expect(access.readText(recordPath, 'preserved external edit')).toBe(edited);
+    const index = access.readText(indexPath, 'published index witness');
+    expect(index).toContain(`[REPO-DEMO-TASK-1](items/${journal.item_id}.md) — Verified task`);
+
+    await access.replaceAtomicAsync(recordPath, digest(edited), original, 'restore the recorded WorkItem');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: journal.item_id, number: 1 },
+    });
+    expect(access.readText(counterPath, 'no new allocation on recovery')).toBe(counter);
+    expect(access.readText(indexPath, 'preserved index on recovery')).toBe(index);
+  },
+  { timeout_ms: 30_000 },
+);
+
+localWorkItemTest(
   'native refuses policy and owner drift during recovery',
   async () => {
     const fixture = await createLocalWorkItemFixture();

@@ -184,8 +184,9 @@ On Bun 1.4.5, Linux passed 20 recovery cases and 12 store cases. Windows
 passed the three refusal cases and the reserved-create recovery case.
 
 WorkItem history retry derives the index from one inventory that matches
-the verified record bytes. Recovery rereads the operation record after
-index and journal publication before reporting success.
+the verified record bytes. Pending operations recheck the record after
+index publication before marking the journal applied. Recovery checks
+the record again after journal publication before reporting success.
 On Bun 1.4.5, Linux passed 21 recovery cases and 12 store cases. Windows
 passed controls for record drift, completed history retry and recovery
 after derived index publication.
