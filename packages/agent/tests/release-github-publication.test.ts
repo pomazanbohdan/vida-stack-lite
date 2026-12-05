@@ -21,6 +21,7 @@ import {
   publicationFailureReason,
   publishGitHubRelease,
   observePublishedRelease,
+  observeNativePairReplacementFence,
   type PublicationAPI,
   type PublicationAsset,
   type PublicationClaim,
@@ -48,6 +49,158 @@ const identity: PublicationIdentity = {
   source_binding: 'b'.repeat(64),
 };
 const taggerDate = '2026-10-30T12:00:00Z';
+const retirementWorkflow = '/actions/workflows/374583166';
+const firstRetirementRunPage = `${retirementWorkflow}/runs?per_page=100&page=1`;
+const lastRetirementRunPage = `${retirementWorkflow}/runs?per_page=100&page=2`;
+const retirementRule = {
+  id: 104,
+  source_type: 'Repository',
+  source: 'pomazanbohdan/vida-stack-lite',
+  target: 'tag',
+  enforcement: 'active',
+  bypass_actors: [],
+  conditions: { ref_name: { include: ['refs/tags/v0.1.6'], exclude: [] } },
+  rules: [{ type: 'creation' }],
+};
+
+function retirementProvider(version = identity.version, override?: (suffix: string) => Response | undefined) {
+  const calls: string[] = [];
+  const fetcher = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const root = 'https://api.github.com/repos/pomazanbohdan/vida-stack-lite';
+    assert.ok(url.href === root || url.href.startsWith(root + '/'));
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture-read-token');
+    const suffix = url.href.slice(root.length);
+    calls.push(suffix);
+    const replacement = override?.(suffix);
+    if (replacement) return Promise.resolve(replacement);
+    const response = (() => {
+      switch (suffix) {
+        case '':
+          return Response.json({
+            id: 1340911900,
+            full_name: 'pomazanbohdan/vida-stack-lite',
+            default_branch: 'main',
+            permissions: { push: true },
+          });
+        case retirementWorkflow:
+          return Response.json({
+            id: 374583166,
+            path: '.github/workflows/agent-native-delivery.yml',
+            state: 'disabled_manually',
+          });
+        case '/actions/variables/VIDA_NATIVE_CI_ENABLED':
+          return Response.json({ name: 'VIDA_NATIVE_CI_ENABLED', value: 'false' });
+        case '/rulesets/104':
+          return Response.json({
+            ...retirementRule,
+            conditions: { ref_name: { include: [`refs/tags/v${version}`], exclude: [] } },
+          });
+        case firstRetirementRunPage: {
+          const runs = Array.from({ length: 100 }, (_, offset) => ({
+            id: offset + 1,
+            workflow_id: 374583166,
+            head_sha: identity.source_commit,
+            status: 'completed',
+          }));
+          return Response.json(
+            { total_count: 101, workflow_runs: runs },
+            { headers: { Link: `<${root}${lastRetirementRunPage}>; rel="next"` } },
+          );
+        }
+        case lastRetirementRunPage:
+          return Response.json({
+            total_count: 101,
+            workflow_runs: [{ id: 101, workflow_id: 374583166, head_sha: identity.source_commit, status: 'completed' }],
+          });
+        case '/releases?per_page=100&page=1':
+          return Response.json([{ id: 31, tag_name: 'v0.1.5', draft: false }]);
+        default:
+          assert.match(suffix, /^(?:\/git\/ref\/tags\/v\d+\.\d+\.\d+|\/actions\/variables\/VIDA_NATIVE_CI_ADMISSION)$/);
+          return new Response(null, { status: 404 });
+      }
+    })();
+    return Promise.resolve(response);
+  };
+  return { calls, fetcher: Object.assign(fetcher, { preconnect: () => undefined }) };
+}
+
+describe('issued native pair retirement fence', () => {
+  const retirement = {
+    operation_id: identity.operation_id,
+    version: identity.version,
+    pair_digest: 'e'.repeat(64),
+    ruleset_id: 104,
+  };
+
+  test('checks the bound ruleset and every visible run without disqualifying a completed old run', async () => {
+    const { calls, fetcher } = retirementProvider();
+    const api = createPublishedReleaseReadClient('fixture-read-token', fetcher);
+    assert.deepEqual(await observeNativePairReplacementFence(api, retirement, '0.1.7'), {
+      workflow_id: 374583166,
+      run_count: 101,
+      release_count: 1,
+    });
+    assert.equal(calls.filter((call) => call === firstRetirementRunPage).length, 1);
+    assert.equal(calls.filter((call) => call === lastRetirementRunPage).length, 1);
+    assert.equal(calls.filter((call) => call === '/rulesets/104').length, 2);
+    assert.equal(calls.at(-1), '/rulesets/104');
+    await assert.rejects(api.json('GET', firstRetirementRunPage), /GitHub pagination incomplete/);
+  });
+
+  for (const check of [
+    {
+      suffix: '/rulesets/104',
+      reply: { ...retirementRule, bypass_actors: [{ actor_id: 41 }] },
+      error: /without bypass/,
+    },
+    { suffix: '/rulesets/104', reply: { ...retirementRule, enforcement: 'evaluate' }, error: /active creation/ },
+    {
+      suffix: lastRetirementRunPage,
+      reply: {
+        total_count: 101,
+        workflow_runs: [{ id: 101, workflow_id: 374583166, head_sha: identity.source_commit, status: 'queued' }],
+      },
+      error: /unfinished runs/,
+    },
+    {
+      suffix: lastRetirementRunPage,
+      reply: { total_count: 102, workflow_runs: [] },
+      error: /run census is incomplete/,
+    },
+    {
+      suffix: '/releases?per_page=100&page=1',
+      reply: [{ id: 31, tag_name: 'v0.1.7', draft: true }],
+      error: /release or draft/,
+    },
+    { suffix: '/git/ref/tags/v0.1.6', reply: { ref: 'refs/tags/v0.1.6' }, error: /tag exists/ },
+  ]) {
+    test(`refuses ${check.suffix} with ${check.error.source}`, async () => {
+      const { fetcher } = retirementProvider(identity.version, (suffix) =>
+        suffix === check.suffix ? Response.json(check.reply) : undefined,
+      );
+      const api = createPublishedReleaseReadClient('fixture-read-token', fetcher);
+      await assert.rejects(observeNativePairReplacementFence(api, retirement, '0.1.7'), check.error);
+    });
+  }
+
+  test('refuses version reuse and a workflow that reactivates during the census', async () => {
+    let reads = 0;
+    const { calls, fetcher } = retirementProvider(identity.version, (suffix) =>
+      suffix === retirementWorkflow && ++reads === 2 ? Response.json({ state: 'active' }) : undefined,
+    );
+    const api = createPublishedReleaseReadClient('fixture-read-token', fetcher);
+    await assert.rejects(observeNativePairReplacementFence(api, retirement, retirement.version), /next patch version/);
+    assert.deepEqual(calls, []);
+    await assert.rejects(
+      observeNativePairReplacementFence(api, retirement, '0.1.7'),
+      /workflow must be manually disabled/,
+    );
+  });
+});
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -519,9 +672,11 @@ describe('published version baseline', () => {
       await assert.rejects(releaseMain(['--issue-native-pair', predecessor.operation_id], root), /Usage:/);
       let observedRequests = 0;
       let changeJournalDuringRead: (() => void) | undefined;
+      let fence: ReturnType<typeof retirementProvider> | undefined;
       const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
         observedRequests++;
         changeJournalDuringRead?.();
+        if (fence) return fence.fetcher(input, init);
         const url = new URL(input instanceof Request ? input.url : input);
         const prefix = '/repos/pomazanbohdan/vida-stack-lite';
         assert.equal(url.origin, 'https://api.github.com');
@@ -627,10 +782,49 @@ describe('published version baseline', () => {
       await assert.rejects(issue(successor.operation_id), /request operation differs/);
       const requests = await issue(current.operation_id);
       assert.ok(requests !== null && 'windows' in requests && 'linux' in requests);
+      assert.ok(isRecord(requests.linux) && typeof requests.linux.request_id === 'string');
       await assert.rejects(
         releaseMain(['--prepare-independent-successor', current.operation_id, revisedSource], root),
         /worker, request, or archive custody/,
       );
+      const inspect = () => releaseMain(['--inspect-native-pair-retirement', current.operation_id, '104'], root);
+      const sealedPath = path.join(root, custody, current.operation_id, 'native-pair.json');
+      const beforeSeal = readFileSync(sealedPath);
+      const pendingAfterIssue = readFileSync(pendingPath);
+      fence = retirementProvider(current.version);
+      let receiptReads = 0;
+      const capture = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+        if (args[0] === root && args[1] === `${custody}/${current.operation_id}/preparation.json`) receiptReads++;
+        return originalRead(...args);
+      });
+      const proof = await inspect().finally(() => capture.mockRestore());
+      assert.ok(proof && 'historical_outcome' in proof);
+      assert.equal(proof.historical_outcome, 'UNKNOWN');
+      assert.equal(proof.successor_version, '0.1.8');
+      assert.equal(receiptReads, 2);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+      assert.deepEqual(readFileSync(sealedPath), beforeSeal);
+
+      const previousCalls = fence.calls.length;
+      const result = `${custody}/${current.operation_id}/ci/${requests.linux.request_id}/result.json`;
+      write(result, '{}');
+      try {
+        await assert.rejects(inspect(), /existing CI result or foreign request custody/);
+        assert.equal(fence.calls.length, previousCalls);
+      } finally {
+        unlinkSync(path.join(root, result));
+      }
+      changeJournalDuringRead = () => {
+        changeJournalDuringRead = undefined;
+        writeFileSync(sealedPath, Buffer.concat([beforeSeal, Buffer.from('\n')]));
+      };
+      try {
+        await assert.rejects(inspect(), /native pair selection bytes differ/);
+        assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+      } finally {
+        changeJournalDuringRead = undefined;
+        writeFileSync(sealedPath, beforeSeal);
+      }
       for (const [name, bytes] of successorImages) {
         assert.deepEqual(readFileSync(path.join(root, successorRoot, name)), bytes);
       }

@@ -1306,6 +1306,14 @@ retried under the existing producer and publisher custody checks. Replacement
 of an issued predecessor still requires independently verified provider fencing
 and reconciliation of earlier runs and publication objects.
 
+Read-only retirement inspection for an issued committed native pair binds
+its preparation and request digests to a current GitHub observation. The
+observation requires an active, no-bypass creation restriction on the
+predecessor's exact tag, disabled legacy and current dispatch, a terminal
+workflow census, and absent tag and release objects for the predecessor and
+the proposed next patch. Its historical outcome remains `UNKNOWN`. A new
+preparation requires its own authorized transition and current fence check.
+
 The pending, per-operation and successful receipts use the strict current
 `VidaLocalReleaseState/v1` contract: package version, operation identity and
 status are required; worker PID, timing, source/archive bindings, exact npm

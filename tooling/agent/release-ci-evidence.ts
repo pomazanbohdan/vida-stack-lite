@@ -49,6 +49,7 @@ import {
 } from '../../packages/agent/bin/repair-release-retarget.ts';
 import {
   assertUnsealedReleaseSourceAllowed,
+  inspectIssuedNativePairPreparation,
   readCommittedReleaseRecipe,
 } from '../../packages/agent/bin/release-preparation.ts';
 
@@ -1013,8 +1014,18 @@ function nativePairRequest(
 export function readNativePairSelection(
   root: string,
   operation: string,
-  purpose: 'intake' | 'historical' = 'intake',
-): NativePairSelectionContext | null {
+  purpose: 'retirement',
+): (NativePairSelectionContext & { preparationDigest: string }) | null;
+export function readNativePairSelection(
+  root: string,
+  operation: string,
+  purpose?: 'intake' | 'historical',
+): NativePairSelectionContext | null;
+export function readNativePairSelection(
+  root: string,
+  operation: string,
+  purpose: 'intake' | 'historical' | 'retirement' = 'intake',
+): (NativePairSelectionContext & { preparationDigest?: string }) | null {
   const bytes = nativePairSelectionBytes(root, operation);
   if (bytes === null) {
     assertUnsealedReleaseSourceAllowed(root, operation);
@@ -1022,8 +1033,8 @@ export function readNativePairSelection(
   }
   const selection = parseNativePairSelectionValue(parseJSON(bytes.toString('utf8')), operation);
   check(bytes.equals(Buffer.from(canonicalJSON(selection))), 'native pair selection bytes differ');
-  if (purpose === 'intake') {
-    assertNativePairJournals(root, operation, selection.version);
+  if (purpose === 'intake') assertNativePairJournals(root, operation, selection.version);
+  if (purpose !== 'historical') {
     const identity = readRuntimeConfigIdentityForObservation(root);
     check(
       identity.repository_id === 'vida-agent' &&
@@ -1032,15 +1043,38 @@ export function readNativePairSelection(
       'approved repository project identity differs',
     );
   }
-  assertNativePairOperation(root, operation, selection.version);
-  const recipe = readCommittedReleaseRecipe(root, {
-    operation_id: operation,
-    version: selection.version,
-  });
+  const preparation =
+    purpose === 'retirement' ? inspectIssuedNativePairPreparation(root, operation, selection.version) : null;
+  if (!preparation) assertNativePairOperation(root, operation, selection.version);
+  const recipe =
+    preparation?.recipe ??
+    readCommittedReleaseRecipe(root, {
+      operation_id: operation,
+      version: selection.version,
+    });
   assertCompleteNativePairRequestNamespace(root, selection);
   const linux = nativePairRequest(root, selection, 'linux');
   const windows = nativePairRequest(root, selection, 'windows');
-  return { selection, linux, windows, recipe };
+  const result = { selection, linux, windows, recipe };
+  if (!preparation) return result;
+  assertNativePairOnlyIssuedRequests(root, result);
+  return { ...result, preparationDigest: preparation.preparationDigest };
+}
+
+function assertNativePairOnlyIssuedRequests(root: string, context: NativePairSelectionContext): void {
+  const { selection, recipe } = context;
+  check(
+    recipe !== null && recipe.expected_source_binding === selection.source_binding,
+    'native pair retirement requires a committed preparation',
+  );
+  for (const id of [selection.linux_request_id, selection.windows_request_id]) {
+    const relative = path.posix.dirname(requestPath(selection.operation_id, id));
+    const entries = readdirSync(releasePath(root, relative), { withFileTypes: true });
+    check(
+      entries.length === 1 && entries[0]?.name === 'request.json' && entries[0].isFile(),
+      'native pair retirement has existing CI result or foreign request custody',
+    );
+  }
 }
 
 function assertNativePairCommittedManifest(

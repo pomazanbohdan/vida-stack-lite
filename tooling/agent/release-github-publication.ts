@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { parseReleaseVersion, releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
 import type { CIDeliveryRequest } from './release-ci-evidence.ts';
 import { validateCIDeliveryRequest } from './release-ci-evidence.ts';
 
@@ -33,6 +33,18 @@ export interface PublicationReadAPI {
   json(method: 'GET', suffix: string, body?: undefined, allow404?: boolean): Promise<unknown>;
   download(assetId: number): Promise<Buffer>;
 }
+
+export interface NativePairFenceReadAPI {
+  json: PublicationReadAPI['json'];
+  page(suffix: string): Promise<{ value: unknown; hasNext: boolean }>;
+}
+
+export type NativePairRetirement = {
+  operation_id: string;
+  version: string;
+  pair_digest: string;
+  ruleset_id: number;
+};
 
 type Release = {
   id: number;
@@ -268,6 +280,148 @@ async function findListedRelease(api: PublicationReadAPI, tag: string): Promise<
     match = parseRelease(entry);
   }
   return match;
+}
+
+const deliveryWorkflowId = 374583166;
+const deliveryWorkflowPath = '.github/workflows/agent-native-delivery.yml';
+const censusPageSize = 100;
+const censusPageLimit = 100;
+
+async function assertNativePairDispatchDisabled(api: NativePairFenceReadAPI): Promise<void> {
+  const workflow = record(await api.json('GET', `/actions/workflows/${deliveryWorkflowId}`));
+  if (
+    workflow.id !== deliveryWorkflowId ||
+    workflow.path !== deliveryWorkflowPath ||
+    workflow.state !== 'disabled_manually'
+  )
+    fail('native delivery workflow must be manually disabled');
+  const [legacy, admission] = await Promise.all([
+    api.json('GET', '/actions/variables/VIDA_NATIVE_CI_ENABLED'),
+    api.json('GET', '/actions/variables/VIDA_NATIVE_CI_ADMISSION', undefined, true),
+  ]);
+  const flag = record(legacy);
+  if (flag.name !== 'VIDA_NATIVE_CI_ENABLED' || flag.value !== 'false') fail('legacy native delivery must be disabled');
+  if (admission !== null) fail('native delivery dispatch admission must be cleared');
+}
+
+async function countClosedNativeDeliveryRuns(api: NativePairFenceReadAPI): Promise<number> {
+  const ids = new Set<number>();
+  let expected: number | undefined;
+  for (let page = 1; page <= censusPageLimit; page++) {
+    const suffix = `/actions/workflows/${deliveryWorkflowId}/runs?per_page=${censusPageSize}&page=${page}`;
+    const response = await api.page(suffix);
+    const { total_count: total, workflow_runs: runs } = record(response.value);
+    if (
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      total > censusPageSize * censusPageLimit ||
+      (expected !== undefined && total !== expected) ||
+      !Array.isArray(runs) ||
+      runs.length !== Math.min(censusPageSize, total - ids.size)
+    )
+      fail('native delivery run census is incomplete');
+    expected = total;
+    for (const item of runs) {
+      const run = record(item);
+      const id = numberField(run.id, 'workflow run id');
+      if (
+        ids.has(id) ||
+        run.workflow_id !== deliveryWorkflowId ||
+        typeof run.head_sha !== 'string' ||
+        !sha40.test(run.head_sha)
+      )
+        fail('native delivery run census differs');
+      if (run.status !== 'completed') fail('native delivery has unfinished runs');
+      ids.add(id);
+    }
+    if (response.hasNext !== ids.size < expected) fail('native delivery run pagination differs');
+    if (!response.hasNext) return ids.size;
+  }
+  return fail('native delivery run census exceeds its bound');
+}
+
+async function countReleasesWithoutTags(api: NativePairFenceReadAPI, tags: readonly string[]): Promise<number> {
+  const ids = new Set<number>();
+  for (let page = 1; page <= censusPageLimit; page++) {
+    const response = await api.page(`/releases?per_page=${censusPageSize}&page=${page}`);
+    if (!Array.isArray(response.value) || response.value.length > censusPageSize) fail('release census invalid');
+    for (const item of response.value) {
+      const release = record(item);
+      const id = numberField(release.id, 'release id');
+      if (ids.has(id) || typeof release.tag_name !== 'string' || typeof release.draft !== 'boolean')
+        fail('release census differs');
+      if (tags.includes(release.tag_name)) fail('native pair retirement tag has a GitHub release or draft');
+      ids.add(id);
+    }
+    if (!response.hasNext) return ids.size;
+    if (response.value.length !== censusPageSize) fail('release census is incomplete');
+  }
+  return fail('release census exceeds its bound');
+}
+
+async function assertRetiredTagProtected(api: NativePairFenceReadAPI, tag: string, rulesetId: number): Promise<void> {
+  const rule = record(await api.json('GET', `/rulesets/${rulesetId}`));
+  const selector = record(record(rule.conditions).ref_name);
+  if (
+    rule.id !== rulesetId ||
+    rule.source_type !== 'Repository' ||
+    rule.source !== 'pomazanbohdan/vida-stack-lite' ||
+    rule.target !== 'tag' ||
+    rule.enforcement !== 'active' ||
+    !Array.isArray(rule.bypass_actors) ||
+    rule.bypass_actors.length !== 0 ||
+    !Array.isArray(selector.include) ||
+    selector.include.length !== 1 ||
+    selector.include[0] !== `refs/tags/${tag}` ||
+    !Array.isArray(selector.exclude) ||
+    selector.exclude.length !== 0 ||
+    !Array.isArray(rule.rules) ||
+    !rule.rules.some((entry: unknown) => isRecord(entry) && entry.type === 'creation')
+  )
+    fail('retired tag must have an active creation restriction without bypass');
+}
+
+/** Check current publication exclusion while preserving the predecessor's historical outcome. */
+export async function observeNativePairReplacementFence(
+  api: NativePairFenceReadAPI,
+  retirement: NativePairRetirement,
+  successorVersion: string,
+): Promise<{ workflow_id: number; run_count: number; release_count: number }> {
+  const { operation_id, version, pair_digest, ruleset_id } = retirement;
+  const parsed = parseReleaseVersion(version);
+  if (
+    !safeOperation.test(operation_id) ||
+    !sha64.test(pair_digest) ||
+    !parsed ||
+    parsed.patch >= Number.MAX_SAFE_INTEGER ||
+    successorVersion !== `${parsed.major}.${parsed.minor}.${parsed.patch + 1}` ||
+    !Number.isSafeInteger(ruleset_id) ||
+    ruleset_id < 1
+  )
+    fail('native pair retirement requires the next patch version and exact tag ruleset');
+  const repository = record(await api.json('GET', ''));
+  if (
+    repository.id !== 1340911900 ||
+    repository.full_name !== 'pomazanbohdan/vida-stack-lite' ||
+    repository.default_branch !== 'main' ||
+    record(repository.permissions).push !== true
+  )
+    fail('native delivery repository or draft visibility differs');
+  await assertNativePairDispatchDisabled(api);
+  const oldTag = `v${version}`;
+  const newTag = `v${successorVersion}`;
+  await assertRetiredTagProtected(api, oldTag, ruleset_id);
+  const [oldRef, newRef, runs, releases] = await Promise.all([
+    api.json('GET', `/git/ref/tags/${oldTag}`, undefined, true),
+    api.json('GET', `/git/ref/tags/${newTag}`, undefined, true),
+    countClosedNativeDeliveryRuns(api),
+    countReleasesWithoutTags(api, [oldTag, newTag]),
+  ]);
+  if (oldRef !== null || newRef !== null) fail('native pair retirement tag exists on GitHub');
+  await assertNativePairDispatchDisabled(api);
+  await assertRetiredTagProtected(api, oldTag, ruleset_id);
+  return { workflow_id: deliveryWorkflowId, run_count: runs, release_count: releases };
 }
 
 function assertRelease(release: Release, id: PublicationIdentity, body: string, draft: boolean): void {

@@ -480,6 +480,19 @@ disabling stops new runs and leaves existing runs to settle. A rerun retains its
 original commit and ref. [Disable a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) ·
 [Rerun identity](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
+Inspect the prerequisites for retiring an issued native pair with
+`bun run release:local -- --inspect-native-pair-retirement PENDING_OPERATION RULESET_ID`.
+Use the active repository ruleset that restricts creation of the exact old
+release tag and has an empty bypass list. Keep that restriction in force
+through later publication. [GitHub ruleset creation restriction](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#restrict-creations)
+
+The read-only inspection checks the pending preparation and both requests,
+verifies that the workflow is manually disabled and
+`VIDA_NATIVE_CI_ADMISSION` is absent, and checks every visible run for terminal
+status. The provider must expose drafts to the authenticated reader. The old and proposed tags
+must be absent from both refs and releases. The result gives the next patch
+version and retains the predecessor outcome as `UNKNOWN`.
+
 For a PATCH successor to a verified publication, prepare the reviewed
 pre-version commit descended from the published release commit with
 `bun run release:local -- --prepare-after-publication OP BASE_COMMIT`.

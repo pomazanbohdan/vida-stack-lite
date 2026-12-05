@@ -13,6 +13,7 @@ import {
   publicationFailureReason,
   publishGitHubRelease,
   type PublicationAPI,
+  type NativePairFenceReadAPI,
   type PublicationReadAPI,
   type PublicationProducer,
 } from './release-github-publication.ts';
@@ -166,9 +167,12 @@ async function readBoundedStorageAsset(fetcher: Fetch, location: string): Promis
     owner.abort();
   }
 }
-async function jsonResponse(res: Response): Promise<unknown> {
-  const links = res.headers.get('link');
-  need(!links || !/rel="?next"?/i.test(links), 'GitHub pagination incomplete');
+function hasNextJsonPage(res: Response): boolean {
+  return /rel="?next"?/i.test(res.headers.get('link') ?? '');
+}
+
+async function jsonResponse(res: Response, allowPage = false): Promise<unknown> {
+  need(allowPage || !hasNextJsonPage(res), 'GitHub pagination incomplete');
   const bytes = await bodyBytes(res, 8 * 1024 * 1024);
   try {
     const parsed: unknown = JSON.parse(bytes.toString('utf8'));
@@ -376,6 +380,28 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<unknow
   }
 }
 
+function gitHubJsonResponse(
+  fetcher: Fetch,
+  token: string,
+  method: 'GET' | 'POST' | 'PATCH',
+  suffix: string,
+  data?: unknown,
+): Promise<Response> {
+  const headers = new Headers({
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    Authorization: `Bearer ${token}`,
+  });
+  if (data !== undefined) headers.set('Content-Type', 'application/json');
+  return fetcher(apiBase + suffix, {
+    method,
+    headers,
+    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(300000),
+  });
+}
+
 function createNativeGitHubReleaseClient(
   token: string,
   fetcher: Fetch = fetch,
@@ -384,19 +410,7 @@ function createNativeGitHubReleaseClient(
   need(controlled(token), 'publisher token missing');
   return {
     async json(method, suffix, data, allow404 = false) {
-      const headers = new Headers({
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        Authorization: `Bearer ${token}`,
-      });
-      if (data !== undefined) headers.set('Content-Type', 'application/json');
-      const res = await fetcher(apiBase + suffix, {
-        method,
-        headers,
-        ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(300000),
-      });
+      const res = await gitHubJsonResponse(fetcher, token, method, suffix, data);
       if (allow404 && res.status === 404) return null;
       if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
       return jsonResponse(res);
@@ -445,12 +459,20 @@ function createNativeGitHubReleaseClient(
   };
 }
 
-export function createPublishedReleaseReadClient(token: string, fetcher: Fetch = fetch): PublicationReadAPI {
+export function createPublishedReleaseReadClient(
+  token: string,
+  fetcher: Fetch = fetch,
+): PublicationReadAPI & NativePairFenceReadAPI {
   const api = createNativeGitHubReleaseClient(token, fetcher, true);
   return {
     async json(method, suffix, body, allow404) {
       need(method === 'GET' && body === undefined, 'read-only transport rejected');
       return api.json('GET', suffix, undefined, allow404);
+    },
+    async page(suffix) {
+      const res = await gitHubJsonResponse(fetcher, token, 'GET', suffix);
+      if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+      return { value: await jsonResponse(res, true), hasNext: hasNextJsonPage(res) };
     },
     async download(id) {
       need(Number.isSafeInteger(id) && id > 0, 'asset id invalid');

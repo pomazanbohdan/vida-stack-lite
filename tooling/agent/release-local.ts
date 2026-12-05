@@ -3534,6 +3534,43 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
     true,
   );
 }
+async function inspectNativePairRetirement(root: string, operation: string, rulesetId: number) {
+  const pair = readNativePairSelection(root, operation, 'retirement');
+  if (!pair) throw new Error('Native pair retirement requires issued requests.');
+  const { selection } = pair;
+  const version = parseReleaseVersion(selection.version);
+  if (!version || version.patch >= Number.MAX_SAFE_INTEGER)
+    throw new Error('Native pair retirement successor version is unavailable.');
+  const successorVersion = `${version.major}.${version.minor}.${version.patch + 1}`;
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (!token) throw new Error('GitHub read token is required for native pair retirement inspection.');
+  const { createPublishedReleaseReadClient } = await import('./release-ci-publisher.ts');
+  const { observeNativePairReplacementFence } = await import('./release-github-publication.ts');
+  const retirement = {
+    operation_id: operation,
+    version: selection.version,
+    pair_digest: selection.digest,
+    ruleset_id: rulesetId,
+  };
+  const provider = await observeNativePairReplacementFence(
+    createPublishedReleaseReadClient(token),
+    retirement,
+    successorVersion,
+  );
+  const current = readNativePairSelection(root, operation, 'retirement');
+  if (!current || current.selection.digest !== selection.digest || current.preparationDigest !== pair.preparationDigest)
+    throw new Error('Native pair preparation changed during inspection; preserve UNKNOWN.');
+  return {
+    status: 'retirement_fence_observed',
+    ...retirement,
+    preparation_digest: pair.preparationDigest,
+    source_commit: selection.commit,
+    successor_version: successorVersion,
+    historical_outcome: 'UNKNOWN',
+    provider,
+  };
+}
+
 export function prepareIndependentSuccessor(root: string, predecessor: string) {
   return withReleaseAdmission(root, () => {
     if (!idPattern.test(predecessor)) throw new Error('Predecessor operation identity is invalid.');
@@ -5308,6 +5345,7 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
     '--prepare-after-disposition --proposal REL [--minor | --major | --version X.Y.Z] | ' +
     '--prepare-after-publication OP BASE_COMMIT | ' +
     '--prepare-independent-successor ID [VERSIONED_COMMIT] | ' +
+    '--inspect-native-pair-retirement ID RULESET_ID | ' +
     '--prepare-system-update | --pack ID | --pack-npm ID | --operation ID | --status ID | --issue-native-pair ID COMMIT | ' +
     '--stage-observe-native-pair OP SOURCE RUN ATTEMPT LREQ LART LZIP WREQ WART WZIP ACTOR | ' +
     '--qualify-published-pair OP RUN ATTEMPT';
@@ -5444,6 +5482,12 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   }
   if (args.length === 3 && args[0] === '--prepare-after-publication' && args[1] && args[2])
     return await prepareReleaseAfterPublication(issueRoot, args[1], args[2]);
+  if (args.length === 3 && args[0] === '--inspect-native-pair-retirement' && args[1] && args[2]) {
+    const rulesetId = Number(args[2]);
+    if (!/^[1-9]\d*$/.test(args[2]) || !Number.isSafeInteger(rulesetId))
+      throw new Error('Native pair retirement ruleset id is invalid.');
+    return inspectNativePairRetirement(issueRoot, args[1], rulesetId);
+  }
   if (args[0] === '--prepare-after-disposition') {
     const parsed = parseDispositionPreparationArgs(args.slice(1));
     const proposal = readDispositionProposal(repositoryRoot, parsed.proposalPath);

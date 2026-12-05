@@ -656,16 +656,25 @@ function committedPreparation(root: string, prepared: PreparationIdentity, inten
   return { recipe, witness };
 }
 
-function readUnissuedCommittedPreparation(root: string, prepared: PreparedRelease, pointer: Buffer) {
+function readSupersededCommittedPreparation(
+  root: string,
+  prepared: PreparedRelease,
+  pointer: Buffer,
+  custody: 'unissued' | 'native-pair' = 'unissued',
+) {
   const operationRoot = `${releaseRoot}/${prepared.operation_id}`;
   const entries = readdirSync(releasePath(root, operationRoot), { withFileTypes: true });
   const archiveRoot = releasePath(root, `.tmp/releases/${prepared.operation_id}`, true);
+  const expected =
+    custody === 'native-pair'
+      ? 'ci,committed-source.json,disposition.json,native-pair.json,preparation.json,release.json'
+      : 'committed-source.json,disposition.json,preparation.json,release.json';
   requireRelease(
-    entries.every((entry) => entry.isFile()) &&
+    entries.every((entry) => (entry.name === 'ci' ? entry.isDirectory() : entry.isFile())) &&
       entries
         .map((entry) => entry.name)
         .sort()
-        .join(',') === 'committed-source.json,disposition.json,preparation.json,release.json' &&
+        .join(',') === expected &&
       (!existsSync(archiveRoot) || readdirSync(archiveRoot).length === 0),
     'superseded preparation has worker, request, or archive custody; preserve UNKNOWN',
   );
@@ -696,6 +705,20 @@ function readUnissuedCommittedPreparation(root: string, prepared: PreparedReleas
   return { ...retained, preparationDigest: releaseDigest(bytes) };
 }
 
+export function inspectIssuedNativePairPreparation(root: string, operation: string, version: string) {
+  requireRelease(
+    !existsSync(releasePath(root, '.vida/project.yaml', true)) && !existsSync(releasePath(root, intentPath, true)),
+    'native pair retirement requires independent, settled preparation custody',
+  );
+  const pointer = readReleaseBytes(root, pendingPath);
+  const pending = parsePreparedRelease(JSON.parse(pointer.toString('utf8')));
+  requireRelease(
+    pending.operation_id === operation && pending.version === version,
+    'native pair retirement predecessor differs',
+  );
+  return readSupersededCommittedPreparation(root, pending, pointer, 'native-pair');
+}
+
 function verifyPublishedBaselineJournal(root: string, witness: Record<string, unknown>): void {
   const operation = witness.operation_id;
   requireRelease(typeof operation === 'string', 'published baseline operation missing');
@@ -706,7 +729,7 @@ function verifyPublishedBaselineJournal(root: string, witness: Record<string, un
   );
 }
 
-function supersedingWitness(retained: ReturnType<typeof readUnissuedCommittedPreparation>, sourceBinding: unknown) {
+function supersedingWitness(retained: ReturnType<typeof readSupersededCommittedPreparation>, sourceBinding: unknown) {
   return {
     ...retained.witness,
     current_source_binding: sourceBinding,
@@ -717,7 +740,7 @@ function supersedingWitness(retained: ReturnType<typeof readUnissuedCommittedPre
 function verifySupersededPreparation(root: string, intent: PreparationIntent, witness: Record<string, unknown>): void {
   const previous = decodeImage(intent.targets.at(-1)?.before);
   const superseded = parsePreparedRelease(JSON.parse(previous.toString('utf8')));
-  const retained = readUnissuedCommittedPreparation(root, superseded, previous);
+  const retained = readSupersededCommittedPreparation(root, superseded, previous);
   requireRelease(
     releaseJSON(supersedingWitness(retained, witness.current_source_binding)) === releaseJSON(witness),
     'superseded preparation changed; preserve the intent',
@@ -772,7 +795,7 @@ export function prepareCommittedSourceSuccessor(root: string, predecessor: strin
         verifySupersededPreparation(root, receipt, witness);
         return pending;
       }
-      const retained = readUnissuedCommittedPreparation(root, pending, pointer);
+      const retained = readSupersededCommittedPreparation(root, pending, pointer);
       requireRelease(commit !== retained.recipe.commit, 'unissued preparation Source is already selected');
       assertCommittedReleaseAncestry(root, retained.recipe.commit, commit);
       const prepared = { ...pending, operation_id: `local-${randomUUID()}` };
