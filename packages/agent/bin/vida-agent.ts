@@ -9,6 +9,7 @@ import {
   cliErrorResult,
   cliCommandEntrypoint,
   isInstallCheckCommand,
+  resolveCliCommand,
   type CliManifest,
 } from './cli-metadata.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
@@ -160,13 +161,17 @@ export async function main({
   exit?: Partial<Pick<NodeJS.Process, 'exitCode'>>;
 } = {}): Promise<void> {
   const context = cliContext();
-  const [command = '', ...args] = suppliedArgs;
+  const [suppliedCommand = '', ...args] = suppliedArgs;
   try {
     if (!context.embedded) resolvePinnedBun({ root: context.packageRoot, executable: process.execPath });
-    const metadata = cliMetadataResult([command, ...args], context.manifest);
-    if (metadata) output(metadata);
-    else if (command === 'instructions') output(instructionResult(context, args));
-    else if (context.embedded && isInstallCheckCommand(suppliedArgs)) {
+    const metadata = cliMetadataResult([suppliedCommand, ...args], context.manifest);
+    if (metadata) {
+      output(metadata);
+      return;
+    }
+    const command = resolveCliCommand(suppliedCommand, context.manifest);
+    if (command === 'instructions') output(instructionResult(context, args));
+    else if (context.embedded && isInstallCheckCommand(command, args)) {
       const { install } = await import('./install.ts');
       output(install(args));
     } else if (command === 'work-item' && !context.embedded) {

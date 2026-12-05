@@ -373,6 +373,15 @@ The maintained installer updated the effective Windows command to v0.1.29 in
 and recorded completed cleanup. [Publication readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-verified.json) ·
 [Windows receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/install-verified.json)
 
+The installed v0.1.29 refused a declared standalone CLI alias, and root help
+omitted the six compatibility aliases. The sealed Source `032814cd` contains
+the same omission. This Source correction carries the captured package bin
+entries into the standalone dispatcher. Canonical commands and declared
+aliases share the same resolution. The alias for `install --check` selects
+the discovery view. Formation and installed verification of the corrected
+candidate remain open. [Installed refusal](../../../.agent/work/t6-runtime-preflight-r64/help.stderr) ·
+[Generated Source entry check](../../../.agent/work/t6-runtime-preflight-r64/generated-help.terminal.json)
+
 The installed [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
 inspected the Agent store. The installed command resolved all six lifecycle
 instruction paths. [Installed readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/work-item-live-result.json)

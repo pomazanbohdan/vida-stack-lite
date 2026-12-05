@@ -73,25 +73,25 @@ export function cliCommandEntrypoint(command: string): string {
   return command + (typescriptCommands.has(command) ? '.ts' : '.mjs');
 }
 
-export function isInstallCheckCommand(argv: readonly string[]): boolean {
-  return argv.length === 2 && argv[0] === 'install' && argv[1] === '--check';
+export function isInstallCheckCommand(command: string, args: readonly string[]): boolean {
+  return command === 'install' && args.length === 1 && args[0] === '--check';
 }
 
 const commandDetailsByName: Readonly<Record<string, CliCommandDetail>> = cliCommandContracts;
 const developmentModes: Readonly<Record<string, DevelopmentMode>> = developmentControllerContract.modes;
+const entrypointCommand = (target: string) => path.basename(target, path.extname(target));
 const aliasesFor = (manifest: CliManifest) =>
   Object.entries(manifest?.bin ?? {}).map(([name, target]) => ({
     name,
     target,
-    command: name === manifest.name ? 'root' : path.basename(target, path.extname(target)),
+    command: name === manifest.name ? 'root' : entrypointCommand(target),
     primary: name === manifest.name,
   }));
-const commandAliasMap = (manifest: CliManifest) =>
-  new Map(
-    aliasesFor(manifest)
-      .filter((alias) => !alias.primary)
-      .map((alias) => [alias.name, alias.command]),
-  );
+
+export function resolveCliCommand(command: string, { name, bin }: CliManifest): string {
+  const target = bin && Object.hasOwn(bin, command) ? bin[command] : undefined;
+  return target !== undefined && command !== name ? entrypointCommand(target) : command;
+}
 
 function rootHelp(manifest: CliManifest) {
   return {
@@ -314,8 +314,7 @@ function rootHelpResult(argv: string[], manifest: CliManifest) {
 function resolveHelpRequest(argv: string[], manifest: CliManifest) {
   const [command = '', ...args] = argv;
   if (args[0] !== '--help') return undefined;
-  const commandAliases = commandAliasMap(manifest);
-  const canonical = commandAliases.get(command) ?? command;
+  const canonical = resolveCliCommand(command, manifest);
   if (!(cliCommandSet.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
   if (args.length > 4) throw Error('help accepts at most three nested selectors');
   const selectorLimit =
@@ -345,9 +344,10 @@ function helpResult(argv: string[], manifest: CliManifest) {
 }
 
 export function cliMetadataResult(argv: string[], manifest: CliManifest) {
-  const [command = '', ...args] = argv;
   const help = helpResult(argv, manifest);
   if (help !== undefined) return help;
+  const [suppliedCommand = '', ...args] = argv;
+  const command = resolveCliCommand(suppliedCommand, manifest);
   if (command === 'version') {
     if (args.length) throw Error('version accepts no arguments');
     return { schema: 'VidaAgentPackage/v1', name: manifest.name, version: manifest.version };
