@@ -2548,6 +2548,9 @@ same v1 in-memory model. Readers retain v1/v2 compatibility; publication uses v3
 Reject malformed, duplicated or unused entries, unresolved references, reordered
 or duplicate-path lists, and mismatched canonical list digests. Keep the existing
 32MiB read/publication limit and JSON-before-Markdown atomic recovery contract.
+The publisher flushes each staged file before rename. Windows uses the
+completed rename as the publication boundary. Linux also syncs the parent
+directory.
 Do not use an older controller that cannot read the current stored format.
 
 Root may use `repackContourProgressSnapshot(output)` from the maintained progress

@@ -95,6 +95,7 @@ function atomic(file: string, text: string): void {
     );
   }
   renameSync(temporary, file);
+  if (process.platform === 'win32') return;
   const directory = openSync(path.dirname(file), 'r');
   failure = undefined;
   try {
