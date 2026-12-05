@@ -399,6 +399,9 @@ state without creating reader sidecars. They grant neither a multi-file snapshot
 nor write authority. The operation lock, maintenance fence and actual writer CAS
 remain required; capture errors preserve the existing failure/UNKNOWN handling.
 The Windows provider retains its declared best-effort capture profile.
+Provider checks require own data descriptors for the module binding getter
+and its pinned native methods. They refuse substituted accessors without
+invoking them.
 The optional Windows large-file custody capability observes one regular,
 single-link file up to 64 MiB as its identity, exact size and SHA-256. Its
 no-replace move snapshots and validates the caller's expected tuple before

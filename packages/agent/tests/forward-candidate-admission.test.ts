@@ -418,6 +418,24 @@ const nativeDenials: readonly [string, string, string, number][] = [
     "false || process.platform !== 'win32'",
     1,
   ],
+  [
+    'Windows native methods read through accessors',
+    'Object.getOwnPropertyDescriptor(binding, key)?.value',
+    'binding[key]',
+    1,
+  ],
+  [
+    'missing original Windows binding getter check',
+    'expectedGetter !== undefined && getter !== expectedGetter',
+    'false',
+    1,
+  ],
+  [
+    'unsealed Windows method list reference',
+    'let qualifiedWindowsBinding: WindowsNativeBinding | undefined;',
+    'windowsNativeMethods.reverse();\nlet qualifiedWindowsBinding: WindowsNativeBinding | undefined;',
+    1,
+  ],
   ['foreign digest map', "} from './fs-safe-attestation.js';", "} from './foreign-attestation.js';", 1],
   [
     'reassigned loader',

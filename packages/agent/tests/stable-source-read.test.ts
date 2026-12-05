@@ -161,7 +161,7 @@ test('native capture reads are bounded without CAS sidecars and deny unsafe alia
     expect(() => access.readCapturedBytes('subject.txt', 'bounded capture', 10)).toThrow();
     if (process.platform === 'win32')
       expect(() => access.readCapturedBytes('link.txt/foreign.txt', 'linked capture')).toThrow(
-        'fs-safe boundary rejected the target',
+        'must not traverse symlinked directory',
       );
     else expect(() => access.readCapturedBytes('link.txt', 'linked capture')).toThrow();
     expect(() => access.readCapturedBytes('linked-directory/foreign.txt', 'ancestor capture')).toThrow();

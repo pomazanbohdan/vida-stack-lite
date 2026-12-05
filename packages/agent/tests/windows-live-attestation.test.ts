@@ -244,6 +244,42 @@ windowsTest('unit guard: read-only module validation never invokes an accessor d
   });
 });
 
+windowsTest('Windows qualified operations reject an accessor in place of a native method', async () => {
+  await withFixture(async (root) => {
+    realFs.writeFileSync(path.join(root, 'value'), 'preserved');
+    const access = requireSafeRepositoryAccess(root);
+    const creator = await access.prepareExclusiveCreation();
+    const binding = nativeModule().getNativeBinding();
+    if (!binding) throw new Error('Native binding unavailable');
+    const open = binding.openBeneath;
+    const original = Object.getOwnPropertyDescriptor(binding, 'openBeneath');
+    if (!original?.configurable || original.value !== open) throw new Error('Expected a native data method');
+    let calls = 0;
+    Object.defineProperty(binding, 'openBeneath', {
+      configurable: original.configurable,
+      enumerable: original.enumerable === true,
+      get() {
+        calls++;
+        return open;
+      },
+    });
+    try {
+      const outcomes = await Promise.allSettled([
+        Promise.resolve().then(() => access.readText('value', 'accessor capture')),
+        creator.writeExclusive('denied', 'new value', 'accessor create'),
+      ]);
+      expect({ statuses: outcomes.map(({ status }) => status), calls }).toEqual({
+        statuses: ['rejected', 'rejected'],
+        calls: 0,
+      });
+      expect(realFs.readdirSync(root)).toEqual(['value']);
+    } finally {
+      Object.defineProperty(binding, 'openBeneath', original);
+    }
+    expect(access.readText('value', 'restored native method')).toBe('preserved');
+  });
+});
+
 windowsTest('unchanged qualified package supports repeated live creation checks', async () => {
   await withFixture(async (root) => {
     const access = requireSafeRepositoryAccess(root);
@@ -276,7 +312,7 @@ windowsTest('foreign live binding is denied before its native reader is called',
     const accessor = spyOn(native, 'getNativeBinding').mockReturnValue(foreign);
     try {
       await Promise.resolve(expect(creator.writeExclusive('denied', 'data', 'foreign binding')).rejects.toThrow());
-      expect(accessor).toHaveBeenCalled();
+      expect(accessor).not.toHaveBeenCalled();
       expect(calls).toBe(0);
       expect(existsSync(path.join(root, 'denied'))).toBe(false);
     } finally {
@@ -372,7 +408,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
         return Reflect.get(target, property, receiver);
       },
     });
-  activeFstat = new Proxy(realFstat, {
+  const probeFstat = new Proxy(realFstat, {
     apply(target, receiver, args): unknown {
       const value: unknown = Reflect.apply(target, receiver, args);
       if (
@@ -398,7 +434,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
       return value;
     },
   });
-  activeLstat = new Proxy(realLstat, {
+  const probeLstat = new Proxy(realLstat, {
     apply(target, receiver, args): unknown {
       const value: unknown = Reflect.apply(target, receiver, args);
       if (leafFd === undefined || !isBigStats(value) || typeof args[0] !== 'string') return value;
@@ -410,7 +446,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
       return value;
     },
   });
-  activeRead = new Proxy(realRead, {
+  const probeRead = new Proxy(realRead, {
     apply(target, receiver, args): unknown {
       if (leafFd !== undefined && args[0] === leafFd) {
         reads++;
@@ -435,12 +471,15 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
       return Reflect.apply(target, receiver, args);
     },
   });
+  activeFstat = probeFstat;
+  activeLstat = probeLstat;
+  activeRead = probeRead;
   return {
     observed: () => ({ leafFd, leafStats, reads, injected, directoryFds: [...directoryFds] }),
     restore: () => {
-      activeRead = realRead;
-      activeLstat = realLstat;
-      activeFstat = realFstat;
+      if (activeRead === probeRead) activeRead = realRead;
+      if (activeLstat === probeLstat) activeLstat = realLstat;
+      if (activeFstat === probeFstat) activeFstat = realFstat;
     },
   };
 }
@@ -516,6 +555,24 @@ windowsTest('unit guard: each repeated qualified check reads current attested le
     } finally {
       probe.restore();
     }
+  });
+});
+
+windowsTest('restoring an earlier Windows probe preserves the active fixture fault', async () => {
+  await withFixture(async (root) => {
+    realFs.writeFileSync(path.join(root, 'item'), 'preserved');
+    const access = requireSafeRepositoryAccess(root);
+    const earlier = instrumentAttestation('observe', { root, relative: 'item' });
+    const current = instrumentAttestation('stat-error', { root, relative: 'item' });
+    try {
+      earlier.restore();
+      expect(() => access.readCapturedBytes('item', 'current fixture fault')).toThrow('injected leaf metadata failure');
+      expect(current.observed().injected).toBe(true);
+    } finally {
+      current.restore();
+      earlier.restore();
+    }
+    expect(access.readText('item', 'after fixture restore')).toBe('preserved');
   });
 });
 
