@@ -750,11 +750,21 @@ passed. The full Windows case reached its 120 s limit with initialization
 issued. Delivery of the correction and the full Windows case remain open.
 [Recovery evidence](../../../.agent/work/t6-init-executor-resume-r74/WORK.md)
 
-Ordinary initialization recovery of missing generated outputs remains open.
-The Linux control refused a missing `AGENTS.md` during configuration validation,
-before the recovery could recreate it. The same error occurred on `5643031a`
-and `1b9f0617`.
-[Baseline refusal](../../../.agent/work/t6-init-executor-resume-r74/linux-ordinary-baseline.stderr)
+Ordinary initialization recovery now validates legacy references against
+the missing outputs bound to the exact pending receipt. Source commit
+`4f4c855c` restores the generated `AGENTS.md` and documentation policy byte
+for byte. Linux passed three ordinary cases and the combined prepared case
+with 75 assertions. A Windows Source control passed the missing-output
+recovery and archived the exact intent. Unplanned references and unactivated
+project configuration still cause refusal. Delivery remains open.
+[Recovery proof](../../../.agent/work/t6-ordinary-init-recovery-r75/WORK.md) ·
+[Prior refusal](../../../.agent/work/t6-init-executor-resume-r74/linux-ordinary-baseline.stderr)
+
+The installed Windows v0.1.29 ordinary pilot retained its requirements PASS
+at Journal revision 20. The execution lease expired with the correctness
+observation pending. The native inspection requires recovery and grants
+no rights. Pilot acceptance remains open.
+[Pilot readback](../../../.agent/work/t6-ordinary-pilot-r68/inspect-c1-post-lease.stdout)
 
 The installed `clean-init --help resume` returned `GAP-VIDA-CLI-001`.
 Source commit `e94862b2` shares the five mode declarations across parsing and
