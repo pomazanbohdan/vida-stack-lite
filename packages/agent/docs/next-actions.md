@@ -59,7 +59,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 **P2 · кандидат, залишкові перевірки відкриті.** Структурна частина поставлена у v0.1.23. На `f9bf852c` зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Поточний цикл поставки — Runtime Task 6. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [План Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations)
 
 1. Звірити фінальний кандидат із поточним Source та зберегти докази точного контуру, зокрема Killed для 276 і Survived для 210.
-2. Додати регресію відмови `decision_equals` для producer поза forward ancestry. Окремо оцінити мутанти діагностичних рядків проти контракту.
+2. Долучити збережену регресію `decision_equals` під час інтеграції YAML-кандидата з `transitions`. Ізольований прогін прийняв валідний вхід за схемою та відхилив паралельного producer, нащадка й producer, доступного лише через correction. Поточна інтеграція використовує `edges` і `required_after`. Окремо оцінити мутанти діагностичних рядків проти контракту. [Контроль](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/decision-producer-reachability/run-20261130T012645171472Z/result.json) · [Тестовий патч](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/forward-ancestry-test.patch)
 3. Виконати три цільові набори з чинним лімітом і перевірити точне покриття та frozen CRAP на нових байтах.
 4. Після окремого дозволу на точну нову ревізію перевірити mutation contour. Зафіксувати фактичний результат кожного мутанта.
 5. Прийняти незалежні Code/Static докази і провести власний цикл інтеграції та доставки.
