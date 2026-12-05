@@ -891,6 +891,11 @@ focused implementation checks and whole-product qualification. Retain the
 unwaived Windows file-symlink EPERM and unresolved timeout/closure and SDK-lock
 custody until their applicable evidence closes them.
 
+The embedded CLI context, directory refusal and manifest checks use a fixture
+independent of the real file-symlink refusal. On a Windows host without the
+required privilege, EPERM is attributed to creation of the link in that dedicated
+case. [CLI fixture controls](../tests/scope-help-parity.test.ts)
+
 Qualify outstanding Windows filesystem physical races, adversarial scheduling
 and native failure/close injection. Establish isolated producer evidence before
 increasing test concurrency.
