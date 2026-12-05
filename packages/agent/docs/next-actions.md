@@ -818,11 +818,18 @@ pointer and both requests still select `032814cd`.
 Integration commit `721de393` passed local Linux release Source assurance
 with 237 passes and two skips across eight files. The Windows pre-push
 profile passed 142 cases across five files. Both profiles passed static
-checks and closed their owned processes. A fresh provider readback still
-reported zero runs for the sealed commit. Both local v0.1.30 requests and
-their selection remain valid. Replacement requires a supported release-owner
-disposition before a fresh pair can issue.
+checks and closed their owned processes. A fresh provider readback found 230
+completed workflow runs, zero for the sealed commit. It found zero v0.1.30 tag
+refs, v0.1.30 releases or draft releases. Both local v0.1.30 requests and their
+selection remain valid. Replacement requires a supported release-owner
+disposition with a provider fence against late dispatch and publication.
 [Local assurance and provider readback](../../../.agent/work/t6-source-assurance-r76/WORK.md)
+· [Full workflow and release readback](../../../.agent/work/t6-preparation-retry-r77/WORK.md)
+
+The committed preparation retry validates one intent and compares its bytes
+again before writing any target. The regression covers byte drift before
+writes and the same operation returned by exact retry.
+[Retry control](../tests/release-preparation.test.ts)
 
 Source now reads each retained request once during pair intake and once during
 each separate recheck. The validation requires both request directories and
