@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { parseReleaseVersion, releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { nextReleasePatch, type NativePairRetirement } from '../../packages/agent/bin/release-preparation.ts';
 import type { CIDeliveryRequest } from './release-ci-evidence.ts';
 import { validateCIDeliveryRequest } from './release-ci-evidence.ts';
 
@@ -38,13 +39,6 @@ export interface NativePairFenceReadAPI {
   json: PublicationReadAPI['json'];
   page(suffix: string): Promise<{ value: unknown; hasNext: boolean }>;
 }
-
-export type NativePairRetirement = {
-  operation_id: string;
-  version: string;
-  pair_digest: string;
-  ruleset_id: number;
-};
 
 type Release = {
   id: number;
@@ -389,13 +383,12 @@ export async function observeNativePairReplacementFence(
   successorVersion: string,
 ): Promise<{ workflow_id: number; run_count: number; release_count: number }> {
   const { operation_id, version, pair_digest, ruleset_id } = retirement;
-  const parsed = parseReleaseVersion(version);
+  const next = nextReleasePatch(version);
   if (
     !safeOperation.test(operation_id) ||
     !sha64.test(pair_digest) ||
-    !parsed ||
-    parsed.patch >= Number.MAX_SAFE_INTEGER ||
-    successorVersion !== `${parsed.major}.${parsed.minor}.${parsed.patch + 1}` ||
+    !next ||
+    successorVersion !== next ||
     !Number.isSafeInteger(ruleset_id) ||
     ruleset_id < 1
   )
@@ -447,6 +440,64 @@ async function verifyAssetBytes(
     fail(`asset ${expected.file} bytes differ`);
 }
 
+const publicationTagPrefix = 'VIDA-CI-PUBLICATION/v1\n';
+
+async function readOwnedPublicationTag(
+  api: Pick<PublicationReadAPI, 'json'>,
+  expected: Pick<PublicationIdentity, 'operation_id' | 'version'>,
+) {
+  validateIdentity({
+    ...expected,
+    source_commit: '0'.repeat(40),
+    source_binding: '0'.repeat(64),
+  });
+  const ref = record(await api.json('GET', `/git/ref/tags/v${expected.version}`));
+  const object = record(ref.object);
+  if (ref.ref !== `refs/tags/v${expected.version}` || object.type !== 'tag') fail('release tag must be annotated');
+  const tagSha = stringField(object.sha, 'tag object sha');
+  if (!sha40.test(tagSha)) fail('tag object sha invalid');
+  const tag = record(await api.json('GET', `/git/tags/${tagSha}`));
+  const message = stringField(tag.message, 'tag message');
+  if (!message.startsWith(publicationTagPrefix)) fail('existing tag is not owned by this publisher');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(message.slice(publicationTagPrefix.length));
+  } catch {
+    return fail('existing tag claim JSON invalid');
+  }
+  const rawClaim = record(parsed);
+  const identity: PublicationIdentity = {
+    operation_id: expected.operation_id,
+    version: expected.version,
+    source_commit: stringField(record(tag.object).sha, 'tag source'),
+    source_binding: stringField(rawClaim.source_binding, 'claim source binding'),
+  };
+  validateIdentity(identity);
+  const claim = validateClaim(parsed, identity);
+  if (message !== publicationTagPrefix + releaseJSON(claim)) fail('tag claim is not canonical');
+  parseTag(tag, identity.version, identity.source_commit, message);
+  return { identity, claim, message, tagSha };
+}
+
+/** Identify the Source of an already verified publication from its exact retained claim. */
+export async function observeRetirementBaselineSource(
+  api: Pick<PublicationReadAPI, 'json'>,
+  witness: Record<string, unknown>,
+): Promise<string> {
+  const { claim, tagSha } = await readOwnedPublicationTag(api, {
+    version: stringField(witness.version, 'published baseline version'),
+    operation_id: stringField(witness.operation_id, 'published baseline operation'),
+  });
+  if (
+    tagSha !== witness.tag_sha ||
+    releaseDigest(releaseJSON(claim)) !== witness.claim_digest ||
+    releaseDigest(releaseJSON(claim.assets)) !== witness.assets_digest ||
+    claim.source_binding !== witness.historical_source_binding
+  )
+    fail('published baseline tag or claim differs from retained evidence');
+  return claim.source_commit;
+}
+
 /** Read-only publication evidence. This alone does not authorize a successor. */
 export async function observePublishedRelease(args: {
   api: PublicationReadAPI;
@@ -462,38 +513,10 @@ export async function observePublishedRelease(args: {
   releaseId: number;
 }> {
   const { api } = args;
-  validateIdentity({
+  const { identity, claim, message, tagSha } = await readOwnedPublicationTag(api, {
     operation_id: args.operation_id,
     version: args.version,
-    source_commit: '0'.repeat(40),
-    source_binding: '0'.repeat(64),
   });
-  const ref = record(await api.json('GET', `/git/ref/tags/v${args.version}`));
-  const object = record(ref.object);
-  if (ref.ref !== `refs/tags/v${args.version}` || object.type !== 'tag') fail('release tag must be annotated');
-  const tagSha = stringField(object.sha, 'tag object sha');
-  if (!sha40.test(tagSha)) fail('tag object sha invalid');
-  const tag = record(await api.json('GET', `/git/tags/${tagSha}`));
-  const message = stringField(tag.message, 'tag message');
-  const prefix = 'VIDA-CI-PUBLICATION/v1\n';
-  if (!message.startsWith(prefix)) fail('existing tag is not owned by this publisher');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(message.slice(prefix.length));
-  } catch {
-    return fail('existing tag claim JSON invalid');
-  }
-  const rawClaim = record(parsed);
-  const identity: PublicationIdentity = {
-    operation_id: args.operation_id,
-    version: args.version,
-    source_commit: stringField(record(tag.object).sha, 'tag source'),
-    source_binding: stringField(rawClaim.source_binding, 'claim source binding'),
-  };
-  validateIdentity(identity);
-  const claim = validateClaim(parsed, identity);
-  if (message !== prefix + releaseJSON(claim)) fail('tag claim is not canonical');
-  parseTag(tag, identity.version, identity.source_commit, message);
   for (const producer of claim.producers) {
     const request = args.requests.get(producer.request.request_id);
     if (!request) fail('stored producer request missing');
@@ -514,7 +537,7 @@ export async function observePublishedRelease(args: {
   ].sort();
   if (!sameJSON(claim.assets.map((asset) => asset.file).sort(), names)) fail('publication asset inventory differs');
   const claim_sha256 = releaseDigest(releaseJSON(claim));
-  const body = `${prefix}${claim_sha256}\n`;
+  const body = `${publicationTagPrefix}${claim_sha256}\n`;
   const releaseTag = `v${identity.version}`;
   const release = await findListedRelease(api, releaseTag);
   if (!release) fail('published release missing or ambiguous', 'release_readback_mismatch');

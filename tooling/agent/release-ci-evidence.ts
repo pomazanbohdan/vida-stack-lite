@@ -51,6 +51,7 @@ import {
   assertUnsealedReleaseSourceAllowed,
   inspectIssuedNativePairPreparation,
   readCommittedReleaseRecipe,
+  type NativePairRetirementTarget,
 } from '../../packages/agent/bin/release-preparation.ts';
 
 const hex = /^[a-f0-9]{64}$/;
@@ -926,6 +927,8 @@ export interface NativePairSelectionContext {
   windows: CIDeliveryRequest;
   recipe: ReturnType<typeof readCommittedReleaseRecipe>;
 }
+
+type NativePairRetirementPreparation = ReturnType<typeof inspectIssuedNativePairPreparation>;
 const nativePairSelectionFields = [
   'schema',
   'operation_id',
@@ -1015,7 +1018,8 @@ export function readNativePairSelection(
   root: string,
   operation: string,
   purpose: 'retirement',
-): (NativePairSelectionContext & { preparationDigest: string }) | null;
+  successor?: NativePairRetirementTarget,
+): (NativePairSelectionContext & { preparation: NativePairRetirementPreparation }) | null;
 export function readNativePairSelection(
   root: string,
   operation: string,
@@ -1025,7 +1029,8 @@ export function readNativePairSelection(
   root: string,
   operation: string,
   purpose: 'intake' | 'historical' | 'retirement' = 'intake',
-): (NativePairSelectionContext & { preparationDigest?: string }) | null {
+  successor?: NativePairRetirementTarget,
+): (NativePairSelectionContext & { preparation?: NativePairRetirementPreparation }) | null {
   const bytes = nativePairSelectionBytes(root, operation);
   if (bytes === null) {
     assertUnsealedReleaseSourceAllowed(root, operation);
@@ -1044,7 +1049,14 @@ export function readNativePairSelection(
     );
   }
   const preparation =
-    purpose === 'retirement' ? inspectIssuedNativePairPreparation(root, operation, selection.version) : null;
+    purpose === 'retirement'
+      ? inspectIssuedNativePairPreparation(
+          root,
+          operation,
+          selection.version,
+          successor && { ...successor, pairDigest: selection.digest },
+        )
+      : null;
   if (!preparation) assertNativePairOperation(root, operation, selection.version);
   const recipe =
     preparation?.recipe ??
@@ -1058,7 +1070,7 @@ export function readNativePairSelection(
   const result = { selection, linux, windows, recipe };
   if (!preparation) return result;
   assertNativePairOnlyIssuedRequests(root, result);
-  return { ...result, preparationDigest: preparation.preparationDigest };
+  return { ...result, preparation };
 }
 
 function assertNativePairOnlyIssuedRequests(root: string, context: NativePairSelectionContext): void {

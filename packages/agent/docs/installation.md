@@ -493,6 +493,17 @@ status. The provider must expose drafts to the authenticated reader. The old and
 must be absent from both refs and releases. The result gives the next patch
 version and retains the predecessor outcome as `UNKNOWN`.
 
+With that protection held, prepare the next version using
+`bun run release:local -- --prepare-retired-native-pair PENDING_OPERATION VERSIONED_COMMIT RULESET_ID`.
+Use the reviewed commit whose manifest pins the next patch above the issued
+version. The commit must descend from the Source bound to the retained
+published tag. The command records the old pair digest and rule in the
+preparation intent, then publishes the new local pending pointer under release
+admission. Repeat the exact command after interruption to obtain fresh GitHub
+evidence and resume the same preparation. Keep the old tag restriction in
+force through successor publication. The prepared operation issues its own
+two requests through the usual native delivery command.
+
 For a PATCH successor to a verified publication, prepare the reviewed
 pre-version commit descended from the published release commit with
 `bun run release:local -- --prepare-after-publication OP BASE_COMMIT`.

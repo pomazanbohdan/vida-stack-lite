@@ -1,4 +1,3 @@
-// No compiler or typed-lint run has qualified this draft.
 import {
   releaseState,
   decodeReleaseStateBytes,
@@ -90,6 +89,7 @@ import {
 import { requireSafeRepositoryAccess } from '../../packages/agent/src/config/safe-repository-access.ts';
 import {
   committedReleaseRecipe,
+  nextReleasePatch,
   prepareCommittedSourceSuccessor,
   publishCommittedReleasePreparation,
   publishReleasePreparation,
@@ -3534,36 +3534,53 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
     true,
   );
 }
-async function inspectNativePairRetirement(root: string, operation: string, rulesetId: number) {
-  const pair = readNativePairSelection(root, operation, 'retirement');
+async function nativePairRetirement(root: string, operation: string, rulesetId: number, commit?: string) {
+  if (commit !== undefined && !/^[a-f0-9]{40}$/.test(commit))
+    throw new Error('Native pair retirement requires an exact versioned commit.');
+  const target = commit === undefined ? undefined : { commit, rulesetId };
+  const pair = readNativePairSelection(root, operation, 'retirement', target);
   if (!pair) throw new Error('Native pair retirement requires issued requests.');
-  const { selection } = pair;
-  const version = parseReleaseVersion(selection.version);
-  if (!version || version.patch >= Number.MAX_SAFE_INTEGER)
-    throw new Error('Native pair retirement successor version is unavailable.');
-  const successorVersion = `${version.major}.${version.minor}.${version.patch + 1}`;
+  const { selection, preparation } = pair;
+  const successorVersion = nextReleasePatch(selection.version);
+  if (!successorVersion) throw new Error('Native pair retirement successor version is unavailable.');
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
-  if (!token) throw new Error('GitHub read token is required for native pair retirement inspection.');
+  if (!token) throw new Error('GitHub read token is required for native pair retirement.');
   const { createPublishedReleaseReadClient } = await import('./release-ci-publisher.ts');
-  const { observeNativePairReplacementFence } = await import('./release-github-publication.ts');
+  const { observeNativePairReplacementFence, observeRetirementBaselineSource } =
+    await import('./release-github-publication.ts');
+  const api = createPublishedReleaseReadClient(token);
   const retirement = {
     operation_id: operation,
     version: selection.version,
     pair_digest: selection.digest,
     ruleset_id: rulesetId,
   };
-  const provider = await observeNativePairReplacementFence(
-    createPublishedReleaseReadClient(token),
-    retirement,
-    successorVersion,
-  );
-  const current = readNativePairSelection(root, operation, 'retirement');
-  if (!current || current.selection.digest !== selection.digest || current.preparationDigest !== pair.preparationDigest)
-    throw new Error('Native pair preparation changed during inspection; preserve UNKNOWN.');
+  const publishedSource = target && (await observeRetirementBaselineSource(api, preparation.witness));
+  const provider = await observeNativePairReplacementFence(api, retirement, successorVersion);
+  const recheck = () => {
+    const current = readNativePairSelection(root, operation, 'retirement', target);
+    if (
+      !current ||
+      current.selection.digest !== selection.digest ||
+      current.preparation.preparationDigest !== preparation.preparationDigest ||
+      current.preparation.pendingDigest !== preparation.pendingDigest ||
+      current.preparation.transitionDigest !== preparation.transitionDigest
+    )
+      throw new Error('Native pair preparation changed during observation; preserve UNKNOWN.');
+    return current.preparation;
+  };
+  if (target && publishedSource)
+    return prepareCommittedSourceSuccessor(root, operation, target.commit, {
+      retirement,
+      publishedSource,
+      preparation,
+      recheck,
+    });
+  recheck();
   return {
     status: 'retirement_fence_observed',
     ...retirement,
-    preparation_digest: pair.preparationDigest,
+    preparation_digest: preparation.preparationDigest,
     source_commit: selection.commit,
     successor_version: successorVersion,
     historical_outcome: 'UNKNOWN',
@@ -5346,6 +5363,7 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
     '--prepare-after-publication OP BASE_COMMIT | ' +
     '--prepare-independent-successor ID [VERSIONED_COMMIT] | ' +
     '--inspect-native-pair-retirement ID RULESET_ID | ' +
+    '--prepare-retired-native-pair ID VERSIONED_COMMIT RULESET_ID | ' +
     '--prepare-system-update | --pack ID | --pack-npm ID | --operation ID | --status ID | --issue-native-pair ID COMMIT | ' +
     '--stage-observe-native-pair OP SOURCE RUN ATTEMPT LREQ LART LZIP WREQ WART WZIP ACTOR | ' +
     '--qualify-published-pair OP RUN ATTEMPT';
@@ -5482,11 +5500,16 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   }
   if (args.length === 3 && args[0] === '--prepare-after-publication' && args[1] && args[2])
     return await prepareReleaseAfterPublication(issueRoot, args[1], args[2]);
-  if (args.length === 3 && args[0] === '--inspect-native-pair-retirement' && args[1] && args[2]) {
-    const rulesetId = Number(args[2]);
-    if (!/^[1-9]\d*$/.test(args[2]) || !Number.isSafeInteger(rulesetId))
+  if (args[0] === '--inspect-native-pair-retirement' || args[0] === '--prepare-retired-native-pair') {
+    const prepare = args[0] === '--prepare-retired-native-pair';
+    const operation = args[1];
+    const ruleset = args[prepare ? 3 : 2];
+    if (args.length !== (prepare ? 4 : 3) || !operation || !ruleset || (prepare && !args[2]))
+      throw new Error(usageMessage);
+    const rulesetId = Number(ruleset);
+    if (!/^[1-9]\d*$/.test(ruleset) || !Number.isSafeInteger(rulesetId))
       throw new Error('Native pair retirement ruleset id is invalid.');
-    return inspectNativePairRetirement(issueRoot, args[1], rulesetId);
+    return nativePairRetirement(issueRoot, operation, rulesetId, prepare ? args[2] : undefined);
   }
   if (args[0] === '--prepare-after-disposition') {
     const parsed = parseDispositionPreparationArgs(args.slice(1));

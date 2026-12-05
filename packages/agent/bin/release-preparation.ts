@@ -65,12 +65,64 @@ export type CommittedReleaseRecipe = {
   expected_source_binding: string;
 };
 
+export type NativePairRetirement = {
+  operation_id: string;
+  version: string;
+  pair_digest: string;
+  ruleset_id: number;
+};
+
+export type NativePairRetirementTarget = { commit: string; rulesetId: number };
+
+type NativePairRetirementGuard = Readonly<{
+  retirement: NativePairRetirement;
+  publishedSource: string;
+  preparation: ReturnType<typeof inspectIssuedNativePairPreparation>;
+  recheck: () => ReturnType<typeof inspectIssuedNativePairPreparation>;
+}>;
+
+type PreparationSuccessor = Readonly<{
+  predecessor: string;
+  commit: string;
+  retirement?: NativePairRetirementGuard;
+}>;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return isRecord(value) && Object.keys(value).sort().join(',') === [...keys].sort().join(',');
+}
+
+export function nextReleasePatch(value: unknown): string | null {
+  const version = parseReleaseVersion(value);
+  return version && version.patch < Number.MAX_SAFE_INTEGER
+    ? `${version.major}.${version.minor}.${version.patch + 1}`
+    : null;
+}
+
+function parseNativePairRetirement(value: unknown): NativePairRetirement | null {
+  if (value === undefined) return null;
+  requireRelease(
+    exactKeys(value, ['operation_id', 'version', 'pair_digest', 'ruleset_id']) &&
+      typeof value.operation_id === 'string' &&
+      /^[a-z0-9][a-z0-9-]{0,95}$/.test(value.operation_id) &&
+      typeof value.version === 'string' &&
+      nextReleasePatch(value.version) !== null &&
+      typeof value.pair_digest === 'string' &&
+      /^[a-f0-9]{64}$/.test(value.pair_digest) &&
+      typeof value.ruleset_id === 'number' &&
+      Number.isSafeInteger(value.ruleset_id) &&
+      value.ruleset_id > 0,
+    'native pair retirement witness invalid',
+  );
+  return {
+    operation_id: value.operation_id,
+    version: value.version,
+    pair_digest: value.pair_digest,
+    ruleset_id: value.ruleset_id,
+  };
 }
 
 function isPreparedRelease(value: unknown): value is PreparedRelease {
@@ -322,9 +374,11 @@ function validateIntent(value: unknown): PreparationIntent {
     );
     if (isRecord(witness) && witness.schema === 'VidaPublishedVersionBaseline/v1') {
       const supersededDigest = witness.superseded_preparation_digest;
-      const replacesUnissued = supersededDigest !== undefined;
+      const replacesPreparation = supersededDigest !== undefined;
+      const retirement = parseNativePairRetirement(witness.retired_native_pair);
       requireRelease(
-        !committedRecipe || replacesUnissued === (priorVersion === prepared.version),
+        (!committedRecipe || replacesPreparation === (priorVersion === prepared.version)) &&
+          (!retirement || replacesPreparation),
         'committed release recipe version transition differs',
       );
       requireRelease(
@@ -342,12 +396,13 @@ function validateIntent(value: unknown): PreparationIntent {
           'requests',
           'pending_digest',
           'journal_digest',
-          ...(replacesUnissued ? ['superseded_preparation_digest'] : []),
+          ...(replacesPreparation ? ['superseded_preparation_digest'] : []),
+          ...(retirement ? ['retired_native_pair'] : []),
         ]) &&
           witness.role === 'baseline-only' &&
           typeof witness.operation_id === 'string' &&
           /^[a-z0-9][a-z0-9-]{0,95}$/.test(witness.operation_id) &&
-          (replacesUnissued
+          (replacesPreparation
             ? typeof supersededDigest === 'string' &&
               /^[a-f0-9]{64}$/.test(supersededDigest) &&
               committedRecipe !== null &&
@@ -388,23 +443,27 @@ function validateIntent(value: unknown): PreparationIntent {
       requireRelease(previous !== null && previous !== undefined, 'published baseline pending beforeimage missing');
       const pendingBytes = decodeImage(previous);
       const pending = parseReleaseState(JSON.parse(pendingBytes.toString('utf8')));
-      const version = typeof witness.version === 'string' ? parseReleaseVersion(witness.version) : null;
+      const retiredDirectly = retirement?.operation_id === pending.operation_id;
       requireRelease(
         pending.status === 'awaiting_assurance' &&
-          (replacesUnissued
+          (replacesPreparation
             ? isPreparedRelease(pending) &&
               pending.operation_id !== witness.operation_id &&
               pending.operation_id !== prepared.operation_id &&
-              pending.version === prepared.version
+              pending.version === (retiredDirectly ? retirement.version : prepared.version)
             : pending.operation_id === witness.operation_id &&
               pending.version === witness.version &&
               releaseDigest(pendingBytes) === witness.pending_digest),
         'published baseline pending beforeimage differs',
       );
       requireRelease(
-        version &&
-          version.patch < Number.MAX_SAFE_INTEGER &&
-          prepared.version === `${version.major}.${version.minor}.${version.patch + 1}`,
+        parseReleaseVersion(witness.version) !== null &&
+          (!retirement ||
+            (typeof witness.version === 'string' &&
+              retirement.operation_id !== witness.operation_id &&
+              retirement.operation_id !== prepared.operation_id &&
+              Bun.semver.order(retirement.version, witness.version) > 0)) &&
+          prepared.version === nextReleasePatch(retirement?.version ?? witness.version),
         'published baseline successor version differs',
       );
     }
@@ -500,16 +559,13 @@ function readPreparationDisposition(root: string, intent: PreparationIntent): Pr
 }
 
 /** Resume only exact before/after images. An uncertain worker is never launched here. */
-export function resumeReleasePreparation(
-  root: string,
-  successor?: Readonly<{ predecessor: string; commit: string }>,
-): PreparedRelease | null {
+export function resumeReleasePreparation(root: string, successor?: PreparationSuccessor): PreparedRelease | null {
   const file = releasePath(root, intentPath, true);
   if (!existsSync(file)) return null;
   const { bytes, intent } = readIntent(root, file);
   if (successor) {
     const witness = referencedRevision(intent, successor.predecessor, successor.commit);
-    verifySupersededPreparation(root, intent, witness);
+    verifySupersededPreparation(root, intent, witness, successor.retirement);
   } else if (intent.targets.length === 4) {
     const metadata = intent.targets[1];
     requireRelease(metadata, 'preparation metadata missing');
@@ -519,6 +575,16 @@ export function resumeReleasePreparation(
       else verifyPublishedBaselineJournal(root, witness);
     }
   }
+  return settleReleasePreparation(root, file, bytes, intent, successor !== undefined);
+}
+
+function settleReleasePreparation(
+  root: string,
+  file: string,
+  bytes: Buffer,
+  intent: PreparationIntent,
+  verifyBeforeReplay: boolean,
+): PreparedRelease {
   const receipt = receiptPath(root, intent.prepared);
   requireRelease(!existsSync(receipt), 'preparation receipt already exists; retain the intent');
   const currentImage = (target: PreparationTarget): string | null => {
@@ -531,7 +597,7 @@ export function resumeReleasePreparation(
   };
   // Validate the whole set before the first write; recheck each target at publication.
   intent.targets.forEach((target) => currentImage(target));
-  if (successor)
+  if (verifyBeforeReplay)
     requireRelease(
       readReleaseBytes(root, intentPath, byteLimit).equals(bytes),
       'preparation successor intent changed before replay; preserve UNKNOWN',
@@ -593,6 +659,7 @@ export function publishCommittedReleasePreparation(
   prepared: PreparedRelease,
   recipe: CommittedReleaseRecipe,
   witness: unknown,
+  retirement?: NativePairRetirementGuard,
 ): PreparedRelease | null {
   const file = releasePath(root, intentPath, true);
   requireRelease(!existsSync(file), 'resume the pending preparation before selecting a version');
@@ -609,8 +676,13 @@ export function publishCommittedReleasePreparation(
     prepared,
     targets: values.map(([relative, after]) => preparationTarget(root, relative, after)),
   });
-  requireRelease(Buffer.byteLength(releaseJSON(intent)) <= byteLimit, 'preparation intent exceeds its byte bound');
+  const bytes = Buffer.from(releaseJSON(intent));
+  requireRelease(bytes.length <= byteLimit, 'preparation intent exceeds its byte bound');
+  const hasRetirement = isRecord(witness) && witness.retired_native_pair !== undefined;
+  if (hasRetirement) verifySupersededPreparation(root, intent, witness, retirement);
+  else requireRelease(!retirement, 'native pair retirement witness invalid');
   saveReleaseState(file, intent);
+  if (hasRetirement) return settleReleasePreparation(root, file, bytes, intent, true);
   return resumeReleasePreparation(root);
 }
 
@@ -705,18 +777,57 @@ function readSupersededCommittedPreparation(
   return { ...retained, preparationDigest: releaseDigest(bytes) };
 }
 
-export function inspectIssuedNativePairPreparation(root: string, operation: string, version: string) {
+export function inspectIssuedNativePairPreparation(
+  root: string,
+  operation: string,
+  version: string,
+  successor?: NativePairRetirementTarget & { pairDigest: string },
+) {
   requireRelease(
-    !existsSync(releasePath(root, '.vida/project.yaml', true)) && !existsSync(releasePath(root, intentPath, true)),
-    'native pair retirement requires independent, settled preparation custody',
+    !existsSync(releasePath(root, '.vida/project.yaml', true)),
+    'native pair retirement requires independent preparation custody',
   );
+  const file = releasePath(root, intentPath, true);
+  const interrupted = existsSync(file);
   const pointer = readReleaseBytes(root, pendingPath);
   const pending = parsePreparedRelease(JSON.parse(pointer.toString('utf8')));
+  let previous = pointer;
+  let transitionDigest: string | null = null;
+  if (interrupted || pending.operation_id !== operation) {
+    requireRelease(successor, 'native pair retirement requires settled predecessor custody');
+    const { intent, bytes } = readIntent(root, interrupted ? file : receiptPath(root, pending));
+    const witness = referencedRevision(intent, operation, successor.commit);
+    const retirement = parseNativePairRetirement(witness.retired_native_pair);
+    requireRelease(
+      retirement?.operation_id === operation &&
+        retirement.version === version &&
+        retirement.pair_digest === successor.pairDigest &&
+        retirement.ruleset_id === successor.rulesetId,
+      'native pair retirement differs from the recorded transition',
+    );
+    const target = intent.targets.at(-1);
+    const image = pointer.toString('base64');
+    requireRelease(
+      target &&
+        (image === target.after || (interrupted && image === target.before)) &&
+        (interrupted ||
+          (committedPreparation(root, pending, intent) &&
+            readReleaseBytes(root, `${releaseRoot}/${pending.operation_id}/release.json`).equals(pointer))),
+      'native pair retirement pending or successor differs; preserve UNKNOWN',
+    );
+    previous = decodeImage(target.before);
+    transitionDigest = releaseDigest(bytes);
+  }
+  const predecessor = previous === pointer ? pending : parsePreparedRelease(JSON.parse(previous.toString('utf8')));
   requireRelease(
-    pending.operation_id === operation && pending.version === version,
+    predecessor.operation_id === operation && predecessor.version === version,
     'native pair retirement predecessor differs',
   );
-  return readSupersededCommittedPreparation(root, pending, pointer, 'native-pair');
+  return {
+    ...readSupersededCommittedPreparation(root, predecessor, previous, 'native-pair'),
+    transitionDigest,
+    pendingDigest: releaseDigest(pointer),
+  };
 }
 
 function verifyPublishedBaselineJournal(root: string, witness: Record<string, unknown>): void {
@@ -729,20 +840,49 @@ function verifyPublishedBaselineJournal(root: string, witness: Record<string, un
   );
 }
 
-function supersedingWitness(retained: ReturnType<typeof readSupersededCommittedPreparation>, sourceBinding: unknown) {
+function supersedingWitness(
+  retained: ReturnType<typeof readSupersededCommittedPreparation>,
+  sourceBinding: unknown,
+  retirement?: NativePairRetirement,
+) {
   return {
     ...retained.witness,
     current_source_binding: sourceBinding,
     superseded_preparation_digest: retained.preparationDigest,
+    ...(retirement ? { retired_native_pair: retirement } : {}),
   };
 }
 
-function verifySupersededPreparation(root: string, intent: PreparationIntent, witness: Record<string, unknown>): void {
+function verifySupersededPreparation(
+  root: string,
+  intent: PreparationIntent,
+  witness: Record<string, unknown>,
+  guard?: NativePairRetirementGuard,
+): void {
   const previous = decodeImage(intent.targets.at(-1)?.before);
   const superseded = parsePreparedRelease(JSON.parse(previous.toString('utf8')));
-  const retained = readSupersededCommittedPreparation(root, superseded, previous);
+  const retirement = parseNativePairRetirement(witness.retired_native_pair);
+  const direct = retirement?.operation_id === superseded.operation_id ? retirement : undefined;
+  let retained: ReturnType<typeof readSupersededCommittedPreparation>;
+  if (direct) {
+    requireRelease(
+      guard &&
+        releaseJSON(guard.retirement) === releaseJSON(direct) &&
+        previous.equals(Buffer.from(releaseJSON(superseded))),
+      'native pair retirement requires fresh GitHub observation for the exact transition',
+    );
+    const recipe = parseCommittedRecipe(
+      JSON.parse(decodeImage(intent.targets[0]?.after).toString('utf8')),
+      intent.prepared,
+    );
+    assertCommittedReleaseAncestry(root, guard.publishedSource, recipe.commit);
+    retained = guard.recheck();
+  } else {
+    requireRelease(!guard, 'native pair retirement transition differs; preserve UNKNOWN');
+    retained = readSupersededCommittedPreparation(root, superseded, previous);
+  }
   requireRelease(
-    releaseJSON(supersedingWitness(retained, witness.current_source_binding)) === releaseJSON(witness),
+    releaseJSON(supersedingWitness(retained, witness.current_source_binding, direct)) === releaseJSON(witness),
     'superseded preparation changed; preserve the intent',
   );
 }
@@ -768,8 +908,13 @@ function referencedRevision(intent: PreparationIntent, predecessor: string, comm
   return witness;
 }
 
-/** Supersede only a committed preparation that has not issued or performed release effects. */
-export function prepareCommittedSourceSuccessor(root: string, predecessor: string, commit: string) {
+/** A direct issued-pair successor needs its current provider observation and a higher patch. */
+export function prepareCommittedSourceSuccessor(
+  root: string,
+  predecessor: string,
+  commit: string,
+  retirement?: NativePairRetirementGuard,
+) {
   requireRelease(/^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor), 'superseded operation identity invalid');
   requireRelease(/^[a-f0-9]{40}$/.test(commit), 'unissued preparation requires an exact versioned commit');
   return withReleaseAdmission(
@@ -779,9 +924,14 @@ export function prepareCommittedSourceSuccessor(root: string, predecessor: strin
         !existsSync(releasePath(root, '.vida/project.yaml', true)),
         'independent successor does not support initialized service custody',
       );
-      const resumed = resumeReleasePreparation(root, { predecessor, commit });
+      const resumed = resumeReleasePreparation(root, { predecessor, commit, ...(retirement ? { retirement } : {}) });
       if (resumed) return resumed;
       const pointer = readReleaseBytes(root, pendingPath);
+      if (retirement)
+        requireRelease(
+          releaseDigest(pointer) === retirement.preparation.pendingDigest,
+          'native pair pending changed during GitHub observation; preserve UNKNOWN',
+        );
       const pending = parsePreparedRelease(JSON.parse(pointer.toString('utf8')));
       if (pending.operation_id !== predecessor) {
         const receipt = readIntent(root, receiptPath(root, pending)).intent;
@@ -792,19 +942,21 @@ export function prepareCommittedSourceSuccessor(root: string, predecessor: strin
             readReleaseBytes(root, `${releaseRoot}/${pending.operation_id}/release.json`).equals(pointer),
           'unissued preparation retry differs; preserve UNKNOWN',
         );
-        verifySupersededPreparation(root, receipt, witness);
+        verifySupersededPreparation(root, receipt, witness, retirement);
         return pending;
       }
-      const retained = readSupersededCommittedPreparation(root, pending, pointer);
+      const retained = retirement?.preparation ?? readSupersededCommittedPreparation(root, pending, pointer);
       requireRelease(commit !== retained.recipe.commit, 'unissued preparation Source is already selected');
-      assertCommittedReleaseAncestry(root, retained.recipe.commit, commit);
-      const prepared = { ...pending, operation_id: `local-${randomUUID()}` };
+      if (!retirement) assertCommittedReleaseAncestry(root, retained.recipe.commit, commit);
+      const version = retirement ? nextReleasePatch(retirement.retirement.version) : pending.version;
+      requireRelease(version, 'native pair retirement successor version is unavailable');
+      const prepared = { ...pending, operation_id: `local-${randomUUID()}`, version };
       const { recipe } = committedReleaseRecipe(
         root,
         commit,
         prepared,
         retained.recipe.predecessor_operation_id,
-        pending.version,
+        prepared.version,
       );
       requireRelease(
         recipe.expected_source_binding !== retained.recipe.expected_source_binding,
@@ -814,7 +966,8 @@ export function prepareCommittedSourceSuccessor(root: string, predecessor: strin
         root,
         prepared,
         recipe,
-        supersedingWitness(retained, recipe.expected_source_binding),
+        supersedingWitness(retained, recipe.expected_source_binding, retirement?.retirement),
+        retirement,
       );
     },
     true,

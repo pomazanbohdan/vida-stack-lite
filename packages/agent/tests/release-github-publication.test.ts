@@ -1,6 +1,15 @@
 import { describe, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import JSZip from 'jszip';
@@ -16,7 +25,12 @@ import {
   releaseState,
   withReleaseAdmission,
 } from '../bin/local-release-artifacts.ts';
-import { publishReleasePreparation, readCommittedReleaseRecipe } from '../bin/release-preparation.ts';
+import {
+  publishReleasePreparation,
+  readCommittedReleaseRecipe,
+  readReleasePreparation,
+  resumeReleasePreparation,
+} from '../bin/release-preparation.ts';
 import {
   publicationFailureReason,
   publishGitHubRelease,
@@ -63,7 +77,10 @@ const retirementRule = {
   rules: [{ type: 'creation' }],
 };
 
-function retirementProvider(version = identity.version, override?: (suffix: string) => Response | undefined) {
+function retirementProvider(
+  version = identity.version,
+  override?: (suffix: string) => Response | Promise<Response> | undefined,
+) {
   const calls: string[] = [];
   const fetcher = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -824,6 +841,143 @@ describe('published version baseline', () => {
       } finally {
         changeJournalDuringRead = undefined;
         writeFileSync(sealedPath, beforeSeal);
+      }
+
+      const nextVersion = '0.1.8';
+      const nextManifest = releaseJSON({ ...manifest, version: nextVersion });
+      write(manifestFile, nextManifest);
+      git('add', '--', manifestFile);
+      const nextTree = git('write-tree');
+      git('reset', '-q', '--', manifestFile);
+      write(manifestFile, wip);
+      const nextSource = git('commit-tree', nextTree, '-p', publishedCommit, '-m', 'retired-pair successor');
+      assert.equal(git('merge-base', nextSource, revisedSource), publishedCommit);
+      const foreignSource = git('commit-tree', nextTree, '-m', 'foreign versioned Source');
+      let fenceHeld = true;
+      fence = retirementProvider(current.version, (suffix) => {
+        if (!fenceHeld && suffix === retirementWorkflow) return Response.json({ state: 'active' });
+        if (suffix === `/git/ref/tags/v${predecessor.version}` || suffix.startsWith('/git/tags/'))
+          return api.json('GET', suffix).then((value) => Response.json(value));
+        return undefined;
+      });
+      const retire = (commit = nextSource, rule = '104') =>
+        releaseMain(['--prepare-retired-native-pair', current.operation_id, commit, rule], root);
+      const intentPath = path.join(root, custody, 'preparation.json');
+      await assert.rejects(retire(foreignSource), /does not descend/);
+      assert.equal(existsSync(intentPath), false);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+
+      const custodyEntries = readdirSync(path.join(root, custody)).sort();
+      const competingPointer = Buffer.from(releaseJSON({ ...current, operation_id: 'competing-pending' }));
+      changeJournalDuringRead = () => {
+        changeJournalDuringRead = undefined;
+        writeFileSync(pendingPath, competingPointer);
+      };
+      try {
+        await assert.rejects(retire(), /native pair pending changed during GitHub observation/);
+        assert.equal(existsSync(intentPath), false);
+        assert.deepEqual(readFileSync(pendingPath), competingPointer);
+        assert.deepEqual(readdirSync(path.join(root, custody)).sort(), custodyEntries);
+      } finally {
+        changeJournalDuringRead = undefined;
+        writeFileSync(pendingPath, pendingAfterIssue);
+      }
+
+      assert.ok(isRecord(requests.windows) && typeof requests.windows.request_id === 'string');
+      const issuedRoot = path.join(root, custody, current.operation_id);
+      const issuedImages = [
+        'committed-source.json',
+        'disposition.json',
+        'preparation.json',
+        'release.json',
+        'native-pair.json',
+        `ci/${requests.linux.request_id}/request.json`,
+        `ci/${requests.windows.request_id}/request.json`,
+      ].map((name) => [name, readFileSync(path.join(issuedRoot, name))] as const);
+      const actualSave = releaseArtifacts.saveReleaseState;
+      const interruptBefore = spyOn(releaseArtifacts, 'saveReleaseState').mockImplementation((file, value) => {
+        if (path.basename(file) === 'committed-source.json')
+          throw new Error('fixture interrupted before target writes');
+        actualSave(file, value);
+      });
+      try {
+        await assert.rejects(retire(), /fixture interrupted before target writes/);
+      } finally {
+        interruptBefore.mockRestore();
+      }
+      const plan = readFileSync(intentPath);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+      await assert.rejects(
+        withReleaseAdmission(root, () => resumeReleasePreparation(root), true),
+        /requires fresh GitHub observation/,
+      );
+      const fenceCallsBeforeMismatch = fence.calls.length;
+      await assert.rejects(retire(nextSource, '105'), /recorded transition/);
+      assert.equal(fence.calls.length, fenceCallsBeforeMismatch);
+      assert.deepEqual(readFileSync(intentPath), plan);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+
+      const interruptAfter = spyOn(releaseArtifacts, 'saveReleaseState').mockImplementation((file, value) => {
+        actualSave(file, value);
+        if (file === pendingPath) throw new Error('fixture interrupted after pointer write');
+      });
+      try {
+        await assert.rejects(retire(), /fixture interrupted after pointer write/);
+      } finally {
+        interruptAfter.mockRestore();
+      }
+      const advancedPointer = readFileSync(pendingPath);
+      const advanced = releaseState(pendingPath);
+      assert.equal(advanced.version, nextVersion);
+      assert.notEqual(advanced.operation_id, current.operation_id);
+      await assert.rejects(
+        withReleaseAdmission(root, () => resumeReleasePreparation(root), true),
+        /requires fresh GitHub observation/,
+      );
+      fenceHeld = false;
+      await assert.rejects(retire(), /workflow must be manually disabled/);
+      fenceHeld = true;
+      assert.deepEqual(readFileSync(intentPath), plan);
+      assert.deepEqual(readFileSync(pendingPath), advancedPointer);
+      assert.deepEqual(await retire(), advanced);
+      const advancedReceipt = path.join(root, custody, advanced.operation_id, 'preparation.json');
+      assert.equal(existsSync(intentPath), false);
+      assert.deepEqual(readFileSync(advancedReceipt), plan);
+      assert.deepEqual(await retire(), advanced);
+      assert.deepEqual(readFileSync(advancedReceipt), plan);
+      assert.deepEqual(readFileSync(pendingPath), advancedPointer);
+
+      write(manifestFile, nextManifest);
+      write('packages/agent/patch.txt', 'same-version correction after retirement\n');
+      git('add', '--', manifestFile, 'packages/agent/patch.txt');
+      const corrected = git('commit-tree', git('write-tree'), '-p', nextSource, '-m', 'same-version correction');
+      git('reset', '-q', '--', manifestFile, 'packages/agent/patch.txt');
+      write(manifestFile, wip);
+      const providerCallsBeforeCorrection = fence.calls.length;
+      const correct = () => releaseMain(['--prepare-independent-successor', advanced.operation_id, corrected], root);
+      const interruptedCorrection = spyOn(releaseArtifacts, 'saveReleaseState').mockImplementation((file, value) => {
+        if (path.basename(file) === 'committed-source.json') throw new Error('fixture interrupted a correction');
+        actualSave(file, value);
+      });
+      try {
+        await assert.rejects(correct(), /fixture interrupted a correction/);
+      } finally {
+        interruptedCorrection.mockRestore();
+      }
+      await withReleaseAdmission(root, () => resumeReleasePreparation(root), true);
+      const correctedPending = releaseState(pendingPath);
+      assert.equal(correctedPending.version, nextVersion);
+      assert.equal(fence.calls.length, providerCallsBeforeCorrection);
+      const retirementWitness = readReleasePreparation(root, correctedPending)?.disposition;
+      assert.ok(isRecord(retirementWitness));
+      assert.deepEqual(retirementWitness.retired_native_pair, {
+        operation_id: current.operation_id,
+        version: current.version,
+        pair_digest: proof.pair_digest,
+        ruleset_id: 104,
+      });
+      for (const [name, bytes] of issuedImages) {
+        assert.deepEqual(readFileSync(path.join(issuedRoot, name)), bytes);
       }
       for (const [name, bytes] of successorImages) {
         assert.deepEqual(readFileSync(path.join(root, successorRoot, name)), bytes);

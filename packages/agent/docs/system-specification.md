@@ -1311,8 +1311,22 @@ its preparation and request digests to a current GitHub observation. The
 observation requires an active, no-bypass creation restriction on the
 predecessor's exact tag, disabled legacy and current dispatch, a terminal
 workflow census, and absent tag and release objects for the predecessor and
-the proposed next patch. Its historical outcome remains `UNKNOWN`. A new
-preparation requires its own authorized transition and current fence check.
+the proposed next patch. Its historical outcome remains `UNKNOWN`.
+Explicit retirement prepares the next patch above the issued version. It
+uses the reviewed, already-versioned commit descended from the verified
+published Source. The release owner reuses the retained publication proof
+and confirms the annotated tag and claim. It captures the exact old journal
+and requests, observes the current GitHub fence, and rechecks the local
+capture under release admission before advancing the pending pointer.
+
+The preparation intent binds the retired operation, pair digest, ruleset,
+and exact beforeimages. Initial apply and interrupted resume use the same
+command with fresh GitHub observation. The protected path supports exact
+acknowledgement retry after the pointer advances. Ordinary resume refuses a
+direct retirement intent without current authority. Later unissued
+corrections retain the version floor and use ordinary exact resume. Preserve
+the predecessor's journal and request bytes, and keep the old tag
+restriction in force through successor publication.
 
 The pending, per-operation and successful receipts use the strict current
 `VidaLocalReleaseState/v1` contract: package version, operation identity and
