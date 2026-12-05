@@ -7762,13 +7762,12 @@ export class HostStateStore {
   #maintenanceGeneration(): number {
     return this.#readMaintenanceFence()?.generation ?? 0;
   }
-  #assertMaintenanceGeneration(expected: number | undefined): number {
+  #assertMaintenanceGeneration(expected: number | undefined, observedGeneration?: number): void {
     const value = expected === undefined ? 0 : expected;
     requireState(
-      Number.isSafeInteger(value) && value >= 0 && value === this.#maintenanceGeneration(),
+      Number.isSafeInteger(value) && value >= 0 && value === (observedGeneration ?? this.#maintenanceGeneration()),
       'maintenance generation is stale or missing',
     );
-    return value;
   }
   #assertMaintenanceQuiescent(works: readonly WorkState[]): CoordinationLedger | null {
     this.#assertGovernanceQuiescent(works);
@@ -7807,14 +7806,17 @@ export class HostStateStore {
       return works;
     });
   }
-  #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt): { fence: MaintenanceFence; works: WorkState[] } {
+  #assertMaintenanceReceipt(
+    receipt: MaintenanceFenceReceipt,
+    observed?: MaintenanceFence | null,
+  ): { fence: MaintenanceFence; works: WorkState[] } {
     requireState(
       receipt !== null && typeof receipt === 'object' && Object.keys(receipt).length === 2,
       'maintenance receipt invalid',
     );
     requireState(typeof receipt.token === 'string' && uuidPattern.test(receipt.token), 'maintenance token invalid');
     const expected = checkedMaintenanceFence(receipt.fence);
-    const current = this.#readMaintenanceFence();
+    const current = observed === undefined ? this.#readMaintenanceFence() : observed;
     requireState(
       current?.status === 'held' &&
         current.workspace_id === this.#workspaceId &&
@@ -7824,13 +7826,12 @@ export class HostStateStore {
     );
     return { fence: current, works: this.#assertMaintenanceProjects(current.binding) };
   }
-  #assertMaintenanceControl(receipt?: MaintenanceFenceReceipt): void {
-    const held = this.#readMaintenanceFence()?.status === 'held';
-    requireState(
-      held === (receipt !== undefined && receipt !== null),
-      'maintenance receipt required only for a held fence',
-    );
-    if (receipt !== undefined && receipt !== null) this.#assertMaintenanceReceipt(receipt);
+  #assertMaintenanceControl(receipt?: MaintenanceFenceReceipt): number {
+    const current = this.#readMaintenanceFence();
+    const hasReceipt = receipt !== undefined && receipt !== null;
+    requireState((current?.status === 'held') === hasReceipt, 'maintenance receipt required only for a held fence');
+    if (hasReceipt) this.#assertMaintenanceReceipt(receipt, current);
+    return current?.generation ?? 0;
   }
   #assertMaintenanceGateBinding(
     receipt: MaintenanceFenceReceipt | undefined,
@@ -8342,9 +8343,9 @@ export class HostStateStore {
     const input = checkedReconciliationGateBinding(snapshot(binding));
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceControl(maintenanceReceipt);
+      const generation = this.#assertMaintenanceControl(maintenanceReceipt);
       this.#assertMaintenanceGateBinding(maintenanceReceipt, input);
-      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, generation);
       const existing = this.#readReconciliationGate();
       this.#assertGovernanceQuiescent();
       if (existing) {
@@ -8518,9 +8519,9 @@ export class HostStateStore {
     const input = snapshot(binding);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceControl(maintenanceReceipt);
+      const generation = this.#assertMaintenanceControl(maintenanceReceipt);
       this.#assertMaintenanceGateBinding(maintenanceReceipt, input);
-      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, generation);
       const gate = this.#readReconciliationGate();
       requireState(
         gate && canonicalJsonDigest(gate.binding) === canonicalJsonDigest(input),
@@ -8546,9 +8547,9 @@ export class HostStateStore {
     const receipt = snapshot(reservation);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceControl(maintenanceReceipt);
+      const generation = this.#assertMaintenanceControl(maintenanceReceipt);
       this.#assertMaintenanceGateBinding(maintenanceReceipt, receipt.binding);
-      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, generation);
       const gate = this.#readReconciliationGate();
       requireState(
         gate &&

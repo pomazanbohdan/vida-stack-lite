@@ -7,6 +7,7 @@ import {
 } from '../helpers/task-source-host-fixture.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import { coordinationLedgerDigest } from '../../src/contracts/envelopes.ts';
+import { taskSourceResourcePair } from '../../src/orchestration/task-source-binding.ts';
 import {
   createTaskSourceResourceTransitionReceipt,
   parseTaskSourceResourceTransitionReceipt,
@@ -434,7 +435,7 @@ test('TaskSource native adoption reserves the requested pair without observing a
       expect(receipt.request.operation).toBe('propose-adopt');
       expect(receipt.ticket.status_at_issue).toBe('active');
       expect(receipt.added_resources).toEqual(
-        [`branch:${receipt.request.branch_ref}`, `worktree:${receipt.request.source_root}`].sort(),
+        taskSourceResourcePair(receipt.request.canonical_host_root, receipt.request),
       );
       expect(expectReturned(() => createTaskSourceResourceTransitionReceipt(input))).toEqual(receipt);
       expect(expectReturned(() => validateJoinedPreparedTaskSourceOperation(receipt, row)).state_version).toEqual(
@@ -665,9 +666,7 @@ test('TaskSource resource history rolls back with native Ledger and late action 
     const receipt = expectReturned(() => parseTaskSourceResourceTransitionReceipt(candidate));
     expect(rows[0]!.digest).toBe(canonicalJsonDigest(receipt));
     expect(receipt.ticket.status_at_issue).toBe('active');
-    expect(receipt.added_resources).toEqual(
-      [`branch:${f.request.branch_ref}`, `worktree:${f.request.source_root}`].sort(),
-    );
+    expect(receipt.added_resources).toEqual(taskSourceResourcePair(f.request.canonical_host_root, f.request));
     expect(rewindTaskSourceResourceBinding(after.work, after.work.binding, receipt)).toEqual(before.work.binding);
     expect(() =>
       rewindTaskSourceResourceBinding(

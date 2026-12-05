@@ -16719,6 +16719,70 @@ describe('host-owned durable maintenance fence', () => {
     expect(store.completeReconciliationRestore(reservation, fence).status).toBe('restored');
     await store.releaseMaintenanceFence(fence);
   });
+
+  test.each(['absent', 'released', 'held'] as const)(
+    'reconciliation reads the maintenance fence once (%s)',
+    async (status) => {
+      preserveHostFixtureRoot = 'case failed or timed out';
+      store = maintenanceStore();
+      const seed = fixture();
+      quiesceImportedState([seed.nextWork], seed.nextLedger);
+      const held = status === 'held';
+      const workVersion = held
+        ? { revision: 1, digest: canonicalJsonDigest(seed.nextWork) }
+        : commitHostState(seed).workVersion;
+      const binding = reconciliationBinding({ workVersion });
+      const acquired = status === 'absent' ? undefined : store.acquireMaintenanceFence(maintenanceBinding());
+      const receipt = held ? acquired : undefined;
+      const released = acquired && !held ? await store.releaseMaintenanceFence(acquired) : undefined;
+      const generation = released?.generation;
+      const refuse = () =>
+        store.openReconciliationGate(binding, receipt && { ...receipt, token: randomUUID() }, generation ? 0 : 1);
+      const fence = store.readMaintenanceFence();
+      if (fence) {
+        const update = database.query('UPDATE agent_host_maintenance SET digest=? WHERE workspace_id=?');
+        update.run('0'.repeat(64), workspace);
+        expect(refuse).toThrow('maintenance fence checksum or identity invalid');
+        update.run(canonicalJsonDigest(fence), workspace);
+      }
+      expect(refuse).toThrow(
+        held ? 'maintenance fence receipt stale or forged' : 'maintenance generation is stale or missing',
+      );
+      expect(store.readReconciliationGate()).toBeNull();
+      expect(database.inTransaction).toBe(false);
+
+      const nativeQuery = database.query.bind(database);
+      let fenceReads = 0;
+      const observedQuery: typeof database.query = (sql) => {
+        if (sql.includes(' FROM agent_host_maintenance WHERE workspace_id=?')) fenceReads++;
+        return nativeQuery(sql);
+      };
+      const query = spyOn(database, 'query').mockImplementation(observedQuery);
+      const readOnce = <T>(operation: () => T): T => {
+        fenceReads = 0;
+        const result = operation();
+        expect(fenceReads).toBe(1);
+        return result;
+      };
+      try {
+        if (receipt) {
+          const importState = () => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt);
+          expect(readOnce(importState).status).toBe('open');
+        }
+        const open = () => store.openReconciliationGate(binding, receipt, generation);
+        const gate = readOnce(open);
+        expect(readOnce(open)).toEqual(gate);
+        const reservation = readOnce(() => store.reserveReconciliationRestore(binding, receipt, generation));
+        expect(readOnce(() => store.completeReconciliationRestore(reservation, receipt, generation)).status).toBe(
+          'restored',
+        );
+      } finally {
+        query.mockRestore();
+      }
+      expect(store.readMaintenanceFence()).toEqual(fence);
+      preserveHostFixtureRoot = false;
+    },
+  );
 });
 
 describe('host-owned reconciliation rollback gate', () => {
