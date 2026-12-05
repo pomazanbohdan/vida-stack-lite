@@ -709,6 +709,23 @@ The maintained installer updated the effective Windows command to v0.1.29 in
 and recorded completed cleanup. [Publication readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-verified.json) ·
 [Windows receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/install-verified.json)
 
+The public Linux installer installed v0.1.29 in an isolated AlmaLinux WSL
+profile and matched the published executable digest. `install --check` found
+valid prerequisites and embedded Bun 1.4.5. The lifecycle instruction resolved
+from an unrelated directory with an empty PATH and no network.
+[Installation receipt](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-native-install.stdout) ·
+[Offline checks](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-native-check.stdout)
+
+The fixed Linux Source assurance profile passed 245 cases with two skips on
+the v0.1.31 candidate `c79f9e8b`. On integration Source `216e0339`, six WSL
+cases covered paired handoff, recovery, and both ordinary and paired adoption.
+The initialized handoff completed in 33.8 s within its 60 s Linux limit.
+The v0.1.30 pair owns the pending operation. The GitHub workflow is active.
+The repository has no tag creation ruleset for retiring that pair.
+[Source assurance](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-source-assurance-summary.json) ·
+[Handoff run](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-initialized-handoff.log) ·
+[Provider readback](../../../.agent/work/task6-wsl-paired-qualification-r100/provider-readback.json)
+
 The installed [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
 inspected the Agent store. The installed command resolved all six lifecycle
 instruction paths. [Installed readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/work-item-live-result.json)
