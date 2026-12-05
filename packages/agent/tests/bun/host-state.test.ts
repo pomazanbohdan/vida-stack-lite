@@ -16,6 +16,7 @@ import { validateQualifiedRuntimeCodeContinuationReceipt } from '../../src/orche
 import { expectHistorySnapshotAfterOwner } from '../helpers/ledger-cache-observer.ts';
 import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test, setSystemTime } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { LibSQLStore } from '@mastra/libsql';
 import { observeWorkStateSchemaCompiles } from '../helpers/ajv-compile-observer.ts';
 import { expectReturned, expectRejection, rejectionReason } from '../helpers/expect-rejection.ts';
 import { createWorkflowReconciliationAuthorization } from '../helpers/workflow-reconciliation-authorization-fixture.ts';
@@ -9318,7 +9319,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                   return result;
                 },
               }),
-            ).toThrow('lifecycle artifact authority binding differs from current work');
+            ).toThrow('completed Source report recovery: current Host, Journal, or initial lineage unavailable');
             expect(missingDuringVerificationCalls).toBe(1);
             expect(recoveryDb.inTransaction).toBe(false);
             expect(recoveryHistory.get(reopened.workspaceId, f.identity.work_id)).toEqual(originalHistory);
@@ -14397,16 +14398,21 @@ test.each([
   { label: 'unchanged large inode is accepted', observedInode: 9_007_199_254_740_992n, rejects: false },
 ])('Mastra engine guard: $label', async ({ observedInode, rejects }) => {
   await withProducerFixtureCustody(async (f) => {
-    let bridgeIdentityReads = 0;
+    let engineInitialized = false;
+    const initialize = Reflect.get(LibSQLStore.prototype, 'init') as typeof LibSQLStore.prototype.init;
+    const initialization = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
+      const engineWasPublished = existsSync(f.enginePath);
+      await initialize.call(this);
+      if (engineWasPublished) engineInitialized = true;
+    });
     const originalLstat = nodeFs.lstatSync;
     const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
       const actual = Reflect.apply(originalLstat, nodeFs, args);
       if (actual === undefined || args[0] !== f.enginePath) return actual;
-      // Keep the native file shape and link count; synthesize only the inode at this lstat boundary.
-      // Stack discrimination changes only workflowDatabaseIdentity's two reads. Bun client identity
-      // reads see stable A, so the control reaches the intended late initialization guard.
+      // Keep the seed and Bun client's observations stable. Substitute at the bridge's
+      // identity check after initialization of the physical database.
       const bridgeIdentityCall = new Error().stack?.includes('workflowDatabaseIdentity') ?? false;
-      const inode = bridgeIdentityCall && ++bridgeIdentityReads === 2 ? observedInode : 9_007_199_254_740_992n;
+      const inode = engineInitialized && bridgeIdentityCall ? observedInode : 9_007_199_254_740_992n;
       const exact = Object.create(actual) as typeof actual;
       const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
       Reflect.set(exact, 'dev', bigint ? 17n : 17);
@@ -14424,7 +14430,7 @@ test.each([
           return undefined;
         },
       );
-      expect(bridgeIdentityReads).toBeGreaterThanOrEqual(2);
+      expect(engineInitialized).toBe(true);
       if (rejects) {
         expect(bridge).toBeUndefined();
         expect(openError).toBeInstanceOf(Error);
@@ -14441,8 +14447,12 @@ test.each([
         bridge = undefined;
       }
     } finally {
-      if (bridge) await bridge.close();
-      observed.mockRestore();
+      try {
+        if (bridge) await bridge.close();
+      } finally {
+        observed.mockRestore();
+        initialization.mockRestore();
+      }
     }
   });
 });
