@@ -172,6 +172,7 @@ const join = (...parts: string[]): string =>
     .replace(/\/+/g, '/') || '.';
 const json = (value: unknown): string => JSON.stringify(value);
 const emptyOperationHistory = 'owned store has no work item operation journals';
+const missingCreationJournal = 'work item record is missing its creation journal';
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value !== null && typeof value === 'object') {
@@ -670,10 +671,13 @@ async function reserveCreateNumber(
     const history = readCompletedCreateHistory(validated, journal, journalPath);
     if (history.status !== 'verified') return history.reason;
     const { records, byId } = readItemInventory(binding, p);
-    if (history.completedCreates.some((operation) => !byId.has(operation.item_id)))
-      return 'completed work item record is missing';
+    for (const id of history.completedCreates.keys()) {
+      if (!byId.has(id)) return 'completed work item record is missing';
+    }
     if (records.some((record) => record.number === item.number && record.internal_id !== item.internal_id))
       return `work item number already allocated: ${item.number}`;
+    const hasReservedRecord = byId.has(item.internal_id) && !history.completedCreates.has(item.internal_id);
+    if (byId.size !== history.completedCreates.size + Number(hasReservedRecord)) return missingCreationJournal;
     if (read(access, journalPath) !== raw) return 'operation journal changed before reservation';
   }
   if (counterRaw === null && journal.initializes_store) {
@@ -964,12 +968,10 @@ function readCompletedCreateHistory(
   { binding, ownerHash, p }: ReturnType<typeof validateBinding>,
   request: Pick<Journal, 'operation_id'>,
   recoveringJournal?: string,
-):
-  | { readonly status: 'verified'; readonly completedCreates: readonly Pick<Journal, 'operation_id' | 'item_id'>[] }
-  | Reconciliation {
+): { readonly status: 'verified'; readonly completedCreates: ReadonlyMap<string, string> } | Reconciliation {
   const names = binding.access.listFiles(p.operations, 'local work item store');
   if (names.length === 0) return reconcileJournal(request, emptyOperationHistory);
-  const completedCreates: Pick<Journal, 'operation_id' | 'item_id'>[] = [];
+  const completedCreates = new Map<string, string>();
   for (const name of names) {
     if (recoveringJournal !== undefined && join(p.operations, name) === recoveringJournal) continue;
     let prior: Journal;
@@ -983,8 +985,7 @@ function readCompletedCreateHistory(
     }
     if (prior.owner_digest !== ownerHash) return reconcileJournal(prior, 'operation owner drifted');
     if (prior.status === 'pending') return reconcileJournal(prior, 'an earlier operation must be resumed first');
-    if (prior.operation === 'create')
-      completedCreates.push({ operation_id: prior.operation_id, item_id: prior.item_id });
+    if (prior.operation === 'create') completedCreates.set(prior.item_id, prior.operation_id);
   }
   return { status: 'verified', completedCreates };
 }
@@ -1016,8 +1017,10 @@ function readReservationInputs(
   if (history.status !== 'verified') return history;
   const { binding, ownerHash, p } = validated;
   const inventory = readItemInventory(binding, p, selectedPath);
-  const missing = history.completedCreates.find((operation) => !inventory.byId.has(operation.item_id));
-  if (missing) return reconcileJournal(missing, 'completed work item record is missing');
+  for (const [id, operation_id] of history.completedCreates) {
+    if (!inventory.byId.has(id)) return reconcileJournal({ operation_id }, 'completed work item record is missing');
+  }
+  if (inventory.byId.size !== history.completedCreates.size) return reconcileJournal(request, missingCreationJournal);
   const counterRaw = read(binding.access, p.counter);
   if (counterRaw === null) return reconcileJournal(request, 'owned store counter is missing');
   const counter = counterSchema.parse(JSON.parse(counterRaw));
@@ -1251,13 +1254,16 @@ function inspectWorkItemOperations(
   const names = binding.access.listFiles(p.operations, 'local work item inspection');
   if (names.length === 0) throw new TypeError(emptyOperationHistory);
   const pending: string[] = [];
+  const created = new Set<string>();
   for (const name of names) {
     const op = readListedJournal(binding.access, p, name);
     if (op.owner_digest !== ownerHash) return reconcileJournal(op, 'operation owner drifted');
     if (op.status === 'pending') pending.push(op.operation_id);
-    else if (op.operation === 'create' && !byId.has(op.item_id))
-      return reconcileJournal(op, 'completed work item record is missing');
+    if (op.operation !== 'create') continue;
+    if (byId.has(op.item_id)) created.add(op.item_id);
+    else if (op.status === 'applied') return reconcileJournal(op, 'completed work item record is missing');
   }
+  if (created.size !== byId.size) throw new TypeError(missingCreationJournal);
   return { status: 'verified', pending };
 }
 

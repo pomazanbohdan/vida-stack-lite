@@ -4301,3 +4301,16 @@ retains the sole completed journal outside the active operation directory and
 checks that inspection and new creation require reconciliation. It verifies
 the owner, counter, index, record, retained journal and directory inventories.
 The 300000ms numeric wall stays fixed.
+
+The `native refuses to repeat a create with a missing journal in otherwise retained history`
+control uses a 45000ms fixture/test ceiling and 3/1/1/0 M/R/W/F maxima. It saves
+one of two completed journals outside the operation directory, then verifies
+that inspection and exact create retry preserve the two original records and
+their counter.
+
+The `native reserved create requires the earlier record creation journal`
+control in `tests/local-work-item-recovery.test.ts` uses a 45000ms fixture/test
+ceiling and 2/3/2/1 M/R/W/F maxima. One native counter interruption retains the
+reservation. Moving the earlier creation journal makes resume refuse before
+advancing the counter. Restoring that journal lets the same reservation
+complete with its original identity and number.

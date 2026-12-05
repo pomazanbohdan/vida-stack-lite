@@ -309,6 +309,63 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native reserved create requires the earlier record creation journal',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const first = await createLocalWorkItem(binding, {
+      operation_id: 'earlier-create',
+      type_code: 'TASK',
+      title: 'Previously created item',
+    });
+    if (first.status !== 'applied') throw new Error('Initial allocation was not applied');
+    const request = { operation_id: 'later-reservation', type_code: 'TASK', title: 'Pending item' };
+    const interrupted = withAccess(binding, {
+      async replaceAtomicAsync(target, before, contents, label) {
+        if (target === counterPath) throw new Error('injected before advancing the counter');
+        await access.replaceAtomicAsync(target, before, contents, label);
+      },
+    });
+    expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
+    const pending = journalPath(request.operation_id);
+    const reservedId = journalItemId(access, request.operation_id);
+    expect(objectFromJson(access.readText(pending, 'pending allocation'))).toMatchObject({
+      status: 'pending',
+      phase: 'reserved',
+    });
+    const earlier = journalPath('earlier-create');
+    const retained = 'work/retained-earlier-create.json';
+    await rename(path.join(root, earlier), path.join(root, retained));
+    const targets = [
+      ownerPath,
+      counterPath,
+      pending,
+      retained,
+      'work/index.md',
+      `work/items/${first.item.internal_id}.md`,
+    ];
+    const before = targets.map((target) => readIfPresent(access, target));
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+    });
+    expect(targets.map((target) => readIfPresent(access, target))).toEqual(before);
+    expectRecordAbsent(access, reservedId);
+
+    await rename(path.join(root, retained), path.join(root, earlier));
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({
+      status: 'ready',
+      pending_operations: [request.operation_id],
+    });
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: reservedId, number: first.item.number + 1 },
+    });
+  },
+  { timeout_ms: 45_000 },
+);
+
+localWorkItemTest(
   'native recovers create interrupted after counter reservation',
   async () => {
     const fixture = await createLocalWorkItemFixture();
