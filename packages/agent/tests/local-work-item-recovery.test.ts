@@ -700,6 +700,112 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native preserves the index when a completed peer record is missing during retry',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'retry-index-keeper', type_code: 'TASK', title: 'Retained item' };
+    const peerRequest = { operation_id: 'retry-index-peer', type_code: 'TASK', title: 'Missing peer' };
+    const original = await createLocalWorkItem(binding, request);
+    const peer = await createLocalWorkItem(binding, peerRequest);
+    if (original.status !== 'applied' || peer.status !== 'applied') throw new Error('Expected two completed creates');
+    const record = `work/items/${peer.item.internal_id}.md`;
+    const retained = path.resolve(root, 'retained-peer.md');
+    const originalPath = path.resolve(root, record);
+    const indexPath = 'work/index.md';
+    const index = access.readText(indexPath, 'complete index before the peer disappeared');
+    const tracked = [
+      counterPath,
+      journalPath(request.operation_id),
+      journalPath(peerRequest.operation_id),
+      `work/items/${original.item.internal_id}.md`,
+    ];
+    const before = tracked.map((target) => readIfPresent(access, target));
+    expect(index).toContain(`items/${peer.item.internal_id}.md`);
+    await rename(originalPath, retained);
+    const refused = await resumeLocalWorkItemOperation(binding, request.operation_id);
+    expect({ result: refused.status, index: readIfPresent(access, indexPath) }).toEqual({
+      result: 'needs_reconciliation',
+      index,
+    });
+    expect(refused).toMatchObject({
+      operation_id: peerRequest.operation_id,
+      reason: 'completed work item record is missing',
+    });
+    expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
+    expectRecordAbsent(access, peer.item.internal_id);
+
+    await rename(retained, originalPath);
+    let peerReads = 0;
+    const observed = observeFixtureRead(binding, (target) => {
+      if (target === journalPath(peerRequest.operation_id)) peerReads += 1;
+    });
+    expect(await createLocalWorkItem(observed, request)).toEqual({ status: 'already_applied', item: original.item });
+    expect(peerReads).toBe(0);
+    expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
+    expect(readIfPresent(access, indexPath)).toBe(index);
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({ status: 'ready', pending_operations: [] });
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native retains a pending journal when a completed peer disappears before index publication',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const peerRequest = { operation_id: 'publish-index-peer', type_code: 'TASK', title: 'Earlier item' };
+    const peer = await createLocalWorkItem(binding, peerRequest);
+    if (peer.status !== 'applied') throw new Error('Expected a completed peer create');
+    const request = { operation_id: 'publish-index-pending', type_code: 'TASK', title: 'New item' };
+    const index = readIfPresent(access, 'work/index.md');
+    const peerJournal = journalPath(peerRequest.operation_id);
+    const peerProof = readIfPresent(access, peerJournal);
+    const peerPath = path.resolve(root, 'work/items', `${peer.item.internal_id}.md`);
+    const retained = path.resolve(root, 'retained-peer.md');
+    const afterRecord = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target.startsWith('work/items/')) await rename(peerPath, retained);
+      },
+    });
+    let peerReads = 0;
+    const observed = observeFixtureRead(afterRecord, (target) => {
+      if (target === peerJournal) peerReads += 1;
+    });
+    const refused = await createLocalWorkItem(observed, request);
+    const saved = journalPath(request.operation_id);
+    const pending = access.readText(saved, 'retained publish intent');
+    expect({ result: refused.status, journal: objectFromJson(pending).status }).toEqual({
+      result: 'needs_reconciliation',
+      journal: 'pending',
+    });
+    expect(refused).toMatchObject({
+      operation_id: peerRequest.operation_id,
+      reason: 'completed work item record is missing',
+    });
+    expect(peerReads).toBe(1);
+    expect(objectFromJson(pending)).toMatchObject({ phase: 'publishing' });
+    expect(readIfPresent(access, 'work/index.md')).toBe(index);
+    expect(readIfPresent(access, peerJournal)).toBe(peerProof);
+    const id = journalItemId(access, request.operation_id);
+    const record = access.readText(`work/items/${id}.md`, 'record published before peer disappeared');
+    const counter = readIfPresent(access, counterPath);
+
+    await rename(retained, peerPath);
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: id, number: 2 },
+    });
+    expect(readIfPresent(access, counterPath)).toBe(counter);
+    expect(readIfPresent(access, `work/items/${id}.md`)).toBe(record);
+    expect(readIfPresent(access, 'work/index.md')).toContain(`items/${peer.item.internal_id}.md`);
+    expect(readIfPresent(access, 'work/index.md')).toContain(`items/${id}.md`);
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
   'native refuses policy and owner drift during recovery',
   async () => {
     const fixture = await createLocalWorkItemFixture();

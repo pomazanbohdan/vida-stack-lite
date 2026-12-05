@@ -4174,6 +4174,8 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after derived index publication                  | 30000ms |
 | native keeps WorkItem publication pending when the record changes during index repair | 30000ms |
 | native verifies the derived index before and after completing a WorkItem journal     | 30000ms |
+| native preserves the index when a completed peer record is missing during retry      | 45000ms |
+| native retains a pending journal when a completed peer disappears before index publication | 45000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
 | native fences WorkItem drift during history index repair                            | 45000ms |
@@ -4226,6 +4228,13 @@ The operation returns reconciliation and retains its pending journal and edited
 index. A second edit after journal completion also returns reconciliation, with
 the applied journal retained. Exact resume repairs the index without allocating
 a new number, and an unchanged retry reads the index once.
+
+The peer-record controls move an existing record out of the store during
+completed retry and after a fresh record write. They preserve the index and
+completed journals, and the fresh operation keeps its journal pending.
+Restoring the peer lets exact resume recover the original allocation and index.
+A fresh operation reads the earlier creation journal once. An unchanged
+completed retry skips the earlier journal.
 
 The history index control reclassifies one WorkItem and changes the record
 during journal verification and again after an actual index repair. A
