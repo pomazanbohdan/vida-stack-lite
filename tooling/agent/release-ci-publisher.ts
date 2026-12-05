@@ -6,10 +6,8 @@ import {
   downloadGitHubCIProducerArtifact,
   readCIProducerFormationMembers,
   validateCIProducerFormationMembers,
-  validateCIDeliveryRequest,
+  readAuthorizedNativeCIDispatch,
   validateCIDownloadLocation,
-  type CIDeliveryRequest,
-  type ProducerDownloadEvent,
 } from './release-ci-evidence.ts';
 import {
   publicationFailureReason,
@@ -42,28 +40,6 @@ const positive = (v: string | undefined): number => {
   need(Number.isSafeInteger(n), 'invalid producer identity');
   return n;
 };
-function request(
-  env: NodeJS.ProcessEnv,
-  key: string,
-  target: string,
-  binding: string,
-  version: string,
-): CIDeliveryRequest {
-  const raw = env[key];
-  need(typeof raw === 'string' && Buffer.byteLength(raw) <= 65536, 'invalid CI request');
-  const value: unknown = JSON.parse(raw);
-  validateCIDeliveryRequest(value);
-  need(
-    value.target === target &&
-      value.repository_id === 'vida-agent' &&
-      value.project_ids.length === 1 &&
-      value.project_ids[0] === 'agent' &&
-      value.version === version &&
-      value.source_binding === binding,
-    'CI request identity differs',
-  );
-  return value;
-}
 async function response(
   fetcher: Fetch,
   url: string,
@@ -343,19 +319,53 @@ export async function observedPublicationFetch(
   return res;
 }
 
+function publisherInvocation(env: NodeJS.ProcessEnv) {
+  const dispatch = readAuthorizedNativeCIDispatch(env);
+  need(dispatch.mode === 'publish' && dispatch.linux && env.GITHUB_JOB === 'publish', 'publisher ingress rejected');
+  need(process.platform === 'win32' && process.arch === 'x64', 'publisher runner identity rejected');
+  const pin = readPin(path.join(root, 'packages/agent'));
+  checkManifest(path.join(root, 'packages/agent'), pin);
+  need(process.versions.bun === pin, 'publisher Bun pin differs');
+  need(env.CI_WINDOWS_RESULT === 'success' && env.CI_LINUX_RESULT === 'success', 'producer workflow result rejected');
+  const runId = String(positive(env.GITHUB_RUN_ID));
+  const runAttempt = String(positive(env.GITHUB_RUN_ATTEMPT));
+  const winProducer: PublicationProducer = {
+    request: dispatch.primary,
+    run_id: runId,
+    run_attempt: positive(env.CI_WINDOWS_PRODUCER_ATTEMPT),
+    artifact_id: String(positive(env.CI_WINDOWS_ARTIFACT_ID)),
+  };
+  const linProducer: PublicationProducer = {
+    request: dispatch.linux,
+    run_id: runId,
+    run_attempt: positive(env.CI_LINUX_PRODUCER_ATTEMPT),
+    artifact_id: String(positive(env.CI_LINUX_ARTIFACT_ID)),
+  };
+  need(winProducer.run_attempt === linProducer.run_attempt, 'producer attempts differ');
+  const { GITHUB_TOKEN: token, GITHUB_OUTPUT: output } = env;
+  need(controlled(token), 'publisher token missing');
+  need(controlled(output), 'publisher output context unavailable');
+  const packageValue: unknown = JSON.parse(readFileSync(path.join(root, 'packages/agent/package.json'), 'utf8'));
+  need(good(packageValue) && typeof packageValue.version === 'string', 'package manifest invalid');
+  const version = packageValue.version;
+  need(winProducer.request.version === version, 'CI request identity differs');
+  const binding = releaseSourceBinding(root).source_binding;
+  need(winProducer.request.source_binding === binding, 'CI request identity differs');
+  return { source: dispatch.commit, pin, runId, runAttempt, winProducer, linProducer, token, output, binding, version };
+}
+
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
-  if (!/^[1-9]\d*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT ?? ''))
-    return publisherMain(env);
+  const invocation = publisherInvocation(env);
   const diagnostic = new PublicationDiagnostic(
     path.join(root, '.tmp/ci-publication'),
-    env.GITHUB_RUN_ID!,
-    env.GITHUB_RUN_ATTEMPT!,
+    invocation.runId,
+    invocation.runAttempt,
   );
   const originalFetch = globalThis.fetch;
   const tracedFetch: Fetch = (input, init) => observedPublicationFetch(diagnostic, originalFetch, input, init);
   let outcome: 'success' | 'failure' = 'failure';
   try {
-    const result = await publisherMain(env, diagnostic, tracedFetch);
+    const result = await publisherMain(invocation, diagnostic, tracedFetch);
     outcome = 'success';
     return result;
   } catch (error) {
@@ -450,67 +460,23 @@ export function createPublishedReleaseReadClient(token: string, fetcher: Fetch =
 }
 
 async function publisherMain(
-  env: NodeJS.ProcessEnv,
-  diagnostic?: PublicationDiagnostic,
-  fetcher: Fetch = globalThis.fetch,
+  {
+    source,
+    pin,
+    winProducer,
+    linProducer,
+    token,
+    output: githubOutput,
+    binding,
+    version,
+  }: ReturnType<typeof publisherInvocation>,
+  diagnostic: PublicationDiagnostic,
+  fetcher: Fetch,
 ): Promise<unknown> {
-  need(
-    env.CI === 'true' &&
-      env.GITHUB_ACTIONS === 'true' &&
-      env.VIDA_NATIVE_CI_ENABLED === 'true' &&
-      env.GITHUB_JOB === 'publish',
-    'publisher ingress rejected',
-  );
-  need(
-    process.platform === 'win32' &&
-      process.arch === 'x64' &&
-      env.GITHUB_REPOSITORY === repo &&
-      env.GITHUB_REPOSITORY_ID === '1340911900',
-    'publisher runner identity rejected',
-  );
-  need(
-    env.GITHUB_WORKFLOW_REF === `${repo}/.github/workflows/agent-native-delivery.yml@refs/heads/main` &&
-      env.GITHUB_REF === 'refs/heads/main',
-    'publisher workflow ref rejected',
-  );
-  if (diagnostic) {
-    diagnostic.stage = 'source';
-    diagnostic.event('stage');
-  }
-  const source = env.CI_SOURCE_COMMIT;
-  need(
-    typeof source === 'string' && /^[a-f0-9]{40}$/.test(source) && source === env.GITHUB_SHA,
-    'source commit rejected',
-  );
-  const pin = readPin(path.join(root, 'packages/agent'));
-  checkManifest(path.join(root, 'packages/agent'), pin);
-  need(process.versions.bun === pin, 'publisher Bun pin differs');
-  need(env.CI_WINDOWS_RESULT === 'success' && env.CI_LINUX_RESULT === 'success', 'producer workflow result rejected');
-  const packageValue: unknown = JSON.parse(readFileSync(path.join(root, 'packages/agent/package.json'), 'utf8'));
-  need(good(packageValue), 'package manifest invalid');
-  const version: unknown = packageValue.version;
-  need(typeof version === 'string', 'package version invalid');
-  const binding = releaseSourceBinding(root).source_binding;
-  const win = request(env, 'CI_REQUEST', 'bun-windows-x64', binding, version);
-  const lin = request(env, 'CI_REQUEST_LINUX', 'bun-linux-x64', binding, version);
-  need(win.operation_id === lin.operation_id, 'producer operations differ');
-  const runId = positive(env.GITHUB_RUN_ID);
-  positive(env.GITHUB_RUN_ATTEMPT);
-  const winProducer: PublicationProducer = {
-    request: win,
-    run_id: String(runId),
-    run_attempt: positive(env.CI_WINDOWS_PRODUCER_ATTEMPT),
-    artifact_id: String(positive(env.CI_WINDOWS_ARTIFACT_ID)),
-  };
-  const linProducer: PublicationProducer = {
-    request: lin,
-    run_id: String(runId),
-    run_attempt: positive(env.CI_LINUX_PRODUCER_ATTEMPT),
-    artifact_id: String(positive(env.CI_LINUX_ARTIFACT_ID)),
-  };
-  need(winProducer.run_attempt === linProducer.run_attempt, 'producer attempts differ');
-  need(controlled(env.GITHUB_TOKEN), 'publisher token missing');
-  const token = env.GITHUB_TOKEN;
+  diagnostic.stage = 'source';
+  diagnostic.event('stage');
+  const { request: win } = winProducer;
+  const { request: lin } = linProducer;
   const api = createNativeGitHubReleaseClient(token, fetcher);
   const commitResponse = await api.json('GET', `/git/commits/${source}`);
   need(
@@ -523,12 +489,8 @@ async function publisherMain(
   );
   const workflow = readFileSync(path.join(root, '.github/workflows/agent-native-delivery.yml'));
   const bashInstallerHash = sha(readFileSync(releasePath(root, 'install/install.sh')));
-  const githubOutput = env.GITHUB_OUTPUT;
-  need(controlled(githubOutput), 'publisher output context unavailable');
-  if (diagnostic) {
-    diagnostic.stage = 'publication';
-    diagnostic.event('stage');
-  }
+  diagnostic.stage = 'publication';
+  diagnostic.event('stage');
   const receipt = await publishGitHubRelease({
     api,
     identity: {
@@ -548,10 +510,8 @@ async function publisherMain(
       // Establish the publication-wide Source quality proof before either target is downloaded.
       const targets: string[] = ['bun-linux-x64', 'bun-windows-x64'];
       for (const target of targets) {
-        if (diagnostic) {
-          diagnostic.stage = target === 'bun-windows-x64' ? 'producer-windows' : 'producer-linux';
-          diagnostic.event('stage');
-        }
+        diagnostic.stage = target === 'bun-windows-x64' ? 'producer-windows' : 'producer-linux';
+        diagnostic.event('stage');
         const selectedRequest = target === 'bun-windows-x64' ? win : lin;
         const producer = producers.find((item) => item.request.target === target);
         need(
@@ -584,16 +544,14 @@ async function publisherMain(
           run_id: producer.run_id,
           run_attempt: producer.run_attempt,
           artifact_id: producer.artifact_id,
-          ...(diagnostic ? { observer: (event: ProducerDownloadEvent) => diagnostic.event(event.phase, event) } : {}),
+          observer: (event) => diagnostic.event(event.phase, event),
         });
         const windows = target === 'bun-windows-x64';
         const installer = readFileSync(
           path.join(root, windows ? 'packages/agent/tooling/install-windows.ps1' : 'install/install.sh'),
         );
-        if (diagnostic) {
-          diagnostic.stage = 'members';
-          diagnostic.event('stage');
-        }
+        diagnostic.stage = 'members';
+        diagnostic.event('stage');
         const members = await readCIProducerFormationMembers({
           root,
           request: selectedRequest,
@@ -609,10 +567,8 @@ async function publisherMain(
                 },
               }),
         });
-        if (diagnostic) {
-          diagnostic.stage = 'validation';
-          diagnostic.event('stage');
-        }
+        diagnostic.stage = 'validation';
+        diagnostic.event('stage');
         const checked = validateCIProducerFormationMembers({
           request: selectedRequest,
           members,
@@ -675,17 +631,13 @@ async function publisherMain(
         file: 'publication-provenance.json',
         data: Buffer.from(releaseJSON(proof) + '\n'),
       });
-      if (diagnostic) {
-        diagnostic.stage = 'publication';
-        diagnostic.event('stage');
-      }
+      diagnostic.stage = 'publication';
+      diagnostic.event('stage');
       return { producers, assets };
     },
   });
-  if (diagnostic) {
-    diagnostic.stage = 'receipt';
-    diagnostic.event('stage');
-  }
+  diagnostic.stage = 'receipt';
+  diagnostic.event('stage');
   const receiptDir = path.join(root, '.tmp/ci-publication');
   mkdirSync(receiptDir, { recursive: true });
   const output = path.join(receiptDir, 'receipt.json');

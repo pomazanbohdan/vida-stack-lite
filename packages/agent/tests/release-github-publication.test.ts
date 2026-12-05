@@ -979,7 +979,7 @@ describe('published version baseline', () => {
           `
 import { mock } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 const root = ${JSON.stringify(repoRoot)};
 const artifactsURL = ${JSON.stringify(moduleURL('packages/agent/bin/local-release-artifacts.ts'))};
@@ -994,11 +994,14 @@ mock.module(artifactsURL, () => ({ ...artifacts, releaseSourceBinding: observedR
   return { source_binding: binding };
 } }));
 const source = 'a'.repeat(40);
-const request = target => {
+const request = (target, sourceBinding = binding) => {
   const body = { schema: 'VidaCIDeliveryRequest/v1', operation_id: 'publisher-transport-unit', version,
-    repository_id: 'vida-agent', project_ids: ['agent'], target, source_binding: binding };
+    repository_id: 'vida-agent', project_ids: ['agent'], target, source_binding: sourceBinding };
   return JSON.stringify({ ...body, request_id: releaseDigest(releaseJSON(body)) });
 };
+const windows = request('bun-windows-x64');
+const linux = request('bun-linux-x64');
+const admission = (win, lin) => ['publish', source, releaseDigest(win), releaseDigest(lin)].join(':');
 const ownerURL = ${JSON.stringify(moduleURL('tooling/agent/release-github-publication.ts'))};
 const actual = await import(ownerURL);
 const stop = new Error('unit consumer stopped before publication');
@@ -1023,15 +1026,28 @@ globalThis.fetch = async (input, init) => {
   return new Response('legacy-full-body', { status: 200 });
 };
 const { main } = await import(${JSON.stringify(moduleURL('tooling/agent/release-ci-publisher.ts'))});
-await assert.rejects(() => main({ CI: 'true', GITHUB_ACTIONS: 'true', VIDA_NATIVE_CI_ENABLED: 'true',
+const publisherEnv = { CI: 'true', GITHUB_ACTIONS: 'true', VIDA_NATIVE_CI_ENABLED: 'false',
+  VIDA_NATIVE_CI_ADMISSION: admission(windows, linux), CI_PUBLICATION: 'true', CI_DIAGNOSE_RUNTIME: 'false',
   GITHUB_JOB: 'publish', GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite', GITHUB_REPOSITORY_ID: '1340911900',
   GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
   GITHUB_REF: 'refs/heads/main', CI_SOURCE_COMMIT: source, GITHUB_SHA: source,
-  CI_WINDOWS_RESULT: 'success', CI_LINUX_RESULT: 'success', CI_REQUEST: request('bun-windows-x64'),
-  CI_REQUEST_LINUX: request('bun-linux-x64'), GITHUB_RUN_ID: ${JSON.stringify(runId)}, GITHUB_RUN_ATTEMPT: '1',
+  CI_WINDOWS_RESULT: 'success', CI_LINUX_RESULT: 'success', CI_REQUEST: windows,
+  CI_REQUEST_LINUX: linux, GITHUB_RUN_ID: ${JSON.stringify(runId)}, GITHUB_RUN_ATTEMPT: '1',
   CI_WINDOWS_PRODUCER_ATTEMPT: '1', CI_LINUX_PRODUCER_ATTEMPT: '1', CI_WINDOWS_ARTIFACT_ID: '1001',
   CI_LINUX_ARTIFACT_ID: '1002', GITHUB_TOKEN: 'fixture-token', GITHUB_OUTPUT: ${JSON.stringify(path.join(fixture, 'github-output'))}
-}), error => error === stop);
+};
+const wrongWindows = request('bun-windows-x64', 'd'.repeat(64));
+const wrongLinux = request('bun-linux-x64', 'd'.repeat(64));
+await assert.rejects(() => main({
+  ...publisherEnv, CI_REQUEST: wrongWindows, CI_REQUEST_LINUX: wrongLinux,
+  VIDA_NATIVE_CI_ADMISSION: admission(wrongWindows, wrongLinux), GITHUB_RUN_ATTEMPT: '2'
+}), /CI request identity differs/);
+assert.equal(existsSync(path.join(root, '.tmp/ci-publication', 'diagnostic-' + publisherEnv.GITHUB_RUN_ID + '-2.ndjson')), false);
+assert.equal(consumed, 0);
+assert.equal(storageCalls, 0);
+assert.equal(sourceReads, 1);
+sourceReads = 0;
+await assert.rejects(() => main(publisherEnv), error => error === stop);
 assert.equal(consumed, 1);
 assert.equal(storageCalls, 1);
 assert.equal(sourceReads, 1);
@@ -1466,8 +1482,28 @@ describe('GitHub release publication owner', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-  test('rejects a local publisher invocation before any publication', async () => {
-    await assert.rejects(() => publisherMain({}), /publisher ingress rejected/);
+  test('rejects an unapproved publisher invocation before diagnostic creation or provider access', async () => {
+    const runId = String(randomInt(1_000_000_000_000, 9_000_000_000_000));
+    const diagnostic = path.resolve(import.meta.dir, '../../../.tmp/ci-publication', `diagnostic-${runId}-1.ndjson`);
+    const fetcher = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected provider access'));
+    try {
+      await assert.rejects(
+        () =>
+          publisherMain({
+            CI: 'true',
+            GITHUB_ACTIONS: 'true',
+            GITHUB_JOB: 'publish',
+            GITHUB_RUN_ID: runId,
+            GITHUB_RUN_ATTEMPT: '1',
+            VIDA_NATIVE_CI_ENABLED: 'true',
+          }),
+        /dispatch approval is inactive/,
+      );
+      assert.equal(existsSync(diagnostic), false);
+      assert.equal(fetcher.mock.calls.length, 0);
+    } finally {
+      fetcher.mockRestore();
+    }
   });
   test('publishes one claim, annotated tag, draft release, and exact assets', async () => {
     const api = new MemoryGitHub();

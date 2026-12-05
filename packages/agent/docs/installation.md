@@ -463,6 +463,23 @@ successful `native-build` step. Dispatch the Windows request as `request` and
 the Linux request as `request_linux`, both for the same operation, version and
 Source.
 
+The repository owner sets `VIDA_NATIVE_CI_ENABLED` to the literal `false` and
+sets `VIDA_NATIVE_CI_ADMISSION` to the returned `publication_admission` for the
+exact publish dispatch. The admission binds the mode, Source commit and the
+exact primary and Linux request JSON, including their request IDs. Build and
+diagnostic authorization use the same fields with mode `build` or `diagnostic`.
+A Windows-only build uses `-` in the Linux position. A Linux-only build puts the
+same Linux request in both positions. Producers, Source assurance, diagnostics
+and the publisher check admission before their effects. Preserve the selected
+request bytes on retry.
+
+Before replacing an issued predecessor, the release owner separately disables
+old workflow dispatch, reconciles existing runs and publication objects, and
+maintains the provider fence while changing the pending operation. GitHub
+disabling stops new runs and leaves existing runs to settle. A rerun retains its
+original commit and ref. [Disable a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) ·
+[Rerun identity](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
 For a PATCH successor to a verified publication, prepare the reviewed
 pre-version commit descended from the published release commit with
 `bun run release:local -- --prepare-after-publication OP BASE_COMMIT`.
@@ -478,9 +495,10 @@ in custody. Use the returned operation with the same commit to issue the pair.
 
 Produce the native requests with
 `bun run release:local -- --issue-native-pair OPERATION COMMIT`.
-Use the returned `windows` and `linux` JSON objects for the workflow inputs. Pass
-the same full 40-character commit SHA as `source_commit` when you select the
-published commit with `workflow_dispatch` on `main`. It must equal that run's
+Submit the returned `publication_inputs` JSON object as the workflow inputs.
+Use `publication_admission` for the repository admission setting. Select the
+published commit with `workflow_dispatch` on `main`. The input `source_commit`
+must equal that run's
 `GITHUB_SHA`. The command validates the repository identity and the commit's
 package version, then records the selected commit, Source digest and both
 request identities in the release operation. Exact retry uses the same commit

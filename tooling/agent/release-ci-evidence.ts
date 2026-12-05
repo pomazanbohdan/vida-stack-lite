@@ -635,6 +635,86 @@ export function validateCIDeliveryRequest(value: unknown): asserts value is CIDe
     'request binding invalid',
   );
 }
+
+type NativeCIDispatchMode = 'build' | 'publish' | 'diagnostic';
+
+export function nativeCIDispatchAdmission(
+  mode: NativeCIDispatchMode,
+  commit: string,
+  primary: string,
+  linux: string,
+): string {
+  return `${mode}:${commit}:${digest(primary)}:${linux ? digest(linux) : '-'}`;
+}
+
+function readDispatchRequest(raw: string): CIDeliveryRequest {
+  const request: unknown = parseJSON(raw);
+  validateCIDeliveryRequest(request);
+  check(
+    request.repository_id === 'vida-agent' && request.project_ids.length === 1 && request.project_ids[0] === 'agent',
+    'CI request project differs',
+  );
+  return request;
+}
+
+/** Interpret the provider-supplied queue authorization before any CI effects. */
+export function readAuthorizedNativeCIDispatch(env: NodeJS.ProcessEnv) {
+  check(
+    env.CI === 'true' &&
+      env.GITHUB_ACTIONS === 'true' &&
+      env.VIDA_NATIVE_CI_ENABLED === 'false' &&
+      Boolean(env.VIDA_NATIVE_CI_ADMISSION),
+    'CI dispatch approval is inactive',
+  );
+  const commit = env.CI_SOURCE_COMMIT;
+  check(
+    typeof commit === 'string' &&
+      nativePairCommit.test(commit) &&
+      commit === env.GITHUB_SHA &&
+      env.GITHUB_REPOSITORY === 'pomazanbohdan/vida-stack-lite' &&
+      env.GITHUB_REPOSITORY_ID === '1340911900' &&
+      env.GITHUB_REF === 'refs/heads/main' &&
+      env.GITHUB_WORKFLOW_REF ===
+        'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
+    'CI repository/workflow/commit differs',
+  );
+  const { CI_PUBLICATION: publish, CI_DIAGNOSE_RUNTIME: diagnose } = env;
+  check(
+    (publish === 'true' || publish === 'false') &&
+      (diagnose === 'true' || diagnose === 'false') &&
+      !(publish === 'true' && diagnose === 'true'),
+    'CI dispatch mode differs',
+  );
+  const mode = publish === 'true' ? 'publish' : diagnose === 'true' ? 'diagnostic' : 'build';
+  const primaryInput = env.CI_REQUEST;
+  const linuxInput = env.CI_REQUEST_LINUX ?? '';
+  check(
+    typeof primaryInput === 'string' &&
+      primaryInput.length > 0 &&
+      Buffer.byteLength(primaryInput) <= 65536 &&
+      Buffer.byteLength(linuxInput) <= 65536,
+    'CI request missing or oversized',
+  );
+  check(
+    env.VIDA_NATIVE_CI_ADMISSION === nativeCIDispatchAdmission(mode, commit, primaryInput, linuxInput),
+    'CI dispatch approval differs from the selected request bytes',
+  );
+  const primary = readDispatchRequest(primaryInput);
+  const linux = linuxInput ? readDispatchRequest(linuxInput) : null;
+  check(
+    (primary.target === 'bun-windows-x64' ||
+      (mode !== 'publish' && primary.target === 'bun-linux-x64' && linux?.request_id === primary.request_id)) &&
+      (mode === 'build' || linux) &&
+      (!linux ||
+        (linux.target === 'bun-linux-x64' &&
+          linux.operation_id === primary.operation_id &&
+          linux.version === primary.version &&
+          linux.source_binding === primary.source_binding)),
+    'CI dispatch request pair differs',
+  );
+  return { mode, commit, primary, linux };
+}
+
 export function recordCIDeliveryRequest(args: {
   root: string;
   operation: string;

@@ -1293,24 +1293,42 @@ test('Windows delivery source manifest names existing maintained regular files w
   }
 });
 
-test('CI dormant invocation binds exact repository job published commit and native target', async () => {
+function nativeBuildEnvironment(request: CIDeliveryRequest, commit: string) {
+  const { request_id: _requestId, ...body } = request;
+  const windowsBody = { ...body, target: 'bun-windows-x64' };
+  const primary =
+    request.target === 'bun-windows-x64' ? request : { ...windowsBody, request_id: sha(json(windowsBody)) };
+  const linux = request.target === 'bun-linux-x64' ? request : null;
+  const primaryInput = json(primary);
+  const linuxInput = linux ? json(linux) : '';
+  return {
+    CI: 'true',
+    GITHUB_ACTIONS: 'true',
+    VIDA_NATIVE_CI_ENABLED: 'false',
+    VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission('build', commit, primaryInput, linuxInput),
+    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
+    GITHUB_REPOSITORY_ID: '1340911900',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
+    CI_SOURCE_COMMIT: commit,
+    GITHUB_SHA: commit,
+    CI_REQUEST: primaryInput,
+    CI_REQUEST_LINUX: linuxInput,
+    CI_PUBLICATION: 'false',
+    CI_DIAGNOSE_RUNTIME: 'false',
+  };
+}
+
+test('CI invocation binds exact dispatch admission, repository, job, commit and native target', async () => {
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const commit = sha('inert published commit').slice(0, 40),
     executingPin = readPin();
   const env = {
-    CI: 'true',
-    GITHUB_ACTIONS: 'true',
-    VIDA_NATIVE_CI_ENABLED: 'true',
-    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
-    GITHUB_REPOSITORY_ID: '1340911900',
+    ...nativeBuildEnvironment(request, commit),
     GITHUB_JOB: 'native-windows-x64',
     GITHUB_RUN_ID: '17',
     GITHUB_RUN_ATTEMPT: '2',
-    CI_SOURCE_COMMIT: commit,
-    GITHUB_SHA: commit,
-    GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-    CI_REQUEST: JSON.stringify(request),
     VIDA_CI_CACHE_ID: '1',
     VIDA_CI_CACHE_KEY: 'vida-bun-install-v1-lock-bun-' + executingPin + '-' + 'a'.repeat(64),
     VIDA_CI_CACHE_REF: 'refs/heads/main',
@@ -1327,12 +1345,22 @@ test('CI dormant invocation binds exact repository job published commit and nati
   const linux = {
     ...input,
     platform: 'linux',
-    env: { ...env, GITHUB_JOB: 'native-linux-x64', CI_REQUEST: JSON.stringify(linuxRequest) },
+    env: { ...env, ...nativeBuildEnvironment(linuxRequest, commit), GITHUB_JOB: 'native-linux-x64' },
   };
   assert.deepEqual(validateNativeCIInvocation(linux).request, linuxRequest);
   const quality = {
     ...linux,
-    env: { ...linux.env, GITHUB_JOB: 'full-source-quality', CI_PUBLICATION: 'true' },
+    env: {
+      ...linux.env,
+      GITHUB_JOB: 'release-assurance',
+      CI_PUBLICATION: 'true',
+      VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission(
+        'publish',
+        commit,
+        linux.env.CI_REQUEST,
+        linux.env.CI_REQUEST_LINUX,
+      ),
+    },
   };
   assert.deepEqual(validateCISourceQualityInvocation(quality).request, linuxRequest);
   assert.throws(() => validateNativeCIInvocation(quality), /pinned producer/);
@@ -1344,12 +1372,18 @@ test('CI dormant invocation binds exact repository job published commit and nati
   assert.throws(() => validateCISourceQualityInvocation({ ...quality, platform: 'win32' }), /pinned producer/);
   assert.throws(() => validateNativeCIInvocation({ ...linux, platform: 'win32' }), /pinned producer/);
   assert.throws(
-    () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST: JSON.stringify(request) } }),
-    /CI context differs/,
+    () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST_LINUX: JSON.stringify(request) } }),
+    /dispatch approval differs/,
   );
   for (const [key, bad] of [
-    ['VIDA_NATIVE_CI_ENABLED', 'false'],
+    ['VIDA_NATIVE_CI_ENABLED', 'true'],
+    ['VIDA_NATIVE_CI_ENABLED', ''],
+    ['VIDA_NATIVE_CI_ADMISSION', ''],
+    ['VIDA_NATIVE_CI_ADMISSION', env.VIDA_NATIVE_CI_ADMISSION + ':extra'],
+    ['VIDA_NATIVE_CI_ADMISSION', linux.env.VIDA_NATIVE_CI_ADMISSION],
+    ['CI_REQUEST', JSON.stringify({ ...request, version: '9.1.0' })],
     ['GITHUB_SHA', sha('other commit').slice(0, 40)],
+    ['GITHUB_REF', 'refs/tags/v0.1.30'],
     ['GITHUB_REPOSITORY_ID', '18'],
     ['GITHUB_JOB', 'other'],
     ['GITHUB_RUN_ATTEMPT', '0'],
@@ -1362,6 +1396,78 @@ test('CI dormant invocation binds exact repository job published commit and nati
   assert.throws(
     () => validateNativeCIInvocation({ ...input, bun: executingPin === '1.4.2' ? '1.4.3' : '1.4.2' }),
     /pinned producer/,
+  );
+  assert.throws(
+    () =>
+      validateNativeCIInvocation({
+        ...linux,
+        env: { ...linux.env, CI_REQUEST: json(linuxRequest), CI_REQUEST_LINUX: json(request) },
+      }),
+    /dispatch approval differs/,
+  );
+  const { request_id: _linuxId, ...linuxBody } = linuxRequest;
+  const foreignBody = { ...linuxBody, operation_id: 'foreign-operation' };
+  const foreignLinux = { ...foreignBody, request_id: sha(json(foreignBody)) };
+  assert.throws(
+    () =>
+      validateNativeCIInvocation({
+        ...linux,
+        env: {
+          ...linux.env,
+          CI_REQUEST_LINUX: json(foreignLinux),
+          VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission(
+            'build',
+            commit,
+            linux.env.CI_REQUEST,
+            json(foreignLinux),
+          ),
+        },
+      }),
+    /dispatch request pair differs/,
+  );
+  assert.throws(
+    () =>
+      validateCISourceQualityInvocation({
+        ...quality,
+        env: { ...quality.env, VIDA_NATIVE_CI_ADMISSION: linux.env.VIDA_NATIVE_CI_ADMISSION },
+      }),
+    /dispatch approval differs/,
+  );
+  const diagnostic = {
+    ...linux.env,
+    CI_DIAGNOSE_RUNTIME: 'true',
+    VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission(
+      'diagnostic',
+      commit,
+      linux.env.CI_REQUEST,
+      linux.env.CI_REQUEST_LINUX,
+    ),
+  };
+  assert.equal(ciEvidence.readAuthorizedNativeCIDispatch(diagnostic).mode, 'diagnostic');
+  assert.throws(() => validateNativeCIInvocation({ ...linux, env: diagnostic }), /requires native build admission/);
+  assert.throws(
+    () => ciEvidence.readAuthorizedNativeCIDispatch({ ...diagnostic, CI_PUBLICATION: 'true' }),
+    /dispatch mode differs/,
+  );
+  assert.deepEqual(
+    validateNativeCIInvocation({ ...linux, env: { ...linux.env, GITHUB_RUN_ATTEMPT: '3' } }).request,
+    linuxRequest,
+  );
+  const linuxOnly = linux.env.CI_REQUEST_LINUX;
+  assert.deepEqual(
+    validateNativeCIInvocation({
+      ...linux,
+      env: {
+        ...linux.env,
+        CI_REQUEST: linuxOnly,
+        VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission('build', commit, linuxOnly, linuxOnly),
+      },
+    }).request,
+    linuxRequest,
+  );
+  assert.throws(
+    () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST_LINUX: linuxOnly + ' ' } }),
+    /dispatch approval differs/,
   );
 });
 
@@ -2991,12 +3097,21 @@ for (const bundle of pairBundles) {
   test('release CLI issues the native dispatch pair for ' + bundle, async () => {
     const main = (
       releaseLocal as unknown as {
-        main: (args: string[], root: string) => Promise<{ linux: CIDeliveryRequest; windows: CIDeliveryRequest }>;
+        main: (
+          args: string[],
+          root: string,
+        ) => Promise<{
+          linux: CIDeliveryRequest;
+          windows: CIDeliveryRequest;
+          publication_admission: string;
+          publication_inputs: { source_commit: string; request: string; request_linux: string; publish: boolean };
+        }>;
       }
     ).main;
     const value = await nativePairFixture(fixtureConfigForBundle(bundle));
     assert.equal(readRuntimeConfigIdentityForObservation(value.root).bundle, bundle);
-    const pair = await main(['--issue-native-pair', operation, commitFixture(value.root)], value.root);
+    const commit = commitFixture(value.root);
+    const pair = await main(['--issue-native-pair', operation, commit], value.root);
     assert.equal(pair.linux.schema, 'VidaCIDeliveryRequest/v1');
     assert.equal(pair.windows.schema, 'VidaCIDeliveryRequest/v1');
     assert.equal(pair.linux.target, 'bun-linux-x64');
@@ -3010,6 +3125,16 @@ for (const bundle of pairBundles) {
     assert.deepEqual(pair.linux.project_ids, ['agent']);
     assert.deepEqual(pair.windows.project_ids, ['agent']);
     assert.notEqual(pair.linux.request_id, pair.windows.request_id);
+    assert.deepEqual(pair.publication_inputs, {
+      source_commit: commit,
+      request: json(pair.windows),
+      request_linux: json(pair.linux),
+      publish: true,
+    });
+    assert.equal(
+      pair.publication_admission,
+      ['publish', commit, sha(pair.publication_inputs.request), sha(pair.publication_inputs.request_linux)].join(':'),
+    );
   });
 }
 
@@ -7490,19 +7615,10 @@ test('native build reports the failed build child and retains its issued intent'
                   timeout: Math.max(1, Math.floor(deadline - performance.now())),
                   env: {
                     ...process.env,
-                    CI: 'true',
-                    GITHUB_ACTIONS: 'true',
-                    VIDA_NATIVE_CI_ENABLED: 'true',
-                    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
-                    GITHUB_REPOSITORY_ID: '1340911900',
+                    ...nativeBuildEnvironment(request, commit),
                     GITHUB_JOB: job,
                     GITHUB_RUN_ID: '123',
                     GITHUB_RUN_ATTEMPT: '1',
-                    CI_SOURCE_COMMIT: commit,
-                    GITHUB_SHA: commit,
-                    GITHUB_WORKFLOW_REF:
-                      'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-                    CI_REQUEST: JSON.stringify(request),
                     VIDA_CI_CACHE_ID: '1',
                     VIDA_CI_CACHE_KEY: 'vida-bun-install-v1-lock-bun-' + Bun.version + '-' + 'a'.repeat(64),
                     VIDA_CI_CACHE_REF: 'refs/heads/main',
@@ -7594,6 +7710,7 @@ test('the native producer emits candidate beside the formation result and archiv
     manifest,
   };
   const base = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-producer-'));
+  roots.add(base);
   const temporary = path.join(base, 'runner');
   const source = path.join(temporary, 'source');
   const checkout = path.join(base, 'checkout');
@@ -7624,18 +7741,10 @@ test('the native producer emits candidate beside the formation result and archiv
   const commit = 'a'.repeat(40);
   const environment = {
     ...process.env,
-    CI: 'true',
-    GITHUB_ACTIONS: 'true',
-    VIDA_NATIVE_CI_ENABLED: 'true',
-    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
-    GITHUB_REPOSITORY_ID: '1340911900',
+    ...nativeBuildEnvironment(request, commit),
     GITHUB_JOB: 'native-linux-x64',
     GITHUB_RUN_ID: '123',
     GITHUB_RUN_ATTEMPT: '1',
-    CI_SOURCE_COMMIT: commit,
-    GITHUB_SHA: commit,
-    GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-    CI_REQUEST: JSON.stringify(request),
     VIDA_CI_CACHE_ID: '1',
     VIDA_CI_CACHE_KEY: key,
     VIDA_CI_CACHE_REF: 'refs/heads/main',
@@ -7650,17 +7759,42 @@ test('the native producer emits candidate beside the formation result and archiv
     RUNNER_TEMP: temporary,
     GITHUB_OUTPUT: output,
   };
+  const preload = path.join(base, 'mock-sdk.mjs');
+  const sdkOwner = pathToFileURL(path.join(sourceRoot, 'packages/agent/tooling/pack-sdk.ts')).href;
+  const producerOwner = path.join(sourceRoot, 'tooling/agent/native-ci-delivery.ts');
+  writeFileSync(
+    preload,
+    `
+import { mock } from 'bun:test';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+const sdk = await import(${JSON.stringify(sdkOwner)});
+mock.module(${JSON.stringify(sdkOwner)}, () => ({
+  ...sdk,
+  packSdkCompatibility: async ({ destination }) => {
+    const archive = path.join(destination, 'fixture-sdk.tgz');
+    writeFileSync(archive, 'inert SDK archive');
+    return { archive, manifest: { value: { version: ${JSON.stringify(version)} }, bytes: Buffer.from('inert SDK manifest') } };
+  }
+}));
+`,
+  );
   const result = spawnSync(
     process.execPath,
-    [path.join(sourceRoot, 'tooling/agent/native-ci-delivery.ts'), '--phase', 'emit-build'],
-    { env: environment, encoding: 'utf8' },
+    ['--no-env-file', '--no-install', '--preload', preload, producerOwner, '--phase', 'emit-build'],
+    {
+      env: environment,
+      encoding: 'utf8',
+    },
   );
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const formationCandidate = path.join(operationRoot, 'output/candidate.json');
   assert.equal(existsSync(formationCandidate), true, 'formation artifact has candidate metadata');
   assert.deepEqual(readFileSync(formationCandidate), readFileSync(path.join(operationRoot, 'candidate.json')));
   assert.equal(existsSync(path.join(operationRoot, 'output/result.json')), true);
-  assert.deepEqual(read(operationRoot, 'output/vida-agent-' + version + '.tgz'), item.bytes);
+  assert.deepEqual(read(operationRoot, 'publication/candidate.json'), readFileSync(formationCandidate));
+  assert.deepEqual(read(operationRoot, 'publication/vida-agent-' + version + '.tgz'), item.bytes);
+  assert.equal(read(operationRoot, 'publication/sdk-package.tgz').toString(), 'inert SDK archive');
 });
 
 test('the approved pair stages provider-bound targets before retarget and formation', async () => {

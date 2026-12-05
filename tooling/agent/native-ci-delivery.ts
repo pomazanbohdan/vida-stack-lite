@@ -22,6 +22,7 @@ import {
   nativeDeliveryChecks,
   minimumNativeDeliveryChecks,
   validateCIDeliveryRequest,
+  readAuthorizedNativeCIDispatch,
   encodeCIDeliveryResult,
   validateDependencyCache,
   nativeBuildArtifactName,
@@ -376,10 +377,8 @@ function validateCIInvocation(
   { env, platform, arch, bun }: { env: NodeJS.ProcessEnv; platform: string; arch: string; bun: string | undefined },
   purpose: 'native' | 'source-quality',
 ): NativeCIIdentity {
-  requireCI(
-    env.CI === 'true' && env.GITHUB_ACTIONS === 'true' && env.VIDA_NATIVE_CI_ENABLED === 'true',
-    'CI producer is dormant',
-  );
+  const dispatch = readAuthorizedNativeCIDispatch(env);
+  requireCI(dispatch.mode !== 'diagnostic', 'CI producer requires native build admission');
   const executingPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages/agent'),
     executingPin = readPin(executingPackageRoot);
   checkManifest(executingPackageRoot, executingPin);
@@ -394,35 +393,19 @@ function validateCIInvocation(
     'qualified native x64 pinned producer required',
   );
   requireCI(
-    env.GITHUB_REPOSITORY === 'pomazanbohdan/vida-stack-lite' &&
-      env.GITHUB_REPOSITORY_ID === '1340911900' &&
-      typeof env.GITHUB_RUN_ID === 'string' &&
+    typeof env.GITHUB_RUN_ID === 'string' &&
       /^\d+$/.test(env.GITHUB_RUN_ID) &&
       typeof env.GITHUB_RUN_ATTEMPT === 'string' &&
-      /^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT) &&
-      typeof env.CI_SOURCE_COMMIT === 'string' &&
-      /^[a-f0-9]{40}$/.test(env.CI_SOURCE_COMMIT) &&
-      env.CI_SOURCE_COMMIT === env.GITHUB_SHA &&
-      env.GITHUB_WORKFLOW_REF ===
-        'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-    'CI repository/job/commit differs',
+      /^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT),
+    'CI run identity differs',
   );
-  requireCI(
-    typeof env.CI_REQUEST === 'string' && Buffer.byteLength(env.CI_REQUEST) <= 8 * 1024 * 1024,
-    'CI request missing or oversized',
-  );
-  const request = checkedRequest(parseUnknownJSON(requiredEnv(env, 'CI_REQUEST')));
-  requireCI(
-    request.repository_id === 'vida-agent' &&
-      json(request.project_ids) === json(['agent']) &&
-      request.target === nativeTarget,
-    'CI context differs',
-  );
+  const request = nativeTarget === 'bun-windows-x64' ? dispatch.primary : dispatch.linux;
+  requireCI(request?.target === nativeTarget, 'CI context differs');
   return {
     request,
     run_id: requiredEnv(env, 'GITHUB_RUN_ID'),
     run_attempt: Number(env.GITHUB_RUN_ATTEMPT),
-    source_commit: requiredEnv(env, 'CI_SOURCE_COMMIT'),
+    source_commit: dispatch.commit,
     dependency_cache: dependencyCacheEvidence(env),
   };
 }

@@ -1297,6 +1297,15 @@ journal and recipe byte for byte. An exact retry returns the same successor.
 Both native requests still require selection and qualification of the new
 Source through the existing delivery owner.
 
+GitHub native delivery admits the selected dispatch on `main` only when the
+legacy repository switch is the literal `false` and the current approval binds
+the dispatch mode, committed Source and exact request bytes. The CI owners
+validate the request identities against those captured bytes before release effects.
+Each CI entry point enforces its authorized role. A matching dispatch can be
+retried under the existing producer and publisher custody checks. Replacement
+of an issued predecessor still requires independently verified provider fencing
+and reconciliation of earlier runs and publication objects.
+
 The pending, per-operation and successful receipts use the strict current
 `VidaLocalReleaseState/v1` contract: package version, operation identity and
 status are required; worker PID, timing, source/archive bindings, exact npm

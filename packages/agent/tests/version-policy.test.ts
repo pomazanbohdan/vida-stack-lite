@@ -61,9 +61,12 @@ test('native delivery cache isolates fenced entries while allowing later reuse a
   const workflow = Bun.YAML.parse(
     readFileSync(path.resolve(here, '../../../.github/workflows/agent-native-delivery.yml'), 'utf8'),
   ) as {
+    env: Record<string, string>;
     jobs: Record<
       string,
       {
+        if: string;
+        env?: Record<string, string>;
         steps: Array<{
           id?: string;
           name?: string;
@@ -74,6 +77,28 @@ test('native delivery cache isolates fenced entries while allowing later reuse a
       }
     >;
   };
+  for (const [key, input] of [
+    ['CI_REQUEST', 'request'],
+    ['CI_REQUEST_LINUX', 'request_linux'],
+    ['CI_SOURCE_COMMIT', 'source_commit'],
+    ['CI_PUBLICATION', 'publish'],
+    ['CI_DIAGNOSE_RUNTIME', 'diagnose_runtime'],
+  ]) {
+    assert.equal(workflow.env[key!], '${{ inputs.' + input + ' }}');
+    for (const job of Object.values(workflow.jobs)) assert.equal(job.env?.[key!], undefined);
+  }
+  assert.equal(workflow.env.VIDA_NATIVE_CI_ADMISSION, '${{ vars.VIDA_NATIVE_CI_ADMISSION }}');
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name === 'external-linux-install') {
+      assert.match(job.if, /needs\.publish\.result == 'success'/);
+      continue;
+    }
+    assert.match(job.if, /vars\.VIDA_NATIVE_CI_ENABLED == 'false'/);
+    assert.match(job.if, /vars\.VIDA_NATIVE_CI_ADMISSION != ''/);
+    const selection = job.steps.find((step) => step.name === 'selected-source')?.run ?? '';
+    const approval = selection.indexOf("throw 'Dispatch approval differs'");
+    assert.ok(approval >= 0 && approval < selection.indexOf('Out-File'));
+  }
   for (const job of ['native-windows-x64', 'native-linux-x64']) {
     const steps = workflow.jobs[job]!.steps;
     const cache = steps.find((step) => step.id === 'bun-dependency-cache')!;

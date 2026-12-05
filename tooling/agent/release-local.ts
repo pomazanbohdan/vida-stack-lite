@@ -5315,8 +5315,15 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
     return qualifyPublishedPairCommand(args, issueRoot);
   }
   if (isIssueNativePairCommand(args)) {
-    const { issueApprovedNativePair } = await import('./release-ci-evidence.ts');
-    return issueApprovedNativePair({ root: issueRoot, operation: args[1], commit: args[2] });
+    const { issueApprovedNativePair, nativeCIDispatchAdmission } = await import('./release-ci-evidence.ts');
+    const pair = await issueApprovedNativePair({ root: issueRoot, operation: args[1], commit: args[2] });
+    const request = json(pair.windows);
+    const request_linux = json(pair.linux);
+    return {
+      ...pair,
+      publication_inputs: { source_commit: args[2], request, request_linux, publish: true },
+      publication_admission: nativeCIDispatchAdmission('publish', args[2], request, request_linux),
+    };
   }
   if (args.length === 12 && args[0] === '--stage-observe-native-pair') {
     const [
