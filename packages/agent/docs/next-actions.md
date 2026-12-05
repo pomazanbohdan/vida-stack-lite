@@ -748,9 +748,20 @@ It passed 27 focused Windows tests and 10 Linux tests. The local pending operati
 still binds the two native requests for `032814cd`. The committed successor
 route requires an unissued preparation, and the disposition route applies to a
 pending SDK operation on the same installed baseline. The issued native pair
-requires a release-owner disposition before a fresh formation.
+requires a release-owner disposition before a fresh formation. The GitHub
+readback reported the delivery workflow as `active` and zero visible runs for
+`032814cd`. The commit, v0.1.30 tag and release lookups returned HTTP 404.
+The replacement needs a verified provider fence against late dispatch and
+publication at the pending pointer change and each resume. The pending
+pointer and both requests still select `032814cd`.
 [Candidate verification](../../../.agent/work/t6-v0130-alias-successor-r65/candidate-source-verified.json) ·
 [Predecessor status](../../../.agent/work/t6-v0130-alias-successor-r65/predecessor-readback.json)
+
+Source now reads each retained request once during pair intake and once during
+each separate recheck. The validation requires both request directories and
+exact request bytes. The controls exercise changed bytes, missing and foreign
+directories, and recovery of the original request through exact issuance
+retry. [Pair controls](../tests/release-retarget-state.test.ts)
 
 In Source, embedded Bun dispatch reads the package manifest and pin once during
 selection and once before launch. The maintained test counts 7 → 2 manifest

@@ -3045,6 +3045,61 @@ test('approved native pair ignores dirty WIP and untracked files and resumes onl
   });
 });
 
+test('sealed native pair reads each canonical request once per validation boundary', async () => {
+  const value = await nativePairFixture();
+  const commit = commitFixture(value.root);
+  const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
+  const linux = `${folder}/ci/${pair.linux.request_id}/request.json`;
+  const windows = `${folder}/ci/${pair.windows.request_id}/request.json`;
+  const reads: string[] = [];
+  const originalRead = releaseArtifacts.readReleaseBytes;
+  const reader = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+    if (args[0] === value.root && (args[1] === linux || args[1] === windows)) reads.push(args[1]);
+    return originalRead(...args);
+  });
+  try {
+    const selection = ciEvidence.readNativePairSelection(value.root, value.input.operation);
+    assert.ok(selection);
+    assert.deepEqual(reads.splice(0), [linux, windows]);
+    ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection);
+    assert.deepEqual(reads.splice(0), [linux, windows]);
+
+    const request = path.join(value.root, windows);
+    const bytes = readFileSync(request);
+    writeFileSync(request, Buffer.concat([bytes, Buffer.from(' ')]));
+    assert.throws(
+      () => ciEvidence.readNativePairSelection(value.root, value.input.operation),
+      /changed native pair request/,
+    );
+    assert.throws(
+      () => ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection),
+      /native pair request bytes changed/,
+    );
+    writeFileSync(request, bytes);
+
+    const foreign = path.join(value.root, folder, 'ci', 'foreign');
+    mkdirSync(foreign);
+    assert.throws(() => ciEvidence.readNativePairSelection(value.root, value.input.operation), /CI namespace differs/);
+    assert.throws(
+      () => ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection),
+      /CI namespace differs/,
+    );
+    rmdirSync(foreign);
+
+    rmSync(request);
+    rmdirSync(path.dirname(request));
+    assert.throws(() => ciEvidence.readNativePairSelection(value.root, value.input.operation), /request custody/);
+    assert.throws(
+      () => ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection),
+      /request custody/,
+    );
+    assert.deepEqual(await ciEvidence.issueApprovedNativePair({ ...value.input, commit }), pair);
+    ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection);
+  } finally {
+    reader.mockRestore();
+  }
+});
+
 test('owned committed Source binds canonical inputs and reads every materialized blob by descriptor', async () => {
   const value = await nativePairFixture();
   write(value.root, 'packages/agent/shape/item.txt', 'directory before its same-prefix sibling');
