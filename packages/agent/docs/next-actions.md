@@ -741,6 +741,21 @@ terminated. The separate Source lost-acknowledgement test reached its 120 s
 limit with the initializer issued.
 [Installed recovery proof](../../../.agent/work/t6-installed-clean-init-r73/WORK.md)
 
+Source commit `1b9f0617` preserves the planned executor model during prepared
+initialization recovery. It reuses the checked templates and receipt for the
+exact pending operation. The Linux Source case recovered the archive,
+initializer and retirement after lost acknowledgements. All 29 assertions
+passed in 20.95 s. Seven Windows prepared initialization and binding controls
+passed. The full Windows case reached its 120 s limit with initialization
+issued. Delivery of the correction and the full Windows case remain open.
+[Recovery evidence](../../../.agent/work/t6-init-executor-resume-r74/WORK.md)
+
+Ordinary initialization recovery of missing generated outputs remains open.
+The Linux control refused a missing `AGENTS.md` during configuration validation,
+before the recovery could recreate it. The same error occurred on `5643031a`
+and `1b9f0617`.
+[Baseline refusal](../../../.agent/work/t6-init-executor-resume-r74/linux-ordinary-baseline.stderr)
+
 The installed `clean-init --help resume` returned `GAP-VIDA-CLI-001`.
 Source commit `e94862b2` shares the five mode declarations across parsing and
 help. The eight clean-init CLI tests and the 123-invocation help matrix passed.
