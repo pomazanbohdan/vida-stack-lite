@@ -699,6 +699,19 @@ instruction paths. [Installed readback](../../../.agent/work/task6-workitem-coun
 publication attempt. The Source correction passed all 90 publisher tests
 and awaits delivery. [WorkItem receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-recovery-work-item-relative.stdout) ·
 [Publisher checks](../../../.agent/work/task6-workitem-counter-20261203/publisher-list-recovery-r55/publication-suite.stderr)
+
+The installed Windows v0.1.29 executable passed 20 native calls on a freshly
+initialized, isolated three-product project with an empty PATH. The WorkItem
+checks covered all six public commands, stable IDs and numbering, alias
+resolution, parent changes, exact retries, and six expected refusals. Final
+inspection found two records and zero pending operations. All processes exited;
+the fixture was removed. [Verification](../../../.agent/work/t6-installed-work-item-r59/verification.json)
+
+A separate warm `work-item inspect` diagnostic started `verify-cache` for
+13,241 resources and reached the 45 s observation limit. The supervisor closed
+the Windows Job with zero active processes. Phase timing remains open.
+[Diagnostic receipt](../../../.agent/work/t6-installed-work-item-r59/warm-profile.terminal.json)
+
 Later WorkItem and Host maintenance fixes are verified in local Source and await
 their own delivery. [Source evidence](../../../.agent/work/task6-workitem-counter-20261203/WORK.md)
 Numeric qualification, the ordinary Task 6 cycle and attributable user Runtime
@@ -842,7 +855,8 @@ empty PATH and an unrelated working directory. A same-length cache change was
 refused and preserved. The same executable's `install --check` stopped while
 preparing a child Bun process. Source commit `4ec5f915` runs the read-only
 check inside the dispatcher and passed in the AppContainer. Repeat that check
-on the next qualified Windows executable. The receipts are recorded in
+on the next qualified Windows executable. The published v0.1.29 Source predates
+the fix. The prepared v0.1.30 Source contains it. The receipts are recorded in
 `.agent/work/task6-workitem-counter-20261203/WORK.md#qualify-offline-windows-discovery-and-repair-install-check`.
 
 The Windows rollback correction restores hash-matching originals after a
