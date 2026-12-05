@@ -3207,8 +3207,9 @@ function windowsReplaceAtomicUnlocked(
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_RDONLY),
     ).fd;
-    const currentIdentity = fstatSync(currentFd, { bigint: true });
+    let currentIdentity: BigIntStats;
     try {
+      currentIdentity = fstatSync(currentFd, { bigint: true });
       reject(
         !currentIdentity.isFile() || currentIdentity.nlink !== 1n,
         label + ' target must be a regular single-link file',
@@ -3229,9 +3230,10 @@ function windowsReplaceAtomicUnlocked(
       !stagedIdentity.isFile() || stagedIdentity.nlink !== 1n,
       label + ' staging must be a regular single-link file',
     );
-    for (const [name, identity, expected] of [
-      [opened.basename, currentIdentity, expectedHash],
-      [tempName, stagedIdentity, rawHash(bytes)],
+    const inputChanged = label + ' replacement input identity or content changed';
+    for (const [name, identity] of [
+      [opened.basename, currentIdentity],
+      [tempName, stagedIdentity],
     ] as const) {
       const fd = windowsNativeBinding!.openBeneath(
         opened.parentFd,
@@ -3241,13 +3243,12 @@ function windowsReplaceAtomicUnlocked(
       try {
         const actual = fstatSync(fd, { bigint: true });
         reject(
-          !actual.isFile() ||
-            actual.nlink !== 1n ||
-            actual.dev !== identity.dev ||
-            actual.ino !== identity.ino ||
-            rawHash(readBoundedBuffer(fd, label)) !== expected,
-          label + ' replacement input identity or content changed',
+          !actual.isFile() || actual.nlink !== 1n || actual.dev !== identity.dev || actual.ino !== identity.ino,
+          inputChanged,
         );
+        const observed = readBoundedBuffer(fd, label);
+        const matches = name === tempName ? observed.equals(bytes) : rawHash(observed) === expectedHash;
+        reject(!matches, inputChanged);
       } finally {
         closeQuietly(fd);
       }
@@ -3272,7 +3273,7 @@ function windowsReplaceAtomicUnlocked(
             resultIdentity.nlink !== 1n ||
             resultIdentity.dev !== stagedIdentity.dev ||
             resultIdentity.ino !== stagedIdentity.ino ||
-            rawHash(readBoundedBuffer(resultFd, label)) !== rawHash(bytes),
+            !readBoundedBuffer(resultFd, label).equals(bytes),
           label + ' replacement verification failed',
         );
       } finally {

@@ -332,7 +332,8 @@ type AttestationFault =
   | 'truncation'
   | 'oversize'
   | 'hardlink'
-  | 'parent-identity';
+  | 'parent-identity'
+  | 'stat-error';
 
 // Synthetic metadata and read faults exercise guards, not physical Windows race containment.
 function instrumentAttestation(fault: AttestationFault, fixture?: { root: string; relative: string }) {
@@ -386,6 +387,10 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
         return value;
       leafFd = args[0];
       leafStats++;
+      if (fault === 'stat-error') {
+        injected = true;
+        throw new Error('injected leaf metadata failure');
+      }
       if (fault === 'hardlink') return modify(value, 'nlink');
       if (fault === 'oversize' || ((fault === 'growth' || fault === 'truncation') && leafStats === 2))
         return modify(value, 'size');
@@ -511,6 +516,30 @@ windowsTest('unit guard: each repeated qualified check reads current attested le
     } finally {
       probe.restore();
     }
+  });
+});
+
+windowsTest('Windows CAS closes the target descriptor when metadata capture fails', async () => {
+  await withFixture(async (root) => {
+    const access = requireSafeRepositoryAccess(root);
+    realFs.writeFileSync(path.join(root, 'item'), 'before');
+    const expected = new Bun.CryptoHasher('sha256').update('before').digest('hex');
+    const probe = instrumentAttestation('stat-error', { root, relative: 'item' });
+    try {
+      await Promise.resolve(
+        expect(access.replaceAtomicAsync('item', expected, 'after', 'replace item')).rejects.toThrow(
+          'injected leaf metadata failure',
+        ),
+      );
+    } finally {
+      probe.restore();
+    }
+    const { injected, leafFd } = probe.observed();
+    expect(injected).toBe(true);
+    if (leafFd === undefined) throw new Error('Fixture leaf FD was not observed');
+    expect(() => realFstat(leafFd)).toThrow();
+    expect(realFs.readFileSync(path.join(root, 'item'), 'utf8')).toBe('before');
+    expect(realFs.readdirSync(root)).toEqual(['item']);
   });
 });
 
