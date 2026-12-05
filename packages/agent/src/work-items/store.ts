@@ -688,11 +688,15 @@ async function reserveCreateNumber(
     const history = readCompletedCreateHistory(validated, journal, journalPath);
     if (history.status !== 'verified') return reconcileJournal(journal, history.reason);
     completedCreates = history.completedCreates;
+    if (completedCreates.has(item.internal_id)) return reconcileJournal(journal, conflictingCreationJournals);
     const { records, byId } = readItemInventory(binding, p);
-    const conflict = verifyCompletedCreateRecords(byId, completedCreates, journal, item.internal_id);
-    if (conflict) return reconcileJournal(journal, conflict.reason);
+    for (const id of completedCreates.keys()) {
+      if (!byId.has(id)) return reconcileJournal(journal, 'completed work item record is missing');
+    }
     if (records.some((record) => record.number === item.number && record.internal_id !== item.internal_id))
       return reconcileJournal(journal, `work item number already allocated: ${item.number}`);
+    if (byId.size !== completedCreates.size + Number(byId.has(item.internal_id)))
+      return reconcileJournal(journal, missingCreationJournal);
     if (read(access, journalPath) !== raw)
       return reconcileJournal(journal, 'operation journal changed before reservation');
   }
