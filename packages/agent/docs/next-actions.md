@@ -722,6 +722,24 @@ stayed identical and the process group exited.
 [Native receipt](../../../.agent/work/t6-warm-resource-breakdown-r63/native-warm.terminal.json) ·
 [Phase log](../../../.agent/work/t6-warm-resource-breakdown-r63/native-warm.stderr)
 
+A fresh Windows v0.1.29 consumer recovered a WorkItem after an index write
+failed. An empty directory at the index path caused `needs_reconciliation`
+after the record and number were persisted. With the prior index restored,
+`resume` published the same UUID and number. Exact retry returned
+`already_applied` with the same store hashes. Final inspection found two items
+and zero pending operations. All eight CLI process groups terminated.
+[Recovery evidence](../../../.agent/work/t6-installed-work-item-recovery-r67/summary.json) ·
+[Interrupted journal](../../../.agent/work/t6-installed-work-item-recovery-r67/interrupted-state.json)
+
+The Windows WorkItem Source group at `51dbed7b` recorded 36 passes and
+11 failures after the missing-items case exceeded its test deadline. Six
+fixture custody checks passed in a fresh process. The missing-items and
+foreign-entry cases now write their synthetic inputs inside owned test
+roots. Both passed in one fresh run within their 15 s per-case limits.
+Timing qualification for the full group remains open.
+[Grouped result](../../../.agent/work/t6-installed-work-item-recovery-r67/source-aggregate-result.json) ·
+[Focused result](../../../.agent/work/t6-installed-work-item-recovery-r67/source-fixtures-simplified.stderr)
+
 The instrumented Source verifier completed in 40.23 s on the Windows cache
 whose full index matches the installed v0.1.29 executable. It verified 13,241
 files and 136,614,597 bytes. Opening files took 23.90 s, ancestor checks took

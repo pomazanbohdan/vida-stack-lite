@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { rename } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -125,7 +125,8 @@ localWorkItemTest(
     const fixture = await createOwnedFixture('hardening-missing-items');
     const access = fixture.binding.access;
     const recordBefore = access.readText(`work/items/${fixture.item.internal_id}.md`, 'preserved record before move');
-    const indexBefore = access.readText('work/index.md', 'index preimage');
+    const indexPath = 'work/index.md';
+    expect(access.fileExists(indexPath, 'index preimage')).toBe(true);
     const source = path.resolve(fixture.root, 'work/items');
     const retained = path.resolve(fixture.root, 'work/items.retained');
     for (const target of [source, retained]) {
@@ -135,7 +136,7 @@ localWorkItemTest(
     }
     await rename(source, retained);
     const emptyIndex = '# Local work items\n\n_No work items._\n';
-    await access.replaceAtomicAsync('work/index.md', digest(indexBefore), emptyIndex, 'controlled empty derived index');
+    await writeFile(path.join(fixture.root, indexPath), emptyIndex);
     const counterPath = 'work/.local-work-item-counter.v1.json';
     const operations = 'work/.local-work-item-operations';
     const counterBefore = access.readText(counterPath, 'missing items counter preimage');
@@ -153,7 +154,7 @@ localWorkItemTest(
     expect(access.readText(`work/items.retained/${fixture.item.internal_id}.md`, 'retained moved record')).toBe(
       recordBefore,
     );
-    expect(access.readText('work/index.md', 'unchanged controlled index')).toBe(emptyIndex);
+    expect(access.readText(indexPath, 'unchanged controlled index')).toBe(emptyIndex);
   },
   { timeout_ms: 15_000 },
 );
@@ -315,11 +316,7 @@ localWorkItemTest(
   async () => {
     const fixture = await createOwnedFixture('hardening-owned-data');
     const access = fixture.binding.access;
-    await access.writeExclusiveAtomicAsync(
-      'work/items/foreign.txt',
-      'Retained foreign data\n',
-      'controlled foreign item',
-    );
+    await writeFile(path.join(fixture.root, 'work/items/foreign.txt'), 'Retained foreign data\n', { flag: 'wx' });
     const targets = [
       'work/.local-work-item-owner.v1.json',
       'work/.local-work-item-counter.v1.json',
