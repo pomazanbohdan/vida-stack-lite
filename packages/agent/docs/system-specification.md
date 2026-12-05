@@ -401,7 +401,9 @@ remain required; capture errors preserve the existing failure/UNKNOWN handling.
 The Windows provider retains its declared best-effort capture profile.
 Provider checks require own data descriptors for the module binding getter
 and its pinned native methods. They refuse substituted accessors without
-invoking them.
+invoking them. Once the provider records its module cache identities, both
+capture and mutation refuse missing or replaced entries before loading.
+Mutation rechecks the resolved native path and attests current package bytes.
 The optional Windows large-file custody capability observes one regular,
 single-link file up to 64 MiB as its identity, exact size and SHA-256. Its
 no-replace move snapshots and validates the caller's expected tuple before

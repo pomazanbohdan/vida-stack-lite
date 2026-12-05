@@ -424,10 +424,18 @@ const nativeDenials: readonly [string, string, string, number][] = [
     'binding[key]',
     1,
   ],
+  ['changed source of the qualified Windows binding getter', 'modules?.getter ??', '', 1],
   [
-    'missing original Windows binding getter check',
-    'expectedGetter !== undefined && getter !== expectedGetter',
-    'false',
+    'missing Windows cache check before mutation',
+    'if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;',
+    '',
+    1,
+  ],
+  ['unconditional Windows JS module loading', 'modules?.exports ??', '', 1],
+  [
+    'unverified resolved Windows native path',
+    "path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey",
+    'true',
     1,
   ],
   [

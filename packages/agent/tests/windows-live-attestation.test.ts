@@ -183,19 +183,22 @@ windowsTest('Windows read-only path denies disabled, foreign and changed live bi
   });
 });
 
+function windowsCacheKey(require: ReturnType<typeof createRequire>, which: 'js' | 'native'): string {
+  const packageRoot = path.resolve(path.dirname(realpathSync(require.resolve('@openclaw/fs-safe'))), '..');
+  const jsKey = require.resolve(path.join(packageRoot, 'dist', 'native.js'));
+  return which === 'js' ? jsKey : realpathSync(createRequire(jsKey).resolve('@openclaw/fs-safe-win32-x64-msvc'));
+}
+
 windowsTest.each(['js', 'native'] as const)(
-  'read-only path denies missing or replaced %s cache entries without loading',
+  'Windows capture and creation deny missing or replaced %s cache entries without loading',
   async (which) => {
     await withFixture(async (root) => {
       realFs.writeFileSync(path.join(root, 'value'), 'preserved');
       const access = requireSafeRepositoryAccess(root);
+      const creator = await access.prepareExclusiveCreation();
       expect(access.readText('value', 'baseline')).toBe('preserved');
       const require = createRequire(import.meta.url);
-      const packageRoot = path.resolve(path.dirname(realpathSync(require.resolve('@openclaw/fs-safe'))), '..');
-      const jsKey = require.resolve(path.join(packageRoot, 'dist', 'native.js'));
-      const nativeRequire = createRequire(jsKey);
-      const nativeKey = realpathSync(nativeRequire.resolve('@openclaw/fs-safe-win32-x64-msvc'));
-      const key = which === 'js' ? jsKey : nativeKey;
+      const key = windowsCacheKey(require, which);
       const original = require.cache[key];
       if (!original) throw new Error('Qualified module cache entry unavailable');
       const replacement = { ...original };
@@ -203,12 +206,21 @@ windowsTest.each(['js', 'native'] as const)(
         delete require.cache[key];
         expect(() => access.readBytes('value', 'missing cache')).toThrow();
         expect(require.cache[key]).toBeUndefined();
+        await Promise.resolve(
+          expect(creator.writeExclusive('missing', 'denied bytes', 'missing cache')).rejects.toThrow(),
+        );
+        expect(require.cache[key]).toBeUndefined();
         require.cache[key] = replacement;
         expect(() => access.readBytes('value', 'replaced cache')).toThrow();
+        expect(require.cache[key]).toBe(replacement);
+        await Promise.resolve(
+          expect(creator.writeExclusive('replaced', 'denied bytes', 'replaced cache')).rejects.toThrow(),
+        );
         expect(require.cache[key]).toBe(replacement);
       } finally {
         require.cache[key] = original;
       }
+      expect(realFs.readdirSync(root)).toEqual(['value']);
       expect(access.readText('value', 'restored cache')).toBe('preserved');
     });
   },
@@ -372,7 +384,11 @@ type AttestationFault =
   | 'stat-error';
 
 // Synthetic metadata and read faults exercise guards, not physical Windows race containment.
-function instrumentAttestation(fault: AttestationFault, fixture?: { root: string; relative: string }) {
+function instrumentAttestation(
+  fault: AttestationFault,
+  fixture?: { root: string; relative: string },
+  onLeafRead?: () => void,
+) {
   const require = createRequire(import.meta.url);
   const packageRoot =
     fixture?.root ?? path.resolve(path.dirname(realpathSync(require.resolve('@openclaw/fs-safe'))), '..');
@@ -455,6 +471,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
           return 0;
         }
         const result: unknown = Reflect.apply(target, receiver, args);
+        onLeafRead?.();
         if (
           fault === 'bytes' &&
           !injected &&
@@ -541,6 +558,34 @@ windowsTest(
     });
   },
 );
+
+windowsTest('Windows mutation refuses native cache loss during package attestation', async () => {
+  await withFixture(async (root) => {
+    const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
+    const require = createRequire(import.meta.url);
+    const key = windowsCacheKey(require, 'native');
+    const original = require.cache[key];
+    if (!original) throw new Error('Qualified native cache entry unavailable');
+    let removed = false;
+    const probe = instrumentAttestation('observe', undefined, () => {
+      if (removed) return;
+      delete require.cache[key];
+      removed = true;
+    });
+    try {
+      await Promise.resolve(
+        expect(creator.writeExclusive('denied', 'new value', 'during cache loss')).rejects.toThrow(),
+      );
+      expect(removed).toBe(true);
+      expect(probe.observed().reads).toBeGreaterThan(0);
+      expect(require.cache[key]).toBeUndefined();
+      expect(realFs.readdirSync(root)).toEqual([]);
+    } finally {
+      probe.restore();
+      require.cache[key] = original;
+    }
+  });
+});
 
 windowsTest('unit guard: each repeated qualified check reads current attested leaf bytes', async () => {
   await withFixture(async (root) => {

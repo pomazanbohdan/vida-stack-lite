@@ -316,16 +316,35 @@ function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly unkn
 
 let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
 let qualifiedWindowsMethods: readonly unknown[] | undefined;
-let qualifiedWindowsModules:
-  | {
-      readonly jsKey: string;
-      readonly nativeKey: string;
-      readonly jsEntry: NodeModule;
-      readonly nativeEntry: NodeModule;
-      readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
-      readonly getter: () => WindowsNativeBinding | undefined;
-    }
-  | undefined;
+interface QualifiedWindowsModules {
+  readonly jsKey: string;
+  readonly nativeKey: string;
+  readonly jsEntry: NodeModule;
+  readonly nativeEntry: NodeModule;
+  readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
+  readonly getter: () => WindowsNativeBinding | undefined;
+}
+let qualifiedWindowsModules: QualifiedWindowsModules | undefined;
+
+function windowsModuleEntriesCurrent(modules: QualifiedWindowsModules): boolean {
+  return (
+    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
+    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
+    modules.jsEntry.exports === modules.exports &&
+    modules.nativeEntry.exports === qualifiedWindowsBinding &&
+    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter
+  );
+}
+
+function matchesWindowsNativeBinding(
+  binding: WindowsNativeBinding,
+  modules: QualifiedWindowsModules | undefined,
+): boolean {
+  if (modules === undefined) return matchesAttestedNativeBinding(binding, true);
+  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+  return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
+}
+
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   const expectedMethods = qualifiedWindowsMethods;
   if (
@@ -338,21 +357,15 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   )
     return undefined;
   const modules = qualifiedWindowsModules;
-  const current = () =>
-    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
-    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
-    modules.jsEntry.exports === modules.exports &&
-    modules.nativeEntry.exports === qualifiedWindowsBinding &&
-    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter;
-  if (!current()) return undefined;
+  if (!windowsModuleEntriesCurrent(modules)) return undefined;
   const binding = modules.getter.call(modules.exports);
   if (!binding || binding !== qualifiedWindowsBinding) return undefined;
   if (
     windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
-    !current() ||
+    !windowsModuleEntriesCurrent(modules) ||
     getFsSafeNativeConfig().mode === 'off' ||
     windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
-    !current() ||
+    !windowsModuleEntriesCurrent(modules) ||
     getFsSafeNativeConfig().mode === 'off'
   )
     return undefined;
@@ -361,13 +374,15 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
-  const nativeModule = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as {
-    getNativeBinding?: () => WindowsNativeBinding | undefined;
-  };
-  const expectedGetter = qualifiedWindowsModules?.getter;
-  const getter = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')
-    ?.value as typeof nativeModule.getNativeBinding;
-  if (typeof getter !== 'function' || (expectedGetter !== undefined && getter !== expectedGetter)) return undefined;
+  const modules = qualifiedWindowsModules;
+  if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+  const nativeModule =
+    modules?.exports ??
+    (moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as QualifiedWindowsModules['exports']);
+  const getter =
+    modules?.getter ??
+    (Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value as typeof nativeModule.getNativeBinding);
+  if (typeof getter !== 'function') return undefined;
   const binding = getter.call(nativeModule);
   if (!binding) return undefined;
   const methods = windowsNativeMethodValues(binding);
@@ -377,7 +392,7 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
     (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
   )
     return undefined;
-  if (qualifiedWindowsBinding && !matchesAttestedNativeBinding(binding, true)) return undefined;
+  if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
   const packageStillAttested =
     expected !== undefined &&
@@ -389,10 +404,9 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (
     !packageStillAttested ||
     getFsSafeNativeConfig().mode === 'off' ||
-    !matchesAttestedNativeBinding(binding, true) ||
+    !matchesWindowsNativeBinding(binding, modules) ||
     windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
-    (expectedGetter !== undefined &&
-      Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value !== expectedGetter)
+    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
   )
     return undefined;
   if (!qualifiedWindowsBinding) {
