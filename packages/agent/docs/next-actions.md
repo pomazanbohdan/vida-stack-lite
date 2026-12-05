@@ -710,10 +710,25 @@ the fixture was removed. [Verification](../../../.agent/work/t6-installed-work-i
 A separate warm `work-item inspect` diagnostic started `verify-cache` for
 13,241 resources and reached the 45 s observation limit. A 110 s diagnostic and
 an early-refusal control also stopped without a CLI result. The supervisors
-recorded zero active processes after cleanup. Phase timing remains open.
+recorded zero active processes after cleanup.
 [45 s receipt](../../../.agent/work/t6-installed-work-item-r59/warm-profile.terminal.json) ·
 [110 s receipt](../../../.agent/work/t6-resource-warm-r60/windows-warm.terminal.json) ·
 [Refusal control](../../../.agent/work/t6-resource-warm-r60/warm-refusal.terminal.json)
+
+The installed Windows v0.1.29 later returned `ready` from `work-item inspect`
+in 16.51 s with the default warm cache. Cache verification took 14.16 s.
+The store reported one item and zero pending operations. The executable
+stayed identical and the process group exited.
+[Native receipt](../../../.agent/work/t6-warm-resource-breakdown-r63/native-warm.terminal.json) ·
+[Phase log](../../../.agent/work/t6-warm-resource-breakdown-r63/native-warm.stderr)
+
+The instrumented Source verifier completed in 40.23 s on the Windows cache
+whose full index matches the installed v0.1.29 executable. It verified 13,241
+files and 136,614,597 bytes. Opening files took 23.90 s, ancestor checks took
+10.17 s across 161,842 calls, and reading bytes took 0.80 s. Opens account for
+one call per file. Each file requires fresh observations of its ancestors.
+[Verifier trace](../../../.agent/work/t6-warm-resource-breakdown-r63/profile.stdout) ·
+[Process receipt](../../../.agent/work/t6-warm-resource-breakdown-r63/profile.terminal.json)
 
 In Source, embedded Bun dispatch reads the package manifest and pin once during
 selection and once before launch. The maintained test counts 7 → 2 manifest
