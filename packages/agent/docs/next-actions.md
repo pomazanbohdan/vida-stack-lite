@@ -38,10 +38,10 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 #### Host maintenance — Work-read і recovery guards
 
-**P1 · вузький кандидат перевірено, Source допуск відкритий.** Вимірювання 0/1/100 Work і таймаут Linux збережені у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
+**P1 · повторні читання прибрано в Source.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
 
-1. Зафіксувати candidate/baseline і отримати один exact-path writer lease для `host-state.ts` та тесту.
-2. Повторити 0/1/100 Work, виміряти retained memory і підтвердити first-refusal/held-token retry.
+1. Прив’язати перевірений Source до нативної поставки через чинного власника.
+2. Виміряти retained memory. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення.
 3. Локалізувати Linux stale-retry timeout при чинному ліміті. Звірити ширші тести з контрольним baseline.
 4. Після розв’язання цієї роботи окремо розглянути повторні history-table reads і recovery identity guard.
 

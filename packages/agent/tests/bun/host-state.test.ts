@@ -15496,12 +15496,26 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   expect(() => competing.recordAdmissionAttempt('interrupted-fence', 1, { valid: 'fixture' })).toThrow(
     /maintenance fence/,
   );
-  const restored = migration.consumerMigrationState(fence, 'restore', () => {
-    callbacks++;
-    expect(() => store.recordAdmissionAttempt('blocked', 1, { valid: 'fixture' })).toThrow(/maintenance|nested/);
-    expect(readFileSync(consumerFile)).toEqual(originalBytes);
-    return 'files restored';
-  });
+  let restoreStateSnapshots = 0;
+  const nativeQuery = database.query.bind(database);
+  const observedRestoreQuery: typeof database.query = (sql) => {
+    if (sql.includes(' FROM agent_host_state WHERE workspace_id=? ORDER BY rowid')) restoreStateSnapshots++;
+    return nativeQuery(sql);
+  };
+  const restoreObserver = spyOn(database, 'query').mockImplementation(observedRestoreQuery);
+  const restored = (() => {
+    try {
+      return migration.consumerMigrationState(fence, 'restore', () => {
+        callbacks++;
+        expect(() => store.recordAdmissionAttempt('blocked', 1, { valid: 'fixture' })).toThrow(/maintenance|nested/);
+        expect(readFileSync(consumerFile)).toEqual(originalBytes);
+        return 'files restored';
+      });
+    } finally {
+      restoreObserver.mockRestore();
+    }
+  })();
+  expect(restoreStateSnapshots).toBe(4);
   expect(restored.status).toBe('restored');
   expect(journalRows.all()).toEqual(retainedJournal);
   await migration.releaseMaintenanceFence(fence);
@@ -15691,6 +15705,77 @@ test('consumer migration rejects foreign canonical rows appearing after its base
 });
 
 describe('host-owned durable maintenance fence', () => {
+  test('maintenance planning, inspection and release read Work once per transaction', async () => {
+    preserveHostFixtureRoot = 'case failed or timed out';
+    const binding = maintenanceBinding();
+    let changeWorkDuringRelease = false;
+    const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+      ...maintenanceVerifier,
+      verifyAcquisition: () => undefined,
+      async verify(fence) {
+        await Promise.resolve();
+        if (changeWorkDuringRelease) seedQuiescentWork('late-foreign-work', ['foreign']);
+        return maintenanceVerifier.verify(fence);
+      },
+    });
+    const nativeQuery = database.query.bind(database);
+    let scans = 0;
+    let stateReads = 0;
+    const observedQuery: typeof database.query = (sql) => {
+      if (sql === "SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'") scans++;
+      if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) stateReads++;
+      return nativeQuery(sql);
+    };
+    const takeReads = () => {
+      const result = { scans, stateReads };
+      scans = 0;
+      stateReads = 0;
+      return result;
+    };
+    const query = spyOn(database, 'query').mockImplementation(observedQuery);
+    try {
+      let seeded = 0;
+      const observations = [];
+      for (const workCount of [0, 1, 100]) {
+        database
+          .transaction(() => {
+            for (; seeded < workCount; seeded++) seedQuiescentWork(`maintenance-work-${seeded}`, ['project']);
+          })
+          .immediate();
+        const rows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+        const before = rows.all();
+        checked.assertMaintenancePlanningAuthority(binding);
+        const planning = takeReads();
+        const receipt = checked.acquireMaintenanceFence(binding);
+        expect(checked.acquireMaintenanceFenceWithRecordedToken(binding, receipt.token)).toEqual(receipt);
+        takeReads();
+        expect(checked.withMaintenanceInspection(receipt, () => 'inspected')).toBe('inspected');
+        const inspection = takeReads();
+        expect((await checked.releaseMaintenanceFence(receipt)).status).toBe('released');
+        const release = takeReads();
+        expect(rows.all()).toEqual(before);
+        observations.push({ workCount, planning, inspection, release });
+      }
+      const held = checked.acquireMaintenanceFence(binding);
+      changeWorkDuringRelease = true;
+      await Promise.resolve(
+        expect(checked.releaseMaintenanceFence(held)).rejects.toThrow('maintenance scope excludes persisted project'),
+      );
+      expect(checked.readMaintenanceFence()).toEqual(held.fence);
+      expect(observations).toEqual(
+        [0, 1, 100].map((workCount) => ({
+          workCount,
+          planning: { scans: 1, stateReads: workCount + 1 },
+          inspection: { scans: 1, stateReads: workCount },
+          release: { scans: 2, stateReads: 2 * workCount + 1 },
+        })),
+      );
+    } finally {
+      query.mockRestore();
+    }
+    preserveHostFixtureRoot = false;
+  });
+
   test('planning authority validates project scope and releases its failed read scope without acquiring a fence', () => {
     preserveHostFixtureRoot = 'case failed or timed out';
     const binding = maintenanceBinding();
