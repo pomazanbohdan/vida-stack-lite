@@ -400,7 +400,7 @@ function capture(
     )
       throw new Error('Initialization receipt differs or workspace is bound');
   }
-  const defaults = ctx.defaultConfig();
+  const defaults = executorModel === undefined ? ctx.defaultConfig() : null;
   const mappedCurrent = new Set([...current.keys()].map(mappedId));
   const added = ctx.selectedProjects.filter((project) => !mappedCurrent.has(project.id));
   const configSource = text(configBytes);
@@ -480,8 +480,8 @@ function capture(
       }
   }
   for (const project of added) {
-    const defaultProject = defaults.projects.find((entry) => entry.project_id === project.id);
-    const defaultProvider = defaults.integrations.providers.find((entry) => entry.project_id === project.id);
+    const defaultProject = defaults?.projects.find((entry) => entry.project_id === project.id);
+    const defaultProvider = defaults?.integrations.providers.find((entry) => entry.project_id === project.id);
     if (!defaultProject || !defaultProvider) throw new Error('Executing template lacks project defaults');
     if (config.integrations.providers.some((entry) => entry.id === defaultProvider.id))
       throw new Error('Default integration conflicts with an existing provider');
@@ -493,7 +493,7 @@ function capture(
     if (!isSeq(allowed)) throw new Error('Team project allowlist is invalid');
     allowed.add(project);
   }
-  if (executorModel === undefined) {
+  if (defaults) {
     const oldBundlePrefix = config.runtime.bundle + '/';
     if (config.runtime.bundle !== defaults.runtime.bundle) {
       for (const [index, source] of config.knowledge.sources.entries()) {

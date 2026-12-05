@@ -422,14 +422,18 @@ export function initializationObservationContext(request: {
       );
     },
     defaultConfig: () => {
-      const rendered = renderTemplates(
-        context.packageAccess,
+      const [template] = requireEntry(outputs, 2, 'Runtime configuration template');
+      const values = initializationTemplateValues(
         context.bundle,
         request.repository,
         context.selectedProjects,
         '1970-01-01T00:00:00.000Z',
       );
-      return configureRenderedTemplates(rendered, context.selectedProjects).validatedConfig;
+      const configReader = requireRuntimeModule(runtimeConfig);
+      const content = context.packageAccess.readText(`templates/${template}`, 'initialization template');
+      const input = configReader.parseRuntimeConfigYaml(render(content, values));
+      const expanded = expandProjectSet(input, context.selectedProjects);
+      return configReader.parseRuntimeConfigYaml(requireRuntimeModule(yaml).stringify(expanded));
     },
   };
 }
@@ -464,6 +468,24 @@ function existingInitialization(
     : null;
 }
 
+function initializationTemplateValues(
+  bundle: string,
+  repository: string,
+  selectedProjects: readonly ProjectMapping[],
+  createdAt: string,
+): Record<string, string> {
+  const { id: firstProject } = requireEntry(selectedProjects, 0, 'Project mapping');
+  return {
+    REPOSITORY: repository,
+    REPOSITORY_PREFIX: configPrefix(repository),
+    PROJECTS: selectedProjects.map((entry) => entry.id).join(', '),
+    PROJECT: firstProject,
+    PRODUCT_PREFIX: configPrefix(firstProject),
+    BUNDLE: bundle,
+    CREATED_AT: createdAt,
+  };
+}
+
 /** @param {SafeRepositoryAccess} packageAccess @param {string} bundle @param {string} repository @param {readonly ProjectMapping[]} selectedProjects @param {string} [createdAt] @returns {RenderedTemplate[]} */
 function renderTemplates(
   packageAccess: SafeRepositoryAccess,
@@ -472,15 +494,7 @@ function renderTemplates(
   selectedProjects: readonly ProjectMapping[],
   createdAt = new Date().toISOString(),
 ): RenderedTemplate[] {
-  const values = {
-    REPOSITORY: repository,
-    REPOSITORY_PREFIX: configPrefix(repository),
-    PROJECTS: selectedProjects.map((entry) => entry.id).join(', '),
-    PROJECT: requireEntry(selectedProjects, 0, 'Project mapping').id,
-    PRODUCT_PREFIX: configPrefix(requireEntry(selectedProjects, 0, 'Project mapping').id),
-    BUNDLE: bundle,
-    CREATED_AT: createdAt,
-  };
+  const values = initializationTemplateValues(bundle, repository, selectedProjects, createdAt);
   return outputs.map(([template, output]) => {
     const raw = packageAccess.readBytes(`templates/${template}`, 'initialization template');
     const content = render(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw), values);
@@ -676,14 +690,14 @@ function validateGeneratedReferences(
 }
 
 /**
- * @param {SafeRepositoryAccess} packageAccess @param {string} bundle @param {string} canonicalRoot
+ * @param {string} rawSchema @param {string} bundle @param {string} canonicalRoot
  * @param {AgentRuntimeConfig} config @param {AgentRuntimeConfig} validatedConfig
  * @param {readonly (RenderedTemplate | TemplateEvidence)[]} rendered
  * @param {'generated' | 'adopted_existing'} [provenance] @param {string} [createdAt]
- * @returns {{ readonly rawSchema: string; readonly receipt: RuntimeInitializationReceipt }}
+ * @returns {RuntimeInitializationReceipt}
  */
 function buildReceipt(
-  packageAccess: SafeRepositoryAccess,
+  rawSchema: string,
   bundle: string,
   canonicalRoot: string,
   config: AgentRuntimeConfig,
@@ -691,9 +705,8 @@ function buildReceipt(
   rendered: readonly (RenderedTemplate | TemplateEvidence)[],
   provenance: 'generated' | 'adopted_existing' = 'generated',
   createdAt: string = new Date().toISOString(),
-): { readonly rawSchema: string; readonly receipt: RuntimeInitializationReceipt } {
-  const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
-  const receipt: RuntimeInitializationReceipt = {
+): RuntimeInitializationReceipt {
+  return {
     schema: 'RuntimeInitialization/v1',
     version: 1,
     provenance,
@@ -716,7 +729,6 @@ function buildReceipt(
     })),
     created_at: createdAt,
   };
-  return { rawSchema, receipt };
 }
 
 /** @param {SafeRepositoryAccess} access @param {SafeRepositoryAccess} packageAccess @returns {TemplateEvidence[]} */
@@ -879,7 +891,7 @@ function preparePendingInitialization(
     const templates = renderTemplates(packageAccess, bundle, repository, selectedProjects, intent.created_at);
     const configured = configureRenderedTemplates(templates, selectedProjects, productRequest);
     const planned = buildReceipt(
-      packageAccess,
+      packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema'),
       bundle,
       canonicalRoot,
       configured.config,
@@ -887,7 +899,7 @@ function preparePendingInitialization(
       templates,
       'generated',
       intent.created_at,
-    ).receipt;
+    );
     if (JSON.stringify(intent) !== JSON.stringify(planned))
       throw new Error('Pending initialization intent differs from the requested identity or current templates');
     rendered = templates;
@@ -1021,7 +1033,7 @@ async function resumePendingInitialization(
       ? 'generated'
       : 'adopted_existing';
   const receipt = buildReceipt(
-    packageAccess,
+    packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema'),
     bundle,
     canonicalRoot,
     installed,
@@ -1029,7 +1041,7 @@ async function resumePendingInitialization(
     evidence,
     provenance,
     intent.created_at,
-  ).receipt;
+  );
   if (preparedResume && JSON.stringify(receipt, null, 2) + '\n' !== preparedResume.intent)
     throw new Error('Completed initialization receipt differs from witnessed prepared intent');
   validateReceipt(rawSchema, receipt);
@@ -1094,8 +1106,9 @@ function prepareExistingReconciliation(
   );
   validateGeneratedReferences(access, validatedConfig, [], packageAccess);
   const evidence = existingOutputEvidence(access, packageAccess);
-  const { rawSchema, receipt } = buildReceipt(
-    packageAccess,
+  const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
+  const receipt = buildReceipt(
+    rawSchema,
     bundle,
     canonicalRoot,
     validatedConfig,
@@ -1302,8 +1315,9 @@ function renderFreshInitialization(
     packageAccess,
   );
   reportCleanInitializationPhase('render-references', startedAt);
-  const { rawSchema, receipt } = buildReceipt(
-    packageAccess,
+  const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
+  const receipt = buildReceipt(
+    rawSchema,
     bundle,
     canonicalRoot,
     config,
@@ -1928,17 +1942,19 @@ export async function derivePendingConfigurationReceipt(
   const policyBytes = capture.before[3];
   if (!currentBytes || !policyBytes) throw new Error('Existing initialization outputs are incomplete');
   const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  const oldReceipt = validateReceipt(
-    context.packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema'),
-    JSON.parse(decode(capture.receipt)),
+  const rawSchema = context.packageAccess.readText(
+    'schemas/runtime-initialization.v1.schema.json',
+    'initialization schema',
   );
+  const oldReceipt = validateReceipt(rawSchema, JSON.parse(decode(capture.receipt)));
   if (oldReceipt.workspace_binding_status !== 'pending') throw new Error('Initialization receipt workspace is bound');
   const target = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(capture.targetConfig);
   validateExistingBindings(target, context.bundle, request.repository, context.selectedProjects);
   validateProjectDocumentationPolicy(context.packageAccess, target, capture.targetPolicy);
-  const evidence = outputs.map(([template, output], index) => ({
-    template: `templates/${template}`,
-    template_sha256: hash(context.packageAccess.readBytes(`templates/${template}`, 'initialization template')),
+  // The final capture rechecks the receipt-bound hashes against the executing templates.
+  const evidence = oldReceipt.templates.map(({ template, template_sha256, output }, index) => ({
+    template,
+    template_sha256,
     output,
     output_sha256:
       index === 2
@@ -1948,7 +1964,7 @@ export async function derivePendingConfigurationReceipt(
           : hash(capture.before[index]!),
   }));
   const built = buildReceipt(
-    context.packageAccess,
+    rawSchema,
     context.bundle,
     context.canonicalRoot,
     target,
@@ -1959,9 +1975,9 @@ export async function derivePendingConfigurationReceipt(
   );
   const receipt =
     oldReceipt.provenance === undefined
-      ? Object.fromEntries(Object.entries(built.receipt).filter(([key]) => key !== 'provenance'))
-      : built.receipt;
-  validateReceipt(built.rawSchema, receipt);
+      ? Object.fromEntries(Object.entries(built).filter(([key]) => key !== 'provenance'))
+      : built;
+  validateReceipt(rawSchema, receipt);
   assertActive();
   const checked = recovery
     ? captureConsumerConfigurationForRecovery(request, recovery, executorModel)

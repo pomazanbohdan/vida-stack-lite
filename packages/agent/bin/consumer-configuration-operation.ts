@@ -483,9 +483,9 @@ export async function resumeConsumerConfiguration(
     const hasPending = view.fileExists(pending, 'configuration intent');
     const archive = archivePath(operationId, frozenRequest.schema === 'ConsumerConfigurationRequest/v2' ? 2 : 1);
     const hasArchive = view.fileExists(archive, 'configuration archive');
+    if (hasPending && hasArchive) throw new Error('Configuration pending and archive conflict');
     const pendingBytes = hasPending ? view.readBytes(pending, 'configuration intent') : null;
     const archiveBytes = hasArchive ? view.readBytes(archive, 'configuration archive') : null;
-    if (hasPending && hasArchive) throw new Error('Configuration pending and archive conflict');
     if (!pendingBytes && !archiveBytes) throw new Error('Configuration operation not found');
     const bytes = pendingBytes ?? archiveBytes!;
     const record = validateConsumerConfigurationOperation(JSON.parse(decoder.decode(bytes)));
@@ -565,6 +565,7 @@ async function observeArchivedCompletion(
     return capture;
   };
   const capture = check();
+  if (!record.receipt && !record.relocation) return completedResult(record);
   if (record.receipt) {
     const derived = await derivePendingConfigurationReceipt(
       record.request,

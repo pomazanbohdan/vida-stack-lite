@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { parseDocument } from 'yaml';
 import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { createHash } from 'node:crypto';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { derivePendingConfigurationReceipt, initializeProjectFromBundle } from '../bin/init-core.ts';
+import * as initializationCore from '../bin/init-core.ts';
 import { captureConsumerConfiguration, planConsumerConfiguration } from '../bin/init-configuration.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
@@ -170,6 +171,27 @@ test('applies a bound plan and archives the completed intent', async () => {
         ),
       ).progress,
     ).toBe('complete');
+    const originalContext = initializationCore.initializationObservationContext;
+    let packageBindings = 0;
+    const observer = spyOn(initializationCore, 'initializationObservationContext').mockImplementation((input) => {
+      const context = originalContext(input);
+      return {
+        ...context,
+        readPackageBinding(paths) {
+          packageBindings++;
+          return context.readPackageBinding(paths);
+        },
+      };
+    });
+    try {
+      expect(await resumeConsumerConfiguration(desired, captured.plan.operation_id)).toEqual({
+        operation_id: captured.plan.operation_id,
+        status: 'completed',
+      });
+      expect(packageBindings).toBe(1);
+    } finally {
+      observer.mockRestore();
+    }
   } finally {
     console.info('Retained consumer fixture: ' + root);
   }
