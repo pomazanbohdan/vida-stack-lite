@@ -1025,6 +1025,11 @@ checksum-verified capture. PowerShell 5.1 and 7 passed the substituted-manifest
 refusal, local manifest bounds and nine replacement states.
 [Source verification](../../../.agent/work/runtime-win-manifest-r97/WORK.md)
 
+The installer now binds PATH ownership to the same receipt bytes used for its
+digest. Uninstall checks receipt freshness before modification and verifies
+the moved receipt before committing. Parent paths use one metadata lookup per
+component. [Receipt verification](../../../.agent/work/runtime-win-rollback-r98/WORK.md)
+
 The Windows rollback correction restores hash-matching originals after a
 partial executable or receipt replacement. Source checks on PowerShell 5.1
 and 7 verified replacement states and preserved conflicts for reconciliation.

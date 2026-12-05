@@ -683,7 +683,10 @@ PowerShell/.NET. It targets the current user and requires no elevation.
 
 Installation adds the user PATH entry if absent. Update preserves an existing
 entry. New terminals inherit User PATH; an existing terminal may need refresh.
-Uninstall requires a matching installer receipt. It preserves project data,
+Uninstall requires a matching installer receipt. The installer reads PATH
+ownership and the prior receipt digest from the same bytes. Uninstall rechecks
+it before modifying the installation and checks the moved receipt before
+committing. It preserves project data,
 configuration, lifecycle history and npm shims. No permanent previous binary is
 created. Incomplete pending/previous files block retry until inspected. A known
 legacy installed payload requires exact-owner cleanup after verified delivery.

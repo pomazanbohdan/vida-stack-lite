@@ -30,11 +30,11 @@ $writtenUserPath = $null
 function Assert-SafePath([string] $Path) {
     $cursor = [IO.Path]::GetFullPath($Path)
     while ($cursor) {
-        if (Test-Path -LiteralPath $cursor) {
-            $item = Get-Item -LiteralPath $cursor -Force
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType) {
-                throw 'Input or installation path is linked.'
-            }
+        $item = $null
+        try { $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { }
+        if ($item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType)) {
+            throw 'Input or installation path is linked.'
         }
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
@@ -88,26 +88,48 @@ function Copy-Limited([IO.Stream] $InputStream, [IO.Stream] $OutputStream, [long
     }
     return $total
 }
+function Read-InstallFileCapture([IO.FileInfo] $Item, [long] $MaximumBytes, [switch] $Digest) {
+    $buffer = [IO.MemoryStream]::new()
+    $fileStream = $null
+    try {
+        $fileStream = [IO.File]::OpenRead($Item.FullName)
+        [void](Copy-Limited $fileStream $buffer $MaximumBytes)
+        $sha256 = ''
+        if ($Digest) {
+            $buffer.Position = 0
+            $sha256 = (Get-FileHash -InputStream $buffer -Algorithm SHA256).Hash
+        }
+        return @{ Bytes = $buffer.ToArray(); Sha256 = $sha256 }
+    } finally {
+        if ($fileStream) { $fileStream.Dispose() }
+        $buffer.Dispose()
+    }
+}
 function Read-InstallManifestBytes([string] $Path, [string] $ExpectedHash) {
     $maximumBytes = 1048576
     $item = Get-InstallFileItem $Path
     if ($item.Length -gt $maximumBytes) { throw 'Manifest exceeds 1 MiB.' }
-    $buffer = [IO.MemoryStream]::new()
-    $manifestStream = $null
+    $capture = Read-InstallFileCapture $item $maximumBytes -Digest:([bool]$ExpectedHash)
+    if ($ExpectedHash -and $capture.Sha256 -ine $ExpectedHash) { throw 'Release bytes differ from their checksums.' }
+    return ,($capture.Bytes)
+}
+function Read-InstallReceipt([string] $Path, [string] $ExpectedCommand) {
+    $item = Get-InstallFileItem $Path -AllowMissing
+    if (-not $item) { return }
+    $capture = Read-InstallFileCapture $item 268435456 -Digest
+    $stream = [IO.MemoryStream]::new($capture.Bytes, $false)
+    $reader = $null
     try {
-        $manifestStream = [IO.File]::OpenRead($item.FullName)
-        [void](Copy-Limited $manifestStream $buffer $maximumBytes)
-        if ($ExpectedHash) {
-            $buffer.Position = 0
-            if ((Get-FileHash -InputStream $buffer -Algorithm SHA256).Hash -ine $ExpectedHash) {
-                throw 'Release bytes differ from their checksums.'
-            }
-        }
-        return ,($buffer.ToArray())
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+        $receipt = $reader.ReadToEnd() | ConvertFrom-Json
     } finally {
-        if ($manifestStream) { $manifestStream.Dispose() }
-        $buffer.Dispose()
+        if ($reader) { $reader.Dispose() }
+        else { $stream.Dispose() }
     }
+    if ($receipt.path -cne $ExpectedCommand -or $receipt.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $receipt.path_added -isnot [bool]) {
+        throw 'Invalid installation receipt.'
+    }
+    return @{ Receipt = $receipt; Sha256 = $capture.Sha256 }
 }
 function New-HttpsRequest([Uri] $Uri) {
     return [Net.HttpWebRequest]::Create($Uri)
@@ -259,10 +281,10 @@ try {
         if (Test-Path -LiteralPath $path) { throw 'Earlier installation is incomplete. Inspect recovery files before retry.' }
     }
     $priorReceipt = $null
-    if (Test-Path -LiteralPath $receiptPath) {
-        $priorReceiptHash = Get-FileDigest $receiptPath
-        $priorReceipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-        if ($priorReceipt.path -cne $command -or $priorReceipt.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $priorReceipt.path_added -isnot [bool]) { throw 'Invalid installation receipt.' }
+    $receiptCapture = Read-InstallReceipt $receiptPath $command
+    if ($receiptCapture) {
+        $priorReceiptHash = $receiptCapture.Sha256
+        $priorReceipt = $receiptCapture.Receipt
     }
     $exists = Test-Path -LiteralPath $command
     if ($Action -eq 'install' -and $exists) { throw 'Already installed. Use -Action update.' }
@@ -278,6 +300,7 @@ try {
         if (-not $priorReceipt) { throw 'No installer ownership receipt. Update with this installer before uninstall.' }
         $oldUserPath = [Environment]::GetEnvironmentVariable('Path','User')
         if ($priorReceipt.path_added -and @($oldUserPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $binRoot }).Count -gt 1) { throw 'Duplicate user PATH entries make ownership ambiguous. No uninstall performed.' }
+        if ((Get-FileDigest $receiptPath -AllowMissing) -ine $priorReceiptHash) { throw 'Installation receipt changed before uninstall.' }
         [IO.File]::Move($command, $backup)
         $uninstallStaged = $true
         if ((Get-FileDigest $backup) -ine $priorHash) { throw 'Moved executable differs from the installer-owned bytes.' }
@@ -292,6 +315,7 @@ try {
             [Environment]::SetEnvironmentVariable('Path', $writtenUserPath, 'User')
         }
         [IO.File]::Move($receiptPath, $receiptPrevious)
+        if ((Get-FileDigest $receiptPrevious) -ine $priorReceiptHash) { throw 'Moved receipt differs from the installer-owned bytes.' }
         $committed = $true
         Remove-Item -LiteralPath $backup
         Assert-SafePath $stage

@@ -8,7 +8,11 @@ $tokens = $null
 $parseErrors = $null
 $scriptAst = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Installer), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-foreach ($name in @('Assert-SafePath', 'Get-InstallFileItem', 'Get-FileDigest', 'Restore-InstallReplacement', 'Copy-Limited', 'Read-InstallManifestBytes', 'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease')) {
+foreach ($name in @(
+    'Assert-SafePath', 'Get-InstallFileItem', 'Get-FileDigest', 'Restore-InstallReplacement',
+    'Copy-Limited', 'Read-InstallFileCapture', 'Read-InstallManifestBytes', 'Read-InstallReceipt',
+    'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease'
+)) {
     $definitions = @($scriptAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
     if ($definitions.Count -ne 1) { throw "Expected one maintained function: $name" }
     . ([scriptblock]::Create($definitions[0].Extent.Text))
@@ -179,6 +183,33 @@ try {
     if ((Hash (Read-InstallManifestBytes $userManifest)) -cne (Hash $manifest)) { throw 'Local manifest bytes differ.' }
     [IO.File]::WriteAllBytes($userManifest, [byte[]]::new(1048577))
     Expect-Failure { Read-InstallManifestBytes $userManifest } 'Manifest exceeds 1 MiB'
+    $receiptFixture = Join-Path $root 'receipt-snapshot.json'
+    $receiptCommand = Join-Path $root ('vida-agent-' + [char]0x03a9 + '.exe')
+    $receiptFields = @{ path=$receiptCommand; sha256=(Hash $native); path_added=$false }
+    $originalReceipt = $receiptFields | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText($receiptFixture, $originalReceipt)
+    $receiptFields.path_added = $true
+    $foreignReceipt = $receiptFields | ConvertTo-Json -Compress
+    $readOriginal = (Get-Command Read-InstallFileCapture -CommandType Function).ScriptBlock
+    & {
+        function Read-InstallFileCapture {
+            [CmdletBinding()]
+            param([IO.FileInfo] $Item, [long] $MaximumBytes, [switch] $Digest)
+            $capture = & $readOriginal @PSBoundParameters
+            if ($Item.FullName -ceq $receiptFixture) { [IO.File]::WriteAllText($receiptFixture, $foreignReceipt) }
+            return $capture
+        }
+        $observation = Read-InstallReceipt $receiptFixture $receiptCommand
+        if ($observation.Sha256 -ine (Hash (Utf8 $originalReceipt)) -or $observation.Receipt.path_added -ne $false) {
+            throw 'Receipt ownership was not parsed from the captured bytes.'
+        }
+        if ((Get-FileDigest $receiptFixture) -ieq $observation.Sha256) { throw 'Fresh receipt drift was not observed.' }
+    }
+    [IO.File]::WriteAllText($receiptFixture, $originalReceipt, [Text.Encoding]::Unicode)
+    if ((Read-InstallReceipt $receiptFixture $receiptCommand).Receipt.path -cne $receiptCommand) {
+        throw 'BOM-encoded receipt did not preserve its command path.'
+    }
+    Expect-Failure { Read-InstallReceipt $receiptFixture (Join-Path $root 'foreign.exe') } 'Invalid installation receipt'
     if ($script:responses.Count -ne 0) { throw 'Fixture response was not consumed.' }
     # A release asset redirect must not reach an unqualified host.
     $unqualified = Join-Path $root 'unqualified-host'
@@ -253,7 +284,7 @@ try {
     Expect-Failure { Get-FileDigest $root -AllowMissing } 'Invalid input or installation file'
     $completed = $true
     Write-Output 'PASS: latest selection, tag-bound assets, digest checks, redirects and timeout settings'
-    Write-Output 'PASS: nine replacement rollback states and non-file refusal'
+    Write-Output 'PASS: nine replacement rollback states, receipt capture and non-file refusal'
 } finally {
     if ($completed) {
         Assert-SafePath $root
