@@ -5226,6 +5226,66 @@ test('readonly replacement rejects a completed-prefix tool reference and preserv
   );
 }, 20_000);
 
+test('exact prewriter replay reads workspace ownership once before rechecking Host Work', async () => {
+  await withAdmittedHandoffFixture(
+    async (fixture) => {
+      const ledger = initialSourceHostLedger(fixture);
+      const host = ledger.hostState;
+      const admitted = host.readHostStateSnapshot(fixture.identity);
+      requireHostState(admitted);
+      await bindControlledRuntimeInitialization(fixture.root, fixture.config, host);
+      const journal = await runPreparationFixtureInProcess(
+        {
+          args: [],
+          publicRun: () => {
+            throw new Error('Prewriter replay fixture must not enter the public CLI');
+          },
+          sync: () => initialSourceJournal(fixture),
+          repositoryRoot: fixture.root,
+          workId: fixture.identity.work_id,
+          attempt: 1,
+          work: admitted.work,
+        },
+        {
+          ledger,
+          bridge: requiredValue(fixture.bridge, 'Native preparation bridge'),
+          source: fixture.originalSource,
+        },
+      );
+      const item = requiredValue(
+        journal.state.completed.flatMap((wave) => wave.items).find((entry) => entry.request.role === 'source-planner'),
+        'Accepted source planner',
+      );
+      const observation = requiredValue(item.observation, 'Accepted source planner observation');
+      const before = host.readHostStateSnapshot(fixture.identity);
+      const readWorkspace = host.readWorkspaceSnapshot.bind(host);
+      const readHost = host.readHostStateSnapshot.bind(host);
+      const reads: string[] = [];
+      const workspace = spyOn(host, 'readWorkspaceSnapshot').mockImplementation(() => {
+        reads.push('workspace');
+        return readWorkspace();
+      });
+      const work = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
+        reads.push('work');
+        return readHost(identity);
+      });
+      try {
+        expect(ledger.retrieveReportedObservation(fixture.identity.work_id, 1, observation)).toEqual({
+          snapshot: journal,
+          item,
+        });
+        expect(reads.slice(0, 2)).toEqual(['workspace', 'work']);
+      } finally {
+        workspace.mockRestore();
+        work.mockRestore();
+      }
+      expect(host.readHostStateSnapshot(fixture.identity)).toEqual(before);
+    },
+    {},
+    20_000,
+  );
+}, 20_000);
+
 test('cooperative prewriter reports persist without creating a Host work or preparation authority', async () => {
   caseDeadline = performance.now() + 5_000;
   scratch = await mkdtemp(path.join(tmpdir(), 'mastra-ownerless-prewriter-'));

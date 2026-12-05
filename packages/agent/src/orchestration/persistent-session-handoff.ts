@@ -2332,17 +2332,6 @@ export class MastraSessionLedger {
       (item) => item.request.action_id === observation.action_id,
     );
     if (matches.length !== 1 || matches[0]!.request.stage_id !== 'review_source_prewrite') return;
-    const owners = this.hostState
-      .readWorkspaceSnapshot()
-      .work.filter((entry) => entry.work?.binding.lifecycle_work_id === workId);
-    if (owners.length === 0) return;
-    const item = matches[0]!;
-    requireState(
-      item.issue_id === observation.issue_id &&
-        item.observation !== null &&
-        canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
-      'prewriter preparation must follow the exact accepted journal observation',
-    );
     attachObservedSourcePreparation({
       repositoryRoot: this.#repositoryRoot,
       hostState: this.hostState,
