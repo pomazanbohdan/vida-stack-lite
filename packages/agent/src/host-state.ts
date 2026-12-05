@@ -7790,20 +7790,22 @@ export class HostStateStore {
     const rows = this.#database
       .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
       .all(this.#workspaceId) as { id: string }[];
-    const works: WorkState[] = [];
-    for (const row of rows) {
-      const work = this.#load('work', row.id) as WorkState;
-      works.push(work);
-      requireState(
-        work.binding.project_ids.length > 0 &&
-          new Set(work.binding.project_ids).size === work.binding.project_ids.length &&
-          work.binding.project_ids.every((id) => binding.project_ids.includes(id)) &&
-          (this.#repositoryRoot === undefined ||
-            deriveWorkspaceId(work.binding.repository_id, this.#repositoryRoot) === this.#workspaceId),
-        'maintenance scope excludes persisted project',
-      );
-    }
-    return works;
+    return this.#withStoredWorkHistoryReadCache(() => {
+      const works: WorkState[] = [];
+      for (const row of rows) {
+        const work = this.#load('work', row.id) as WorkState;
+        requireState(
+          work.binding.project_ids.length > 0 &&
+            new Set(work.binding.project_ids).size === work.binding.project_ids.length &&
+            work.binding.project_ids.every((id) => binding.project_ids.includes(id)) &&
+            (this.#repositoryRoot === undefined ||
+              deriveWorkspaceId(work.binding.repository_id, this.#repositoryRoot) === this.#workspaceId),
+          'maintenance scope excludes persisted project',
+        );
+        works.push(work);
+      }
+      return works;
+    });
   }
   #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt): { fence: MaintenanceFence; works: WorkState[] } {
     requireState(

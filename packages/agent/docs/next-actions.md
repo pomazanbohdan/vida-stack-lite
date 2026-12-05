@@ -42,8 +42,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 1. Прив’язати перевірений Source до нативної поставки через чинного власника.
 2. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення. У трьох Linux-повторах для кожного розміру після завершення звільнення й GC проба не виявила живих декодованих Work у кандидата.
-3. Локалізувати Linux stale-retry timeout при чинному ліміті. Звірити ширші тести з контрольним baseline.
-4. Після розв’язання цієї роботи окремо розглянути повторні history-table reads і recovery identity guard.
+3. На Source `032814cd` Linux відхилив прострочений повтор за 2,58 с при ліміті 5 с. Усі 17 тверджень і чотири суміжні сценарії пройшли. Робочі каталоги фікстур розміщено в tmpfs. [Відмова](../../../.agent/work/t6-stale-retry-r57/vida-stale-retry-r57-9txgblos/stock-verification.json) · [Суміжні сценарії](../../../.agent/work/t6-stale-retry-r57/vida-no-effect-r57-9g1m3nhi/neighbor-verification.json)
+4. На 100 Work у перевіреному Source кількість читань переліку таблиць історії скоротилася зі 100 до одного за транзакційний обхід. Звільнення fence робить окремі читання до й після перевірки дозволу. Повтор відхиляє пошкоджений запис у новій таблиці зі збереженням fence. [Контролі](../../../.agent/work/t6-stale-retry-r57/history-windows.stderr)
 
 #### Agent–Powers runtime — AC-37, AC-39 і .vida
 

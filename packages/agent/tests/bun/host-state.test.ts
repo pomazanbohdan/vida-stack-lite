@@ -15721,15 +15721,22 @@ describe('host-owned durable maintenance fence', () => {
     const nativeQuery = database.query.bind(database);
     let scans = 0;
     let stateReads = 0;
+    let historyCatalogReads = 0;
     const observedQuery: typeof database.query = (sql) => {
       if (sql === "SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'") scans++;
       if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) stateReads++;
+      if (
+        sql.startsWith('SELECT name FROM sqlite_master ') &&
+        sql.includes('agent_host_qualified_runtime_code_continuation')
+      )
+        historyCatalogReads++;
       return nativeQuery(sql);
     };
     const takeReads = () => {
-      const result = { scans, stateReads };
+      const result = { scans, stateReads, historyCatalogReads };
       scans = 0;
       stateReads = 0;
+      historyCatalogReads = 0;
       return result;
     };
     const query = spyOn(database, 'query').mockImplementation(observedQuery);
@@ -15747,14 +15754,15 @@ describe('host-owned durable maintenance fence', () => {
         checked.assertMaintenancePlanningAuthority(binding);
         const planning = takeReads();
         const receipt = checked.acquireMaintenanceFence(binding);
+        const acquisition = takeReads().historyCatalogReads;
         expect(checked.acquireMaintenanceFenceWithRecordedToken(binding, receipt.token)).toEqual(receipt);
-        takeReads();
+        const replay = takeReads().historyCatalogReads;
         expect(checked.withMaintenanceInspection(receipt, () => 'inspected')).toBe('inspected');
         const inspection = takeReads();
         expect((await checked.releaseMaintenanceFence(receipt)).status).toBe('released');
         const release = takeReads();
         expect(rows.all()).toEqual(before);
-        observations.push({ workCount, planning, inspection, release });
+        observations.push({ workCount, planning, acquisition, replay, inspection, release });
       }
       const held = checked.acquireMaintenanceFence(binding);
       changeWorkDuringRelease = true;
@@ -15763,16 +15771,51 @@ describe('host-owned durable maintenance fence', () => {
       );
       expect(checked.readMaintenanceFence()).toEqual(held.fence);
       expect(observations).toEqual(
-        [0, 1, 100].map((workCount) => ({
-          workCount,
-          planning: { scans: 1, stateReads: workCount + 1 },
-          inspection: { scans: 1, stateReads: workCount },
-          release: { scans: 2, stateReads: 2 * workCount + 1 },
-        })),
+        [0, 1, 100].map((workCount) => {
+          const historyCatalogReads = workCount === 0 ? 0 : 1;
+          return {
+            workCount,
+            planning: { scans: 1, stateReads: workCount + 1, historyCatalogReads },
+            acquisition: historyCatalogReads,
+            replay: historyCatalogReads,
+            inspection: { scans: 1, stateReads: workCount, historyCatalogReads },
+            release: { scans: 2, stateReads: 2 * workCount + 1, historyCatalogReads: 2 * historyCatalogReads },
+          };
+        }),
       );
     } finally {
       query.mockRestore();
     }
+    preserveHostFixtureRoot = false;
+  });
+
+  test('maintenance token replay validates a history table created after acquisition', () => {
+    preserveHostFixtureRoot = 'case failed or timed out';
+    const checked = maintenanceStore();
+    const binding = maintenanceBinding();
+    seedQuiescentWork('history-first', ['project']);
+    seedQuiescentWork('history-second', ['project']);
+    const token = randomUUID();
+    const receipt = checked.acquireMaintenanceFenceWithRecordedToken(binding, token);
+    database.exec(
+      'CREATE TABLE agent_host_runtime_code_rebind (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
+    );
+    database
+      .query('INSERT INTO agent_host_runtime_code_rebind VALUES(?,?,?,?,?,?)')
+      .run(workspace, 'history-second', 1, 'corrupt-history', '{}', '0'.repeat(64));
+    const workRows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+    const historyRows = database.query('SELECT * FROM agent_host_runtime_code_rebind');
+    const before = { work: workRows.all(), history: historyRows.all() };
+    expect(() => checked.acquireMaintenanceFenceWithRecordedToken(binding, token)).toThrow(
+      'runtime binding history receipt checksum differs',
+    );
+    expect(database.inTransaction).toBe(false);
+    expect({ work: workRows.all(), history: historyRows.all() }).toEqual(before);
+    expect(checked.readMaintenanceFence()).toEqual(receipt.fence);
+    database
+      .query('DELETE FROM agent_host_runtime_code_rebind WHERE workspace_id=? AND work_id=?')
+      .run(workspace, 'history-second');
+    expect(checked.acquireMaintenanceFenceWithRecordedToken(binding, token)).toEqual(receipt);
     preserveHostFixtureRoot = false;
   });
 
