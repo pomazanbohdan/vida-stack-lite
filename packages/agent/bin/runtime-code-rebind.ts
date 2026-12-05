@@ -55,7 +55,7 @@ import {
 } from '../src/orchestration/delivered-work-continuation.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import {
-  runRuntimeConfigRebind,
+  readClosedSourceConfigTransition,
   readAppliedRuntimeConfigRebind,
   currentNativeSelfAttestation,
 } from './runtime-config-rebind.ts';
@@ -1795,16 +1795,7 @@ async function planDeliveredWorkContinuation({
     'exact retained terminal body, owner or original request pointer is unavailable',
   );
   const sourceTransition = validateClosedConfigTransitionProof(
-    await runRuntimeConfigRebind([
-      '--kind',
-      'runtime-config-delivery',
-      '--mode',
-      'repair-transition',
-      '--project-root',
-      root,
-      '--repair-id',
-      sourceTransitionId,
-    ]),
+    await readClosedSourceConfigTransition(root, config, sourceTransitionId, store),
   );
   const sourceChanges = sourceTransitionAuthorizedChanges(root, config, sourceTransitionId, sourceTransition),
     sourceAccess = requireSafeRepositoryAccess(root),

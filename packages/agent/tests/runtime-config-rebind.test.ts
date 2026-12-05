@@ -26,6 +26,7 @@ import {
   currentState,
   isExactProfileRebindDelta,
   inspectHistoricalOwnerContext,
+  readClosedSourceConfigTransition,
   runConfigureProfileRebind,
 } from '../bin/runtime-config-rebind.ts';
 import { readAppliedRuntimeConfigRebind } from '../bin/runtime-config-rebind.ts';
@@ -57,6 +58,7 @@ import {
 } from '../src/orchestration/mastra-session-bridge.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
@@ -244,6 +246,27 @@ function profileEffectArgs(root: string, mode: 'apply' | 'resume', approval: str
 function configureProfile(args: string[]): Promise<unknown> {
   return fixtureCall((input) => configure(input), args);
 }
+
+test('closed Source transition inspection validates the retained operation', async () => {
+  const f = fixture();
+  const operationPath = '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json';
+  const invalidOperation = json({ schema: 'SourceDeliveryConfigRebindOperation/v1' });
+  f.put(operationPath, invalidOperation);
+  const before = databaseState(f);
+  const config = loadRuntimeConfig(f.root);
+  const database = new Database(sessionHandoffDatabasePath(f.root, config), { readonly: true, strict: true });
+  try {
+    const store = new HostStateStore(database, f.workspace);
+    await expectRejection(
+      readClosedSourceConfigTransition(f.root, config, 'fixture-rebind', store),
+      /frozen operation invalid or foreign/,
+    );
+  } finally {
+    database.close();
+  }
+  expect(readFileSync(path.join(f.root, operationPath), 'utf8')).toBe(invalidOperation);
+  expect(databaseState(f)).toEqual(before);
+});
 
 function testProfile(name: string, body: () => Promise<void>): void {
   test(name, () => withRuntimeConfigFixtureCase(body, profileIntegrationTimeout), profileIntegrationTimeout);

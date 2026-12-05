@@ -638,7 +638,10 @@ type SourceCorrectionBridgeInput = Omit<SourceCorrectionCurrentRequestInput, 're
   readonly operation: RebindOperationView | SourceCorrectionOperationView;
   readonly artifact: SourceCorrectionArtifactView;
 };
-type ClosedSourceDeliveryInput = Omit<SourceCorrectionCurrentRequestInput, 'request' | 'operation'> & {
+type ClosedSourceDeliveryInput = Omit<
+  SourceCorrectionCurrentRequestInput,
+  'request' | 'operation' | 'config' | 'db'
+> & {
   readonly operation: RebindOperationView | SourceCorrectionOperationView;
   readonly artifact: SourceCorrectionArtifactView;
   readonly store: RebindHostStateStore;
@@ -4074,14 +4077,7 @@ function parseSourceCorrectionArgs(args: readonly string[]): ParsedSourceCorrect
   requireRebind(
     Object.keys(values).sort().join('|') === expected.sort().join('|') &&
       values['--kind'] === 'runtime-config-delivery' &&
-      [
-        'repair-inspect',
-        'repair-plan',
-        'repair-apply',
-        'repair-resume',
-        'repair-transition',
-        'repair-withdraw',
-      ].includes(mode) &&
+      ['repair-inspect', 'repair-plan', 'repair-apply', 'repair-resume', 'repair-withdraw'].includes(mode) &&
       path.isAbsolute(projectRoot) &&
       path.resolve(projectRoot) === projectRoot &&
       identifier.test(repairId) &&
@@ -5032,8 +5028,6 @@ function originalSourceDeliveryOperation({
 function closedSourceDeliveryTransition({
   access,
   root,
-  config: _config,
-  db: _db,
   operationPath,
   operationBytes,
   operation,
@@ -5134,6 +5128,49 @@ function closedSourceDeliveryTransition({
     completion,
     baseline_config_digest: originalOperation.plan.old_config_digest,
   };
+}
+
+/** Read a retained Source delivery proof using the caller's existing Host admission. */
+export async function readClosedSourceConfigTransition(
+  root: string,
+  config: RebindAgentRuntimeConfig,
+  operationId: string,
+  store: RebindHostStateStore,
+) {
+  requireRebind(
+    path.isAbsolute(root) &&
+      path.resolve(root) === root &&
+      identifier.test(operationId) &&
+      !profileOperationId.test(operationId),
+    'closed source delivery root or operation identity invalid',
+  );
+  const access = requireSafeRepositoryAccess(root);
+  const directory = `${config.control.work_root}/${operationId}`;
+  const operationPath = `${directory}/${deliveryOperationName}`;
+  return access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
+    const operation = readOperation(access, operationPath, operationId, root, true);
+    requireRebind(store.workspaceId === operation.value.plan.workspace_id, 'closed source delivery workspace differs');
+    const artifact = readSourceCorrectionArtifact(access, `${directory}/${sourceCorrectionName}`);
+    const proof = closedSourceDeliveryTransition({
+      access,
+      root,
+      operationPath,
+      operationBytes: operation.bytes,
+      operation: operation.value,
+      artifact: artifact.value,
+      store,
+    });
+    return {
+      status: 'closed_config_transition_proven',
+      operation_id: operationId,
+      baseline_config_digest: proof.baseline_config_digest,
+      transition: proof.completion,
+      transition_digest: canonicalJsonDigest(proof.completion),
+      caller_owner_cas_required: true,
+      runtime_accepted: false,
+      writes_host_state: false,
+    };
+  });
 }
 
 function sourceCorrectionWithCompletion(
@@ -5294,37 +5331,6 @@ async function runSourceCorrectionRepair(args: readonly string[], { onPhase }: R
             operation_id: id,
             request_id: expectedRequest,
             history_path: historyPath,
-            writes_host_state: false,
-          };
-        });
-      }
-      if (mode === 'repair-transition') {
-        return await access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
-          const latest = readOperation(access, operationPath, id, root, true),
-            artifact = requireSidecar(),
-            currentConfig = loadRuntimeConfig(root),
-            workspaceId = deriveWorkspaceId(latest.value.plan.repository_id, root),
-            store = createCliHostStateStore(db, workspaceId);
-          requireRebind(artifact.value.status === 'applied', 'source correction is not applied');
-          const proof = closedSourceDeliveryTransition({
-            access,
-            root,
-            config: currentConfig,
-            db,
-            operationPath,
-            operationBytes: latest.bytes,
-            operation: latest.value,
-            artifact: artifact.value,
-            store,
-          });
-          return {
-            status: 'closed_config_transition_proven',
-            operation_id: id,
-            baseline_config_digest: proof.baseline_config_digest,
-            transition: proof.completion,
-            transition_digest: canonicalJsonDigest(proof.completion),
-            caller_owner_cas_required: true,
-            runtime_accepted: false,
             writes_host_state: false,
           };
         });
@@ -6497,8 +6503,6 @@ async function executeRuntimeConfigRebind(
           completion = closedSourceDeliveryTransition({
             access,
             root,
-            config: loadRuntimeConfig(root),
-            db,
             operationPath,
             operationBytes: stored.bytes,
             operation,
@@ -6531,11 +6535,7 @@ export async function dispatchProjectAwareRuntimeConfigRebind(args: readonly str
     'profile operations require configure',
   );
   const modeValue = args[args.indexOf('--mode') + 1] ?? '';
-  if (
-    ['repair-inspect', 'repair-plan', 'repair-apply', 'repair-resume', 'repair-transition', 'repair-withdraw'].includes(
-      modeValue,
-    )
-  )
+  if (['repair-inspect', 'repair-plan', 'repair-apply', 'repair-resume', 'repair-withdraw'].includes(modeValue))
     return runSourceCorrectionRepair(args, options);
   const values = parse(args),
     root = requireRebindPath(values['--project-root'], 'project root');
