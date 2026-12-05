@@ -40,12 +40,13 @@ const recordSchema = z.strictObject({
   title: z.string().min(1),
   provider_refs: z.record(z.string(), z.string()),
 });
+const operationIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const createRequestSchema = z.strictObject({
-  operation_id: z
-    .string()
-    .min(1)
-    .max(128)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/),
+  operation_id: operationIdSchema,
   type_code: workItemCodeSchema,
   title: z
     .string()
@@ -56,24 +57,40 @@ const createRequestSchema = z.strictObject({
   provider_refs: z.record(z.string(), z.string()).optional(),
 });
 const reclassifyRequestSchema = z.strictObject({
-  operation_id: z
-    .string()
-    .min(1)
-    .max(128)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/),
+  operation_id: operationIdSchema,
   internal_id: z.string().uuid(),
   expected_revision: z.number().int().positive().safe(),
   type_code: workItemCodeSchema,
 });
 const reparentRequestSchema = z.strictObject({
-  operation_id: z
-    .string()
-    .min(1)
-    .max(128)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/),
+  operation_id: operationIdSchema,
   internal_id: z.string().uuid(),
   expected_revision: z.number().int().positive().safe(),
   parent_id: z.string().uuid().nullable(),
+});
+const ownerSchema = z.strictObject({
+  schema: z.literal('LocalWorkItemStore/v1'),
+  repository_id: z.string(),
+  repository_prefix: z.string(),
+  project_id: z.string(),
+  project_prefix: z.string(),
+  storage_root: z.string(),
+});
+const journalSchema = z.strictObject({
+  schema: z.literal('LocalWorkItemOperation/v1'),
+  operation_id: z.string(),
+  operation: z.enum(['create', 'reclassify', 'reparent']),
+  request_digest: z.string(),
+  request: z.union([createRequestSchema, reclassifyRequestSchema, reparentRequestSchema]),
+  owner_digest: z.string(),
+  policy_digest: z.string(),
+  initializes_store: z.literal(true).optional(),
+  status: z.enum(['pending', 'applied']),
+  phase: z.enum(['reserved', 'publishing', 'published']),
+  item_id: z.string().uuid(),
+  before_hash: z.string().nullable(),
+  after_hash: z.string(),
+  record_text: z.string(),
 });
 
 export type LocalWorkItemRecord = z.infer<typeof recordSchema> & { readonly description: string };
@@ -123,14 +140,7 @@ export type LocalWorkItemInspection =
     }
   | { readonly status: 'needs_reconciliation'; readonly reason: string; readonly operation_id?: string };
 
-interface Owner {
-  schema: 'LocalWorkItemStore/v1';
-  repository_id: string;
-  repository_prefix: string;
-  project_id: string;
-  project_prefix: string;
-  storage_root: string;
-}
+type Owner = z.infer<typeof ownerSchema>;
 interface Journal {
   schema: 'LocalWorkItemOperation/v1';
   operation_id: string;
@@ -160,11 +170,6 @@ const join = (...parts: string[]): string =>
     .filter((part) => part !== '.')
     .join('/')
     .replace(/\/+/g, '/') || '.';
-const operationIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const json = (value: unknown): string => JSON.stringify(value);
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -364,11 +369,14 @@ function readItemInventory(
   const records: LocalWorkItemRecord[] = [];
   const byId = new Map<string, LocalWorkItemRecord>();
   const byKey = new Map<string, LocalWorkItemRecord>();
+  const allocatedNumbers = new Set<number>();
   let highestNumber = 0;
   let selected: WorkItemInventory['selected'];
   for (const name of names) {
     const { target, item, text } = readInventoryItem(binding, p, name);
     assertUniqueKey(byKey, item);
+    if (allocatedNumbers.has(item.number)) throw new TypeError(`work item number already allocated: ${item.number}`);
+    allocatedNumbers.add(item.number);
     records.push(item);
     byId.set(item.internal_id, item);
     byKey.set(item.key, item);
@@ -456,18 +464,7 @@ function makeIndex(records: readonly LocalWorkItemRecord[]): string {
 }
 function readOwner(binding: LocalWorkItemBinding, p: ReturnType<typeof paths>): Owner | null {
   const text = read(binding.access, p.owner);
-  return text === null
-    ? null
-    : z
-        .strictObject({
-          schema: z.literal('LocalWorkItemStore/v1'),
-          repository_id: z.string(),
-          repository_prefix: z.string(),
-          project_id: z.string(),
-          project_prefix: z.string(),
-          storage_root: z.string(),
-        })
-        .parse(JSON.parse(text));
+  return text === null ? null : ownerSchema.parse(JSON.parse(text));
 }
 function hasUnownedStoreData(access: SafeRepositoryAccess, p: ReturnType<typeof paths>): boolean {
   return (
@@ -515,25 +512,8 @@ async function publishIndex(
   else if (before !== next) await replace(binding.access, p.index, before, next);
 }
 function parseJournal(text: string, target: string, p: ReturnType<typeof paths>): Journal {
-  const parsed = z
-    .strictObject({
-      schema: z.literal('LocalWorkItemOperation/v1'),
-      operation_id: z.string(),
-      operation: z.enum(['create', 'reclassify', 'reparent']),
-      request_digest: z.string(),
-      request: z.union([createRequestSchema, reclassifyRequestSchema, reparentRequestSchema]),
-      owner_digest: z.string(),
-      policy_digest: z.string(),
-      initializes_store: z.literal(true).optional(),
-      status: z.enum(['pending', 'applied']),
-      phase: z.enum(['reserved', 'publishing', 'published']),
-      item_id: z.string().uuid(),
-      before_hash: z.string().nullable(),
-      after_hash: z.string(),
-      record_text: z.string(),
-    })
-    .parse(JSON.parse(text));
-  const request = captureRequest(parsed.operation, parsed.request as LocalWorkItemRequest);
+  const parsed = journalSchema.parse(JSON.parse(text));
+  const request = captureRequest(parsed.operation, parsed.request);
   if (request.operation_id !== parsed.operation_id)
     throw new TypeError('journal operation id differs from its request');
   if (p.journal(parsed.operation_id) !== target) throw new TypeError('journal path differs from its operation id');
@@ -672,21 +652,29 @@ function hasAppliedJournalContinuation(
   return recordText(prior) === current.text;
 }
 async function reserveCreateNumber(
-  binding: LocalWorkItemBinding,
   validated: ReturnType<typeof validateBinding>,
-  journal: Journal,
-  journalPath: string,
+  { journal, journalPath, raw }: JournalRecovery,
   item: LocalWorkItemRecord,
   storedOwner: Owner | null,
   expectedCounter?: string | null,
 ): Promise<string | null> {
+  const { binding, p } = validated;
   const { access } = binding;
-  const { p } = validated;
   access.assertDirectory(p.items, 'owned store item directory');
   let counterRaw = read(access, p.counter);
   if (expectedCounter !== undefined && counterRaw !== expectedCounter)
     return 'product counter changed before reservation';
   if (!storedOwner && counterRaw !== null) return 'store initialization counter exists without its owner';
+  if (expectedCounter === undefined && journal.phase === 'reserved') {
+    const history = readCompletedCreateHistory(validated, journal, journalPath);
+    if (history.status !== 'verified') return history.reason;
+    const { records, byId } = readItemInventory(binding, p);
+    if (history.completedCreates.some((operation) => !byId.has(operation.item_id)))
+      return 'completed work item record is missing';
+    if (records.some((record) => record.number === item.number && record.internal_id !== item.internal_id))
+      return `work item number already allocated: ${item.number}`;
+    if (read(access, journalPath) !== raw) return 'operation journal changed before reservation';
+  }
   if (counterRaw === null && journal.initializes_store) {
     try {
       await initializeStoreFromReservation(binding, validated, item, journalPath, storedOwner);
@@ -915,15 +903,7 @@ async function recoverJournal(
   const { owner, item } = inputs;
   const recovery = { journal, journalPath, recordPath: p.record(journal.item_id), raw };
   if (journal.operation === 'create') {
-    const reason = await reserveCreateNumber(
-      binding,
-      validated,
-      journal,
-      journalPath,
-      item,
-      owner,
-      prepared?.counterRaw,
-    );
+    const reason = await reserveCreateNumber(validated, recovery, item, owner, prepared?.counterRaw);
     if (reason !== null) return reconcileJournal(journal, reason);
   }
   const record = await recoverJournalRecord(binding, p, recovery, item, prepared !== undefined);
@@ -979,8 +959,16 @@ function readOwnerBeforeWorkItemLock({
   return { status: 'verified', ownerPresent: owner !== null };
 }
 
-function blockingOperation({ validated: { binding, p }, request }: WorkItemWrite): Reconciliation | undefined {
+function readCompletedCreateHistory(
+  { binding, ownerHash, p }: ReturnType<typeof validateBinding>,
+  request: Pick<Journal, 'operation_id'>,
+  recoveringJournal?: string,
+):
+  | { readonly status: 'verified'; readonly completedCreates: readonly Pick<Journal, 'operation_id' | 'item_id'>[] }
+  | Reconciliation {
+  const completedCreates: Pick<Journal, 'operation_id' | 'item_id'>[] = [];
   for (const name of binding.access.listFiles(p.operations, 'local work item store')) {
+    if (recoveringJournal !== undefined && join(p.operations, name) === recoveringJournal) continue;
     let prior: Journal;
     try {
       prior = readListedJournal(binding.access, p, name);
@@ -990,9 +978,12 @@ function blockingOperation({ validated: { binding, p }, request }: WorkItemWrite
         error instanceof Error ? error.message : 'operation journal could not be verified',
       );
     }
+    if (prior.owner_digest !== ownerHash) return reconcileJournal(prior, 'operation owner drifted');
     if (prior.status === 'pending') return reconcileJournal(prior, 'an earlier operation must be resumed first');
+    if (prior.operation === 'create')
+      completedCreates.push({ operation_id: prior.operation_id, item_id: prior.item_id });
   }
-  return undefined;
+  return { status: 'verified', completedCreates };
 }
 
 type ReservationInputs = WorkItemInventory & {
@@ -1017,13 +1008,13 @@ function readReservationInputs(
       counterRaw: null,
       nextNumber: 1,
     };
-  const earlier = blockingOperation(write);
-  if (earlier) return earlier;
-  const {
-    validated: { binding, ownerHash, p },
-    request,
-  } = write;
+  const { validated, request } = write;
+  const history = readCompletedCreateHistory(validated, request);
+  if (history.status !== 'verified') return history;
+  const { binding, ownerHash, p } = validated;
   const inventory = readItemInventory(binding, p, selectedPath);
+  const missing = history.completedCreates.find((operation) => !inventory.byId.has(operation.item_id));
+  if (missing) return reconcileJournal(missing, 'completed work item record is missing');
   const counterRaw = read(binding.access, p.counter);
   if (counterRaw === null) return reconcileJournal(request, 'owned store counter is missing');
   const counter = counterSchema.parse(JSON.parse(counterRaw));
@@ -1252,12 +1243,15 @@ function inspectWorkItemOperations(
   binding: LocalWorkItemBinding,
   p: ReturnType<typeof paths>,
   ownerHash: string,
+  byId: WorkItemInventory['byId'],
 ): { readonly status: 'verified'; readonly pending: string[] } | Reconciliation {
   const pending: string[] = [];
   for (const name of binding.access.listFiles(p.operations, 'local work item inspection')) {
     const op = readListedJournal(binding.access, p, name);
     if (op.owner_digest !== ownerHash) return reconcileJournal(op, 'operation owner drifted');
     if (op.status === 'pending') pending.push(op.operation_id);
+    else if (op.operation === 'create' && !byId.has(op.item_id))
+      return reconcileJournal(op, 'completed work item record is missing');
   }
   return { status: 'verified', pending };
 }
@@ -1276,10 +1270,10 @@ function inspectOwnedWorkItemStore(
   }
   const counter = counterSchema.parse(JSON.parse(counterText));
   if (counter.owner_digest !== ownerHash) return { status: 'needs_reconciliation', reason: 'counter owner drifted' };
-  const { records, highestNumber } = readItemInventory(binding, p);
+  const { records, byId, highestNumber } = readItemInventory(binding, p);
   if (highestNumber >= counter.next_number)
     return { status: 'needs_reconciliation', reason: 'counter does not exceed allocated numbers' };
-  const operations = inspectWorkItemOperations(binding, p, ownerHash);
+  const operations = inspectWorkItemOperations(binding, p, ownerHash, byId);
   if (operations.status !== 'verified') return operations;
   const { pending } = operations;
   const indexText = read(binding.access, p.index);

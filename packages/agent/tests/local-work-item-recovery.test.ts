@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { expect } from 'bun:test';
+import { stringify as stringifyYaml } from 'yaml';
 import {
   createLocalWorkItem,
   inspectLocalWorkItemStore,
@@ -202,6 +203,109 @@ localWorkItemTest(
     expect(native.listFiles('work/items', 'C9 record inventory')).toHaveLength(1);
   },
   { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native reserved create refuses a number occupied by a different record before advancing the counter',
+  async () => {
+    const fixture = await createLocalWorkItemFixture();
+    const native = fixture.binding.access;
+    const first = await createLocalWorkItem(fixture.binding, {
+      operation_id: 'reserved-number-first',
+      type_code: 'TASK',
+      title: 'Existing item',
+    });
+    if (first.status !== 'applied') throw new Error('Initial item was not applied.');
+
+    const binding = withAccess(fixture.binding, {
+      async replaceAtomicAsync(target, before, contents, label) {
+        if (target === counterPath) throw new Error('injected before advancing the counter');
+        await native.replaceAtomicAsync(target, before, contents, label);
+      },
+    });
+    const request = { operation_id: 'reserved-number-recovery', type_code: 'TASK', title: 'Pending item' };
+    const result = await createLocalWorkItem(binding, request);
+    expect(result.status).toBe('needs_reconciliation');
+    const saved = journalPath(request.operation_id);
+    const journal = objectFromJson(native.readText(saved, 'reserved create fixture'));
+    expect(journal).toMatchObject({ status: 'pending', phase: 'reserved' });
+    const reservedId = journalItemId(native, request.operation_id);
+
+    const id = 'd762b66d-3b8d-48d1-8f40-c545cfd2ddde';
+    const { description: _description, ...frontmatter } = first.item;
+    const number = first.item.number + 1;
+    const occupied = `work/items/${id}.md`;
+    const conflictingItem = {
+      ...frontmatter,
+      internal_id: id,
+      number,
+      canonical_kind: 'bug',
+      type_code: 'BUG',
+      key: `REPO-DEMO-BUG-${number}`,
+    };
+    await native.writeExclusiveAtomicAsync(
+      occupied,
+      `---\n${stringifyYaml(conflictingItem).trimEnd()}\n---\n\n`,
+      'controlled occupied WorkItem number',
+    );
+    const paths = [ownerPath, counterPath, saved, 'work/index.md', occupied];
+    const before = paths.map((target) => readIfPresent(native, target));
+    expect(await resumeLocalWorkItemOperation(fixture.binding, request.operation_id)).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: `work item number already allocated: ${number}`,
+    });
+    expect(paths.map((target) => readIfPresent(native, target))).toEqual(before);
+    expectRecordAbsent(native, reservedId);
+  },
+  { timeout_ms: 30_000 },
+);
+
+localWorkItemTest(
+  'native reserved recovery preserves history when an earlier completed record is missing',
+  async () => {
+    const fixture = await createLocalWorkItemFixture();
+    const { access } = fixture.binding;
+    const completed = 'history-completed';
+    const request = { operation_id: 'history-pending', type_code: 'TASK', title: 'Pending allocation' };
+    const first = await createLocalWorkItem(fixture.binding, {
+      operation_id: completed,
+      type_code: 'TASK',
+      title: 'Completed allocation',
+    });
+    if (first.status !== 'applied') throw new Error('Initial allocation was not applied.');
+    const interrupted = withAccess(fixture.binding, {
+      async replaceAtomicAsync(target, before, contents, label) {
+        if (target === counterPath) throw new Error('injected before advancing the counter');
+        await access.replaceAtomicAsync(target, before, contents, label);
+      },
+    });
+    expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
+    const pending = journalPath(request.operation_id);
+    const id = journalItemId(access, request.operation_id);
+    expect(objectFromJson(access.readText(pending, 'pending allocation'))).toMatchObject({
+      status: 'pending',
+      phase: 'reserved',
+    });
+    const original = path.join(fixture.root, 'work', 'items', `${first.item.internal_id}.md`);
+    const held = path.join(fixture.root, 'retained-completed.md');
+    await rename(original, held);
+    const paths = [ownerPath, counterPath, journalPath(completed), pending, 'work/index.md'];
+    const before = paths.map((target) => readIfPresent(access, target));
+    expect(await resumeLocalWorkItemOperation(fixture.binding, request.operation_id)).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'completed work item record is missing',
+    });
+    expect(paths.map((target) => readIfPresent(access, target))).toEqual(before);
+    expectRecordAbsent(access, id);
+    await rename(held, original);
+    expect(await resumeLocalWorkItemOperation(fixture.binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: id, number: first.item.number + 1 },
+    });
+  },
+  { timeout_ms: 45_000 },
 );
 
 localWorkItemTest(
