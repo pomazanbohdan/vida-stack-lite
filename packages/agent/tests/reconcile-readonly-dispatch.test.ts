@@ -18,6 +18,7 @@ import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-
 import * as workspaceDatabaseCli from '../bin/workspace-database-cli.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { configuredTestContext } from './configured-context.ts';
+import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import {
   observationSchema,
@@ -76,7 +77,7 @@ function completedObservation(actionId: string, issueId: string): SessionBridgeO
   return observationSchema.parse(candidate);
 }
 
-function fixture(): Fixture {
+async function fixture({ bindRuntime = false }: { bindRuntime?: boolean } = {}): Promise<Fixture> {
   const contextRoot = configuredTestContext().repositoryRoot;
   const root = mkdtempSync(path.join(tmpdir(), 'vida-readonly-dispatch-'));
   let database: Database | undefined;
@@ -119,7 +120,8 @@ function fixture(): Fixture {
     mkdirSync(path.dirname(databasePath), { recursive: true });
     const fixtureDatabase = openHostStateDatabase(root, sessionHandoffDatabaseRelativePath(config), workspaceId);
     database = fixtureDatabase;
-    new HostStateStore(fixtureDatabase, workspaceId, undefined, undefined, undefined, undefined, root);
+    const store = new HostStateStore(fixtureDatabase, workspaceId, undefined, undefined, undefined, undefined, root);
+    if (bindRuntime) await bindControlledRuntimeInitialization(root, config, store);
     fixtureDatabase.exec(
       'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT, work_id TEXT, attempt INTEGER, revision INTEGER, payload TEXT, digest TEXT, PRIMARY KEY(workspace_id,work_id,attempt))',
     );
@@ -388,7 +390,7 @@ function finishFixture(value: Fixture, succeeded: boolean): void {
 }
 
 test('sole public reconcile CLI plans and applies one paused read-only dispatch intent', async () => {
-  const value = fixture();
+  const value = await fixture();
   let succeeded = false;
   try {
     const inspected: unknown = await runReconcileArtifacts(value.args('inspect'));
@@ -441,7 +443,7 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
 });
 
 test('public read-only dispatch CLI rejects a missing required option without changing persisted state', async () => {
-  const value = fixture();
+  const value = await fixture();
   let succeeded = false;
   try {
     const args = value.args('inspect');
@@ -469,7 +471,7 @@ test('public read-only dispatch CLI rejects a missing required option without ch
 });
 
 test('public read-only dispatch CLI rejects malformed generations without changing persisted state', async () => {
-  const value = fixture();
+  const value = await fixture();
   let succeeded = false;
   try {
     await runReconcileArtifacts(value.args('plan'));
@@ -543,7 +545,7 @@ test('public read-only dispatch CLI rejects malformed generations without changi
 });
 
 test('successor consumer atomically switches issue generation and rejects a late old report', async () => {
-  const value = fixture();
+  const value = await fixture({ bindRuntime: true });
   let succeeded = false;
   try {
     await runReconcileArtifacts(value.args('plan'));
@@ -706,7 +708,7 @@ test('successor consumer atomically switches issue generation and rejects a late
 }, 8_000);
 
 test('persisted v1 read-only dispatch plans remain readable', async () => {
-  const value = fixture();
+  const value = await fixture({ bindRuntime: true });
   let succeeded = false;
   try {
     await runReconcileArtifacts(value.args('plan'));
@@ -754,7 +756,7 @@ test('persisted v1 read-only dispatch plans remain readable', async () => {
   }
 });
 test('public read-only dispatch CLI preserves a body failure when admitted database close also fails', async () => {
-  const value = fixture();
+  const value = await fixture();
   let succeeded = false;
   let sourceDatabase: Database | undefined;
   let closeAttempts = 0;
@@ -841,7 +843,7 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
 test.each(['error', 'undefined'] as const)(
   'public read-only dispatch planning preserves body and descriptor-close failures (%s)',
   async (failureKind) => {
-    const value = fixture();
+    const value = await fixture();
     const planPath = path.join(value.root, '.agent/work/fixture-dispatch/read-only-dispatch-plan.v1.json');
     const writeError: unknown =
       failureKind === 'error' ? new Error('injected read-only dispatch plan write interruption') : undefined;

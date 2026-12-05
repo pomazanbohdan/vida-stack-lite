@@ -1019,6 +1019,11 @@ independent of the real file-symlink refusal. On a Windows host without the
 required privilege, EPERM is attributed to creation of the link in that dedicated
 case. [CLI fixture controls](../tests/scope-help-parity.test.ts)
 
+The prepared WSL recovery run passed 144 of 201 tests. The read-only dispatch,
+terminal owner and completed Source suites passed all 46 cases. The configuration
+rebind suite has 57 remaining failures, including 50 calls to retired artifact
+repair routes. [Recovery fixture qualification](../../../.agent/work/t6-recovery-fixtures-r79/WORK.md)
+
 Qualify outstanding Windows filesystem physical races, adversarial scheduling
 and native failure/close injection. Establish isolated producer evidence before
 increasing test concurrency.

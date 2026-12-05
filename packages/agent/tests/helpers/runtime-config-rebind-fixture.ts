@@ -20,6 +20,8 @@ import {
   type WorkItemSelection,
 } from '../../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../../src/config/project-context.ts';
+import { sessionHandoffDatabaseRelativePath } from '../../src/config/project-paths.ts';
+import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import { validateCoordinationLedgerV1, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import {
@@ -27,7 +29,7 @@ import {
   createHistoricalResearchFixture,
 } from './historical-research-fixture.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
-import { HostStateStore } from '../../src/host-state.ts';
+import { HostStateStore, openHostStateDatabase } from '../../src/host-state.ts';
 import { admittedResearchResultsForSynthesis } from '../../src/orchestration/observed-synthesis-result.ts';
 import { MastraSessionLedger, mastraLedgerStatus } from '../../src/orchestration/persistent-session-handoff.ts';
 import { parseMastraSessionLedgerState } from '../../src/orchestration/mastra-session-ledger-codec.ts';
@@ -1513,15 +1515,22 @@ export function fixture({
   );
   expect(target).not.toBe(oldYaml);
   put('proposed.yaml', target);
-  mkdirSync(path.join(root, '.agent/work'), { recursive: true });
-  const databasePath = path.join(root, '.agent/work/session-handoff.v1.sqlite');
+  const databaseRelativePath = sessionHandoffDatabaseRelativePath(config);
+  const databasePath = path.join(root, databaseRelativePath);
+  mkdirSync(path.dirname(databasePath), { recursive: true });
   fixtureDatabasePaths.set(root, databasePath);
-  const db = new Database(databasePath, { create: true });
-  new HostStateStore(db, workspace);
-  db.exec(
-    'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt))',
+  const db = openHostStateDatabase(root, databaseRelativePath, workspace);
+  withWorkspaceDatabaseClose(
+    db,
+    () => {
+      new HostStateStore(db, workspace);
+      db.exec(
+        'CREATE TABLE agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt))',
+      );
+    },
+    closeWorkspaceDatabaseWithAdmission,
+    'Runtime config fixture setup and cleanup failed',
   );
-  db.close();
   const args = (mode: string): string[] => [
     '--kind',
     'runtime-config',
