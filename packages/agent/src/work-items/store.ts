@@ -503,15 +503,15 @@ async function initializeStoreFromReservation(
     `${json({ schema: 'LocalWorkItemCounter/v1', owner_digest: ownerHash, next_number: item.number + 1 })}\n`,
   );
 }
-async function publishIndex(
+function publishIndexIfChanged(
   binding: LocalWorkItemBinding,
   p: ReturnType<typeof paths>,
-  records: readonly LocalWorkItemRecord[],
-): Promise<void> {
-  const next = makeIndex(records);
+  next: string,
+): Promise<void> | undefined {
   const before = read(binding.access, p.index);
-  if (before === null) await writeNew(binding.access, p.index, next);
-  else if (before !== next) await replace(binding.access, p.index, before, next);
+  if (before === null) return writeNew(binding.access, p.index, next);
+  if (before !== next) return replace(binding.access, p.index, before, next);
+  return undefined;
 }
 function parseJournal(text: string, target: string, p: ReturnType<typeof paths>): Journal {
   const parsed = journalSchema.parse(JSON.parse(text));
@@ -873,7 +873,13 @@ async function finishJournalPublication(
   const { records, selected } = inventory;
   if (selected?.text !== record.text) return reconcileJournal(journal, 'record changed before index publication');
   try {
-    await publishIndex(binding, p, records);
+    const index = makeIndex(records);
+    const publication = publishIndexIfChanged(binding, p, index);
+    if (publication) {
+      await publication;
+      if (read(binding.access, p.index) !== index)
+        return reconcileJournal(journal, 'derived index changed during publication');
+    }
     if (journal.status !== 'applied') {
       if (read(binding.access, recordPath) !== record.text)
         return reconcileJournal(journal, 'record changed before journal completion');
@@ -883,6 +889,8 @@ async function finishJournalPublication(
         status: 'applied',
         phase: 'published',
       });
+      if (read(binding.access, p.index) !== index)
+        return reconcileJournal(journal, 'derived index changed during recovery');
     }
   } catch {
     return reconcileJournal(journal, 'index or journal publication outcome is uncertain');

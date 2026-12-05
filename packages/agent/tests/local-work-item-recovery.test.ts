@@ -613,6 +613,93 @@ localWorkItemTest(
 );
 
 localWorkItemTest(
+  'native verifies the derived index before and after completing a WorkItem journal',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'verify-index-publication', type_code: 'TASK', title: 'Verified task' };
+    const indexPath = 'work/index.md';
+    const operation = journalPath(request.operation_id);
+    let publishedIndex = '';
+    const afterIndex = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target !== indexPath) return;
+        publishedIndex = access.readText(indexPath, 'published index before drift');
+        const changedIndex = publishedIndex.replace('Verified task', 'Modified task');
+        expect(changedIndex).not.toBe(publishedIndex);
+        expect(Buffer.byteLength(changedIndex)).toBe(Buffer.byteLength(publishedIndex));
+        await access.replaceAtomicAsync(
+          indexPath,
+          digest(publishedIndex),
+          changedIndex,
+          'controlled edit after index write',
+        );
+      },
+    });
+    const first = await createLocalWorkItem(afterIndex, request);
+    const pending = access.readText(operation, 'journal after index drift');
+    const id = journalItemId(access, request.operation_id);
+    const recordPath = `work/items/${id}.md`;
+    const indexDrift = access.readText(indexPath, 'retained index drift');
+    const record = access.readText(recordPath, 'retained WorkItem');
+    const counter = access.readText(counterPath, 'retained allocation');
+    expect(first).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'derived index changed during publication',
+    });
+    expect(objectFromJson(pending)).toMatchObject({ status: 'pending', phase: 'publishing' });
+    expect(indexDrift).toBe(publishedIndex.replace('Verified task', 'Modified task'));
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+    });
+
+    const afterJournal = withAccess(binding, {
+      async replaceAtomicAsync(target, expectedHash, contents, label) {
+        await access.replaceAtomicAsync(target, expectedHash, contents, label);
+        if (target !== operation || objectFromJson(contents).status !== 'applied') return;
+        await access.replaceAtomicAsync(
+          indexPath,
+          digest(publishedIndex),
+          indexDrift,
+          'controlled edit after journal completion',
+        );
+      },
+    });
+    const second = await resumeLocalWorkItemOperation(afterJournal, request.operation_id);
+    const applied = access.readText(operation, 'completed journal after index drift');
+    expect(second).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'derived index changed during recovery',
+    });
+    expect(objectFromJson(applied)).toMatchObject({ status: 'applied', phase: 'published' });
+    expect(access.readText(indexPath, 'retained second index drift')).toBe(indexDrift);
+
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: id, number: 1 },
+    });
+    expect(access.readText(indexPath, 'recovered index')).toBe(publishedIndex);
+    let indexReads = 0;
+    const observed = observeFixtureRead(binding, (target) => {
+      if (target === indexPath) indexReads += 1;
+    });
+    expect(await createLocalWorkItem(observed, request)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: id, number: 1 },
+    });
+    expect(indexReads).toBe(1);
+    expect(access.readText(operation, 'preserved completed journal')).toBe(applied);
+    expect(access.readText(recordPath, 'preserved WorkItem')).toBe(record);
+    expect(access.readText(counterPath, 'preserved allocation')).toBe(counter);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
   'native refuses policy and owner drift during recovery',
   async () => {
     const fixture = await createLocalWorkItemFixture();

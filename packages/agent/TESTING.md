@@ -4173,6 +4173,7 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after record publication                         | 30000ms |
 | native recovers create interrupted after derived index publication                  | 30000ms |
 | native keeps WorkItem publication pending when the record changes during index repair | 30000ms |
+| native verifies the derived index before and after completing a WorkItem journal     | 30000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
 | native fences WorkItem drift during history index repair                            | 45000ms |
@@ -4219,6 +4220,12 @@ record publication and a lost acknowledgment, resume creates the index and
 observes a same-size record edit at that boundary. The edited record, exact
 pending journal and allocated counter are preserved. Restoring the record
 allows exact resume to finalize the same operation.
+
+The derived-index control changes the published index before journal completion.
+The operation returns reconciliation and retains its pending journal and edited
+index. A second edit after journal completion also returns reconciliation, with
+the applied journal retained. Exact resume repairs the index without allocating
+a new number, and an unchanged retry reads the index once.
 
 The history index control reclassifies one WorkItem and changes the record
 during journal verification and again after an actual index repair. A
