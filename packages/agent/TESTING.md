@@ -4176,6 +4176,7 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native verifies the derived index before and after completing a WorkItem journal     | 30000ms |
 | native preserves the index when a completed peer record is missing during retry      | 45000ms |
 | native retains a pending journal when a completed peer disappears before index publication | 45000ms |
+| native refuses two creation journals that claim the same WorkItem                    | 45000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
 | native fences WorkItem drift during history index repair                            | 45000ms |
@@ -4235,6 +4236,11 @@ completed journals, and the fresh operation keeps its journal pending.
 Restoring the peer lets exact resume recover the original allocation and index.
 A fresh operation reads the earlier creation journal once. An unchanged
 completed retry skips the earlier journal.
+
+The duplicate-creation control assigns a second journal to an existing UUID
+in a retained fixture. Inspection, a fresh create, index repair and a reserved
+retry require reconciliation. Quarantining the conflicting journal lets exact
+resume restore the index without advancing the allocation.
 
 The history index control reclassifies one WorkItem and changes the record
 during journal verification and again after an actual index repair. A

@@ -176,6 +176,7 @@ const join = (...parts: string[]): string =>
 const json = (value: unknown): string => JSON.stringify(value);
 const emptyOperationHistory = 'owned store has no work item operation journals';
 const missingCreationJournal = 'work item record is missing its creation journal';
+const conflictingCreationJournals = 'work item has multiple creation journals';
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value !== null && typeof value === 'object') {
@@ -688,14 +689,10 @@ async function reserveCreateNumber(
     if (history.status !== 'verified') return reconcileJournal(journal, history.reason);
     completedCreates = history.completedCreates;
     const { records, byId } = readItemInventory(binding, p);
-    for (const id of completedCreates.keys()) {
-      if (!byId.has(id)) return reconcileJournal(journal, 'completed work item record is missing');
-    }
+    const conflict = verifyCompletedCreateRecords(byId, completedCreates, journal, item.internal_id);
+    if (conflict) return reconcileJournal(journal, conflict.reason);
     if (records.some((record) => record.number === item.number && record.internal_id !== item.internal_id))
       return reconcileJournal(journal, `work item number already allocated: ${item.number}`);
-    const hasReservedRecord = byId.has(item.internal_id) && !completedCreates.has(item.internal_id);
-    if (byId.size !== completedCreates.size + Number(hasReservedRecord))
-      return reconcileJournal(journal, missingCreationJournal);
     if (read(access, journalPath) !== raw)
       return reconcileJournal(journal, 'operation journal changed before reservation');
   }
@@ -1024,7 +1021,9 @@ function readCompletedCreateHistory(
     }
     if (prior.owner_digest !== ownerHash) return reconcileJournal(prior, 'operation owner drifted');
     if (prior.status === 'pending') return reconcileJournal(prior, 'an earlier operation must be resumed first');
-    if (prior.operation === 'create') completedCreates.set(prior.item_id, prior.operation_id);
+    if (prior.operation !== 'create') continue;
+    if (completedCreates.has(prior.item_id)) return reconcileJournal(prior, conflictingCreationJournals);
+    completedCreates.set(prior.item_id, prior.operation_id);
   }
   return { status: 'verified', completedCreates };
 }
@@ -1035,11 +1034,12 @@ function verifyCompletedCreateRecords(
   request: Pick<Journal, 'operation_id'>,
   currentCreate?: string,
 ): Reconciliation | undefined {
+  if (currentCreate !== undefined && completedCreates.has(currentCreate))
+    return reconcileJournal(request, conflictingCreationJournals);
   for (const [id, operation_id] of completedCreates) {
     if (!byId.has(id)) return reconcileJournal({ operation_id }, 'completed work item record is missing');
   }
-  const includesCurrent =
-    currentCreate !== undefined && byId.has(currentCreate) && !completedCreates.has(currentCreate);
+  const includesCurrent = currentCreate !== undefined && byId.has(currentCreate);
   if (byId.size !== completedCreates.size + Number(includesCurrent))
     return reconcileJournal(request, missingCreationJournal);
   return undefined;
@@ -1311,15 +1311,18 @@ function inspectWorkItemOperations(
   if (names.length === 0) throw new TypeError(emptyOperationHistory);
   const pending: string[] = [];
   const created = new Set<string>();
+  let recordsWithCreate = 0;
   for (const name of names) {
     const op = readListedJournal(binding.access, p, name);
     if (op.owner_digest !== ownerHash) return reconcileJournal(op, 'operation owner drifted');
     if (op.status === 'pending') pending.push(op.operation_id);
     if (op.operation !== 'create') continue;
-    if (byId.has(op.item_id)) created.add(op.item_id);
+    if (created.has(op.item_id)) return reconcileJournal(op, conflictingCreationJournals);
+    created.add(op.item_id);
+    if (byId.has(op.item_id)) recordsWithCreate += 1;
     else if (op.status === 'applied') return reconcileJournal(op, 'completed work item record is missing');
   }
-  if (created.size !== byId.size) throw new TypeError(missingCreationJournal);
+  if (recordsWithCreate !== byId.size) throw new TypeError(missingCreationJournal);
   return { status: 'verified', pending };
 }
 

@@ -86,6 +86,70 @@ function ownerDriftedBinding(binding: LocalWorkItemBinding): LocalWorkItemBindin
 }
 
 localWorkItemTest(
+  'native refuses two creation journals that claim the same WorkItem',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'duplicate-create-first', type_code: 'TASK', title: 'Retained task' };
+    const peerRequest = { ...request, operation_id: 'duplicate-create-second' };
+    const indexPath = 'work/index.md';
+    const original = await createLocalWorkItem(binding, request);
+    if (original.status !== 'applied') throw new Error('Expected a completed create');
+    const index = access.readText(indexPath, 'single record index');
+    const peer = await createLocalWorkItem(binding, peerRequest);
+    if (peer.status !== 'applied') throw new Error('Expected a second completed create');
+
+    const recordPath = `work/items/${original.item.internal_id}.md`;
+    const recordText = access.readText(recordPath, 'first creation postimage');
+    const peerJournal = journalPath(peerRequest.operation_id);
+    const peerJournalText = access.readText(peerJournal, 'second creation journal');
+    const overlappingJournal = {
+      ...objectFromJson(peerJournalText),
+      item_id: original.item.internal_id,
+      record_text: recordText,
+      after_hash: digest(recordText),
+    };
+    const overlapping = `${JSON.stringify(overlappingJournal)}\n`;
+    await rename(path.resolve(root, `work/items/${peer.item.internal_id}.md`), path.resolve(root, 'retained-peer.md'));
+    await access.replaceAtomicAsync(peerJournal, digest(peerJournalText), overlapping, 'conflicting creation fixture');
+    const twoItemIndex = access.readText(indexPath, 'two record index');
+    await access.replaceAtomicAsync(indexPath, digest(twoItemIndex), index, 'single record index fixture');
+
+    const refusal = { status: 'needs_reconciliation', reason: 'work item has multiple creation journals' };
+    const tracked = [ownerPath, counterPath, recordPath, journalPath(request.operation_id), peerJournal];
+    const before = tracked.map((target) => readIfPresent(access, target));
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject(refusal);
+    const contender = { ...request, operation_id: 'duplicate-create-contender' };
+    expect(await createLocalWorkItem(binding, contender)).toMatchObject(refusal);
+    expect(readIfPresent(access, journalPath(contender.operation_id))).toBeNull();
+    expect(readIfPresent(access, indexPath)).toBe(index);
+
+    await access.replaceAtomicAsync(indexPath, digest(index), twoItemIndex, 'index restoration fixture');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject(refusal);
+    expect(readIfPresent(access, indexPath)).toBe(twoItemIndex);
+    expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
+    expect(access.listFiles('work/items', 'retained record inventory')).toEqual([`${original.item.internal_id}.md`]);
+
+    const reserved = `${JSON.stringify({ ...overlappingJournal, status: 'pending', phase: 'reserved' })}\n`;
+    await access.replaceAtomicAsync(peerJournal, digest(overlapping), reserved, 'conflicting reservation fixture');
+    expect(await resumeLocalWorkItemOperation(binding, peerRequest.operation_id)).toMatchObject(refusal);
+    expect(readIfPresent(access, peerJournal)).toBe(reserved);
+    expect(readIfPresent(access, indexPath)).toBe(twoItemIndex);
+
+    const retainedJournal = path.resolve(root, 'retained-peer-journal.json');
+    await rename(path.resolve(root, peerJournal), retainedJournal);
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: original.item.internal_id, number: 1 },
+    });
+    expect(readIfPresent(access, indexPath)).toBe(index);
+    expect(readIfPresent(access, 'retained-peer-journal.json')).toBe(reserved);
+    expect(tracked.slice(0, -1).map((target) => readIfPresent(access, target))).toEqual(before.slice(0, -1));
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
   'native refuses stale configuration before WorkItem reservation and replay',
   async () => {
     const { binding } = await createLocalWorkItemFixture();
