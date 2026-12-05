@@ -730,6 +730,19 @@ one call per file. Each file requires fresh observations of its ancestors.
 [Verifier trace](../../../.agent/work/t6-warm-resource-breakdown-r63/profile.stdout) ·
 [Process receipt](../../../.agent/work/t6-warm-resource-breakdown-r63/profile.terminal.json)
 
+The installed Windows v0.1.29 reported `prerequisites_valid` from
+`install --check` in 0.34 s. Native help exposed a separate compatibility gap.
+Root help omitted the package command aliases, and an alias help invocation
+returned `GAP-VIDA-CLI-001`. The sealed v0.1.30 candidate at `032814cd`
+has the same omission. Source now passes the bin entries captured during
+formation to the standalone dispatcher. Alias help and execution use the
+same command resolution. The aliased installation check uses the discovery
+view and runs in the current dispatcher. The generated Source entry passed
+the alias control with an inert archive. Native delivery remains open.
+[Installed check](../../../.agent/work/t6-runtime-preflight-r64/install-check.terminal.json) ·
+[Alias failure](../../../.agent/work/t6-runtime-preflight-r64/help.stderr) ·
+[Generated entry](../../../.agent/work/t6-runtime-preflight-r64/generated-help.terminal.json)
+
 In Source, embedded Bun dispatch reads the package manifest and pin once during
 selection and once before launch. The maintained test counts 7 → 2 manifest
 reads and 5 → 2 pin reads. A changed manifest at the launch boundary blocks the

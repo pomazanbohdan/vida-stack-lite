@@ -2,7 +2,14 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { cliErrorResult, cliMetadataResult, isInstallCheckCommand, standaloneDiscoveryFiles } from './cli-metadata.ts';
+import {
+  cliErrorResult,
+  cliMetadataResult,
+  isInstallCheckCommand,
+  resolveCliCommand,
+  standaloneDiscoveryFiles,
+  type CliManifest,
+} from './cli-metadata.ts';
 import {
   discoveryResourceIdentity,
   materializeResources,
@@ -11,7 +18,7 @@ import {
   type ResourceStartupPhase,
 } from './standalone-resources.ts';
 
-// The build injects only its owned payload and inventory. These are not approval markers.
+// The build injects the payload, inventory and captured CLI aliases.
 const nativeIdentityOption = '--vida-internal-native-identity-v1';
 const startupFailureReasons: Record<ResourceStartupPhase, string> = {
   'prepare-cache': 'cache setup or ownership check failed',
@@ -23,6 +30,7 @@ const startupFailureReasons: Record<ResourceStartupPhase, string> = {
 
 interface StandaloneInput extends NativeIdentityInput {
   payload: string;
+  bin: NonNullable<CliManifest['bin']>;
 }
 
 interface NativeIdentityInput {
@@ -111,10 +119,11 @@ function startupProgress(debug: boolean) {
   };
 }
 
-async function runStandaloneExecution({ payload, index, payloadId, version }: StandaloneInput): Promise<void> {
+async function runStandaloneExecution({ payload, index, payloadId, version, bin }: StandaloneInput): Promise<void> {
   const argv = process.argv.slice(2);
+  const manifest = { name: 'vida-agent', version, bin };
   try {
-    const metadata = cliMetadataResult(argv, { name: 'vida-agent', version });
+    const metadata = cliMetadataResult(argv, manifest);
     if (metadata) {
       process.stdout.write(JSON.stringify(metadata) + '\n');
       return;
@@ -124,7 +133,9 @@ async function runStandaloneExecution({ payload, index, payloadId, version }: St
     process.exitCode = 1;
     return;
   }
-  const discovery = argv[0] === 'instructions' || isInstallCheckCommand(argv);
+  const [suppliedCommand = '', ...args] = argv;
+  const command = resolveCliCommand(suppliedCommand, manifest);
+  const discovery = command === 'instructions' || isInstallCheckCommand(command, args);
   const progress = startupProgress(process.env.VIDA_AGENT_STARTUP_DEBUG === '1');
   let root: string;
   try {

@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 import { materializeResources, resourceDigest, resourcePath, verifyResourceTree } from '../bin/standalone-resources.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { runStandalone } from '../bin/standalone.ts';
+import agentPackage from '../package.json' with { type: 'json' };
+import { standaloneEntrySource } from '../tooling/build-standalone.ts';
 
 function fixture() {
   const cache = mkdtempSync(path.join(tmpdir(), 'vida-resource-test-'));
@@ -181,28 +183,27 @@ test('native metadata commands reuse the public CLI contract without touching re
       output += String(chunk);
       return true;
     };
-    for (const command of ['version', 'help', '--help']) {
-      process.argv = [argv[0]!, 'TEST SETUP compiled entry', command];
+    const manifest = { name: agentPackage.name, version: '0.1.2', bin: agentPackage.bin };
+    const aliasHelp = Object.keys(manifest.bin)
+      .filter((name) => name !== manifest.name)
+      .map((name) => [name, '--help']);
+    const commands = [['version'], ['help'], ['--help'], ...aliasHelp];
+    for (const args of commands) {
+      process.argv = [argv[0]!, 'TEST SETUP compiled entry', ...args];
       output = '';
       const mismatched = {
         payload: 'must not read this missing payload',
         index: [],
         payloadId: 'unused',
         resourceIndexDigest: 'unused',
-        version: '0.1.2',
+        version: manifest.version,
+        bin: manifest.bin,
         pin: '9.8.7',
       };
       await assert.rejects(runStandalone(mismatched), /Standalone runtime pin differs/);
       assert.equal(output, '', 'pin mismatch must fail before metadata or resource access');
-      await runStandalone({
-        payload: 'must not read this missing payload',
-        index: [],
-        payloadId: 'unused',
-        resourceIndexDigest: 'unused',
-        version: '0.1.2',
-        pin: Bun.version,
-      });
-      assert.deepEqual(JSON.parse(output), cliMetadataResult([command], { name: 'vida-agent', version: '0.1.2' }));
+      await runStandalone({ ...mismatched, pin: Bun.version });
+      assert.deepEqual(JSON.parse(output), cliMetadataResult(args, manifest));
     }
     assert.throws(
       () => cliMetadataResult(['version', 'extra'], { name: 'vida-agent', version: '0.1.2' }),
@@ -313,7 +314,17 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
     }));
     const payloadId = resourceDigest(JSON.stringify(index));
     await Bun.write(payload, await new Bun.Archive(owned).blob());
-    for (const args of [['run'], ['init']] as const) {
+    const input = {
+      index,
+      payloadId,
+      resourceIndexDigest: payloadId,
+      version: value.version,
+      pin: Bun.version,
+      bin: agentPackage.bin,
+    };
+    const entry = path.join(value.cache, 'entry.mjs');
+    writeFileSync(entry, standaloneEntrySource({ root, ...input }));
+    for (const args of [['run'], ['init'], ['vida-agent-install', '--check']] as const) {
       const home = path.join(value.cache, 'consumer-' + args.join('-').replaceAll('--', ''));
       mkdirSync(home);
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
@@ -330,25 +341,22 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
         )
           delete env[name];
       const invoke = (archive: string, childEnv = env, childArgs: readonly string[] = args) => {
-        const input = {
-          payload: archive,
-          index,
-          payloadId,
-          resourceIndexDigest: payloadId,
-          version: value.version,
-          pin: Bun.version,
-        };
-        const program =
-          'const {runStandalone}=await import(' +
-          JSON.stringify(path.join(root, 'bin/standalone.ts').replaceAll('\\', '/')) +
-          '); process.argv=[process.execPath,"TEST SETUP owned entry",...' +
-          JSON.stringify(childArgs) +
-          ']; await runStandalone(' +
-          JSON.stringify(input) +
-          ');';
+        const entryArgs =
+          archive === payload
+            ? [entry, ...childArgs]
+            : [
+                '-e',
+                'const {runStandalone}=await import(' +
+                  JSON.stringify(path.join(root, 'bin/standalone.ts').replaceAll('\\', '/')) +
+                  '); process.argv=[process.execPath,"TEST SETUP owned entry",...' +
+                  JSON.stringify(childArgs) +
+                  ']; await runStandalone(' +
+                  JSON.stringify({ payload: archive, ...input }) +
+                  ');',
+              ];
         const child = spawnSync(
           process.execPath,
-          ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), '-e', program],
+          ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), ...entryArgs],
           { env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 5_000 },
         );
         if (child.error || child.signal || child.status === null) terminal = false;
@@ -384,6 +392,10 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
       const published = readdirSync(cache);
       assert.equal(published.length, 1);
       const installedResource = path.join(cache, published[0]!, 'node_modules/owned-runtime.txt');
+      if (args[0] === 'vida-agent-install') {
+        assert.equal(lstatSync(installedResource, { throwIfNoEntry: false }), undefined);
+        continue;
+      }
       assert.equal(readFileSync(installedResource, 'utf8'), owned['node_modules/owned-runtime.txt']);
       if (args[0] !== 'run') continue;
 

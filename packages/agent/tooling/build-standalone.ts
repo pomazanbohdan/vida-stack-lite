@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPin, checkManifest } from '../bin/bun.ts';
+import type { CliManifest } from '../bin/cli-metadata.ts';
 import { standaloneBuildInputInventory } from './maintained-source-inventory.ts';
 import { resourceDigest, resourceDirectory, resourceEntryExists, readResource } from '../bin/standalone-resources.ts';
 import {
@@ -31,7 +32,11 @@ type StandaloneManifest = {
   readonly inputs: SourceInput[];
   readonly asset: StandaloneAsset;
 };
-type PackageDependencies = { readonly version: string; readonly dependencies: Record<string, string> };
+type BuildPackageManifest = {
+  readonly version: string;
+  readonly dependencies: Record<string, string>;
+  readonly bin: NonNullable<CliManifest['bin']>;
+};
 type BuildAsset = { readonly path: string; readonly target: string; readonly bytes: number; readonly sha256: string };
 type BuildResult = { readonly manifestPath: string; readonly assets: BuildAsset[] };
 
@@ -82,7 +87,7 @@ function sourceIndex(value: unknown, label: string): SourceInput[] {
   return result;
 }
 
-function packageDependencies(bytes: Uint8Array): PackageDependencies {
+function buildPackageManifest(bytes: Uint8Array): BuildPackageManifest {
   const manifest = readJsonRecord(bytes, 'package manifest');
   const version = stringProperty(manifest, 'version', 'package manifest');
   const dependencies = manifest.dependencies;
@@ -92,7 +97,13 @@ function packageDependencies(bytes: Uint8Array): PackageDependencies {
     if (typeof dependency !== 'string') throw new Error(`package manifest dependency ${name} must be a version string`);
     selected[name] = dependency;
   }
-  return { version, dependencies: selected };
+  const bin = manifest.bin === undefined ? {} : manifest.bin;
+  if (!isRecord(bin)) throw new Error('package manifest.bin must be an object');
+  return {
+    version,
+    dependencies: selected,
+    bin: Object.fromEntries(Object.keys(bin).map((name) => [name, stringProperty(bin, name, 'package manifest.bin')])),
+  };
 }
 
 function isStandalonePayloadInput(entry: SourceInput): boolean {
@@ -238,10 +249,11 @@ export function standaloneEntrySource(input: {
   readonly resourceIndexDigest: string;
   readonly version: string;
   readonly pin: string;
+  readonly bin: BuildPackageManifest['bin'];
 }): string {
-  const { root, index, payloadId, resourceIndexDigest, version, pin } = input;
+  const { root, index, payloadId, resourceIndexDigest, version, pin, bin } = input;
   const entry = path.join(root, 'bin/standalone.ts').replaceAll('\\', '/');
-  return `import payload from './payload.tar.gz' with {type:'file'}; import {runStandalone} from ${JSON.stringify(entry)}; await runStandalone({payload,index:${JSON.stringify(index)},payloadId:${JSON.stringify(payloadId)},resourceIndexDigest:${JSON.stringify(resourceIndexDigest)},version:${JSON.stringify(version)},pin:${JSON.stringify(pin)}});`;
+  return `import payload from './payload.tar.gz' with {type:'file'}; import {runStandalone} from ${JSON.stringify(entry)}; await runStandalone({payload,index:${JSON.stringify(index)},payloadId:${JSON.stringify(payloadId)},resourceIndexDigest:${JSON.stringify(resourceIndexDigest)},version:${JSON.stringify(version)},pin:${JSON.stringify(pin)},bin:${JSON.stringify(bin)}});`;
 }
 
 type StandaloneVerificationInput = {
@@ -265,7 +277,7 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
     assert.ok(manifestBytes.equals(expectedManifest), 'Standalone publication manifest differs from build output');
   const manifest = standaloneManifest(manifestBytes);
   assert.equal(manifest.schema, 'VidaStandaloneBuild/v1');
-  assert.equal(manifest.version, packageDependencies(readResource(root, 'package.json')).version);
+  assert.equal(manifest.version, buildPackageManifest(readResource(root, 'package.json')).version);
   assert.equal(manifest.pin, Bun.version);
   assert.equal(manifest.target, targetName());
   assert.deepEqual(
@@ -335,7 +347,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
   const destinationParentIdentity = ownedDirectoryIdentity(destinationParent);
   const payload = new Map<string, Uint8Array>();
   const inputs = sourceInputs(root, payload);
-  const manifest = packageDependencies(payloadEntry(payload, 'package.json'));
+  const manifest = buildPackageManifest(payloadEntry(payload, 'package.json'));
   const stageWorkspace = ownedTempWorkspace('vida-native-build-');
   const stage = stageWorkspace.dir;
   let publication: string | undefined;
@@ -392,6 +404,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
         resourceIndexDigest,
         version: manifest.version,
         pin: Bun.version,
+        bin: manifest.bin,
       }),
     );
     const output = path.join(stage, 'output');
