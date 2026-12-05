@@ -708,9 +708,17 @@ inspection found two records and zero pending operations. All processes exited;
 the fixture was removed. [Verification](../../../.agent/work/t6-installed-work-item-r59/verification.json)
 
 A separate warm `work-item inspect` diagnostic started `verify-cache` for
-13,241 resources and reached the 45 s observation limit. The supervisor closed
-the Windows Job with zero active processes. Phase timing remains open.
-[Diagnostic receipt](../../../.agent/work/t6-installed-work-item-r59/warm-profile.terminal.json)
+13,241 resources and reached the 45 s observation limit. A 110 s diagnostic and
+an early-refusal control also stopped without a CLI result. The supervisors
+recorded zero active processes after cleanup. Phase timing remains open.
+[45 s receipt](../../../.agent/work/t6-installed-work-item-r59/warm-profile.terminal.json) ·
+[110 s receipt](../../../.agent/work/t6-resource-warm-r60/windows-warm.terminal.json) ·
+[Refusal control](../../../.agent/work/t6-resource-warm-r60/warm-refusal.terminal.json)
+
+In Source, embedded Bun dispatch reads the package manifest and pin once during
+selection and once before launch. The maintained test counts 7 → 2 manifest
+reads and 5 → 2 pin reads. A changed manifest at the launch boundary blocks the
+child. [Toolchain controls](../tests/bun-toolchain.test.ts)
 
 Later WorkItem and Host maintenance fixes are verified in local Source and await
 their own delivery. [Source evidence](../../../.agent/work/task6-workitem-counter-20261203/WORK.md)

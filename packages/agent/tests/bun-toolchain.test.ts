@@ -444,17 +444,33 @@ test('embedded runtime markers select one package root and strip loader options 
   );
 
   const childCalls: LauncherCall[] = [];
-  const exit = expectReturned(() =>
-    runPinnedBun(['--version'], {
-      env,
-      spawn(command, argv, options) {
-        childCalls.push({ command, argv, options });
-        return { status: 23, signal: null };
-      },
-    }),
-  );
+  const manifest = path.join(root, 'package.json');
+  const pinFile = path.join(root, '.bun-version');
+  const nativeRead = fs.readFileSync;
+  let manifestReads = 0;
+  let pinReads = 0;
+  const read = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+    if (args[0] === manifest) manifestReads++;
+    if (args[0] === pinFile) pinReads++;
+    return nativeRead(...args);
+  }) as typeof fs.readFileSync);
+  let exit: number;
+  try {
+    exit = expectReturned(() =>
+      runPinnedBun(['--version'], {
+        env,
+        spawn(command, argv, options) {
+          childCalls.push({ command, argv, options });
+          return { status: 23, signal: null };
+        },
+      }),
+    );
+  } finally {
+    read.mockRestore();
+  }
 
   assert.equal(exit, 23);
+  assert.deepEqual({ manifestReads, pinReads }, { manifestReads: 2, pinReads: 2 });
   assert.equal(childCalls.length, 1, 'embedded dispatch must not probe PATH, Node, npm, or another runtime');
   const child = childCalls[0];
   assert.ok(child);
@@ -533,6 +549,26 @@ test('embedded runtime rejects partial or mismatched selectors before spawning',
   assert.throws(
     () => resolvePinnedBun({ env: valid, executable: differentExecutable }),
     /Embedded runtime executable differs/,
+  );
+
+  const budget = executionBudget(5_000, 0);
+  assert.throws(
+    () =>
+      runPinnedBun([], {
+        env: valid,
+        budget: {
+          ...budget,
+          remaining(maximum) {
+            writeFileSync(
+              path.join(root, 'package.json'),
+              JSON.stringify({ name: 'vida-agent', packageManager: 'bun@99.0.0', engines: { bun: pin } }),
+            );
+            return budget.remaining(maximum);
+          },
+        },
+        spawn: () => assert.fail('manifest drift must fail before a child launch'),
+      }),
+    /Bun manifest mirrors differ/,
   );
 
   writeFileSync(path.join(root, '.bun-version'), '99.0.0\n');
