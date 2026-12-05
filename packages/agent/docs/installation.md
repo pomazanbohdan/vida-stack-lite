@@ -174,6 +174,9 @@ Apply derives the plan again before effects. Resume uses the same setup/model,
 grants/moves and `--operation OPERATION_ID`. Existing pre-Host eligibility,
 consent, receipt, journal/CAS, UNKNOWN and recovery rules below still apply.
 
+Use `vida-agent configure --help plan` or `vida-agent clean-init --help inspect`
+to list the options for a specific mode.
+
 ## Update execution profiles on an initialized Host
 
 Check the [current delivered version](next-actions.md#current-delivery-state) and

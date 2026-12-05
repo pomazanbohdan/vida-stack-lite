@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { configure, configureArguments, main, requestFromPlan } from '../bin/configure.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 
 const binding = 'a'.repeat(64);
 const plan = {
@@ -91,6 +91,35 @@ test('configure enforces mode options and adapts a closed public plan', () => {
     expect(() => configureArguments(args)).toThrow();
   const help = JSON.stringify(cliMetadataResult(['configure', '--help'], {}));
   for (const option of ['--plan', '--operation', '--allow-project', '--move-project']) expect(help).toContain(option);
+});
+
+test('configure help selects the arguments for the requested mode', () => {
+  const selection = ['--project-root', '--repository', '--project', '--allow-project', '--move-project'];
+  const model = ['--product-model', '--input', '--executor-model'];
+  const options = {
+    plan: [
+      ...selection,
+      '--operation',
+      ...model,
+      '--profile-target',
+      '--profile-baseline',
+      '--actor',
+      '--instruction-ref',
+    ],
+    inspect: ['--project-root'],
+    apply: ['--project-root', '--plan', '--executor-model', '--profile-operation', '--approve-plan'],
+    resume: [...selection, '--operation', ...model, '--profile-operation', '--approve-plan'],
+  };
+  const helpDetails = z.object({ options: z.array(z.object({ name: z.string() })), example: z.string() });
+  for (const [mode, names] of Object.entries(options)) {
+    const help = cliMetadataResult(['configure', '--help', mode], {});
+    expect(help).toMatchObject({ status: 'help', command: 'configure', mode });
+    const details = helpDetails.parse(help);
+    expect(details.options.map(({ name }) => name)).toEqual(names);
+    expect(details.example).toStartWith(`vida-agent configure ${mode} `);
+  }
+  expect(() => cliMetadataResult(['configure', '--help', 'foreign'], {})).toThrow('unsupported configure help mode');
+  expect(() => cliMetadataResult(['configure', '--help', 'plan', 'extra'], {})).toThrow('no surplus selectors');
 });
 
 test('relocation plan has a closed bounded projection and adapts moves', () => {

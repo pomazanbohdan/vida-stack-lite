@@ -23,6 +23,8 @@ import {
   cliCommandNames,
   cliCommandSet,
   cliHelpSelectorLimits,
+  cliOptionsForMode,
+  configureModes,
   developmentControllerContract,
 } from './cli-command-contracts.ts';
 
@@ -39,12 +41,13 @@ interface CliCommandDetail {
   conflicts?: string[];
   constraints?: string[];
   example?: string;
+  modeExamples?: Readonly<Record<string, string>>;
 }
 
-interface DevelopmentMode {
+interface ModeHelp {
   syntax: string;
   example: string;
-  optionDetails: Array<{ name: string; arity: number | string; type: string; required?: boolean }>;
+  optionDetails?: Array<{ name: string; arity: number | string; type: string; required?: boolean }>;
 }
 
 interface HelpRequest {
@@ -79,7 +82,14 @@ export function isInstallCheckCommand(command: string, args: readonly string[]):
 }
 
 const commandDetailsByName: Readonly<Record<string, CliCommandDetail>> = cliCommandContracts;
-const developmentModes: Readonly<Record<string, DevelopmentMode>> = developmentControllerContract.modes;
+const developmentModes: Readonly<Record<string, Required<ModeHelp>>> = developmentControllerContract.modes;
+const commandModes = new Map<string, readonly string[]>([
+  ['reconcile-artifacts', Object.keys(reconcileCliContracts)],
+  ['development-controller', Object.keys(developmentModes)],
+  ['run', ['task-source', ...runSpecialSelectors]],
+  ['clean-init', cleanInitializationModes],
+  ['configure', configureModes],
+]);
 const entrypointCommand = (target: string) => path.basename(target, path.extname(target));
 const aliasesFor = (manifest: CliManifest) =>
   Object.entries(manifest?.bin ?? {}).map(([name, target]) => ({
@@ -130,22 +140,15 @@ function rootHelp(manifest: CliManifest) {
 }
 
 function availableModesFor(canonical: string, nested: string | undefined) {
-  const modes =
-    canonical === 'reconcile-artifacts'
-      ? Object.keys(reconcileCliContracts)
-      : canonical === 'development-controller'
-        ? Object.keys(developmentModes)
-        : canonical === 'run'
-          ? ['task-source', ...runSpecialSelectors]
-          : canonical === 'clean-init'
-            ? [...cleanInitializationModes]
-            : [];
+  const modes = commandModes.get(canonical) ?? [];
   if (nested && !modes.includes(nested)) throw Error(`unsupported ${canonical} help mode`);
-  return modes;
+  return [...modes];
 }
 
 function commandOptions(canonical: string, nested: string | undefined) {
   if (canonical === 'run') return runOptionDetails();
+  if (nested && canonical === 'configure') return cliOptionsForMode(cliCommandContracts.configure.options, nested);
+  if (nested && canonical === 'clean-init') return cliOptionsForMode(cliCommandContracts['clean-init'].options, nested);
   if (canonical !== 'development-controller') return commandDetailsByName[canonical]?.options ?? [];
   if (nested) return developmentModes[nested]?.optionDetails;
   return [
@@ -274,7 +277,7 @@ function runHelpFields() {
 function commandHelpDetails(
   canonical: string,
   details: CliCommandDetail,
-  modeContract: DevelopmentMode | undefined,
+  modeContract: ModeHelp | undefined,
   modes: string[],
 ) {
   const example = modeContract?.example ?? details.example;
@@ -290,7 +293,13 @@ function commandHelpDetails(
 
 function standardCommandHelp(canonical: string, command: string, nested: string | undefined, modes: string[]) {
   const details = commandDetailsByName[canonical] ?? {};
-  const modeContract = canonical === 'development-controller' && nested ? developmentModes[nested] : undefined;
+  const modeExample = nested && details.modeExamples?.[nested];
+  const modeContract =
+    canonical === 'development-controller' && nested
+      ? developmentModes[nested]
+      : modeExample
+        ? { syntax: `vida-agent ${canonical} ${nested} <mode options>`, example: modeExample }
+        : undefined;
   return {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',

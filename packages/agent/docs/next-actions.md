@@ -170,6 +170,13 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 2. Позначити невиконані сценарії help/argument handling, package parity і recovery.
 3. Запустити лише потрібні перевірки на чинному артефакті та записати платформу, args і фактичний exit.
 
+Windows v0.1.29 відхиляє `configure --help plan` з `GAP-VIDA-CLI-001`.
+Source використовує спільні декларації опцій у парсерах і довідці режимів
+`configure` та `clean-init`. У WSL пройшли 37 тестів, зокрема матриця
+публічних викликів довідки та відмова для файлового symlink. Повторити
+довідку режимів на наступному поставленому артефакті.
+[Результати](../../../.agent/work/runtime-cli-parity-r95/WORK.md)
+
 #### Installer — Windows rollback та offline isolation
 
 **P2 · fixture перевірено, native rollback і мережевий proof відкриті.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)

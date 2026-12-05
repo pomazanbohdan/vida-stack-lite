@@ -6,6 +6,36 @@ export function freezeCliDeclaration<T>(value: T): T {
 }
 
 export const cleanInitializationModes = Object.freeze(['plan', 'inspect', 'apply', 'resume', 'retire'] as const);
+export const configureModes = Object.freeze(['plan', 'inspect', 'apply', 'resume'] as const);
+
+export function cliOptionsForMode<Option extends { readonly modes: readonly string[] }>(
+  options: readonly Option[],
+  mode: string,
+): Option[] {
+  return options.filter((option) => option.modes.includes(mode));
+}
+
+const configureModeExamples = {
+  plan: 'vida-agent configure plan --project-root /workspace/app --repository example --project app=.',
+  inspect: 'vida-agent configure inspect --project-root /workspace/app',
+  apply: 'vida-agent configure apply --project-root /workspace/app --plan plan.json',
+  resume:
+    'vida-agent configure resume --project-root /workspace/app --repository example --project app=. --operation config-' +
+    'a'.repeat(64),
+} satisfies Record<(typeof configureModes)[number], string>;
+
+const cleanInitializationSelection = '--project-root /workspace/app --repository example --project app=.';
+const cleanInitializationApproval =
+  '--operation-id 00000000-0000-4000-8000-000000000001 --approve-plan ' + 'a'.repeat(64);
+const cleanInitializationRecovery =
+  '--project-root /workspace/app ' + cleanInitializationApproval + ' --pending-sha256 ' + 'b'.repeat(64);
+const cleanInitializationModeExamples = {
+  plan: 'vida-agent clean-init plan ' + cleanInitializationSelection,
+  inspect: 'vida-agent clean-init inspect --project-root /workspace/app',
+  apply: 'vida-agent clean-init apply ' + cleanInitializationSelection + ' ' + cleanInitializationApproval,
+  resume: 'vida-agent clean-init resume ' + cleanInitializationRecovery,
+  retire: 'vida-agent clean-init retire ' + cleanInitializationRecovery,
+} satisfies Record<(typeof cleanInitializationModes)[number], string>;
 
 export const cliCommandContracts = freezeCliDeclaration({
   run: {
@@ -35,24 +65,36 @@ export const cliCommandContracts = freezeCliDeclaration({
   },
   configure: {
     purpose: 'Plan, inspect, apply, or resume consumer configuration.',
-    syntax: 'vida-agent configure plan|inspect|apply|resume <mode options>',
+    syntax: `vida-agent configure ${configureModes.join('|')} <mode options>`,
     options: [
-      { name: '--project-root', arity: 1, type: 'absolute-path', requiredIn: 'inspect|apply|legacy' },
-      { name: '--repository', arity: 1, type: 'lowercase-slug' },
-      { name: '--project', arity: 1, type: 'project-mapping', repeatable: true },
-      { name: '--allow-project', arity: 1, type: 'team-project-mapping', repeatable: true },
-      { name: '--move-project', arity: 1, type: 'project-id=old-root:new-root', repeatable: true },
-      { name: '--plan', arity: 1, type: 'public-json-plan-file' },
-      { name: '--operation', arity: 1, type: 'operation-id' },
-      { name: '--product-model', arity: 1, type: 'setup-json-or-yaml-file' },
-      { name: '--input', arity: 1, type: 'setup-json-or-yaml-file' },
-      { name: '--executor-model', arity: 1, type: 'executor-model-id' },
-      { name: '--profile-target', arity: 1, type: 'repository-relative-yaml-path' },
-      { name: '--profile-baseline', arity: 1, type: 'repository-relative-yaml-path' },
-      { name: '--profile-operation', arity: 1, type: 'operation-id' },
-      { name: '--approve-plan', arity: 1, type: 'sha256-binding' },
-      { name: '--actor', arity: 1, type: 'local-actor' },
-      { name: '--instruction-ref', arity: 1, type: 'attributed-instruction-reference' },
+      {
+        name: '--project-root',
+        arity: 1,
+        type: 'absolute-path',
+        modes: configureModes,
+        requiredIn: 'inspect|apply|legacy',
+      },
+      { name: '--repository', arity: 1, type: 'lowercase-slug', modes: ['plan', 'resume'] },
+      { name: '--project', arity: 1, type: 'project-mapping', modes: ['plan', 'resume'], repeatable: true },
+      { name: '--allow-project', arity: 1, type: 'team-project-mapping', modes: ['plan', 'resume'], repeatable: true },
+      {
+        name: '--move-project',
+        arity: 1,
+        type: 'project-id=old-root:new-root',
+        modes: ['plan', 'resume'],
+        repeatable: true,
+      },
+      { name: '--plan', arity: 1, type: 'public-json-plan-file', modes: ['apply'] },
+      { name: '--operation', arity: 1, type: 'operation-id', modes: ['plan', 'resume'] },
+      { name: '--product-model', arity: 1, type: 'setup-json-or-yaml-file', modes: ['plan', 'resume'] },
+      { name: '--input', arity: 1, type: 'setup-json-or-yaml-file', modes: ['plan', 'resume'] },
+      { name: '--executor-model', arity: 1, type: 'executor-model-id', modes: ['plan', 'apply', 'resume'] },
+      { name: '--profile-target', arity: 1, type: 'repository-relative-yaml-path', modes: ['plan'] },
+      { name: '--profile-baseline', arity: 1, type: 'repository-relative-yaml-path', modes: ['plan'] },
+      { name: '--profile-operation', arity: 1, type: 'operation-id', modes: ['apply', 'resume'] },
+      { name: '--approve-plan', arity: 1, type: 'sha256-binding', modes: ['apply', 'resume'] },
+      { name: '--actor', arity: 1, type: 'local-actor', modes: ['plan'] },
+      { name: '--instruction-ref', arity: 1, type: 'attributed-instruction-reference', modes: ['plan'] },
     ],
     constraints: [
       'plan requires --project-root, --repository, and one or more --project; --allow-project and --move-project may repeat.',
@@ -67,19 +109,51 @@ export const cliCommandContracts = freezeCliDeclaration({
       'To adopt already authored profile changes, plan takes --profile-target agent-runtime.config.v1.yaml and --profile-baseline REL with the exact accepted YAML. Apply then rebinds only the receipt.',
       'Profile apply and resume take --project-root ABS --profile-operation profile-config-ID --approve-plan SHA256. Other configuration inputs are exclusive. Active leases and unresolved effects block maintenance.',
     ],
-    example: 'vida-agent configure plan --project-root /workspace/app --repository example --project app=.',
+    example: configureModeExamples.plan,
+    modeExamples: configureModeExamples,
   },
   'clean-init': {
     purpose: 'Plan and inspect clean initialization, then apply, resume, or retire exact journaled state.',
     syntax: `vida-agent clean-init ${cleanInitializationModes.join('|')} <mode options>`,
     options: [
-      { name: '--project-root', arity: 1, type: 'canonical-absolute-path', required: true },
-      { name: '--repository', arity: 1, type: 'repository-id', requiredIn: 'plan|apply' },
-      { name: '--project', arity: 1, type: 'project-mapping', repeatable: true, requiredIn: 'plan|apply' },
-      { name: '--operation-id', arity: 1, type: 'operation-id', requiredIn: 'apply|resume|retire' },
-      { name: '--approve-plan', arity: 1, type: 'sha256-binding', requiredIn: 'apply|resume|retire' },
-      { name: '--pending-sha256', arity: 1, type: 'sha256-pending-bytes', requiredIn: 'resume|retire' },
-      { name: '--executor-model', arity: 1, type: 'executor-model-id' },
+      {
+        name: '--project-root',
+        arity: 1,
+        type: 'canonical-absolute-path',
+        modes: cleanInitializationModes,
+        required: true,
+      },
+      { name: '--repository', arity: 1, type: 'repository-id', modes: ['plan', 'apply'], requiredIn: 'plan|apply' },
+      {
+        name: '--project',
+        arity: 1,
+        type: 'project-mapping',
+        modes: ['plan', 'apply'],
+        repeatable: true,
+        requiredIn: 'plan|apply',
+      },
+      {
+        name: '--operation-id',
+        arity: 1,
+        type: 'operation-id',
+        modes: ['apply', 'resume', 'retire'],
+        requiredIn: 'apply|resume|retire',
+      },
+      {
+        name: '--approve-plan',
+        arity: 1,
+        type: 'sha256-binding',
+        modes: ['apply', 'resume', 'retire'],
+        requiredIn: 'apply|resume|retire',
+      },
+      {
+        name: '--pending-sha256',
+        arity: 1,
+        type: 'sha256-pending-bytes',
+        modes: ['resume', 'retire'],
+        requiredIn: 'resume|retire',
+      },
+      { name: '--executor-model', arity: 1, type: 'executor-model-id', modes: ['plan', 'apply'] },
     ],
     constraints: [
       'plan requires --project-root, --repository and one or more --project; it does not publish pending state.',
@@ -91,6 +165,7 @@ export const cliCommandContracts = freezeCliDeclaration({
     ],
     example:
       'vida-agent clean-init resume --project-root /workspace/app --operation-id UUID --approve-plan SHA256 --pending-sha256 SHA256',
+    modeExamples: cleanInitializationModeExamples,
   },
   install: {
     purpose: 'Check installer inputs or install dependencies and initialize a project.',
@@ -198,7 +273,7 @@ export const cliHelpSelectorLimits: Readonly<{
   routes: Readonly<Record<string, number>>;
 }> = freezeCliDeclaration({
   default: 1,
-  commands: { 'reconcile-artifacts': 3, run: 2, 'development-controller': 2, 'clean-init': 2 },
+  commands: { 'reconcile-artifacts': 3, run: 2, 'development-controller': 2, 'clean-init': 2, configure: 2 },
   routes: { 'reconcile-artifacts/runtime-code': 4 },
 });
 const cliCommands = new Set(cliCommandNames.filter((name) => !['help', 'instructions', 'version'].includes(name)));

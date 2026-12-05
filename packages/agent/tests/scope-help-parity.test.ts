@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import manifest from '../package.json' with { type: 'json' };
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { inspectScope, main as scopeMain } from '../bin/scope.ts';
@@ -571,6 +572,27 @@ test('public help rejects surplus selectors instead of silently accepting them',
     expect(() => cliMetadataResult(['reconcile-artifacts', '--help', protoName, 'inspect', 'basis'], manifest)).toThrow(
       'reconcile-artifacts help accepts no surplus selectors',
     );
+  }
+});
+
+test('clean-init help selects only the arguments its mode accepts', () => {
+  const selection = ['--project-root', '--repository', '--project'];
+  const approval = ['--operation-id', '--approve-plan'];
+  const recovery = ['--project-root', ...approval, '--pending-sha256'];
+  const options = {
+    plan: [...selection, '--executor-model'],
+    inspect: ['--project-root'],
+    apply: [...selection, ...approval, '--executor-model'],
+    resume: recovery,
+    retire: recovery,
+  };
+  const helpDetails = z.object({ options: z.array(z.object({ name: z.string() })), example: z.string() });
+  for (const [mode, names] of Object.entries(options)) {
+    const help = cliMetadataResult(['clean-init', '--help', mode], manifest);
+    expect(help).toMatchObject({ status: 'help', command: 'clean-init', mode });
+    const details = helpDetails.parse(help);
+    expect(details.options.map(({ name }) => name)).toEqual(names);
+    expect(details.example).toStartWith(`vida-agent clean-init ${mode} `);
   }
 });
 
