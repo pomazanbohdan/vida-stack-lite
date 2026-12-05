@@ -1,4 +1,4 @@
-// Pure declarations shared by the public dispatcher, command parsers, and help.
+// Pure CLI contracts shared by the public dispatcher, command parsers, and help.
 export function freezeCliDeclaration<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
   for (const child of Object.values(value as Record<string, unknown>)) freezeCliDeclaration(child);
@@ -264,6 +264,43 @@ export const cliCommandContracts = freezeCliDeclaration({
     example: 'vida-agent help',
   },
 });
+
+type InitOption = (typeof cliCommandContracts.init.options)[number];
+export interface InitOptions {
+  projects: string[];
+  reconcileExisting?: boolean;
+  '--project-root'?: string;
+  '--repository'?: string;
+  '--product-model'?: string;
+  '--input'?: string;
+}
+
+export const initUsage = `Usage: ${cliCommandContracts.init.syntax}`;
+const initOptionByName = new Map<string, InitOption>(
+  cliCommandContracts.init.options.map((option) => [option.name, option]),
+);
+
+export function parseInitArguments(args: readonly string[]): InitOptions | undefined {
+  const values: InitOptions = { projects: [] };
+  for (let index = 0; index < args.length; index += 1) {
+    const option = initOptionByName.get(args[index] ?? '');
+    if (!option) return undefined;
+    if (option.arity === 0) {
+      if (values.reconcileExisting) return undefined;
+      values.reconcileExisting = true;
+      continue;
+    }
+    const value = args[index + 1];
+    if (typeof value !== 'string' || value === '') return undefined;
+    if (option.name === '--project') values.projects.push(value);
+    else {
+      if (Object.hasOwn(values, option.name)) return undefined;
+      values[option.name] = value;
+    }
+    index += 1;
+  }
+  return values;
+}
 
 export const cliCommandNames = Object.freeze(Object.keys(cliCommandContracts));
 /** Internal argument counts include the leading --help selector. */

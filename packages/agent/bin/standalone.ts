@@ -2,6 +2,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { initUsage, parseInitArguments } from './cli-command-contracts.ts';
 import {
   cliErrorResult,
   cliMetadataResult,
@@ -135,6 +136,11 @@ async function runStandaloneExecution({ payload, index, payloadId, version, bin 
   }
   const [suppliedCommand = '', ...args] = argv;
   const command = resolveCliCommand(suppliedCommand, manifest);
+  if (command === 'init' && !parseInitArguments(args)) {
+    process.stderr.write(initUsage + '\n');
+    process.exitCode = 1;
+    return;
+  }
   const discovery = command === 'instructions' || isInstallCheckCommand(command, args);
   const progress = startupProgress(process.env.VIDA_AGENT_STARTUP_DEBUG === '1');
   let root: string;

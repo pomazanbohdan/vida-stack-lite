@@ -593,6 +593,11 @@ command/option parity and behavior; an undocumented public option or a help
 option rejected by its parser fails that gate. Isolated native help checks
 provide behavior evidence, not installation or Runtime acceptance.
 
+Standalone `init` and `vida-agent-init` reject invalid option syntax with the
+same usage diagnostic as the init entrypoint, before accessing the runtime
+cache. With syntactically valid arguments, the standalone verifies the full
+resource inventory before initialization.
+
 Recognized `GAP-VIDA-RUN-CLI-*` failures retain their code-defined public message
 before phase/reason inference from parser text. This keeps unsupported-argument
 diagnostics stable when usage text contains lifecycle option names. The blocked

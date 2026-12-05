@@ -18,6 +18,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { materializeResources, resourceDigest, resourcePath, verifyResourceTree } from '../bin/standalone-resources.ts';
+import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { runStandalone } from '../bin/standalone.ts';
 import agentPackage from '../package.json' with { type: 'json' };
@@ -378,6 +379,21 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
           assert.equal(lstatSync(path.join(home, '.vida-agent'), { throwIfNoEntry: false }), undefined);
         }
       }
+      const initUsage = `Usage: ${cliCommandContracts.init.syntax}`;
+      if (args[0] === 'init') {
+        for (const malformed of [
+          ['init', '--repository', 'sample', '--repository', 'foreign'],
+          ['vida-agent-init', '--project-root'],
+          ['vida-agent-init', '--reconcile-existing', '--reconcile-existing'],
+          ['init', '--unknown', 'value'],
+        ]) {
+          const refused = invoke(payload, env, malformed);
+          assert.equal(refused.status, 1);
+          assert.equal(refused.stdout, '');
+          assert.equal(refused.stderr.trimEnd(), initUsage);
+          assert.equal(lstatSync(path.join(home, '.vida-agent'), { throwIfNoEntry: false }), undefined);
+        }
+      }
       const cold = invoke(payload);
       assert.equal(cold.status, 0, cold.stderr);
       assert.equal(cold.stdout, stdout);
@@ -397,7 +413,6 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
         continue;
       }
       assert.equal(readFileSync(installedResource, 'utf8'), owned['node_modules/owned-runtime.txt']);
-      if (args[0] !== 'run') continue;
 
       const missing = path.join(value.cache, 'private-fixture-archive-name.tar.gz');
       const warm = invoke(missing);
@@ -415,6 +430,18 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
       );
 
       writeFileSync(installedResource, owned['node_modules/owned-runtime.txt'].replace('production', 'substitute'));
+      if (args[0] === 'init') {
+        const refused = invoke(missing, debugEnv, [
+          'vida-agent-init',
+          '--repository',
+          'sample',
+          '--repository',
+          'other',
+        ]);
+        assert.equal(refused.status, 1);
+        assert.equal(refused.stdout, '');
+        assert.equal(refused.stderr.trimEnd(), initUsage);
+      }
       const corrupt = invoke(missing);
       assert.equal(corrupt.status, 1);
       assert.equal(corrupt.stdout, '');
@@ -422,6 +449,7 @@ test('runtime startup reports cold phases, keeps warm stdout exact, and rejects 
         corrupt.stderr.trim(),
         'vida-agent: startup verify-cache failed: cached resources failed verification',
       );
+      if (args[0] !== 'run') continue;
 
       const failureHome = path.join(value.cache, 'consumer-failed-unpack');
       mkdirSync(failureHome);

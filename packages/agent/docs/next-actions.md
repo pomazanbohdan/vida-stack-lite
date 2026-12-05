@@ -177,6 +177,11 @@ Source використовує спільні декларації опцій �
 довідку режимів на наступному поставленому артефакті.
 [Результати](../../../.agent/work/runtime-cli-parity-r95/WORK.md)
 
+Windows v0.1.29 не повернув діагностику дубльованого `--repository`
+за 120 с. У Source `init` і `vida-agent-init` відхиляють некоректний
+синтаксис до доступу до кешу. Коректний виклик зберігає повну перевірку
+байтів. [Контролі запуску](../../../.agent/work/runtime-init-syntax-r96/WORK.md)
+
 #### Installer — Windows rollback та offline isolation
 
 **P2 · fixture перевірено, native rollback і мережевий proof відкриті.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
