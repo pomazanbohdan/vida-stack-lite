@@ -8,7 +8,7 @@ $tokens = $null
 $parseErrors = $null
 $scriptAst = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Installer), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-foreach ($name in @('Assert-SafePath', 'Get-FileDigest', 'Restore-InstallReplacement', 'Copy-Limited', 'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease')) {
+foreach ($name in @('Assert-SafePath', 'Get-InstallFileItem', 'Get-FileDigest', 'Restore-InstallReplacement', 'Copy-Limited', 'Read-InstallManifestBytes', 'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease')) {
     $definitions = @($scriptAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
     if ($definitions.Count -ne 1) { throw "Expected one maintained function: $name" }
     . ([scriptblock]::Create($definitions[0].Extent.Text))
@@ -78,7 +78,8 @@ function Hash([byte[]] $Bytes) {
 }
 function Utf8([string] $Text) { return ,([Text.Encoding]::UTF8.GetBytes($Text)) }
 
-$root = Join-Path ([IO.Path]::GetTempPath()) ('vida-latest-fixture-' + [Guid]::NewGuid().ToString('N'))
+$tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
+$root = Join-Path $tempRoot ('vida-latest-fixture-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
 $completed = $false
 try {
@@ -96,6 +97,7 @@ try {
     $result = Get-LatestNativeRelease $root
     if ($result.Version -cne '1.2.3' -or $result.InputPath -cne (Join-Path $root 'download')) { throw 'Selected release differs.' }
     if ($result.InputHash -cne (Hash $native)) { throw 'Selected release did not keep the verified executable digest.' }
+    if ($result.Manifest.version -cne '1.2.3' -or $result.ManifestHash -cne (Hash $manifest)) { throw 'Selected manifest capture differs.' }
     if ((Hash ([IO.File]::ReadAllBytes($result.InputPath))) -cne (Hash $native)) { throw 'Native bytes differ.' }
     if ((Hash ([IO.File]::ReadAllBytes((Join-Path $root 'manifest.json')))) -cne (Hash $manifest)) { throw 'Manifest bytes differ.' }
     if ($script:responses.Count -ne 0 -or $script:requests.Count -ne 5) { throw 'Latest selection or download count differs.' }
@@ -144,8 +146,39 @@ try {
     Queue-Response $latest 200 (Utf8 '{"tag_name":"v1.2.3","draft":false,"prerelease":false}')
     Queue-Response ($release + '/SHA256SUMS-windows-x64') 200 $wrongSums
     Queue-Response ($release + '/vida-agent-bun-windows-x64.manifest.json') 200 $wrongManifest
-    Queue-Response ($release + '/vida-agent-bun-windows-x64.exe') 200 $native
     Expect-Failure { Get-LatestNativeRelease $wrongVersion } 'Manifest differs'
+    $wrongDigest = Join-Path $root 'wrong-manifest-digest'
+    [void][IO.Directory]::CreateDirectory($wrongDigest)
+    Queue-Response $latest 200 (Utf8 '{"tag_name":"v1.2.3","draft":false,"prerelease":false}')
+    Queue-Response ($release + '/SHA256SUMS-windows-x64') 200 $sums
+    Queue-Response ($release + '/vida-agent-bun-windows-x64.manifest.json') 200 $wrongManifest
+    Expect-Failure { Get-LatestNativeRelease $wrongDigest } 'Release bytes differ'
+    $substitution = Join-Path $root 'manifest-substitution'
+    [void][IO.Directory]::CreateDirectory($substitution)
+    Queue-Response $latest 200 (Utf8 '{"tag_name":"v1.2.3","draft":false,"prerelease":false}')
+    Queue-Response ($release + '/SHA256SUMS-windows-x64') 200 $wrongSums
+    Queue-Response ($release + '/vida-agent-bun-windows-x64.manifest.json') 200 $wrongManifest
+    $acceptedManifestBytes = $manifest
+    & {
+        function Get-FileHash {
+            [CmdletBinding()]
+            param([string] $LiteralPath, [IO.Stream] $InputStream, [string] $Algorithm)
+            $hash = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
+            if ($LiteralPath -ceq (Join-Path $substitution 'manifest.json')) {
+                [IO.File]::WriteAllBytes($LiteralPath, $acceptedManifestBytes)
+            }
+            return $hash
+        }
+        Expect-Failure { Get-LatestNativeRelease $substitution } 'Manifest differs'
+    }
+    if ((Hash ([IO.File]::ReadAllBytes((Join-Path $substitution 'manifest.json')))) -cne (Hash $wrongManifest)) {
+        throw 'Manifest validation did not use its captured bytes.'
+    }
+    $userManifest = Join-Path $root 'local-manifest.json'
+    [IO.File]::WriteAllBytes($userManifest, $manifest)
+    if ((Hash (Read-InstallManifestBytes $userManifest)) -cne (Hash $manifest)) { throw 'Local manifest bytes differ.' }
+    [IO.File]::WriteAllBytes($userManifest, [byte[]]::new(1048577))
+    Expect-Failure { Read-InstallManifestBytes $userManifest } 'Manifest exceeds 1 MiB'
     if ($script:responses.Count -ne 0) { throw 'Fixture response was not consumed.' }
     # A release asset redirect must not reach an unqualified host.
     $unqualified = Join-Path $root 'unqualified-host'
@@ -222,6 +255,13 @@ try {
     Write-Output 'PASS: latest selection, tag-bound assets, digest checks, redirects and timeout settings'
     Write-Output 'PASS: nine replacement rollback states and non-file refusal'
 } finally {
-    if ($completed) { Remove-Item -LiteralPath $root -Recurse -Force }
+    if ($completed) {
+        Assert-SafePath $root
+        $resolvedRoot = (Resolve-Path -LiteralPath $root).ProviderPath
+        if ($resolvedRoot -ine $root -or [IO.Path]::GetDirectoryName($resolvedRoot) -ine $tempRoot.TrimEnd([IO.Path]::DirectorySeparatorChar)) {
+            throw 'Fixture root escaped the temporary directory.'
+        }
+        Remove-Item -LiteralPath $resolvedRoot -Recurse -Force
+    }
     else { Write-Warning "Retained failed fixture: $root" }
 }

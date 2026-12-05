@@ -184,11 +184,11 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Installer — Windows rollback та offline isolation
 
-**P2 · fixture перевірено, native rollback і мережевий proof відкриті.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
+**P2 · offline discovery v0.1.29 підтверджено, native rollback відкритий.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
 
 1. Підготувати disposable Windows identity, exact pin інсталятора й ліміти процесів.
 2. Викликати post-replacement fault та порівняти before/after binary, receipt і tree inventory.
-3. Окремо довести network isolation, cold cache і first run. Звірити фактичні exit, process closure та resources.
+3. Повторити `install --check` на поставленому артефакті з виправленням диспетчера. Для опублікованого v0.1.29 вже є ізольовані cold і warm перевірки `instructions` та відмова після підміни кешу.
 
 #### Agent quality — whole-product докази
 
@@ -1014,6 +1014,16 @@ check inside the dispatcher and passed in the AppContainer. Repeat that check
 on the next qualified Windows executable. The published v0.1.29 Source predates
 the fix. The prepared v0.1.30 Source contains it. The receipts are recorded in
 `.agent/work/task6-workitem-counter-20261203/WORK.md#qualify-offline-windows-discovery-and-repair-install-check`.
+
+The published Windows v0.1.29 executable from `1d9ff933` resolved the matching
+instruction on cold and warm cache in a zero-capability AppContainer. The
+fixture confirmed loopback isolation, 27 discovery resources, and refusal
+after a same-length byte change. [Native receipt](../../../.agent/work/runtime-win-manifest-r97/offline-appcontainer-hiqzczwr/result.json)
+
+The Windows installer now parses the selected manifest from its
+checksum-verified capture. PowerShell 5.1 and 7 passed the substituted-manifest
+refusal, local manifest bounds and nine replacement states.
+[Source verification](../../../.agent/work/runtime-win-manifest-r97/WORK.md)
 
 The Windows rollback correction restores hash-matching originals after a
 partial executable or receipt replacement. Source checks on PowerShell 5.1

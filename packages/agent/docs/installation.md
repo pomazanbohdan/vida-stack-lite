@@ -666,7 +666,10 @@ When `-Source` is omitted, the installer selects the latest published release
 once, then downloads the Windows executable, manifest and
 `SHA256SUMS-windows-x64` for that exact tag. Those assets must exist in the
 selected GitHub release. It verifies both checksums and the manifest version
-before replacing the command. An explicit `-Source` continues to select the
+before replacing the command. It parses the manifest from the same bounded
+bytes used to check its SHA-256 before downloading the executable. It then
+rechecks the file before replacement.
+An explicit `-Source` continues to select the
 specified file or direct URL; uninstall does not download a release.
 
 Use an actual selected package address in place of the examples. URL downloads
