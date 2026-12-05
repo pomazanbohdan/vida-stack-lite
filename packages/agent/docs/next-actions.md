@@ -694,8 +694,10 @@ and recorded completed cleanup. [Publication readback](../../../.agent/work/task
 The installed [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
 inspected the Agent store. The installed command resolved all six lifecycle
 instruction paths. [Installed readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/work-item-live-result.json)
-`VIDA-AGENT-BUG-1` tracks the release-list delay reproduced in the first
-publication attempt. [WorkItem receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-recovery-work-item-relative.stdout)
+`VIDA-AGENT-BUG-1` covers the release-list delay reproduced in the first
+publication attempt. The Source correction passed all 90 publisher tests
+and awaits delivery. [WorkItem receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-recovery-work-item-relative.stdout) ·
+[Publisher checks](../../../.agent/work/task6-workitem-counter-20261203/publisher-list-recovery-r55/publication-suite.stderr)
 Later WorkItem and Host maintenance fixes are verified in local Source and await
 their own delivery. [Source evidence](../../../.agent/work/task6-workitem-counter-20261203/WORK.md)
 Numeric qualification, the ordinary Task 6 cycle and attributable user Runtime

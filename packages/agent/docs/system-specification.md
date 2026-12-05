@@ -797,6 +797,12 @@ asset, or invents no-effect proof. Foreign, mismatched, starter or uncertain
 objects remain fenced for explicit reconciliation. A fully matching published
 retry performs no remote writes.
 
+If a newly created draft passes direct ID and metadata checks while its list
+entry is absent, the publisher repeats the list read with up to 60 seconds
+of cumulative delay. It requires a unique match and rechecks the annotated
+tag before uploading assets. A missing entry after the final read or a
+conflicting observation stops before uploads.
+
 Public assets are the native executable and unchanged target-qualified manifest
 for each platform, the installer's exact platform checksum file, the maintained
 PowerShell and Bash installers, and producer provenance. Publication requires an

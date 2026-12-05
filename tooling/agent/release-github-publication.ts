@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
 import type { CIDeliveryRequest } from './release-ci-evidence.ts';
 import { validateCIDeliveryRequest } from './release-ci-evidence.ts';
@@ -48,6 +49,7 @@ const sha64 = /^[a-f0-9]{64}$/;
 const safeOperation = /^[a-z0-9][a-z0-9-]{0,95}$/;
 const safeFile = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const maxAssetBytes = 256 * 1024 * 1024;
+const draftListingRetryDelaysMs = [1_000, 3_000, 8_000, 16_000, 32_000];
 type PublicationFailureReason =
   | 'release_list_invalid'
   | 'release_list_ambiguous'
@@ -428,6 +430,7 @@ export async function publishGitHubRelease(args: {
   api: PublicationAPI;
   identity: PublicationIdentity;
   tagger_date: string;
+  waitForDraftListing?: (delayMs: number) => Promise<void>;
   formAssets: (existing: PublicationClaim | null) => Promise<{
     producers: PublicationProducer[];
     assets: PublicationAsset[];
@@ -522,6 +525,11 @@ export async function publishGitHubRelease(args: {
       if (exact.id !== created.id) fail('created draft id differs', 'created_draft_id_mismatch');
       assertRelease(exact, identity, body, true);
       release = await findListedRelease(api, tag);
+      for (const delayMs of draftListingRetryDelaysMs) {
+        if (release !== null) break;
+        await (args.waitForDraftListing ?? sleep)(delayMs);
+        release = await findListedRelease(api, tag);
+      }
     }
     if (!release) fail('created draft missing from release list', 'created_draft_missing_from_list');
     if (release.id !== created.id) fail('created draft list id differs', 'created_draft_id_mismatch');
