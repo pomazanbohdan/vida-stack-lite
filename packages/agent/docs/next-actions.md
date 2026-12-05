@@ -815,6 +815,15 @@ pointer and both requests still select `032814cd`.
 [Candidate verification](../../../.agent/work/t6-v0130-alias-successor-r65/candidate-source-verified.json) ·
 [Predecessor status](../../../.agent/work/t6-v0130-alias-successor-r65/predecessor-readback.json)
 
+Integration commit `721de393` passed local Linux release Source assurance
+with 237 passes and two skips across eight files. The Windows pre-push
+profile passed 142 cases across five files. Both profiles passed static
+checks and closed their owned processes. A fresh provider readback still
+reported zero runs for the sealed commit. Both local v0.1.30 requests and
+their selection remain valid. Replacement requires a supported release-owner
+disposition before a fresh pair can issue.
+[Local assurance and provider readback](../../../.agent/work/t6-source-assurance-r76/WORK.md)
+
 Source now reads each retained request once during pair intake and once during
 each separate recheck. The validation requires both request directories and
 exact request bytes. The controls exercise changed bytes, missing and foreign
