@@ -245,6 +245,36 @@ function configureProfile(args: string[]): Promise<unknown> {
   return fixtureCall((input) => configure(input), args);
 }
 
+function testProfile(name: string, body: () => Promise<void>): void {
+  test(name, () => withRuntimeConfigFixtureCase(body, profileIntegrationTimeout), profileIntegrationTimeout);
+}
+
+async function approveProfilePlan(root: string): Promise<string> {
+  const plan = checkedCliObject(await configureProfile(profilePlanArgs(root, 'proposed.yaml')), 'profile plan');
+  expect(plan.status).toBe('planned');
+  return requiredCliString(plan, 'plan_digest', 'approved profile plan');
+}
+
+function interruptProfileEffect(
+  root: string,
+  mode: 'apply' | 'resume',
+  approval: string,
+  stop: string,
+): Promise<unknown> {
+  return fixtureCall(
+    () =>
+      runConfigureProfileRebind(
+        { mode, projectRoot: root, operationId: profileOperation, approval },
+        {
+          onPhase: (phase) => {
+            if (phase === stop) throw Error(`fixture interruption at ${stop}`);
+          },
+        },
+      ),
+    profileEffectArgs(root, mode, approval),
+  );
+}
+
 test(
   'profile configure applies and repeats an architect reasoning change',
   async () => {
@@ -338,24 +368,17 @@ test(
       expect(fence(f)).toBeNull();
       expect(readFileSync(receiptFile)).toEqual(receipt);
 
-      const interrupt = (mode: 'apply' | 'resume', stop: string) =>
-        fixtureCall(
-          () =>
-            runConfigureProfileRebind(
-              { mode, projectRoot: f.root, operationId: profileOperation, approval },
-              {
-                onPhase: (phase) => {
-                  if (phase === stop) throw Error(`fixture interruption at ${stop}`);
-                },
-              },
-            ),
-          profileEffectArgs(f.root, mode, approval),
-        );
-      await expectRejection(interrupt('apply', 'yaml_published'), /fixture interruption at yaml_published/);
+      await expectRejection(
+        interruptProfileEffect(f.root, 'apply', approval, 'yaml_published'),
+        /fixture interruption at yaml_published/,
+      );
       expect(readFileSync(configFile, 'utf8')).toBe(yaml);
       expect(readFileSync(receiptFile)).toEqual(receipt);
       expect(fence(f)?.status).toBe('held');
-      await expectRejection(interrupt('resume', 'released'), /fixture interruption at released/);
+      await expectRejection(
+        interruptProfileEffect(f.root, 'resume', approval, 'released'),
+        /fixture interruption at released/,
+      );
       expect(fence(f)?.status).toBe('released');
       const adopted = databaseState(f);
       expect(adopted.agent_host_state).toEqual(before.agent_host_state);
@@ -428,18 +451,15 @@ test(
   profileIntegrationTimeout,
 );
 
-test.each(['lease', 'unknown'] as const)(
+test.each(persistedEffectDenialCases)(
   'profile configure plan refuses a retained %s without effects',
-  async (blocked) => {
+  async (_effect, setup, diagnostic) => {
     await withRuntimeConfigFixtureCase(async () => {
       const f = fixture();
-      seedState(f, blocked === 'lease' ? { lease: true } : { native: true, issued: true });
+      seedState(f, setup);
       const before = databaseState(f);
       const receipt = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
-      await expectRejection(
-        configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
-        blocked === 'lease' ? /queued\/active ownership blocks rebind/ : /issued native outcome is pending\/unknown/,
-      );
+      await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), diagnostic);
       expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
       expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
       expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(receipt);
@@ -1351,7 +1371,7 @@ test(
   sourceRepairExtendedTimeoutMs,
 );
 
-test('inspect/plan are read-only for YAML/receipt/database; fenced apply precedes authored edit and resume preserves provenance', async () => {
+testProfile('profile configure CLI plans without changing Host, YAML or receipt and applies once', async () => {
   const f = fixture();
   const before = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
   seedState(f, { native: true });
@@ -1364,40 +1384,41 @@ test('inspect/plan are read-only for YAML/receipt/database; fenced apply precede
   };
   const cli = spawnSync(
     process.execPath,
-    [path.join(source, 'bin/reconcile-artifacts.ts'), ...f.args('inspect')],
+    [path.join(source, 'bin/configure.ts'), ...profilePlanArgs(f.root, 'proposed.yaml')],
     cliOptions,
   );
-  expect(cli.status, cliChildDiagnostic('reconcile-artifacts inspect child', cli)).toBe(0);
-  expect(
-    requiredCliString(checkedCliObject(parseFixtureJson(cli.stdout), 'reconcile CLI result'), 'status', 'CLI status'),
-  ).toBe('inspect_ready_unauthorized');
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f)).toEqual(persisted);
-  expect(existsSync(path.join(f.root, '.agent/work/fixture-rebind'))).toBe(false);
-  expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
+  expect(cli.status, cliChildDiagnostic('configure profile plan child', cli)).toBe(0);
+  const plan = checkedCliObject(parseFixtureJson(cli.stdout), 'configure profile plan result');
+  expect(plan.status).toBe('planned');
+  const approval = requiredCliString(plan, 'plan_digest', 'approved profile plan');
   expect(databaseState(f)).toEqual(persisted);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')).equals(before)).toBe(true);
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(before);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
   const after = parseFixtureJson(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'));
   expect(after).toEqual({ ...f.receipt, config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)) });
   const appliedState = databaseState(f);
   expect(appliedState.agent_host_state).toEqual(persisted.agent_host_state);
   expect(appliedState.agent_host_mastra_session_ledger).toEqual(persisted.agent_host_mastra_session_ledger);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-}, 30_000);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
+  expect(databaseState(f)).toEqual(appliedState);
+});
 
-test('Source without selector rebinds Luna under the same fence and preserves work state', async () => {
+testProfile('profile configure rebinds Source without a selector and preserves work state', async () => {
   const f = fixture({ sourceMode: true });
   const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
+  const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(before);
-  await runReconcileArtifacts(f.args('plan'));
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
   const adoptedConfig = loadRuntimeConfig(f.root),
     executor = requiredRuntimeAgentProfile(adoptedConfig, 'executor');
   expect(executor.model).toBe('gpt-6-luna');
@@ -1408,50 +1429,54 @@ test('Source without selector rebinds Luna under the same fence and preserves wo
     ...f.receipt,
     config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)),
   });
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-}, 30_000);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
+});
 
-test('Source inventory rejects linked directories before traversal and bounds enumeration', async () => {
+testProfile('profile configure rejects linked Source directories and bounds enumeration', async () => {
   const f = fixture({ sourceMode: true });
   const directory = path.join(f.root, f.bundle, 'src');
   renameSync(directory, directory + '-original');
   f.put('external/file.ts', '// outside Source');
   symlinkSync(path.join(f.root, 'external'), directory, process.platform === 'win32' ? 'junction' : 'dir');
   const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/symlink|reparse|boundary|link/),
-  );
+  await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), /symlink|reparse|boundary|link/);
   expect(databaseState(f)).toEqual(before);
   const g = fixture({ sourceMode: true });
   for (let i = 0; i < 513; i++) g.put(g.bundle + '/src/config/entry-' + i + '.ts', '// bounded fixture');
   const otherBefore = databaseState(g);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(g.args('inspect'))).rejects.toThrow(/inventory exceeds the path bound/),
-  );
+  await expectRejection(configureProfile(profilePlanArgs(g.root, 'proposed.yaml')), /inventory exceeds the path bound/);
   expect(databaseState(g)).toEqual(otherBefore);
-}, 30_000);
-
-test('reasoning-only targets are accepted while invalid reasoning and unrelated profiles are denied', async () => {
-  const f = fixture();
-  f.put('proposed.yaml', f.oldYaml.replace(/(model: gpt-6-sol\r?\n      reasoning:) high/, '$1 max'));
-  const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f)).toEqual(before);
-  const invalidReasoning = f.target.replace(
-    /(    executor:\r?\n      model: [^\r\n]+\r?\n      reasoning:) medium/,
-    '$1 123',
-  );
-  expect(invalidReasoning).not.toBe(f.target);
-  f.put('proposed.yaml', invalidReasoning);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/validation failed/));
-  const invalidModel = f.target.replace(/(    executor:\r?\n      model:) [^\r\n]+/, '$1 123');
-  expect(invalidModel).not.toBe(f.target);
-  f.put('proposed.yaml', invalidModel);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/validation failed/));
-  f.put('proposed.yaml', f.target.replace(/(architect:\r?\n      model:) [^\r\n]+/, '$1 another-model'));
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/only requested executor/));
-  expect(databaseState(f)).toEqual(before);
 });
+
+testProfile(
+  'profile configure accepts reasoning-only targets and denies invalid and unrelated profile changes',
+  async () => {
+    const f = fixture();
+    const args = profilePlanArgs(f.root, 'proposed.yaml');
+    const before = databaseState(f);
+    const invalidReasoning = f.target.replace(
+      /(    executor:\r?\n      model: [^\r\n]+\r?\n      reasoning:) medium/,
+      '$1 123',
+    );
+    expect(invalidReasoning).not.toBe(f.target);
+    f.put('proposed.yaml', invalidReasoning);
+    await expectRejection(configureProfile(args), /validation failed/);
+    const invalidModel = f.target.replace(/(    executor:\r?\n      model:) [^\r\n]+/, '$1 123');
+    expect(invalidModel).not.toBe(f.target);
+    f.put('proposed.yaml', invalidModel);
+    await expectRejection(configureProfile(args), /validation failed/);
+    f.put('proposed.yaml', f.target.replace(/(architect:\r?\n      model:) [^\r\n]+/, '$1 another-model'));
+    await expectRejection(configureProfile(args), /only executor and reviewer model and reasoning/);
+    expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+    expect(databaseState(f)).toEqual(before);
+    const reasoningOnly = f.oldYaml.replace(/(model: gpt-6-sol\r?\n      reasoning:) high/, '$1 max');
+    expect(reasoningOnly).not.toBe(f.oldYaml);
+    f.put('proposed.yaml', reasoningOnly);
+    await approveProfilePlan(f.root);
+    expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+    expect(databaseState(f)).toEqual(before);
+  },
+);
 
 test('prewriter template adoption preserves a multi-project registry and rejects unrelated changes', async () => {
   const f = fixture({ sourceMode: true, extraProject: true });
@@ -1680,26 +1705,34 @@ test('a new normal config operation adopts only the approved prewriter delta aft
 }, 120_000);
 
 test.each(['source bytes', 'selector appearance'])(
-  'Source rebind preserves its fence after post-authoring %s drift',
+  'profile configure keeps the Source fence after %s drifts',
   async (change) => {
-    const f = fixture({ sourceMode: true });
-    await runReconcileArtifacts(f.args('plan'));
-    await runReconcileArtifacts(f.args('apply'));
-    const held = fence(f);
-    f.put('agent-runtime.config.v1.yaml', f.target);
-    if (change === 'source bytes') f.put(f.bundle + '/bin/run.ts', '// changed Source');
-    else f.put('.agent/active-runtime-selector.v1.json', json({ schema: 'ActiveRuntimeSelector/v1' }));
-    const expectedDenial =
-      change === 'source bytes'
-        ? 'vida runtime-config rebind: Source drift requires the applied same-operation source correction under its original fence'
-        : /differs|differ|rejects an active selector/;
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('resume'))).rejects.toThrow(expectedDenial));
-    expect(fence(f)).toEqual(held);
-    expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-      f.receipt,
-    );
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture({ sourceMode: true });
+      const approval = await approveProfilePlan(f.root);
+      await expectRejection(
+        interruptProfileEffect(f.root, 'apply', approval, 'yaml_published'),
+        /fixture interruption at yaml_published/,
+      );
+      const held = fence(f);
+      expect(held?.status).toBe('held');
+      const before = databaseState(f);
+      if (change === 'source bytes') f.put(f.bundle + '/bin/run.ts', '// changed Source');
+      else f.put('.agent/active-runtime-selector.v1.json', json({ schema: 'ActiveRuntimeSelector/v1' }));
+      const expectedDenial =
+        change === 'source bytes'
+          ? /current runtime bundle differs from the approved profile plan/
+          : /Source configuration rejects an active selector/;
+      await expectRejection(configureProfile(profileEffectArgs(f.root, 'resume', approval)), expectedDenial);
+      expect(fence(f)).toEqual(held);
+      expect(databaseState(f)).toEqual(before);
+      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
+      expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
+        f.receipt,
+      );
+    }, profileIntegrationTimeout);
   },
-  30_000,
+  profileIntegrationTimeout,
 );
 
 test('no-effect abandonment releases its own fence; receipt-applied rollback is always denied', async () => {
@@ -1729,37 +1762,32 @@ test('no-effect abandonment releases its own fence; receipt-applied rollback is 
   await Promise.resolve(expect(runReconcileArtifacts(g.args('restore'))).rejects.toThrow(/rollback/));
 }, 30_000);
 
-test.each(persistedEffectDenialCases)(
-  '%s denies inspect and plan without changing persisted state',
-  async (_name, setup, message) => {
-    const f = fixture();
-    seedState(f, setup);
-    const persisted = databaseState(f);
-    for (const mode of ['inspect', 'plan'])
-      await Promise.resolve(expect(runReconcileArtifacts(f.args(mode))).rejects.toThrow(message));
-    expect(databaseState(f)).toEqual(persisted);
-    expect(existsSync(path.join(f.root, '.agent/work/fixture-rebind'))).toBe(false);
-  },
-);
-
-test('target cannot move operational/path fields or edit YAML before held fence', async () => {
+testProfile('profile configure denies changes to operational fields and YAML edits before its fence', async () => {
   const f = fixture();
-  f.put(
-    'proposed.yaml',
-    f.target.replace(/^config_revision: (\d+)$/m, (_, n) => `config_revision: ${Number(n) + 1}`),
+  const invalidTarget = f.target.replace(/^config_revision: (\d+)$/m, (_, n) => `config_revision: ${Number(n) + 1}`);
+  expect(invalidTarget).not.toBe(f.target);
+  const before = databaseState(f);
+  const receipt = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
+  f.put('proposed.yaml', invalidTarget);
+  await expectRejection(
+    configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
+    /only executor and reviewer model and reasoning/,
   );
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('plan'))).rejects.toThrow(/only requested/));
-  const g = fixture();
-  await runReconcileArtifacts(g.args('plan'));
-  g.put('agent-runtime.config.v1.yaml', g.target);
-  await Promise.resolve(expect(runReconcileArtifacts(g.args('apply'))).rejects.toThrow(/wait for held/));
+  expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+  f.put('proposed.yaml', f.target);
+  const approval = await approveProfilePlan(f.root);
+  f.put('agent-runtime.config.v1.yaml', f.target);
+  await expectRejection(configureProfile(profileEffectArgs(f.root, 'apply', approval)), /wait for held/);
+  expect(fence(f)).toBeNull();
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(receipt);
 });
 
 test.each(['queued ownership', 'work', 'journal', 'governance'])(
-  '%s arriving after preflight aborts acquisition without a new maintenance fence',
+  'profile configure refuses %s arriving before maintenance acquisition',
   async (change) => {
     const f = fixture();
-    await runReconcileArtifacts(f.args('plan'));
+    const approval = await approveProfilePlan(f.root);
     const original: MaintenanceFenceAcquisition = HostStateStore.prototype['acquireMaintenanceFenceWithRecordedToken'];
     let injected: FixtureDatabaseState | undefined;
     HostStateStore.prototype.acquireMaintenanceFenceWithRecordedToken = function (
@@ -1780,14 +1808,14 @@ test.each(['queued ownership', 'work', 'journal', 'governance'])(
       return Reflect.apply(original, this, [binding, token]);
     };
     try {
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(
-          /ownership|global state differs|governance effect pending\/unknown/,
-        ),
+      await expectRejection(
+        configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+        /ownership|global state differs|governance effect pending\/unknown/,
       );
       expect(fence(f)).toBeNull();
       if (injected === undefined) throw Error('Fixture state injection was not recorded');
       expect(databaseState(f)).toEqual(injected);
+      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
       expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
         f.receipt,
       );
@@ -1795,9 +1823,10 @@ test.each(['queued ownership', 'work', 'journal', 'governance'])(
       HostStateStore.prototype.acquireMaintenanceFenceWithRecordedToken = original;
     }
   },
+  profileIntegrationTimeout,
 );
 
-test('rebind preserves settled governance envelopes and refuses pending effects by outcome', async () => {
+testProfile('profile configure preserves settled governance envelopes', async () => {
   const f = fixture();
   withDatabase(f, (db) => {
     const store = new HostStateStore(db, f.workspace);
@@ -1811,16 +1840,18 @@ test('rebind preserves settled governance envelopes and refuses pending effects 
     store.transitionOperation(operation, 'applied', canonicalJsonDigest('result'));
   });
   const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const approval = await approveProfilePlan(f.root);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
   expect(databaseState(f).agent_host_governance).toEqual(before.agent_host_governance);
 });
 
-test('a foreign maintenance fence acquired after preflight is preserved without conversion or phase effects', async () => {
+testProfile('profile configure preserves a foreign maintenance fence acquired after preflight', async () => {
   const f = fixture();
-  await runReconcileArtifacts(f.args('plan'));
+  const approval = await approveProfilePlan(f.root);
   const original: MaintenanceFenceAcquisition = HostStateStore.prototype['acquireMaintenanceFenceWithRecordedToken'];
   let foreign: ReturnType<MaintenanceFenceAcquisition>['fence'] | undefined, before: FixtureDatabaseState | undefined;
   HostStateStore.prototype.acquireMaintenanceFenceWithRecordedToken = function (
@@ -1840,8 +1871,9 @@ test('a foreign maintenance fence acquired after preflight is preserved without 
     return Reflect.apply(original, this, [binding, token]);
   };
   try {
-    await Promise.resolve(
-      expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(/maintenance\/global state differs/),
+    await expectRejection(
+      configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+      /maintenance\/global state differs/,
     );
     if (foreign === undefined || before === undefined) throw Error('Foreign maintenance fixture was not recorded');
     expect(fence(f)).toEqual(foreign);
@@ -1852,28 +1884,37 @@ test('a foreign maintenance fence acquired after preflight is preserved without 
 });
 
 test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released'])(
-  'interrupted %s resumes one current operation without duplicate receipt effects',
-  async (phase: string) => {
+  'profile configure resumes after %s without duplicate effects',
+  async (phase) => {
     const f = fixture();
-    await runReconcileArtifacts(f.args('plan'));
-    const interrupt = (_phase: string) => {
-      if (_phase === phase) throw Error('injected interruption');
-    };
-    if (['fence_acquired', 'fenced'].includes(phase)) {
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.args('apply'), { onPhase: interrupt })).rejects.toThrow(/injected/),
-      );
-      expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('author_config_required');
-    } else await runReconcileArtifacts(f.args('apply'));
-    f.put('agent-runtime.config.v1.yaml', f.target);
-    if (!['fence_acquired', 'fenced'].includes(phase))
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.args('resume'), { onPhase: interrupt })).rejects.toThrow(/injected/),
-      );
-    expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+    const before = databaseState(f);
+    const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const receipt = readFileSync(receiptPath);
+    const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
+    const approval = await approveProfilePlan(f.root);
+    await expectRejection(interruptProfileEffect(f.root, 'apply', approval, phase), /fixture interruption at/);
+    const beforeConfigWrite = phase === 'fence_acquired' || phase === 'fenced';
+    expect(readFileSync(configPath, 'utf8')).toBe(beforeConfigWrite ? f.oldYaml : f.target);
+    if (beforeConfigWrite) expect(readFileSync(receiptPath)).toEqual(receipt);
+    expect(fence(f)?.status).toBe(phase === 'released' ? 'released' : 'held');
+    const resume = () => configureProfile(profileEffectArgs(f.root, 'resume', approval));
+    const applied = checkedCliObject(await resume(), 'resumed profile operation');
+    expect(applied.status).toBe('applied');
+    expect(readFileSync(configPath, 'utf8')).toBe(f.target);
+    expect(fence(f)?.status).toBe('released');
+    const after = databaseState(f);
+    expect(after.agent_host_state).toEqual(before.agent_host_state);
+    expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+    expect(after.agent_host_governance).toEqual(before.agent_host_governance);
+    const appliedReceipt = readFileSync(receiptPath);
+    expect(checkedFixtureInitializationReceipt(f, appliedReceipt.toString('utf8')).config_digest).toBe(
+      runtimeConfigDigest(loadRuntimeConfig(f.root)),
+    );
+    expect(await resume()).toEqual(applied);
+    expect(databaseState(f)).toEqual(after);
+    expect(readFileSync(receiptPath)).toEqual(appliedReceipt);
   },
-  // The serial lifecycle wrapper must settle before fixture teardown.
-  0,
+  profileIntegrationTimeout,
 );
 
 test('historical owner inspection preserves the default when context history is omitted and denies an empty export', () =>
