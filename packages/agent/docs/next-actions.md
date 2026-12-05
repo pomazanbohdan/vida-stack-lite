@@ -731,6 +731,21 @@ and zero pending operations. All eight CLI process groups terminated.
 [Recovery evidence](../../../.agent/work/t6-installed-work-item-recovery-r67/summary.json) ·
 [Interrupted journal](../../../.agent/work/t6-installed-work-item-recovery-r67/interrupted-state.json)
 
+An isolated Windows v0.1.29 consumer recovered `clean-init` after a file-sharing
+violation blocked the legacy YAML archive move. The journal recorded an issued
+move. A stale `resume` was refused, and resume with the current hash completed
+the initialization with the planned executor model. Exact resume and retire
+retries preserved the archive, new configuration, protected Source and terminal
+journal. Final inspection reported no pending journal. All ten verified commands
+terminated. The separate Source lost-acknowledgement test reached its 120 s
+limit with the initializer issued.
+[Installed recovery proof](../../../.agent/work/t6-installed-clean-init-r73/WORK.md)
+
+The installed `clean-init --help resume` returned `GAP-VIDA-CLI-001`.
+Source commit `e94862b2` shares the five mode declarations across parsing and
+help. The eight clean-init CLI tests and the 123-invocation help matrix passed.
+Delivery of the help correction remains open.
+
 The Windows WorkItem Source group at `51dbed7b` recorded 36 passes and
 11 failures after the missing-items case exceeded its test deadline. Six
 fixture custody checks passed in a fresh process. The missing-items and

@@ -73,8 +73,10 @@ count. Root R8, prepared, publication/refusal, CLI, formatter/lint/four
 typechecks, AST and help/inventory checks closed successfully. The
 [Task3 record](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner)
 binds exact receipts and independent review. Earlier four full-path timeouts
-remain UNKNOWN; closed failures retain their status. Native Code closeout,
-delivery, installation and Runtime acceptance remain open.
+remain UNKNOWN; closed failures retain their status. The
+[delivery record](next-actions.md#current-delivery-state) binds the installed
+Windows archive-recovery proof. Full qualification and attributable user
+Runtime acceptance remain open.
 The [clean journal schema](../schemas/consumer-clean-initialization-operation.v1.schema.json)
 and [data validator](../bin/consumer-clean-initialization.ts) define one closed
 operation record. Its frozen plan binds the request, declared root/runtime
