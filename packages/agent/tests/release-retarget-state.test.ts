@@ -1895,15 +1895,52 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
     const first = intake();
     await releaseLocal.recordCISdkBeforeimage(first);
     const committed = read(root, folder + '/release.json');
+    const committedState = releaseArtifacts.decodeReleaseStateBytes(committed);
     const intakeReceipt = read(root, folder + '/ci-sdk-intake.json');
     assert.deepEqual(read(root, archive), archiveBytes);
-    assert.equal(releaseState(path.join(root, folder, 'release.json')).tarball_sha256, sha(archiveBytes));
-    await releaseLocal.recordCISdkBeforeimage(intake());
+    assert.equal(committedState.tarball_sha256, sha(archiveBytes));
+    const archivePath = releaseArtifacts.releasePath(root, archive);
+    const openArchive = nodeFs.openSync;
+    let archiveOpens = 0;
+    const reader = spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
+      if (args[0] === archivePath) archiveOpens++;
+      return openArchive(...args);
+    });
+    try {
+      await releaseLocal.recordCISdkBeforeimage(intake());
+    } finally {
+      reader.mockRestore();
+    }
+    assert.equal(archiveOpens, 1, 'the retry must validate integrity and bytes from one archive descriptor');
     assert.deepEqual(read(root, folder + '/release.json'), committed);
     assert.deepEqual(read(root, folder + '/ci-sdk-intake.json'), intakeReceipt);
     await assert.rejects(
       releaseLocal.recordCISdkBeforeimage({ ...intake(), pair: [first.pair[0]!] }),
       /receipt or beforeimage differs/,
+    );
+    const archiveFolder = path.dirname(archivePath);
+    assert.throws(
+      () =>
+        releaseArtifacts.readSelectedTarball(committedState.pack_metadata, archiveFolder, version, {
+          root,
+          limit: archiveBytes.length - 1,
+        }),
+      /release file unsafe or oversized/,
+    );
+    const linkedAncestor = path.join(root, '.tmp', 'link-to-releases');
+    symlinkSync(path.dirname(archiveFolder), linkedAncestor, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(
+      () =>
+        releaseArtifacts.readSelectedTarball(
+          committedState.pack_metadata,
+          path.join(linkedAncestor, operation),
+          version,
+          {
+            root,
+            limit: archiveBytes.length,
+          },
+        ),
+      /linked or non-regular path/,
     );
     assert.deepEqual(read(root, pending), pendingBefore);
   } finally {

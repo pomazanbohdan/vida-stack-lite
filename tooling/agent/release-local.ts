@@ -73,6 +73,7 @@ import {
 } from '../../packages/agent/bin/repair-release-retarget.ts';
 import { assertNativeDeliveryEvidenceRepairSettled } from '../../packages/agent/bin/repair-native-delivery-evidence.ts';
 import {
+  ciArchiveLimit,
   readConfirmedCIDeliveryFormation,
   verifyRetainedCIDeliveryFormation,
   readNativePairSelection,
@@ -5080,15 +5081,11 @@ async function verifyTerminalSdkIntake(
     custody.operation_id !== operation
   )
     throw new Error('Terminal SDK pack custody is unavailable; preserve UNKNOWN.');
-  const archive = selectedTarball(
+  const { bytes: archiveBytes } = readSelectedTarball(
     parseReleasePackMetadata(historical.pack_metadata),
     path.join(root, '.tmp/releases', operation),
     version,
-  );
-  const archiveBytes = readReleaseBytes(
-    root,
-    releaseRelative(path.relative(root, archive).replaceAll('\\', '/')),
-    240 * 1024 * 1024,
+    { root, limit: ciArchiveLimit },
   );
   if (!archiveBytes.equals(sdk.archive_bytes)) throw new Error('Terminal SDK archive differs; preserve UNKNOWN.');
   if (releaseEvidenceDigest(historical, archiveHash) !== custody.evidence_digest)
@@ -5251,10 +5248,11 @@ export async function recordCISdkBeforeimage(input: {
           closeSync(fd);
         }
       }
-      if (
-        selectedTarball(metadata, path.dirname(filename), version) !== filename ||
-        !readReleaseBytes(root, relativeArchive, 240 * 1024 * 1024).equals(sdk.archive_bytes)
-      )
+      const retained = readSelectedTarball(metadata, path.join(root, archiveFolder), version, {
+        root,
+        limit: ciArchiveLimit,
+      });
+      if (retained.path !== filename || !retained.bytes.equals(sdk.archive_bytes))
         throw new Error('Retained CI SDK archive differs; preserve UNKNOWN.');
       recheck();
       if (
