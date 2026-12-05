@@ -332,39 +332,50 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
 
 test('materialized CLI import still dispatches instructions when its module is not the direct entry', () => {
   const root = path.resolve(import.meta.dirname, '..');
-  const child = spawnSync(
-    process.execPath,
-    [
-      '--no-env-file',
-      '--no-install',
-      '--config=' + path.join(root, 'bunfig.toml'),
-      '-e',
-      'process.argv=[process.execPath,"private-import-control","instructions","--path","development-lifecycle"]; await import(' +
-        JSON.stringify(pathToFileURL(path.join(root, 'bin/vida-agent.ts')).href) +
-        ');',
-    ],
-    {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000,
-      env: {
-        ...process.env,
-        BUN_BE_BUN: '1',
-        VIDA_STANDALONE_ROOT: root,
-        VIDA_STANDALONE_EXECUTABLE: process.execPath,
-      },
-    },
-  );
+  const entry = pathToFileURL(path.join(root, 'bin/vida-agent.ts')).href;
+  const source = [
+    "import * as fs from 'node:fs'; import { spyOn } from 'bun:test';",
+    'const nativeRead = fs.readFileSync; let manifests = 0; let pins = 0;',
+    'const read = spyOn(fs, "readFileSync").mockImplementation((...args) => {',
+    'if (args[0] === ' + JSON.stringify(path.join(root, 'package.json')) + ') manifests++;',
+    'if (args[0] === ' + JSON.stringify(path.join(root, '.bun-version')) + ') pins++;',
+    'return nativeRead(...args);',
+    '});',
+    'process.argv = [process.execPath, "private-import-control", "instructions", "--path", "development-lifecycle"];',
+    'try { await import(' + JSON.stringify(entry) + '); } finally { read.mockRestore(); }',
+    'if (manifests !== 1 || pins !== 1) throw new Error("Unexpected metadata reads: " + JSON.stringify({ manifests, pins }));',
+  ].join('\n');
+  const invoke = (env: NodeJS.ProcessEnv) =>
+    spawnSync(
+      process.execPath,
+      ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), '-e', source],
+      { encoding: 'utf8', windowsHide: true, timeout: 4000, env },
+    );
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    BUN_BE_BUN: '1',
+    VIDA_STANDALONE_ROOT: root,
+    VIDA_STANDALONE_EXECUTABLE: process.execPath,
+  };
+  const child = invoke(env);
   expect(child.error).toBeUndefined();
   expect(child.signal).toBeNull();
-  expect(child.status).toBe(0);
   expect(child.stderr).toBe('');
+  expect(child.status).toBe(0);
   expect(JSON.parse(child.stdout)).toEqual({
     schema: 'VidaAgentInstruction/v1',
     package: manifest.name,
     version: manifest.version,
     path: path.join(root, 'instructions/development-lifecycle.md'),
   });
+
+  delete env.VIDA_STANDALONE_EXECUTABLE;
+  const refused = invoke(env);
+  expect(refused.error).toBeUndefined();
+  expect(refused.signal).toBeNull();
+  expect(refused.status).toBe(1);
+  expect(refused.stdout).toBe('');
+  expect(refused.stderr).toContain('Embedded runtime markers do not match');
 });
 
 test('malformed scope argv reports actual public help syntax before configuration access', async () => {

@@ -720,6 +720,13 @@ selection and once before launch. The maintained test counts 7 → 2 manifest
 reads and 5 → 2 pin reads. A changed manifest at the launch boundary blocks the
 child. [Toolchain controls](../tests/bun-toolchain.test.ts)
 
+The imported CLI shares its validated manifest with the dispatcher. The import
+test reduces manifest reads from three to one and pin reads from two to one.
+Partial standalone markers still block dispatch. In a warm Windows Source
+fixture, the cache completion message arrived while the child was held for acknowledgement.
+[CLI control](../tests/scope-help-parity.test.ts) ·
+[Phase receipt](../../../.agent/work/t6-standalone-phase-r61/phase-handshake.json)
+
 Later WorkItem and Host maintenance fixes are verified in local Source and await
 their own delivery. [Source evidence](../../../.agent/work/task6-workitem-counter-20261203/WORK.md)
 Numeric qualification, the ordinary Task 6 cycle and attributable user Runtime

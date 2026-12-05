@@ -3,7 +3,7 @@ import { readFileSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { resolvePinnedBun, runPinnedBun, standaloneRuntime } from './bun.ts';
+import { readStandalonePackage, resolvePinnedBun, runPinnedBun } from './bun.ts';
 import {
   cliMetadataResult,
   cliErrorResult,
@@ -32,9 +32,10 @@ function isCliPackageManifest(value: unknown): value is CliManifest & { name: st
 }
 
 function cliContext() {
-  const embedded = standaloneRuntime();
+  const embedded = readStandalonePackage();
   const packageRoot = embedded?.root ?? realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
-  const manifest: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const manifest: unknown =
+    embedded?.manifest ?? JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   if (!isCliPackageManifest(manifest)) throw new Error('CLI package manifest is invalid');
   return { embedded, packageRoot, manifest };
 }
@@ -189,5 +190,10 @@ export async function main({
   }
 }
 
-if (import.meta.main || standaloneRuntime()) await main();
+if (
+  import.meta.main ||
+  process.env.VIDA_STANDALONE_ROOT !== undefined ||
+  process.env.VIDA_STANDALONE_EXECUTABLE !== undefined
+)
+  await main();
 else cliContext();

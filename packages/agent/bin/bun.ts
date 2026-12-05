@@ -109,7 +109,9 @@ function parseManifest(bytes: string): Record<string, unknown> {
 type StandaloneRuntime = { root: string; executable: string };
 
 // These markers select an already materialized executable payload, never authority.
-export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): StandaloneRuntime | null {
+export function readStandalonePackage(
+  env: NodeJS.ProcessEnv = process.env,
+): (StandaloneRuntime & { manifest: Record<string, unknown> }) | null {
   const root = env.VIDA_STANDALONE_ROOT;
   const executable = env.VIDA_STANDALONE_EXECUTABLE;
   if (root === undefined && executable === undefined) return null;
@@ -137,7 +139,12 @@ export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): Standal
   const pin = readPin(root);
   assertManifestPin(manifest, pin);
   if (pin !== process.versions.bun) throw new Error('Embedded runtime pin differs.');
-  return { root, executable: executing };
+  return { root, executable: executing, manifest };
+}
+
+export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): StandaloneRuntime | null {
+  const selected = readStandalonePackage(env);
+  return selected && { root: selected.root, executable: selected.executable };
 }
 
 export function standaloneEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
