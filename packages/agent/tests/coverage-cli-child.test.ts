@@ -477,6 +477,30 @@ test('WorkItem CLI custody rejects a partial selection and unexpected operation 
     };
     expect(focusedCliCoverage(combined)).toBe(true);
     expect(focusedCliCoverage({ ...combined, tests: combinedTests.slice(1) })).toBe(false);
+    const [launcher, ...declaredSources] = combined.sources;
+    if (!launcher) throw new Error('Missing WorkItem launcher test input');
+    const declared = {
+      ...combined,
+      sources: declaredSources,
+      module_inputs: [...combined.module_inputs, launcher],
+      tool_inputs: [...combined.tool_inputs, launcher],
+      test_selection: {
+        ...combined.test_selection,
+        contour: 'bun-work-items',
+        sources: declaredSources.map((entry) => entry.path),
+      },
+    };
+    expect(focusedCliCoverage(declared)).toBe(true);
+    expect(focusedCliCoverage({ ...declared, sources: combined.sources })).toBe(false);
+    expect(() => focusedCliCoverage({ ...declared, module_inputs: combined.module_inputs })).toThrow(
+      'WorkItem CLI launcher is not bound to matching module and tool inputs.',
+    );
+    expect(() =>
+      focusedCliCoverage({
+        ...declared,
+        tool_inputs: [...combined.tool_inputs, { ...launcher, sha256: 'a'.repeat(64) }],
+      }),
+    ).toThrow('WorkItem CLI launcher is not bound to matching module and tool inputs.');
     expect(
       focusedCliCoverage({
         ...combined,

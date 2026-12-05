@@ -115,7 +115,9 @@ const publicTests = [
 ];
 const toolchainSources = ['bin/bun.ts'];
 const toolchainTests = ['tests/bun-toolchain.test.ts', 'tests/bun-cache-routing.test.ts'];
-const workItemSources = ['bin/vida-agent.ts', 'bin/work-item.ts'];
+const workItemEntrypoint = 'bin/vida-agent.ts';
+const declaredWorkItemContour = 'bun-work-items';
+const workItemSources = [workItemEntrypoint, 'bin/work-item.ts'];
 const workItemTests = ['tests/work-item-cli.test.ts'];
 const workItemCombinedSources = [
   ...workItemSources,
@@ -217,7 +219,7 @@ type CliSubject = {
 function workItemSubject(name: string, workItem: WorkItemScenario): CliSubject {
   return {
     role: 'work-item-' + name,
-    source: 'bin/vida-agent.ts',
+    source: workItemEntrypoint,
     exit_code: ['rejected', 'not_found', 'blocked'].includes(workItem.status) ? 1 : 0,
     workItem,
   };
@@ -282,7 +284,31 @@ const cliProfiles = [
     tests: workItemCombinedTests,
     subject: workItemSubjects[0]!,
   },
+  {
+    contour: declaredWorkItemContour,
+    sources: workItemCombinedSources.filter((file) => file !== workItemEntrypoint),
+    tests: workItemCombinedTests,
+    subject: workItemSubjects[0]!,
+  },
 ] as const;
+
+function capturedCliEntry(manifest: CliCoverageManifest, subject: CliSubject): Digest {
+  const selected = manifest.sources.find((entry) => entry.path === subject.source);
+  if (selected) return selected;
+  assert.ok(
+    subject.workItem &&
+      subject.source === workItemEntrypoint &&
+      manifest.test_selection.contour === declaredWorkItemContour,
+    'CLI entry is absent from selected sources.',
+  );
+  const module = manifest.module_inputs.find((entry) => entry.path === subject.source);
+  const tool = manifest.tool_inputs.find((entry) => entry.path === subject.source);
+  assert.ok(
+    module && tool?.sha256 === module.sha256,
+    'WorkItem CLI launcher is not bound to matching module and tool inputs.',
+  );
+  return module;
+}
 
 function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
   if (focusedControllerCliCoverage(manifest))
@@ -299,8 +325,10 @@ function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
       samePaths(manifest.test_selection.sources, profile.sources) &&
       samePaths(manifest.tests, profile.tests) &&
       samePaths(manifest.test_selection.tests, profile.tests)
-    )
+    ) {
+      if (profile.contour === declaredWorkItemContour) capturedCliEntry(manifest, profile.subject);
       return profile.subject;
+    }
   return undefined;
 }
 
@@ -591,10 +619,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.equal(row.manifest_sha256, context.manifest_sha256);
   const subject = subjects.find((candidate) => candidate.role === row.subject_role);
   assert.ok(subject && subject.source === proofRecord(row.entry).path, 'Foreign focused CLI subject.');
-  assert.deepEqual(
-    row.entry,
-    context.manifest.sources.find((entry) => entry.path === subject.source),
-  );
+  assert.deepEqual(row.entry, capturedCliEntry(context.manifest, subject));
   const expectedPreload = context.manifest.tool_inputs.find((item) => item.path === preload);
   assert.ok(expectedPreload, 'CLI preload is absent from captured tools.');
   assert.deepEqual(row.preload, expectedPreload);
@@ -1142,7 +1167,7 @@ export function createCliCoverageObserver(
         parent_pid: process.pid,
         executable: process.execPath,
         runtime_executable_sha256: context.manifest.runtime_executable_sha256,
-        entry: context.manifest.sources.find((entry) => entry.path === subject.source)!,
+        entry: capturedCliEntry(context.manifest, subject),
         preload: tool,
         original_argv: originalArgv,
         effective_argv: ['--preload', path.join(context.snapshot, preload), ...originalArgv],

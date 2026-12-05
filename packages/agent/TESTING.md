@@ -4271,6 +4271,12 @@ children attest counters for all five sources. The runner merges those counters
 with the Bun Test process counters in one report under the existing 300 s budget.
 The exact source and test allowlist lives in the CLI coverage collector.
 
+The declared `bun-work-items` contour uses those six test files and measures
+`bin/work-item.ts` and the three WorkItem library files. The same fourteen
+children enter through the snapshot's `bin/vida-agent.ts`. The collector
+requires matching module and tool digests for that launcher and reports
+counters for the four registered Sources.
+
 ### LocalWorkItem hardening controls
 
 Root's full-review Minor disposition adds the following finite controls in `tests/local-work-item-hardening.test.ts`. Existing22case allowances, the5000ms default and the300000ms numeric wall remain unchanged. These are ordinary behavior ceilings, not numeric admission.
