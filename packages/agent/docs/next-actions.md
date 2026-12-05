@@ -743,6 +743,15 @@ the alias control with an inert archive. Native delivery remains open.
 [Alias failure](../../../.agent/work/t6-runtime-preflight-r64/help.stderr) ·
 [Generated entry](../../../.agent/work/t6-runtime-preflight-r64/generated-help.terminal.json)
 
+The corrected v0.1.30 Source at `c4337ad8` descends from the sealed candidate.
+It passed 27 focused Windows tests and 10 Linux tests. The local pending operation
+still binds the two native requests for `032814cd`. The committed successor
+route requires an unissued preparation, and the disposition route applies to a
+pending SDK operation on the same installed baseline. The issued native pair
+requires a release-owner disposition before a fresh formation.
+[Candidate verification](../../../.agent/work/t6-v0130-alias-successor-r65/candidate-source-verified.json) ·
+[Predecessor status](../../../.agent/work/t6-v0130-alias-successor-r65/predecessor-readback.json)
+
 In Source, embedded Bun dispatch reads the package manifest and pin once during
 selection and once before launch. The maintained test counts 7 → 2 manifest
 reads and 5 → 2 pin reads. A changed manifest at the launch boundary blocks the
