@@ -3973,7 +3973,6 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
       reject(!windowsNativeBinding, label + ' requires the pinned native atomic create provider');
-      checkCreateCapability();
       const opened = await createHandle();
       const relative = checkParents(target, label);
       assertFsSafeNativeCreateEnabled(label);
@@ -3986,14 +3985,14 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     replaceAtomic: (target, expectedHash, contents, label) =>
       windowsReplaceAtomic(root, target, expectedHash, contents, label),
     replaceAtomicAsync: async (target, expectedHash, contents, label) => {
-      checkCreateCapability();
+      assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
       return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened);
     },
     withExclusiveLock: (target, label, operation) => windowsWithExclusiveLock(root, target, label, operation),
     withExclusiveLockAsync: async (target, label, operation) => {
-      checkCreateCapability();
+      assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
       return windowsWithExclusiveLockAsync(root, target, label, operation, opened);

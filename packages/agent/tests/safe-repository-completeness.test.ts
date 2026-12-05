@@ -187,72 +187,84 @@ safeRepositorySuite('safe repository access completeness', () => {
     },
   );
 
-  test.each(['lock', 'replace'] as const)('Windows cached %s denies attestation drift during await', async (mode) => {
-    if (process.platform !== 'win32') return;
-    const repositoryRoot = root(),
-      access = requireSafeRepositoryAccess(repositoryRoot);
-    await access.prepareExclusiveCreation();
-    writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
-    let calls = 0;
-    const pending =
-      mode === 'lock'
-        ? access.withExclusiveLockAsync('resource', 'owned lock', async () => ++calls)
-        : access.replaceAtomicAsync(
+  test.each(['create', 'lock', 'replace'] as const)(
+    'Windows cached %s denies attestation drift during await',
+    async (mode) => {
+      if (process.platform !== 'win32') return;
+      const repositoryRoot = root(),
+        access = requireSafeRepositoryAccess(repositoryRoot);
+      await access.prepareExclusiveCreation();
+      writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
+      let calls = 0;
+      const pending = {
+        create: () => access.writeExclusiveAtomicAsync('created.txt', 'after', 'owned create'),
+        lock: () => access.withExclusiveLockAsync('resource', 'owned lock', async () => ++calls),
+        replace: () =>
+          access.replaceAtomicAsync(
             'payload.txt',
             createHash('sha256').update('before').digest('hex'),
             'after',
             'owned CAS',
-          );
-    queueMicrotask(() => {
-      packageReadGate.denied = true;
-    });
-    try {
-      await Promise.resolve(
-        expect(pending).rejects.toThrow(/fs-safe package (?:file is unsafe|attestation root boundary rejected)/),
-      );
-      expect(calls).toBe(0);
-      expect(readFileSync(path.join(repositoryRoot, 'payload.txt'), 'utf8')).toBe('before');
-      expect(existsSync(path.join(repositoryRoot, 'resource.lock'))).toBe(false);
-      expect(existsSync(path.join(repositoryRoot, 'payload.txt.cas.lock.lock'))).toBe(false);
-    } finally {
-      packageReadGate.denied = false;
-    }
-  });
+          ),
+      }[mode]();
+      queueMicrotask(() => {
+        packageReadGate.denied = true;
+      });
+      try {
+        await Promise.resolve(
+          expect(pending).rejects.toThrow(/fs-safe package (?:file is unsafe|attestation root boundary rejected)/),
+        );
+        expect(calls).toBe(0);
+        expect(readFileSync(path.join(repositoryRoot, 'payload.txt'), 'utf8')).toBe('before');
+        expect(existsSync(path.join(repositoryRoot, 'created.txt'))).toBe(false);
+        expect(existsSync(path.join(repositoryRoot, 'resource.lock'))).toBe(false);
+        expect(existsSync(path.join(repositoryRoot, 'payload.txt.cas.lock.lock'))).toBe(false);
+      } finally {
+        packageReadGate.denied = false;
+      }
+    },
+  );
 
-  test.each(['lock', 'replace'] as const)('Windows cached %s denies root replacement during await', async (mode) => {
-    if (process.platform !== 'win32') return;
-    const fixture = root(),
-      repositoryRoot = path.join(fixture, 'root'),
-      moved = path.join(fixture, 'moved');
-    mkdirSync(repositoryRoot);
-    writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
-    const access = requireSafeRepositoryAccess(repositoryRoot);
-    await access.prepareExclusiveCreation();
-    let calls = 0;
-    const pending =
-      mode === 'lock'
-        ? access.withExclusiveLockAsync('resource', 'owned root-race lock', async () => ++calls)
-        : access.replaceAtomicAsync(
+  test.each(['create', 'lock', 'replace'] as const)(
+    'Windows cached %s denies root replacement during await',
+    async (mode) => {
+      if (process.platform !== 'win32') return;
+      const fixture = root(),
+        repositoryRoot = path.join(fixture, 'root'),
+        moved = path.join(fixture, 'moved');
+      mkdirSync(repositoryRoot);
+      writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
+      const access = requireSafeRepositoryAccess(repositoryRoot);
+      await access.prepareExclusiveCreation();
+      let calls = 0;
+      const pending = {
+        create: () => access.writeExclusiveAtomicAsync('created.txt', 'after', 'owned root-race create'),
+        lock: () => access.withExclusiveLockAsync('resource', 'owned root-race lock', async () => ++calls),
+        replace: () =>
+          access.replaceAtomicAsync(
             'payload.txt',
             createHash('sha256').update('before').digest('hex'),
             'after',
             'owned root-race CAS',
-          );
-    queueMicrotask(() => {
-      expect(path.dirname(path.resolve(repositoryRoot))).toBe(fixture);
-      expect(path.dirname(path.resolve(moved))).toBe(fixture);
-      renameSync(repositoryRoot, moved);
-      mkdirSync(repositoryRoot);
-    });
-    await Promise.resolve(expect(pending).rejects.toThrow(/root.*(changed|identity)/));
-    expect(calls).toBe(0);
-    expect(readFileSync(path.join(moved, 'payload.txt'), 'utf8')).toBe('before');
-    for (const location of [repositoryRoot, moved]) {
-      expect(existsSync(path.join(location, 'resource.lock'))).toBe(false);
-      expect(existsSync(path.join(location, 'payload.txt.cas.lock.lock'))).toBe(false);
-    }
-    expect(existsSync(path.join(repositoryRoot, 'payload.txt'))).toBe(false);
-  });
+          ),
+      }[mode]();
+      queueMicrotask(() => {
+        expect(path.dirname(path.resolve(repositoryRoot))).toBe(fixture);
+        expect(path.dirname(path.resolve(moved))).toBe(fixture);
+        renameSync(repositoryRoot, moved);
+        mkdirSync(repositoryRoot);
+      });
+      await Promise.resolve(expect(pending).rejects.toThrow(/root.*(changed|identity)/));
+      expect(calls).toBe(0);
+      expect(readFileSync(path.join(moved, 'payload.txt'), 'utf8')).toBe('before');
+      for (const location of [repositoryRoot, moved]) {
+        expect(existsSync(path.join(location, 'created.txt'))).toBe(false);
+        expect(existsSync(path.join(location, 'resource.lock'))).toBe(false);
+        expect(existsSync(path.join(location, 'payload.txt.cas.lock.lock'))).toBe(false);
+      }
+      expect(existsSync(path.join(repositoryRoot, 'payload.txt'))).toBe(false);
+    },
+  );
 
   test.each(['deleted', 'identity'] as const)(
     'Windows missing %s lock is contention before callback entry',

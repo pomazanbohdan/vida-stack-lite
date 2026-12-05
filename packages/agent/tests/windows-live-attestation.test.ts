@@ -514,6 +514,41 @@ windowsTest('unit guard: each repeated qualified check reads current attested le
   });
 });
 
+windowsTest(
+  'unit guard: a prepared Windows root freshly attests each write boundary once',
+  async () => {
+    await withFixture(async (root) => {
+      const access = requireSafeRepositoryAccess(root);
+      await access.prepareExclusiveCreation();
+      const probe = instrumentAttestation('observe');
+      try {
+        await access.prepareExclusiveCreation();
+        const perAttestation = probe.observed().leafStats;
+        expect(perAttestation).toBeGreaterThan(0);
+
+        await access.writeExclusiveAtomicAsync('item', 'before', 'create item');
+        const afterCreate = probe.observed().leafStats;
+        const expectedHash = new Bun.CryptoHasher('sha256').update('before').digest('hex');
+        await access.replaceAtomicAsync('item', expectedHash, 'after', 'replace item');
+        const afterReplace = probe.observed().leafStats;
+        expect(await access.withExclusiveLockAsync('item', 'lock item', async () => 'locked')).toBe('locked');
+        const afterLock = probe.observed().leafStats;
+
+        expect({
+          create: (afterCreate - perAttestation) / perAttestation,
+          replace: (afterReplace - afterCreate) / perAttestation,
+          lock: (afterLock - afterReplace) / perAttestation,
+        }).toEqual({ create: 2, replace: 1, lock: 1 });
+        expect(realFs.readFileSync(path.join(root, 'item'), 'utf8')).toBe('after');
+        expect(realFs.readdirSync(root)).toEqual(['item']);
+      } finally {
+        probe.restore();
+      }
+    });
+  },
+  30_000,
+);
+
 windowsTest.each([
   'bytes',
   'short-eof',
