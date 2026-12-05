@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { cleanInitializationArguments } from '../bin/clean-init.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
-import { cliCommandEntrypoint } from '../bin/cli-metadata.ts';
+import { cliCommandEntrypoint, cliMetadataResult } from '../bin/cli-metadata.ts';
 import path from 'node:path';
 import { maintainedSourceInventory, standaloneDiscoveryFiles } from '../tooling/maintained-source-inventory.ts';
 
@@ -205,7 +205,12 @@ test('clean-init executor-model option is scoped to plan/apply with the supporte
 });
 
 test('clean-init is present in public command contracts and package dispatch', () => {
-  expect(cliCommandContracts['clean-init'].syntax).toContain('plan|inspect|apply|resume|retire');
+  const modes = ['plan', 'inspect', 'apply', 'resume', 'retire'];
+  expect(cliCommandContracts['clean-init'].syntax).toContain(modes.join('|'));
+  expect(cliMetadataResult(['clean-init', '--help'], {})).toMatchObject({ status: 'help', modes });
+  for (const mode of modes)
+    expect(cliMetadataResult(['clean-init', '--help', mode], {})).toMatchObject({ status: 'help', mode });
+  expect(() => cliMetadataResult(['clean-init', '--help', 'archive'], {})).toThrow('unsupported clean-init help mode');
   expect(cliCommandEntrypoint('clean-init')).toBe('clean-init.ts');
   expect(path.basename(cliCommandEntrypoint('clean-init'))).toBe('clean-init.ts');
 });

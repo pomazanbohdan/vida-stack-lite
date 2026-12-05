@@ -5,6 +5,8 @@ export function freezeCliDeclaration<T>(value: T): T {
   return Object.freeze(value);
 }
 
+export const cleanInitializationModes = Object.freeze(['plan', 'inspect', 'apply', 'resume', 'retire'] as const);
+
 export const cliCommandContracts = freezeCliDeclaration({
   run: {
     purpose: 'Run an admitted workflow or one supported task-source operation.',
@@ -69,7 +71,7 @@ export const cliCommandContracts = freezeCliDeclaration({
   },
   'clean-init': {
     purpose: 'Plan and inspect clean initialization, then apply, resume, or retire exact journaled state.',
-    syntax: 'vida-agent clean-init plan|inspect|apply|resume|retire <mode options>',
+    syntax: `vida-agent clean-init ${cleanInitializationModes.join('|')} <mode options>`,
     options: [
       { name: '--project-root', arity: 1, type: 'canonical-absolute-path', required: true },
       { name: '--repository', arity: 1, type: 'repository-id', requiredIn: 'plan|apply' },

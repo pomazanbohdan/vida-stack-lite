@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import path from 'node:path';
+import { cleanInitializationModes } from './cli-command-contracts.ts';
 import { projectMappings as validateProjectMappings } from './project-mapping-contract.ts';
 
 type Parsed =
@@ -29,16 +30,8 @@ type Parsed =
     };
 
 export function cleanInitializationArguments(args: readonly string[]): Parsed {
-  const candidate = args[0];
-  if (
-    candidate !== 'plan' &&
-    candidate !== 'inspect' &&
-    candidate !== 'apply' &&
-    candidate !== 'resume' &&
-    candidate !== 'retire'
-  )
-    throw Error('Invalid clean-init mode');
-  const mode = candidate;
+  const mode = cleanInitializationModes.find((candidate) => candidate === args[0]);
+  if (!mode) throw Error('Invalid clean-init mode');
   const scalar = new Map<string, string>();
   const mappings: string[] = [];
   const allowed =

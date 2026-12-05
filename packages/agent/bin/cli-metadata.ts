@@ -18,6 +18,7 @@ import {
   reconcileCommandHelp,
 } from './reconcile-cli-contracts.ts';
 import {
+  cleanInitializationModes,
   cliCommandContracts,
   cliCommandNames,
   cliCommandSet,
@@ -137,7 +138,7 @@ function availableModesFor(canonical: string, nested: string | undefined) {
         : canonical === 'run'
           ? ['task-source', ...runSpecialSelectors]
           : canonical === 'clean-init'
-            ? ['plan', 'inspect']
+            ? [...cleanInitializationModes]
             : [];
   if (nested && !modes.includes(nested)) throw Error(`unsupported ${canonical} help mode`);
   return modes;
