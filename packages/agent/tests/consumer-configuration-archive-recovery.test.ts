@@ -2,17 +2,15 @@ import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import * as initializationCore from '../bin/init-core.ts';
+import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
+import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { captureConsumerConfiguration } from '../bin/init-configuration.ts';
 import {
   applyConsumerConfiguration,
   resumeConsumerConfiguration,
   validateConsumerConfigurationOperation,
 } from '../bin/consumer-configuration-operation.ts';
-
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 async function scenario(move: boolean): Promise<void> {
   const deadline = performance.now() + 30000;
@@ -22,7 +20,8 @@ async function scenario(move: boolean): Promise<void> {
     await mkdir(path.join(root, 'old/nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
     const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
-    await initializeProjectFromBundle(initial, packageRoot);
+    const { config: initializedConfig } = writeLegacyConfigurationFixture(initial);
+    writeControlledRuntimeInitializationReceipt(root, initializedConfig);
     await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
     const request = move
       ? { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] }

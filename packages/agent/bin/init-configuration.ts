@@ -564,7 +564,7 @@ function capture(
         : []),
     ]),
   ].sort();
-  const packageBinding = packagePaths.map((entry) => [entry, digest(ctx.readPackageBytes(entry))]);
+  const packageBinding = ctx.readPackageBinding(packagePaths);
   if (
     view.fileExists('.agent/runtime-initialization.pending.v1.json', 'pending initialization') ||
     outputs.some(

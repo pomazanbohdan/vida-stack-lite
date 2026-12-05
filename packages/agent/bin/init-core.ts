@@ -352,6 +352,21 @@ export function initializationObservationContext(request: {
     assertProjectDirectory: (root: string) => context.access.assertDirectory(root, 'configured project root'),
     projectDirectoryIdentity: (root: string) => context.access.directoryIdentity(root, 'configured project root'),
     readPackageBytes: (target: string) => context.packageAccess.readBytes(target, 'executing package resource'),
+    readPackageBinding: (paths: readonly string[]): readonly (readonly [string, string])[] => {
+      const packageReader = requireRuntimeModule(runtimeConfig);
+      const observe = (reader: SafeRepositoryAccess) =>
+        paths.map(
+          (entry) =>
+            [
+              entry,
+              hash(packageReader.readRuntimePackageResourceBytes(reader, entry, 'executing package resource')),
+            ] as const,
+        );
+      const withRoot = context.packageAccess.readVerifiedCaptureBytes?.withRoot;
+      return withRoot
+        ? withRoot((read) => observe({ ...context.packageAccess, readVerifiedCaptureBytes: read }))
+        : observe(context.packageAccess);
+    },
     packageCodePaths: () =>
       requireRuntimeModule(runtimeConfig)
         .runtimePackageCodePaths('runtime-package', context.packageAccess)

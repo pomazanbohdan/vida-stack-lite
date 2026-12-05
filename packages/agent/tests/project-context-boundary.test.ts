@@ -42,7 +42,7 @@ import {
   type PathProfileKey,
   type PathProfileOverride,
 } from '../src/config/runtime-config.ts';
-import { initializationObservationContext } from '../bin/init-core.ts';
+import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -75,27 +75,13 @@ function ensureBoundaryFixture(): void {
   try {
     mkdirSync(path.join(root, 'products', projectId), { recursive: true });
     mkdirSync(path.join(root, 'products', secondProjectId), { recursive: true });
-    const initialization = expectReturned(() =>
-      initializationObservationContext({
-        projectRoot: root,
-        repository: 'project-context-fixture',
-        projectMappings: [`${projectId}=products/${projectId}`, `${secondProjectId}=products/${secondProjectId}`],
-      }),
-    );
-    const generated = expectReturned(initialization.defaultConfig);
-    runtimeConfigPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    initialRuntimeConfig = JSON.stringify(generated) + '\n';
-    writeFileSync(path.join(root, generated.repository.policy), '# Fixture instructions\n');
-    writeFileSync(path.join(root, generated.repository.sidecar), '# Fixture source map\n');
-    writeFileSync(runtimeConfigPath, initialRuntimeConfig);
-    const policyPath = path.join(root, generated.paths.defaults.documentation_policy_path);
-    const policy = initialization
-      .readPackageBytes('templates/documentation-policy.template.v1.json')
-      .toString('utf8')
-      .replaceAll('{{REPOSITORY}}', generated.repository.repository_id)
-      .replace('{{CREATED_AT}}', '1970-01-01T00:00:00.000Z');
-    mkdirSync(path.dirname(policyPath), { recursive: true });
-    writeFileSync(policyPath, policy);
+    const fixture = writeLegacyConfigurationFixture({
+      projectRoot: root,
+      repository: 'project-context-fixture',
+      projectMappings: [`${projectId}=products/${projectId}`, `${secondProjectId}=products/${secondProjectId}`],
+    });
+    runtimeConfigPath = fixture.configPath;
+    initialRuntimeConfig = fixture.configText;
     mkdirSync(path.join(root, '.agent', 'work'), { recursive: true });
     config = legacyFixture(expectReturned(() => loadRuntimeConfig(root)));
     project = expectReturned(() => loadProjectContext(root, config, config.repository.repository_id, projectId));
