@@ -41,7 +41,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 **P1 · повторні читання прибрано в Source.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
 
 1. Прив’язати перевірений Source до нативної поставки через чинного власника.
-2. Виміряти retained memory. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення.
+2. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення. У трьох Linux-повторах для кожного розміру після завершення звільнення й GC проба не виявила живих декодованих Work у кандидата.
 3. Локалізувати Linux stale-retry timeout при чинному ліміті. Звірити ширші тести з контрольним baseline.
 4. Після розв’язання цієї роботи окремо розглянути повторні history-table reads і recovery identity guard.
 
