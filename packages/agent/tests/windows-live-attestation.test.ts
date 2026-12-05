@@ -183,19 +183,22 @@ windowsTest('Windows read-only path denies disabled, foreign and changed live bi
   });
 });
 
+function windowsCacheKey(require: ReturnType<typeof createRequire>, which: 'js' | 'native'): string {
+  const packageRoot = path.resolve(path.dirname(realpathSync(require.resolve('@openclaw/fs-safe'))), '..');
+  const jsKey = require.resolve(path.join(packageRoot, 'dist', 'native.js'));
+  return which === 'js' ? jsKey : realpathSync(createRequire(jsKey).resolve('@openclaw/fs-safe-win32-x64-msvc'));
+}
+
 windowsTest.each(['js', 'native'] as const)(
-  'read-only path denies missing or replaced %s cache entries without loading',
+  'Windows capture and creation deny missing or replaced %s cache entries without loading',
   async (which) => {
     await withFixture(async (root) => {
       realFs.writeFileSync(path.join(root, 'value'), 'preserved');
       const access = requireSafeRepositoryAccess(root);
+      const creator = await access.prepareExclusiveCreation();
       expect(access.readText('value', 'baseline')).toBe('preserved');
       const require = createRequire(import.meta.url);
-      const packageRoot = path.resolve(path.dirname(realpathSync(require.resolve('@openclaw/fs-safe'))), '..');
-      const jsKey = require.resolve(path.join(packageRoot, 'dist', 'native.js'));
-      const nativeRequire = createRequire(jsKey);
-      const nativeKey = realpathSync(nativeRequire.resolve('@openclaw/fs-safe-win32-x64-msvc'));
-      const key = which === 'js' ? jsKey : nativeKey;
+      const key = windowsCacheKey(require, which);
       const original = require.cache[key];
       if (!original) throw new Error('Qualified module cache entry unavailable');
       const replacement = { ...original };
@@ -203,12 +206,21 @@ windowsTest.each(['js', 'native'] as const)(
         delete require.cache[key];
         expect(() => access.readBytes('value', 'missing cache')).toThrow();
         expect(require.cache[key]).toBeUndefined();
+        await Promise.resolve(
+          expect(creator.writeExclusive('missing', 'denied bytes', 'missing cache')).rejects.toThrow(),
+        );
+        expect(require.cache[key]).toBeUndefined();
         require.cache[key] = replacement;
         expect(() => access.readBytes('value', 'replaced cache')).toThrow();
+        expect(require.cache[key]).toBe(replacement);
+        await Promise.resolve(
+          expect(creator.writeExclusive('replaced', 'denied bytes', 'replaced cache')).rejects.toThrow(),
+        );
         expect(require.cache[key]).toBe(replacement);
       } finally {
         require.cache[key] = original;
       }
+      expect(realFs.readdirSync(root)).toEqual(['value']);
       expect(access.readText('value', 'restored cache')).toBe('preserved');
     });
   },
@@ -244,6 +256,42 @@ windowsTest('unit guard: read-only module validation never invokes an accessor d
   });
 });
 
+windowsTest('Windows qualified operations reject an accessor in place of a native method', async () => {
+  await withFixture(async (root) => {
+    realFs.writeFileSync(path.join(root, 'value'), 'preserved');
+    const access = requireSafeRepositoryAccess(root);
+    const creator = await access.prepareExclusiveCreation();
+    const binding = nativeModule().getNativeBinding();
+    if (!binding) throw new Error('Native binding unavailable');
+    const open = binding.openBeneath;
+    const original = Object.getOwnPropertyDescriptor(binding, 'openBeneath');
+    if (!original?.configurable || original.value !== open) throw new Error('Expected a native data method');
+    let calls = 0;
+    Object.defineProperty(binding, 'openBeneath', {
+      configurable: original.configurable,
+      enumerable: original.enumerable === true,
+      get() {
+        calls++;
+        return open;
+      },
+    });
+    try {
+      const outcomes = await Promise.allSettled([
+        Promise.resolve().then(() => access.readText('value', 'accessor capture')),
+        creator.writeExclusive('denied', 'new value', 'accessor create'),
+      ]);
+      expect({ statuses: outcomes.map(({ status }) => status), calls }).toEqual({
+        statuses: ['rejected', 'rejected'],
+        calls: 0,
+      });
+      expect(realFs.readdirSync(root)).toEqual(['value']);
+    } finally {
+      Object.defineProperty(binding, 'openBeneath', original);
+    }
+    expect(access.readText('value', 'restored native method')).toBe('preserved');
+  });
+});
+
 windowsTest('unchanged qualified package supports repeated live creation checks', async () => {
   await withFixture(async (root) => {
     const access = requireSafeRepositoryAccess(root);
@@ -276,7 +324,7 @@ windowsTest('foreign live binding is denied before its native reader is called',
     const accessor = spyOn(native, 'getNativeBinding').mockReturnValue(foreign);
     try {
       await Promise.resolve(expect(creator.writeExclusive('denied', 'data', 'foreign binding')).rejects.toThrow());
-      expect(accessor).toHaveBeenCalled();
+      expect(accessor).not.toHaveBeenCalled();
       expect(calls).toBe(0);
       expect(existsSync(path.join(root, 'denied'))).toBe(false);
     } finally {
@@ -332,10 +380,15 @@ type AttestationFault =
   | 'truncation'
   | 'oversize'
   | 'hardlink'
-  | 'parent-identity';
+  | 'parent-identity'
+  | 'stat-error';
 
 // Synthetic metadata and read faults exercise guards, not physical Windows race containment.
-function instrumentAttestation(fault: AttestationFault, fixture?: { root: string; relative: string }) {
+function instrumentAttestation(
+  fault: AttestationFault,
+  fixture?: { root: string; relative: string },
+  onLeafRead?: () => void,
+) {
   const require = createRequire(import.meta.url);
   const packageRoot =
     fixture?.root ?? path.resolve(path.dirname(realpathSync(require.resolve('@openclaw/fs-safe'))), '..');
@@ -371,7 +424,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
         return Reflect.get(target, property, receiver);
       },
     });
-  activeFstat = new Proxy(realFstat, {
+  const probeFstat = new Proxy(realFstat, {
     apply(target, receiver, args): unknown {
       const value: unknown = Reflect.apply(target, receiver, args);
       if (
@@ -386,6 +439,10 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
         return value;
       leafFd = args[0];
       leafStats++;
+      if (fault === 'stat-error') {
+        injected = true;
+        throw new Error('injected leaf metadata failure');
+      }
       if (fault === 'hardlink') return modify(value, 'nlink');
       if (fault === 'oversize' || ((fault === 'growth' || fault === 'truncation') && leafStats === 2))
         return modify(value, 'size');
@@ -393,7 +450,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
       return value;
     },
   });
-  activeLstat = new Proxy(realLstat, {
+  const probeLstat = new Proxy(realLstat, {
     apply(target, receiver, args): unknown {
       const value: unknown = Reflect.apply(target, receiver, args);
       if (leafFd === undefined || !isBigStats(value) || typeof args[0] !== 'string') return value;
@@ -405,7 +462,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
       return value;
     },
   });
-  activeRead = new Proxy(realRead, {
+  const probeRead = new Proxy(realRead, {
     apply(target, receiver, args): unknown {
       if (leafFd !== undefined && args[0] === leafFd) {
         reads++;
@@ -414,6 +471,7 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
           return 0;
         }
         const result: unknown = Reflect.apply(target, receiver, args);
+        onLeafRead?.();
         if (
           fault === 'bytes' &&
           !injected &&
@@ -430,12 +488,15 @@ function instrumentAttestation(fault: AttestationFault, fixture?: { root: string
       return Reflect.apply(target, receiver, args);
     },
   });
+  activeFstat = probeFstat;
+  activeLstat = probeLstat;
+  activeRead = probeRead;
   return {
     observed: () => ({ leafFd, leafStats, reads, injected, directoryFds: [...directoryFds] }),
     restore: () => {
-      activeRead = realRead;
-      activeLstat = realLstat;
-      activeFstat = realFstat;
+      if (activeRead === probeRead) activeRead = realRead;
+      if (activeLstat === probeLstat) activeLstat = realLstat;
+      if (activeFstat === probeFstat) activeFstat = realFstat;
     },
   };
 }
@@ -498,6 +559,34 @@ windowsTest(
   },
 );
 
+windowsTest('Windows mutation refuses native cache loss during package attestation', async () => {
+  await withFixture(async (root) => {
+    const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
+    const require = createRequire(import.meta.url);
+    const key = windowsCacheKey(require, 'native');
+    const original = require.cache[key];
+    if (!original) throw new Error('Qualified native cache entry unavailable');
+    let removed = false;
+    const probe = instrumentAttestation('observe', undefined, () => {
+      if (removed) return;
+      delete require.cache[key];
+      removed = true;
+    });
+    try {
+      await Promise.resolve(
+        expect(creator.writeExclusive('denied', 'new value', 'during cache loss')).rejects.toThrow(),
+      );
+      expect(removed).toBe(true);
+      expect(probe.observed().reads).toBeGreaterThan(0);
+      expect(require.cache[key]).toBeUndefined();
+      expect(realFs.readdirSync(root)).toEqual([]);
+    } finally {
+      probe.restore();
+      require.cache[key] = original;
+    }
+  });
+});
+
 windowsTest('unit guard: each repeated qualified check reads current attested leaf bytes', async () => {
   await withFixture(async (root) => {
     const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
@@ -513,6 +602,83 @@ windowsTest('unit guard: each repeated qualified check reads current attested le
     }
   });
 });
+
+windowsTest('restoring an earlier Windows probe preserves the active fixture fault', async () => {
+  await withFixture(async (root) => {
+    realFs.writeFileSync(path.join(root, 'item'), 'preserved');
+    const access = requireSafeRepositoryAccess(root);
+    const earlier = instrumentAttestation('observe', { root, relative: 'item' });
+    const current = instrumentAttestation('stat-error', { root, relative: 'item' });
+    try {
+      earlier.restore();
+      expect(() => access.readCapturedBytes('item', 'current fixture fault')).toThrow('injected leaf metadata failure');
+      expect(current.observed().injected).toBe(true);
+    } finally {
+      current.restore();
+      earlier.restore();
+    }
+    expect(access.readText('item', 'after fixture restore')).toBe('preserved');
+  });
+});
+
+windowsTest('Windows CAS closes the target descriptor when metadata capture fails', async () => {
+  await withFixture(async (root) => {
+    const access = requireSafeRepositoryAccess(root);
+    realFs.writeFileSync(path.join(root, 'item'), 'before');
+    const expected = new Bun.CryptoHasher('sha256').update('before').digest('hex');
+    const probe = instrumentAttestation('stat-error', { root, relative: 'item' });
+    try {
+      await Promise.resolve(
+        expect(access.replaceAtomicAsync('item', expected, 'after', 'replace item')).rejects.toThrow(
+          'injected leaf metadata failure',
+        ),
+      );
+    } finally {
+      probe.restore();
+    }
+    const { injected, leafFd } = probe.observed();
+    expect(injected).toBe(true);
+    if (leafFd === undefined) throw new Error('Fixture leaf FD was not observed');
+    expect(() => realFstat(leafFd)).toThrow();
+    expect(realFs.readFileSync(path.join(root, 'item'), 'utf8')).toBe('before');
+    expect(realFs.readdirSync(root)).toEqual(['item']);
+  });
+});
+
+windowsTest(
+  'unit guard: a prepared Windows root freshly attests each write boundary once',
+  async () => {
+    await withFixture(async (root) => {
+      const access = requireSafeRepositoryAccess(root);
+      await access.prepareExclusiveCreation();
+      const probe = instrumentAttestation('observe');
+      try {
+        await access.prepareExclusiveCreation();
+        const perAttestation = probe.observed().leafStats;
+        expect(perAttestation).toBeGreaterThan(0);
+
+        await access.writeExclusiveAtomicAsync('item', 'before', 'create item');
+        const afterCreate = probe.observed().leafStats;
+        const expectedHash = new Bun.CryptoHasher('sha256').update('before').digest('hex');
+        await access.replaceAtomicAsync('item', expectedHash, 'after', 'replace item');
+        const afterReplace = probe.observed().leafStats;
+        expect(await access.withExclusiveLockAsync('item', 'lock item', async () => 'locked')).toBe('locked');
+        const afterLock = probe.observed().leafStats;
+
+        expect({
+          create: (afterCreate - perAttestation) / perAttestation,
+          replace: (afterReplace - afterCreate) / perAttestation,
+          lock: (afterLock - afterReplace) / perAttestation,
+        }).toEqual({ create: 2, replace: 1, lock: 1 });
+        expect(realFs.readFileSync(path.join(root, 'item'), 'utf8')).toBe('after');
+        expect(realFs.readdirSync(root)).toEqual(['item']);
+      } finally {
+        probe.restore();
+      }
+    });
+  },
+  30_000,
+);
 
 windowsTest.each([
   'bytes',

@@ -358,29 +358,32 @@ local vertical slice and its own decision.
 
 ## Current delivery state
 
-GitHub lists v0.1.28 as the current published release with nine assets.
-The tag resolves to `555bb9f5e3d900901266f906d946c9e4fa8892d9`.
-[GitHub release](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.28) ·
-[Source commit](https://github.com/pomazanbohdan/vida-stack-lite/commit/555bb9f5e3d900901266f906d946c9e4fa8892d9)
+GitHub published [v0.1.29](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.29)
+from `1d9ff9337a46de4153382f41c16f45d5ef13c8d0` with nine assets. The first
+[CI attempt](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/47502351499/attempts/1)
+passed Linux release assurance and both native builds. Its publisher left a
+matching empty draft before the release list returned it. The
+[publisher retry](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/47502351499/attempts/2)
+reused both original artifacts and passed publication and external Linux
+installation. The Windows producer took 132 s, including 53 s in `native-build`.
 
-The effective Windows executable reports runtime 0.1.28 and matches the
-published Windows asset SHA-256
-`b77104e5cdda7a4275077c839f8b21791431513abfca8e026282abf29d94fcf6`.
-The current WorkItem changes follow the published Source commit and still
-require qualification and attributable user acceptance on the delivered
-candidate. The readback is recorded in
-`.agent/work/task6-workitem-counter-20261203/task6-current-delivery-readback-20261204.json`.
+The maintained installer updated the effective Windows command to v0.1.29 in
+20.436 s. It verified the executable against the published SHA-256
+`76e739fca0dcb5ff7ece6c446ecfba6f004380f0457534850ddfba65535893f2`
+and recorded completed cleanup. [Publication readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-verified.json) ·
+[Windows receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/install-verified.json)
 
-The WorkItem candidate checks the target's captured record bytes again before
-journal creation. If the record changed during planning, the operation leaves
-the edit in place. A fresh retry uses the new record. Linux passed 22 recovery
-cases and 12 store cases. Windows passed both record-drift checks and the
-completed-history retry.
-
-Current Source exposes the [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
-over the existing product store. Public `init` supplies the repository
-and product binding. The command uses the existing journal for changes
-and recovery. This Source increment still needs native delivery.
+The installed [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
+inspected the Agent store. The installed command resolved all six lifecycle
+instruction paths. [Installed readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/work-item-live-result.json)
+`VIDA-AGENT-BUG-1` covers the release-list delay reproduced in the first
+publication attempt. The Source correction passed all 90 publisher tests
+and awaits delivery. [WorkItem receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-recovery-work-item-relative.stdout) ·
+[Publisher checks](../../../.agent/work/task6-workitem-counter-20261203/publisher-list-recovery-r55/publication-suite.stderr)
+Later WorkItem and Host maintenance fixes are verified in local Source and await
+their own delivery. [Source evidence](../../../.agent/work/task6-workitem-counter-20261203/WORK.md)
+Numeric qualification, the ordinary Task 6 cycle and attributable user Runtime
+acceptance remain open.
 
 ### Retained v0.1.21 delivery evidence
 

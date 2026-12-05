@@ -191,6 +191,20 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-bun-cli-public-entrypoints.json',
     },
     {
+      name: 'bun-work-items',
+      environment: 'bun',
+      sources: ['bin/work-item.ts', 'src/work-items/catalog.ts', 'src/work-items/key.ts', 'src/work-items/store.ts'],
+      tests: [
+        'tests/work-item-cli.test.ts',
+        'tests/local-work-item-fixture-custody.test.ts',
+        'tests/local-work-item-hardening.test.ts',
+        'tests/local-work-item-recovery.test.ts',
+        'tests/local-work-item-store.test.ts',
+        'tests/work-item-catalog.test.ts',
+      ],
+      report: 'mutation-bun-work-items.json',
+    },
+    {
       name: 'bun-cli-toolchain',
       environment: 'bun',
       sources: ['bin/bun.ts'],

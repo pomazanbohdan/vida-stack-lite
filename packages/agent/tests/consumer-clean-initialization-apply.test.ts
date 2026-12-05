@@ -627,6 +627,54 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     for (const [relative, bytes] of before) expect(readFileSync(path.join(fixture.root, relative))).toEqual(bytes);
     expect(owner.inspectConsumerCleanInitialization(fixture.root).status).toBe('planned');
     expect(published.status).toBe('planned');
+
+    const changedPending = Buffer.concat([pending, Buffer.from('\n')]);
+    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+    let pendingChanged = false;
+    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+      const access = originalRequire(root);
+      const capture = access.readVerifiedCaptureBytes;
+      if (root !== fixture.root || !capture) return access;
+      return {
+        ...access,
+        readVerifiedCaptureBytes(target, label, limit) {
+          const bytes = capture(target, label, limit);
+          if (!pendingChanged && label === 'clean initialization input') {
+            writeFileSync(path.join(fixture.root, pendingPath), changedPending);
+            pendingChanged = true;
+          }
+          return bytes;
+        },
+      };
+    });
+    try {
+      await Promise.resolve(
+        expect(
+          owner.resumeConsumerCleanInitialization({
+            repositoryRoot: fixture.root,
+            operationId: fresh.operation.operation_id,
+            planBinding: fresh.operation.binding,
+            expectedState: published.expectedState,
+            authorization: { ...acceptedInput.authorization, action: 'resume' },
+          }),
+        ).rejects.toThrow(),
+      );
+    } finally {
+      accessSpy.mockRestore();
+    }
+    assertBudget();
+    expect(pendingChanged).toBe(true);
+    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(changedPending);
+    expect(existsSync(path.join(fixture.root, fresh.operation.archive_root))).toBe(false);
+    expect(
+      await readFence(
+        fixture.root,
+        fixture.hostRelative,
+        fixture.workspaceId,
+        fresh.operation.operation_id,
+        changedPending,
+      ),
+    ).toBeNull();
   } catch (error) {
     failed = true;
     failure = error;
@@ -1196,9 +1244,10 @@ test('publication refuses a legacy runtime-initialization owner unchanged', asyn
 test('publication refuses an unknown pending owner unchanged', async () =>
   assertPublicationRefusesPending(() => ({ relative: pendingPath, bytes: Buffer.from('unknown pending owner\n') })));
 
-test.skipIf(process.platform !== 'win32')(
+test(
   'clean-init refuses pending publication while a profile operation holds Host maintenance',
   async () => {
+    const startedAt = performance.now();
     const owner = await loadOperationOwner();
     if (!owner) throw new Error('Clean initialization operation is unavailable');
     const fixture = await makeFixture();
@@ -1248,6 +1297,7 @@ test.skipIf(process.platform !== 'win32')(
         ),
       );
       expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
+      assertCleanInitCaseWithinBudget(startedAt, 'held Host fence publication refusal');
       passed = true;
     } finally {
       await finishFixture(fixture.root, passed);

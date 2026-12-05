@@ -301,63 +301,71 @@ function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
   );
   return [undefined, binding][Number(available)];
 }
+const windowsNativeMethods = [
+  'renameNoReplace',
+  'renameReplace',
+  'openBeneath',
+  'mkdirBeneath',
+  'fstatIdentity',
+  'sha256File',
+] as const satisfies readonly (keyof WindowsNativeBinding)[];
+
+function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly unknown[] {
+  return windowsNativeMethods.map((key): unknown => Object.getOwnPropertyDescriptor(binding, key)?.value);
+}
+
 let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
 let qualifiedWindowsMethods: readonly unknown[] | undefined;
-let qualifiedWindowsModules:
-  | {
-      readonly jsKey: string;
-      readonly nativeKey: string;
-      readonly jsEntry: NodeModule;
-      readonly nativeEntry: NodeModule;
-      readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
-      readonly getter: () => WindowsNativeBinding | undefined;
-    }
-  | undefined;
+interface QualifiedWindowsModules {
+  readonly jsKey: string;
+  readonly nativeKey: string;
+  readonly jsEntry: NodeModule;
+  readonly nativeEntry: NodeModule;
+  readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
+  readonly getter: () => WindowsNativeBinding | undefined;
+}
+let qualifiedWindowsModules: QualifiedWindowsModules | undefined;
+
+function windowsModuleEntriesCurrent(modules: QualifiedWindowsModules): boolean {
+  return (
+    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
+    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
+    modules.jsEntry.exports === modules.exports &&
+    modules.nativeEntry.exports === qualifiedWindowsBinding &&
+    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter
+  );
+}
+
+function matchesWindowsNativeBinding(
+  binding: WindowsNativeBinding,
+  modules: QualifiedWindowsModules | undefined,
+): boolean {
+  if (modules === undefined) return matchesAttestedNativeBinding(binding, true);
+  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+  return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
+}
+
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
+  const expectedMethods = qualifiedWindowsMethods;
   if (
     !fsSafePackageAttested ||
     process.platform !== 'win32' ||
     getFsSafeNativeConfig().mode === 'off' ||
     !qualifiedWindowsBinding ||
-    !qualifiedWindowsMethods ||
+    !expectedMethods ||
     !qualifiedWindowsModules
   )
     return undefined;
   const modules = qualifiedWindowsModules;
-  const current = () =>
-    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
-    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
-    modules.jsEntry.exports === modules.exports &&
-    modules.nativeEntry.exports === qualifiedWindowsBinding &&
-    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter;
-  if (!current()) return undefined;
+  if (!windowsModuleEntriesCurrent(modules)) return undefined;
   const binding = modules.getter.call(modules.exports);
   if (!binding || binding !== qualifiedWindowsBinding) return undefined;
-  const methods = [
-    binding.renameNoReplace,
-    binding.renameReplace,
-    binding.openBeneath,
-    binding.mkdirBeneath,
-    binding.fstatIdentity,
-    binding.sha256File,
-  ];
   if (
-    methods.some((method, index) => typeof method !== 'function' || method !== qualifiedWindowsMethods![index]) ||
-    !current() ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
+    !windowsModuleEntriesCurrent(modules) ||
     getFsSafeNativeConfig().mode === 'off' ||
-    methods.some(
-      (method, index) =>
-        method !==
-        [
-          binding.renameNoReplace,
-          binding.renameReplace,
-          binding.openBeneath,
-          binding.mkdirBeneath,
-          binding.fstatIdentity,
-          binding.sha256File,
-        ][index],
-    ) ||
-    !current() ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
+    !windowsModuleEntriesCurrent(modules) ||
     getFsSafeNativeConfig().mode === 'off'
   )
     return undefined;
@@ -366,26 +374,25 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
-  const nativeModule = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as {
-    getNativeBinding?: () => WindowsNativeBinding | undefined;
-  };
-  const getter = nativeModule.getNativeBinding;
-  const binding = getter?.call(nativeModule);
-  const methods = [
-    binding?.renameNoReplace,
-    binding?.renameReplace,
-    binding?.openBeneath,
-    binding?.mkdirBeneath,
-    binding?.fstatIdentity,
-    binding?.sha256File,
-  ];
-  if (!binding || methods.some((method) => typeof method !== 'function')) return undefined;
+  const modules = qualifiedWindowsModules;
+  if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+  const nativeModule =
+    modules?.exports ??
+    (moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as QualifiedWindowsModules['exports']);
+  const getter =
+    modules?.getter ??
+    (Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value as typeof nativeModule.getNativeBinding);
+  if (typeof getter !== 'function') return undefined;
+  const binding = getter.call(nativeModule);
+  if (!binding) return undefined;
+  const methods = windowsNativeMethodValues(binding);
+  if (methods.some((method) => typeof method !== 'function')) return undefined;
   if (
     qualifiedWindowsBinding &&
     (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
   )
     return undefined;
-  if (qualifiedWindowsBinding && !matchesAttestedNativeBinding(binding, true)) return undefined;
+  if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
   const packageStillAttested =
     expected !== undefined &&
@@ -397,19 +404,9 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (
     !packageStillAttested ||
     getFsSafeNativeConfig().mode === 'off' ||
-    !matchesAttestedNativeBinding(binding, true) ||
-    methods.some(
-      (method, index) =>
-        method !==
-        [
-          binding.renameNoReplace,
-          binding.renameReplace,
-          binding.openBeneath,
-          binding.mkdirBeneath,
-          binding.fstatIdentity,
-          binding.sha256File,
-        ][index],
-    )
+    !matchesWindowsNativeBinding(binding, modules) ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
+    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
   )
     return undefined;
   if (!qualifiedWindowsBinding) {
@@ -421,7 +418,6 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
       const jsEntry = moduleRequire.cache[jsKey];
       const nativeEntry = moduleRequire.cache[nativeKey];
       if (
-        getter &&
         Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
         jsEntry?.exports === nativeModule &&
         nativeEntry?.exports === binding
@@ -3207,8 +3203,9 @@ function windowsReplaceAtomicUnlocked(
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_RDONLY),
     ).fd;
-    const currentIdentity = fstatSync(currentFd, { bigint: true });
+    let currentIdentity: BigIntStats;
     try {
+      currentIdentity = fstatSync(currentFd, { bigint: true });
       reject(
         !currentIdentity.isFile() || currentIdentity.nlink !== 1n,
         label + ' target must be a regular single-link file',
@@ -3229,9 +3226,10 @@ function windowsReplaceAtomicUnlocked(
       !stagedIdentity.isFile() || stagedIdentity.nlink !== 1n,
       label + ' staging must be a regular single-link file',
     );
-    for (const [name, identity, expected] of [
-      [opened.basename, currentIdentity, expectedHash],
-      [tempName, stagedIdentity, rawHash(bytes)],
+    const inputChanged = label + ' replacement input identity or content changed';
+    for (const [name, identity] of [
+      [opened.basename, currentIdentity],
+      [tempName, stagedIdentity],
     ] as const) {
       const fd = windowsNativeBinding!.openBeneath(
         opened.parentFd,
@@ -3241,13 +3239,12 @@ function windowsReplaceAtomicUnlocked(
       try {
         const actual = fstatSync(fd, { bigint: true });
         reject(
-          !actual.isFile() ||
-            actual.nlink !== 1n ||
-            actual.dev !== identity.dev ||
-            actual.ino !== identity.ino ||
-            rawHash(readBoundedBuffer(fd, label)) !== expected,
-          label + ' replacement input identity or content changed',
+          !actual.isFile() || actual.nlink !== 1n || actual.dev !== identity.dev || actual.ino !== identity.ino,
+          inputChanged,
         );
+        const observed = readBoundedBuffer(fd, label);
+        const matches = name === tempName ? observed.equals(bytes) : rawHash(observed) === expectedHash;
+        reject(!matches, inputChanged);
       } finally {
         closeQuietly(fd);
       }
@@ -3272,7 +3269,7 @@ function windowsReplaceAtomicUnlocked(
             resultIdentity.nlink !== 1n ||
             resultIdentity.dev !== stagedIdentity.dev ||
             resultIdentity.ino !== stagedIdentity.ino ||
-            rawHash(readBoundedBuffer(resultFd, label)) !== rawHash(bytes),
+            !readBoundedBuffer(resultFd, label).equals(bytes),
           label + ' replacement verification failed',
         );
       } finally {
@@ -3973,7 +3970,6 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
       reject(!windowsNativeBinding, label + ' requires the pinned native atomic create provider');
-      checkCreateCapability();
       const opened = await createHandle();
       const relative = checkParents(target, label);
       assertFsSafeNativeCreateEnabled(label);
@@ -3986,14 +3982,14 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     replaceAtomic: (target, expectedHash, contents, label) =>
       windowsReplaceAtomic(root, target, expectedHash, contents, label),
     replaceAtomicAsync: async (target, expectedHash, contents, label) => {
-      checkCreateCapability();
+      assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
       return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened);
     },
     withExclusiveLock: (target, label, operation) => windowsWithExclusiveLock(root, target, label, operation),
     withExclusiveLockAsync: async (target, label, operation) => {
-      checkCreateCapability();
+      assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
       return windowsWithExclusiveLockAsync(root, target, label, operation, opened);

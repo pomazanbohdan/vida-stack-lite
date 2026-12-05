@@ -92,6 +92,7 @@ class MemoryGitHub implements PublicationAPI {
   readonly releases: StoredRelease[] = [];
   readonly mutations: string[] = [];
   readonly unrelatedReleases: unknown[] = [];
+  readonly draftListingWaits: number[] = [];
   nextAssetId = 500;
   failAfter: string | null = null;
   malformedDraft = false;
@@ -235,7 +236,10 @@ class DelayedDraftGitHub extends MemoryGitHub {
   draftLists = 0;
   exactReads = 0;
 
-  constructor(private readonly observation: DraftObservation = 'visible') {
+  constructor(
+    private readonly observation: DraftObservation = 'visible',
+    private readonly firstVisibleList = 2,
+  ) {
     super();
   }
 
@@ -248,7 +252,7 @@ class DelayedDraftGitHub extends MemoryGitHub {
     const draft = this.releases.find((release) => release.draft);
     if (method === 'GET' && suffix === '/releases?per_page=100' && draft && draft.assets.length === 0) {
       this.draftLists++;
-      if (this.draftLists === 1 || this.observation === 'unlisted') return [];
+      if (this.draftLists < this.firstVisibleList || this.observation === 'unlisted') return [];
       if (this.observation === 'duplicate') return [draft, { ...draft, id: 78 }];
       if (this.observation === 'tag-drift') {
         const ref = this.refs.get(draft.tag_name);
@@ -282,6 +286,10 @@ async function publish(
     api,
     identity,
     tagger_date: taggerDate,
+    waitForDraftListing: async (delayMs) => {
+      assert.deepEqual(api.mutations, ['POST /git/tags', 'POST /git/refs', 'POST /releases']);
+      api.draftListingWaits.push(delayMs);
+    },
     formAssets: async (existing) => {
       existingClaims.push(existing);
       return { producers: producers(), assets: formedAssets };
@@ -1455,8 +1463,24 @@ describe('GitHub release publication owner', () => {
     assert.equal(receipt.release_id, 77);
     assert.equal(api.draftLists, 2);
     assert.equal(api.exactReads, 1);
+    assert.deepEqual(api.draftListingWaits, []);
     assert.equal(api.mutations.filter((mutation) => mutation === 'POST /releases').length, 1);
     assert.equal(api.releases[0]?.assets.length, 2);
+    const snapshot = [...api.mutations];
+    assert.equal((await publish(api)).status, 'already-published');
+    assert.deepEqual(api.mutations, snapshot);
+  });
+
+  test('publishes the same draft when its list entry is delayed beyond the immediate readback', async () => {
+    const api = new DelayedDraftGitHub('visible', 7);
+    const receipt = await publish(api);
+    assert.equal(receipt.status, 'published');
+    assert.equal(receipt.release_id, 77);
+    assert.equal(api.draftLists, 7);
+    assert.equal(api.exactReads, 1);
+    assert.deepEqual(api.draftListingWaits, [1_000, 3_000, 8_000, 16_000, 32_000]);
+    assert.equal(api.mutations.filter((mutation) => mutation === 'POST /releases').length, 1);
+    assert.equal(api.releases[0]?.assets.length, contents.length);
     const snapshot = [...api.mutations];
     assert.equal((await publish(api)).status, 'already-published');
     assert.deepEqual(api.mutations, snapshot);
@@ -1470,12 +1494,15 @@ describe('GitHub release publication owner', () => {
     ['duplicate', 'release_list_ambiguous'],
     ['tag-drift', 'tag_changed_during_draft_readback'],
   ] as const)('refuses %s during delayed draft readback before uploading assets', async (observation, reason) => {
-    const api = new DelayedDraftGitHub(observation);
+    const lateConflict = observation === 'duplicate' || observation === 'tag-drift';
+    const api = new DelayedDraftGitHub(observation, lateConflict ? 7 : 2);
     await assert.rejects(
       () => publish(api),
       (error: unknown) => publicationFailureReason(error) === reason,
     );
     assert.equal(api.exactReads, 1);
+    const mustWait = lateConflict || observation === 'unlisted';
+    assert.deepEqual(api.draftListingWaits, mustWait ? [1_000, 3_000, 8_000, 16_000, 32_000] : []);
     assert.deepEqual(api.mutations, ['POST /git/tags', 'POST /git/refs', 'POST /releases']);
     assert.equal(api.releases.length, 1);
     assert.equal(api.releases[0]?.draft, true);

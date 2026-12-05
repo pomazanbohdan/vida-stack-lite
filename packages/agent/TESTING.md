@@ -2548,6 +2548,9 @@ same v1 in-memory model. Readers retain v1/v2 compatibility; publication uses v3
 Reject malformed, duplicated or unused entries, unresolved references, reordered
 or duplicate-path lists, and mismatched canonical list digests. Keep the existing
 32MiB read/publication limit and JSON-before-Markdown atomic recovery contract.
+The publisher flushes each staged file before rename. Windows uses the
+completed rename as the publication boundary. Linux also syncs the parent
+directory.
 Do not use an older controller that cannot read the current stored format.
 
 Root may use `repackContourProgressSnapshot(output)` from the maintained progress
@@ -3029,8 +3032,8 @@ product latency or numeric qualification.
 | a real Host reader blocks callback admission and leaves the exact fence and intent held |             45,000ms |
 
 `clean-init refuses pending publication while a profile operation holds Host maintenance`
-uses the Windows 45s fixture bound for both publication paths. Linux's
-baseline read-only root listing currently refuses before publication.
+uses the Windows 45s fixture bound and the Linux 5s default. Both publication
+paths must report the held Host fence and leave the pending intent absent.
 The two `profile configure` recovery/adoption cases and the two
 `public completed Source owner` cases use a 45-second whole-case bound for
 isolated Host setup, multiple entrypoint calls and exact replay. In the
@@ -3041,7 +3044,9 @@ deadlines and the five-second default remain in force.
 The named C3 case `clean-init reviewed publication binds approval and reports
 pristine intent as planned` has an explicit120000ms integration ceiling across
 fresh Host fixture setup, native plan/publication/refusal observations and owned
-close/retained-root recording. It occupies one of the four C3 coupled cases and
+close/retained-root recording. It also changes the approved pending bytes during
+inventory validation and checks that the rejected resume leaves the Host fence
+absent. It occupies one of the four C3 coupled cases and
 uses the existing120s complete-configuration precedent below; it does not qualify
 product latency. A single-case parent has150000ms including close/report reserve;
 at most two C3 coupled cases use270000ms. Other defaults, the four existing R8
@@ -4169,6 +4174,11 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after counter reservation                        | 30000ms |
 | native recovers create interrupted after record publication                         | 30000ms |
 | native recovers create interrupted after derived index publication                  | 30000ms |
+| native keeps WorkItem publication pending when the record changes during index repair | 30000ms |
+| native verifies the derived index before and after completing a WorkItem journal     | 30000ms |
+| native preserves the index when a completed peer record is missing during retry      | 45000ms |
+| native retains a pending journal when a completed peer disappears before index publication | 45000ms |
+| native refuses two creation journals that claim the same WorkItem                    | 45000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
 | native fences WorkItem drift during history index repair                            | 45000ms |
@@ -4209,6 +4219,30 @@ The after-record-publication control changes the caller's enabled types and
 access after the original native lock is acquired. Recovery must finish
 under that lock using the original validated binding and preserve the
 published record identity on exact retry.
+
+The pending index-repair control uses 1/2/1/2 M/R/W/F maxima. After real
+record publication and a lost acknowledgment, resume creates the index and
+observes a same-size record edit at that boundary. The edited record, exact
+pending journal and allocated counter are preserved. Restoring the record
+allows exact resume to finalize the same operation.
+
+The derived-index control changes the published index before journal completion.
+The operation returns reconciliation and retains its pending journal and edited
+index. A second edit after journal completion also returns reconciliation, with
+the applied journal retained. Exact resume repairs the index without allocating
+a new number, and an unchanged retry reads the index once.
+
+The peer-record controls move an existing record out of the store during
+completed retry and after a fresh record write. They preserve the index and
+completed journals, and the fresh operation keeps its journal pending.
+Restoring the peer lets exact resume recover the original allocation and index.
+A fresh operation reads the earlier creation journal once. An unchanged
+completed retry skips the earlier journal.
+
+The duplicate-creation control assigns a second journal to an existing UUID
+in a retained fixture. Inspection, a fresh create, index repair and a reserved
+retry require reconciliation. Quarantining the conflicting journal lets exact
+resume restore the index without advancing the allocation.
 
 The history index control reclassifies one WorkItem and changes the record
 during journal verification and again after an actual index repair. A
@@ -4271,6 +4305,12 @@ children attest counters for all five sources. The runner merges those counters
 with the Bun Test process counters in one report under the existing 300 s budget.
 The exact source and test allowlist lives in the CLI coverage collector.
 
+The declared `bun-work-items` contour uses those six test files and measures
+`bin/work-item.ts` and the three WorkItem library files. The same fourteen
+children enter through the snapshot's `bin/vida-agent.ts`. The collector
+requires matching module and tool digests for that launcher and reports
+counters for the four registered Sources.
+
 ### LocalWorkItem hardening controls
 
 Root's full-review Minor disposition adds the following finite controls in `tests/local-work-item-hardening.test.ts`. Existing22case allowances, the5000ms default and the300000ms numeric wall remain unchanged. These are ordinary behavior ceilings, not numeric admission.
@@ -4285,3 +4325,23 @@ Root's full-review Minor disposition adds the following finite controls in `test
 | native preserves a foreign root index without adoption | 1/1/1/0        | 15000ms              |
 
 The schema/catalog consistency case remains at5000ms. Each new fixture has at most2records, at most16explicit authoritative paths per snapshot and at most4observation groups. The missing-directory control moves only its NEW owned items tree to a retained sibling after resolved containment checks; it removes nothing. Foreign/counter/index preparation is explicit controlled input, not natural history. All roots remain retained. New native ceiling sum120000ms plus pure5000ms; a whole30case ordinary selection is775000ms plus30000ms reserve, and still does not admit a numeric selection.
+
+The `native fences an owned store after the last operation journal disappears`
+control uses a 15000ms fixture/test ceiling and 2/1/1/0 M/R/W/F maxima. It
+retains the sole completed journal outside the active operation directory and
+checks that inspection and new creation require reconciliation. It verifies
+the owner, counter, index, record, retained journal and directory inventories.
+The 300000ms numeric wall stays fixed.
+
+The `native refuses to repeat a create with a missing journal in otherwise retained history`
+control uses a 45000ms fixture/test ceiling and 3/1/1/0 M/R/W/F maxima. It saves
+one of two completed journals outside the operation directory, then verifies
+that inspection and exact create retry preserve the two original records and
+their counter.
+
+The `native reserved create requires the earlier record creation journal`
+control in `tests/local-work-item-recovery.test.ts` uses a 45000ms fixture/test
+ceiling and 2/3/2/1 M/R/W/F maxima. One native counter interruption retains the
+reservation. Moving the earlier creation journal makes resume refuse before
+advancing the counter. Restoring that journal lets the same reservation
+complete with its original identity and number.

@@ -4,7 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { resolvePinnedBun, runPinnedBun, standaloneRuntime } from './bun.ts';
-import { cliMetadataResult, cliErrorResult, cliCommandEntrypoint, type CliManifest } from './cli-metadata.ts';
+import {
+  cliMetadataResult,
+  cliErrorResult,
+  cliCommandEntrypoint,
+  isInstallCheckCommand,
+  type CliManifest,
+} from './cli-metadata.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 
 function isStringMap(value: unknown): value is Record<string, string> {
@@ -160,7 +166,10 @@ export async function main({
     const metadata = cliMetadataResult([command, ...args], context.manifest);
     if (metadata) output(metadata);
     else if (command === 'instructions') output(instructionResult(context, args));
-    else if (command === 'work-item' && !context.embedded) {
+    else if (context.embedded && isInstallCheckCommand(suppliedArgs)) {
+      const { install } = await import('./install.ts');
+      output(install(args));
+    } else if (command === 'work-item' && !context.embedded) {
       const { runWorkItemCommand, workItemExitCode } = await import('./work-item.ts');
       const result = await runWorkItemCommand(args);
       output(result);

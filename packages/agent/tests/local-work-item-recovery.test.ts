@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { expect } from 'bun:test';
+import { stringify as stringifyYaml } from 'yaml';
 import {
   createLocalWorkItem,
   inspectLocalWorkItemStore,
@@ -83,6 +84,70 @@ function observeFixtureRead(binding: LocalWorkItemBinding, afterRead: (target: s
 function ownerDriftedBinding(binding: LocalWorkItemBinding): LocalWorkItemBinding {
   return { ...binding, repository: { ...binding.repository, prefix: 'ALT' } };
 }
+
+localWorkItemTest(
+  'native refuses two creation journals that claim the same WorkItem',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'duplicate-create-first', type_code: 'TASK', title: 'Retained task' };
+    const peerRequest = { ...request, operation_id: 'duplicate-create-second' };
+    const indexPath = 'work/index.md';
+    const original = await createLocalWorkItem(binding, request);
+    if (original.status !== 'applied') throw new Error('Expected a completed create');
+    const index = access.readText(indexPath, 'single record index');
+    const peer = await createLocalWorkItem(binding, peerRequest);
+    if (peer.status !== 'applied') throw new Error('Expected a second completed create');
+
+    const recordPath = `work/items/${original.item.internal_id}.md`;
+    const recordText = access.readText(recordPath, 'first creation postimage');
+    const peerJournal = journalPath(peerRequest.operation_id);
+    const peerJournalText = access.readText(peerJournal, 'second creation journal');
+    const overlappingJournal = {
+      ...objectFromJson(peerJournalText),
+      item_id: original.item.internal_id,
+      record_text: recordText,
+      after_hash: digest(recordText),
+    };
+    const overlapping = `${JSON.stringify(overlappingJournal)}\n`;
+    await rename(path.resolve(root, `work/items/${peer.item.internal_id}.md`), path.resolve(root, 'retained-peer.md'));
+    await access.replaceAtomicAsync(peerJournal, digest(peerJournalText), overlapping, 'conflicting creation fixture');
+    const twoItemIndex = access.readText(indexPath, 'two record index');
+    await access.replaceAtomicAsync(indexPath, digest(twoItemIndex), index, 'single record index fixture');
+
+    const refusal = { status: 'needs_reconciliation', reason: 'work item has multiple creation journals' };
+    const tracked = [ownerPath, counterPath, recordPath, journalPath(request.operation_id), peerJournal];
+    const before = tracked.map((target) => readIfPresent(access, target));
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject(refusal);
+    const contender = { ...request, operation_id: 'duplicate-create-contender' };
+    expect(await createLocalWorkItem(binding, contender)).toMatchObject(refusal);
+    expect(readIfPresent(access, journalPath(contender.operation_id))).toBeNull();
+    expect(readIfPresent(access, indexPath)).toBe(index);
+
+    await access.replaceAtomicAsync(indexPath, digest(index), twoItemIndex, 'index restoration fixture');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject(refusal);
+    expect(readIfPresent(access, indexPath)).toBe(twoItemIndex);
+    expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
+    expect(access.listFiles('work/items', 'retained record inventory')).toEqual([`${original.item.internal_id}.md`]);
+
+    const reserved = `${JSON.stringify({ ...overlappingJournal, status: 'pending', phase: 'reserved' })}\n`;
+    await access.replaceAtomicAsync(peerJournal, digest(overlapping), reserved, 'conflicting reservation fixture');
+    expect(await resumeLocalWorkItemOperation(binding, peerRequest.operation_id)).toMatchObject(refusal);
+    expect(readIfPresent(access, peerJournal)).toBe(reserved);
+    expect(readIfPresent(access, indexPath)).toBe(twoItemIndex);
+
+    const retainedJournal = path.resolve(root, 'retained-peer-journal.json');
+    await rename(path.resolve(root, peerJournal), retainedJournal);
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: original.item.internal_id, number: 1 },
+    });
+    expect(readIfPresent(access, indexPath)).toBe(index);
+    expect(readIfPresent(access, 'retained-peer-journal.json')).toBe(reserved);
+    expect(tracked.slice(0, -1).map((target) => readIfPresent(access, target))).toEqual(before.slice(0, -1));
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
 
 localWorkItemTest(
   'native refuses stale configuration before WorkItem reservation and replay',
@@ -202,6 +267,166 @@ localWorkItemTest(
     expect(native.listFiles('work/items', 'C9 record inventory')).toHaveLength(1);
   },
   { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native reserved create refuses a number occupied by a different record before advancing the counter',
+  async () => {
+    const fixture = await createLocalWorkItemFixture();
+    const native = fixture.binding.access;
+    const first = await createLocalWorkItem(fixture.binding, {
+      operation_id: 'reserved-number-first',
+      type_code: 'TASK',
+      title: 'Existing item',
+    });
+    if (first.status !== 'applied') throw new Error('Initial item was not applied.');
+
+    const binding = withAccess(fixture.binding, {
+      async replaceAtomicAsync(target, before, contents, label) {
+        if (target === counterPath) throw new Error('injected before advancing the counter');
+        await native.replaceAtomicAsync(target, before, contents, label);
+      },
+    });
+    const request = { operation_id: 'reserved-number-recovery', type_code: 'TASK', title: 'Pending item' };
+    const result = await createLocalWorkItem(binding, request);
+    expect(result.status).toBe('needs_reconciliation');
+    const saved = journalPath(request.operation_id);
+    const journal = objectFromJson(native.readText(saved, 'reserved create fixture'));
+    expect(journal).toMatchObject({ status: 'pending', phase: 'reserved' });
+    const reservedId = journalItemId(native, request.operation_id);
+
+    const id = 'd762b66d-3b8d-48d1-8f40-c545cfd2ddde';
+    const { description: _description, ...frontmatter } = first.item;
+    const number = first.item.number + 1;
+    const occupied = `work/items/${id}.md`;
+    const conflictingItem = {
+      ...frontmatter,
+      internal_id: id,
+      number,
+      canonical_kind: 'bug',
+      type_code: 'BUG',
+      key: `REPO-DEMO-BUG-${number}`,
+    };
+    await native.writeExclusiveAtomicAsync(
+      occupied,
+      `---\n${stringifyYaml(conflictingItem).trimEnd()}\n---\n\n`,
+      'controlled occupied WorkItem number',
+    );
+    const paths = [ownerPath, counterPath, saved, 'work/index.md', occupied];
+    const before = paths.map((target) => readIfPresent(native, target));
+    expect(await resumeLocalWorkItemOperation(fixture.binding, request.operation_id)).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: `work item number already allocated: ${number}`,
+    });
+    expect(paths.map((target) => readIfPresent(native, target))).toEqual(before);
+    expectRecordAbsent(native, reservedId);
+  },
+  { timeout_ms: 30_000 },
+);
+
+localWorkItemTest(
+  'native reserved recovery preserves history when an earlier completed record is missing',
+  async () => {
+    const fixture = await createLocalWorkItemFixture();
+    const { access } = fixture.binding;
+    const completed = 'history-completed';
+    const request = { operation_id: 'history-pending', type_code: 'TASK', title: 'Pending allocation' };
+    const first = await createLocalWorkItem(fixture.binding, {
+      operation_id: completed,
+      type_code: 'TASK',
+      title: 'Completed allocation',
+    });
+    if (first.status !== 'applied') throw new Error('Initial allocation was not applied.');
+    const interrupted = withAccess(fixture.binding, {
+      async replaceAtomicAsync(target, before, contents, label) {
+        if (target === counterPath) throw new Error('injected before advancing the counter');
+        await access.replaceAtomicAsync(target, before, contents, label);
+      },
+    });
+    expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
+    const pending = journalPath(request.operation_id);
+    const id = journalItemId(access, request.operation_id);
+    expect(objectFromJson(access.readText(pending, 'pending allocation'))).toMatchObject({
+      status: 'pending',
+      phase: 'reserved',
+    });
+    const original = path.join(fixture.root, 'work', 'items', `${first.item.internal_id}.md`);
+    const held = path.join(fixture.root, 'retained-completed.md');
+    await rename(original, held);
+    const paths = [ownerPath, counterPath, journalPath(completed), pending, 'work/index.md'];
+    const before = paths.map((target) => readIfPresent(access, target));
+    expect(await resumeLocalWorkItemOperation(fixture.binding, request.operation_id)).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'completed work item record is missing',
+    });
+    expect(paths.map((target) => readIfPresent(access, target))).toEqual(before);
+    expectRecordAbsent(access, id);
+    await rename(held, original);
+    expect(await resumeLocalWorkItemOperation(fixture.binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: id, number: first.item.number + 1 },
+    });
+  },
+  { timeout_ms: 45_000 },
+);
+
+localWorkItemTest(
+  'native reserved create requires the earlier record creation journal',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const first = await createLocalWorkItem(binding, {
+      operation_id: 'earlier-create',
+      type_code: 'TASK',
+      title: 'Previously created item',
+    });
+    if (first.status !== 'applied') throw new Error('Initial allocation was not applied');
+    const request = { operation_id: 'later-reservation', type_code: 'TASK', title: 'Pending item' };
+    const interrupted = withAccess(binding, {
+      async replaceAtomicAsync(target, before, contents, label) {
+        if (target === counterPath) throw new Error('injected before advancing the counter');
+        await access.replaceAtomicAsync(target, before, contents, label);
+      },
+    });
+    expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
+    const pending = journalPath(request.operation_id);
+    const reservedId = journalItemId(access, request.operation_id);
+    expect(objectFromJson(access.readText(pending, 'pending allocation'))).toMatchObject({
+      status: 'pending',
+      phase: 'reserved',
+    });
+    const earlier = journalPath('earlier-create');
+    const retained = 'work/retained-earlier-create.json';
+    await rename(path.join(root, earlier), path.join(root, retained));
+    const targets = [
+      ownerPath,
+      counterPath,
+      pending,
+      retained,
+      'work/index.md',
+      `work/items/${first.item.internal_id}.md`,
+    ];
+    const before = targets.map((target) => readIfPresent(access, target));
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+    });
+    expect(targets.map((target) => readIfPresent(access, target))).toEqual(before);
+    expectRecordAbsent(access, reservedId);
+
+    await rename(path.join(root, retained), path.join(root, earlier));
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({
+      status: 'ready',
+      pending_operations: [request.operation_id],
+    });
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: reservedId, number: first.item.number + 1 },
+    });
+  },
+  { timeout_ms: 45_000 },
 );
 
 localWorkItemTest(
@@ -390,6 +615,258 @@ localWorkItemTest(
     expect(retry.item).toMatchObject({ internal_id: id, number: 1 });
   },
   { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native keeps WorkItem publication pending when the record changes during index repair',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'pending-index-repair', type_code: 'TASK', title: 'Verified task' };
+    const interrupted = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target.startsWith('work/items/')) throw new Error('interrupted after publishing the record');
+      },
+    });
+    expect((await createLocalWorkItem(interrupted, request)).status).toBe('needs_reconciliation');
+    const operation = journalPath(request.operation_id);
+    const pending = access.readText(operation, 'pending publication journal');
+    const journal = objectFromJson(pending);
+    expect(journal).toMatchObject({ status: 'pending', phase: 'publishing' });
+    if (typeof journal.item_id !== 'string') throw new Error('Missing pending WorkItem identity');
+    const recordPath = `work/items/${journal.item_id}.md`;
+    const indexPath = 'work/index.md';
+    expect(access.fileExists(indexPath, 'index is still missing')).toBe(false);
+    const original = access.readText(recordPath, 'published WorkItem preimage');
+    const edited = original.replace('title: Verified task', 'title: Modified task');
+    expect(edited).not.toBe(original);
+    expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(original));
+    const counter = access.readText(counterPath, 'reserved counter preimage');
+    let changed = false;
+    const duringIndex = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target !== indexPath || changed) return;
+        await access.replaceAtomicAsync(recordPath, digest(original), edited, 'controlled edit after index repair');
+        changed = true;
+      },
+    });
+    const refused = await resumeLocalWorkItemOperation(duringIndex, request.operation_id);
+    const retained = access.readText(operation, 'retained pending publication');
+    expect({ changed, result: refused.status, journal: objectFromJson(retained).status }).toEqual({
+      changed: true,
+      result: 'needs_reconciliation',
+      journal: 'pending',
+    });
+    expect(retained).toBe(pending);
+    expect(access.readText(counterPath, 'preserved counter')).toBe(counter);
+    expect(access.readText(recordPath, 'preserved external edit')).toBe(edited);
+    const index = access.readText(indexPath, 'published index witness');
+    expect(index).toContain(`[REPO-DEMO-TASK-1](items/${journal.item_id}.md) — Verified task`);
+
+    await access.replaceAtomicAsync(recordPath, digest(edited), original, 'restore the recorded WorkItem');
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: journal.item_id, number: 1 },
+    });
+    expect(access.readText(counterPath, 'no new allocation on recovery')).toBe(counter);
+    expect(access.readText(indexPath, 'preserved index on recovery')).toBe(index);
+  },
+  { timeout_ms: 30_000 },
+);
+
+localWorkItemTest(
+  'native verifies the derived index before and after completing a WorkItem journal',
+  async () => {
+    const { binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'verify-index-publication', type_code: 'TASK', title: 'Verified task' };
+    const indexPath = 'work/index.md';
+    const operation = journalPath(request.operation_id);
+    let publishedIndex = '';
+    const afterIndex = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target !== indexPath) return;
+        publishedIndex = access.readText(indexPath, 'published index before drift');
+        const changedIndex = publishedIndex.replace('Verified task', 'Modified task');
+        expect(changedIndex).not.toBe(publishedIndex);
+        expect(Buffer.byteLength(changedIndex)).toBe(Buffer.byteLength(publishedIndex));
+        await access.replaceAtomicAsync(
+          indexPath,
+          digest(publishedIndex),
+          changedIndex,
+          'controlled edit after index write',
+        );
+      },
+    });
+    const first = await createLocalWorkItem(afterIndex, request);
+    const pending = access.readText(operation, 'journal after index drift');
+    const id = journalItemId(access, request.operation_id);
+    const recordPath = `work/items/${id}.md`;
+    const indexDrift = access.readText(indexPath, 'retained index drift');
+    const record = access.readText(recordPath, 'retained WorkItem');
+    const counter = access.readText(counterPath, 'retained allocation');
+    expect(first).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'derived index changed during publication',
+    });
+    expect(objectFromJson(pending)).toMatchObject({ status: 'pending', phase: 'publishing' });
+    expect(indexDrift).toBe(publishedIndex.replace('Verified task', 'Modified task'));
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+    });
+
+    const afterJournal = withAccess(binding, {
+      async replaceAtomicAsync(target, expectedHash, contents, label) {
+        await access.replaceAtomicAsync(target, expectedHash, contents, label);
+        if (target !== operation || objectFromJson(contents).status !== 'applied') return;
+        await access.replaceAtomicAsync(
+          indexPath,
+          digest(publishedIndex),
+          indexDrift,
+          'controlled edit after journal completion',
+        );
+      },
+    });
+    const second = await resumeLocalWorkItemOperation(afterJournal, request.operation_id);
+    const applied = access.readText(operation, 'completed journal after index drift');
+    expect(second).toEqual({
+      status: 'needs_reconciliation',
+      operation_id: request.operation_id,
+      reason: 'derived index changed during recovery',
+    });
+    expect(objectFromJson(applied)).toMatchObject({ status: 'applied', phase: 'published' });
+    expect(access.readText(indexPath, 'retained second index drift')).toBe(indexDrift);
+
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: id, number: 1 },
+    });
+    expect(access.readText(indexPath, 'recovered index')).toBe(publishedIndex);
+    let indexReads = 0;
+    const observed = observeFixtureRead(binding, (target) => {
+      if (target === indexPath) indexReads += 1;
+    });
+    expect(await createLocalWorkItem(observed, request)).toMatchObject({
+      status: 'already_applied',
+      item: { internal_id: id, number: 1 },
+    });
+    expect(indexReads).toBe(1);
+    expect(access.readText(operation, 'preserved completed journal')).toBe(applied);
+    expect(access.readText(recordPath, 'preserved WorkItem')).toBe(record);
+    expect(access.readText(counterPath, 'preserved allocation')).toBe(counter);
+  },
+  { timeout_ms: 30_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native preserves the index when a completed peer record is missing during retry',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const request = { operation_id: 'retry-index-keeper', type_code: 'TASK', title: 'Retained item' };
+    const peerRequest = { operation_id: 'retry-index-peer', type_code: 'TASK', title: 'Missing peer' };
+    const original = await createLocalWorkItem(binding, request);
+    const peer = await createLocalWorkItem(binding, peerRequest);
+    if (original.status !== 'applied' || peer.status !== 'applied') throw new Error('Expected two completed creates');
+    const record = `work/items/${peer.item.internal_id}.md`;
+    const retained = path.resolve(root, 'retained-peer.md');
+    const originalPath = path.resolve(root, record);
+    const indexPath = 'work/index.md';
+    const index = access.readText(indexPath, 'complete index before the peer disappeared');
+    const tracked = [
+      counterPath,
+      journalPath(request.operation_id),
+      journalPath(peerRequest.operation_id),
+      `work/items/${original.item.internal_id}.md`,
+    ];
+    const before = tracked.map((target) => readIfPresent(access, target));
+    expect(index).toContain(`items/${peer.item.internal_id}.md`);
+    await rename(originalPath, retained);
+    const refused = await resumeLocalWorkItemOperation(binding, request.operation_id);
+    expect({ result: refused.status, index: readIfPresent(access, indexPath) }).toEqual({
+      result: 'needs_reconciliation',
+      index,
+    });
+    expect(refused).toMatchObject({
+      operation_id: peerRequest.operation_id,
+      reason: 'completed work item record is missing',
+    });
+    expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
+    expectRecordAbsent(access, peer.item.internal_id);
+
+    await rename(retained, originalPath);
+    let peerReads = 0;
+    const observed = observeFixtureRead(binding, (target) => {
+      if (target === journalPath(peerRequest.operation_id)) peerReads += 1;
+    });
+    expect(await createLocalWorkItem(observed, request)).toEqual({ status: 'already_applied', item: original.item });
+    expect(peerReads).toBe(0);
+    expect(tracked.map((target) => readIfPresent(access, target))).toEqual(before);
+    expect(readIfPresent(access, indexPath)).toBe(index);
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({ status: 'ready', pending_operations: [] });
+  },
+  { timeout_ms: 45_000, instrument: true },
+);
+
+localWorkItemTest(
+  'native retains a pending journal when a completed peer disappears before index publication',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const { access } = binding;
+    const peerRequest = { operation_id: 'publish-index-peer', type_code: 'TASK', title: 'Earlier item' };
+    const peer = await createLocalWorkItem(binding, peerRequest);
+    if (peer.status !== 'applied') throw new Error('Expected a completed peer create');
+    const request = { operation_id: 'publish-index-pending', type_code: 'TASK', title: 'New item' };
+    const index = readIfPresent(access, 'work/index.md');
+    const peerJournal = journalPath(peerRequest.operation_id);
+    const peerProof = readIfPresent(access, peerJournal);
+    const peerPath = path.resolve(root, 'work/items', `${peer.item.internal_id}.md`);
+    const retained = path.resolve(root, 'retained-peer.md');
+    const afterRecord = withAccess(binding, {
+      async writeExclusiveAtomicAsync(target, contents, label) {
+        await access.writeExclusiveAtomicAsync(target, contents, label);
+        if (target.startsWith('work/items/')) await rename(peerPath, retained);
+      },
+    });
+    let peerReads = 0;
+    const observed = observeFixtureRead(afterRecord, (target) => {
+      if (target === peerJournal) peerReads += 1;
+    });
+    const refused = await createLocalWorkItem(observed, request);
+    const saved = journalPath(request.operation_id);
+    const pending = access.readText(saved, 'retained publish intent');
+    expect({ result: refused.status, journal: objectFromJson(pending).status }).toEqual({
+      result: 'needs_reconciliation',
+      journal: 'pending',
+    });
+    expect(refused).toMatchObject({
+      operation_id: peerRequest.operation_id,
+      reason: 'completed work item record is missing',
+    });
+    expect(peerReads).toBe(1);
+    expect(objectFromJson(pending)).toMatchObject({ phase: 'publishing' });
+    expect(readIfPresent(access, 'work/index.md')).toBe(index);
+    expect(readIfPresent(access, peerJournal)).toBe(peerProof);
+    const id = journalItemId(access, request.operation_id);
+    const record = access.readText(`work/items/${id}.md`, 'record published before peer disappeared');
+    const counter = readIfPresent(access, counterPath);
+
+    await rename(retained, peerPath);
+    expect(await resumeLocalWorkItemOperation(binding, request.operation_id)).toMatchObject({
+      status: 'applied',
+      item: { internal_id: id, number: 2 },
+    });
+    expect(readIfPresent(access, counterPath)).toBe(counter);
+    expect(readIfPresent(access, `work/items/${id}.md`)).toBe(record);
+    expect(readIfPresent(access, 'work/index.md')).toContain(`items/${peer.item.internal_id}.md`);
+    expect(readIfPresent(access, 'work/index.md')).toContain(`items/${id}.md`);
+  },
+  { timeout_ms: 45_000, instrument: true },
 );
 
 localWorkItemTest(
@@ -1440,7 +1917,7 @@ localWorkItemTest(
         throw new Error('live replacement capability must not be used by captured operation');
       },
     });
-    const creating = createLocalWorkItem(binding, request);
+    const creating = createLocalWorkItem(binding, Object.assign(request, { parent_id: undefined }));
     await started;
     request.title = 'mutated while awaiting lock';
     request.description = 'mutated body';

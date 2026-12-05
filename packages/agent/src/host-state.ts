@@ -6146,9 +6146,12 @@ export class HostStateStore {
           'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
         )
         .all(this.#workspaceId);
-    const checkSettled = (): { validatedLedger: CoordinationLedger | null; rows: ReturnType<typeof readRows> } => {
-      const validatedLedger = this.#assertMaintenanceQuiescent();
-      const rows = readRows();
+    const checkSettled = (
+      works: readonly WorkState[],
+      observedRows?: MigrationRows,
+    ): { validatedLedger: CoordinationLedger | null; rows: MigrationRows } => {
+      const validatedLedger = this.#assertMaintenanceQuiescent(works);
+      const rows = observedRows ?? readRows();
       for (const row of rows.agent_host_mastra_session_ledger) {
         const journal = parseMastraSessionLedgerState(readMigrationRowValue(row));
         requireState(
@@ -6177,7 +6180,7 @@ export class HostStateStore {
       return { validatedLedger, rows };
     };
     this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceReceipt(receipt);
+      const { works } = this.#assertMaintenanceReceipt(receipt);
       this.#database.exec(
         'CREATE TABLE IF NOT EXISTS agent_host_consumer_migration (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id))',
       );
@@ -6193,11 +6196,12 @@ export class HostStateStore {
           'consumer migration state invalid',
         );
         if (plan.status !== 'restored') {
+          const rows = readRows();
           requireState(
-            sameRows(readRows(), plan.after) && sameRecords(admissions(), plan.admissions),
+            sameRows(rows, plan.after) && sameRecords(admissions(), plan.admissions),
             'new admission or changed canonical state blocks restore',
           );
-          checkSettled();
+          checkSettled(works, rows);
           plan.status = 'restoring';
           this.#database
             .query(
@@ -6208,7 +6212,7 @@ export class HostStateStore {
       }
     }).immediate();
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceReceipt(receipt);
+      const { works } = this.#assertMaintenanceReceipt(receipt);
       const prior = this.#database
         .query('SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?')
         .get(this.#workspaceId, operationId) as { payload: string; digest: string } | null;
@@ -6240,7 +6244,7 @@ export class HostStateStore {
             result,
           };
         }
-        const { validatedLedger, rows: before } = checkSettled();
+        const { validatedLedger, rows: before } = checkSettled(works);
         const attemptBaseline = admissions();
         // Validate every current-v1 pair before hiding old tasks; retired readers are never selected.
         for (const row of before.agent_host_state)
@@ -6294,11 +6298,12 @@ export class HostStateStore {
           result,
         };
       }
+      const rows = plan.status === 'restoring' ? readRows() : null;
       requireState(
-        plan.status === 'restoring' && sameRows(readRows(), plan.after) && sameRecords(admissions(), plan.admissions),
+        rows !== null && sameRows(rows, plan.after) && sameRecords(admissions(), plan.admissions),
         'consumer migration restore postimage differs',
       );
-      checkSettled();
+      checkSettled(works, rows);
       // Schema validation precedes filesystem effects; exact historic payloads and revisions are retained.
       for (const row of plan.before.agent_host_state) {
         if (row.kind === 'work') this.#checkedWork(readMigrationRowValue(row));
@@ -7765,17 +7770,9 @@ export class HostStateStore {
     );
     return value;
   }
-  #assertMaintenanceQuiescent(works?: readonly WorkState[]): CoordinationLedger | null {
+  #assertMaintenanceQuiescent(works: readonly WorkState[]): CoordinationLedger | null {
     this.#assertGovernanceQuiescent(works);
-    const rows =
-      works ??
-      (this.#database
-        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-        .all(this.#workspaceId) as { id: string }[]);
-    for (const row of rows) {
-      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
-      requireState(work.lease === null, 'active work lease blocks maintenance');
-    }
+    for (const work of works) requireState(work.lease === null, 'active work lease blocks maintenance');
     const ledger = this.#load('ledger', 'shared') as CoordinationLedger | null;
     requireState(
       !ledger?.claims.some((claim) => claim.status === 'active') &&
@@ -7808,7 +7805,7 @@ export class HostStateStore {
     }
     return works;
   }
-  #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt): MaintenanceFence {
+  #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt): { fence: MaintenanceFence; works: WorkState[] } {
     requireState(
       receipt !== null && typeof receipt === 'object' && Object.keys(receipt).length === 2,
       'maintenance receipt invalid',
@@ -7823,8 +7820,7 @@ export class HostStateStore {
         current.token_digest === maintenanceTokenDigest(current, receipt.token),
       'maintenance fence receipt stale or forged',
     );
-    this.#assertMaintenanceProjects(current.binding);
-    return current;
+    return { fence: current, works: this.#assertMaintenanceProjects(current.binding) };
   }
   #assertMaintenanceControl(receipt?: MaintenanceFenceReceipt): void {
     const held = this.#readMaintenanceFence()?.status === 'held';
@@ -7892,8 +7888,8 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     this.#database
       .transaction(() => {
-        this.#assertMaintenanceProjects(input);
-        this.#assertMaintenanceQuiescent();
+        const works = this.#assertMaintenanceProjects(input);
+        this.#assertMaintenanceQuiescent(works);
         this.#assertMaintenanceAcquisition(input, this.#readMaintenanceFence());
       })
       .deferred();
@@ -8213,7 +8209,7 @@ export class HostStateStore {
   assertMaintenanceFence(receipt: MaintenanceFenceReceipt): MaintenanceFence {
     const input = snapshot(receipt);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
-    return this.#database.transaction(() => snapshot(this.#assertMaintenanceReceipt(input))).deferred();
+    return this.#database.transaction(() => snapshot(this.#assertMaintenanceReceipt(input).fence)).deferred();
   }
   /** Read-only same-operation release proof; it never reacquires or releases a fence. */
   assertReleasedMaintenanceFence(receipt: MaintenanceFenceReceipt): MaintenanceFence {
@@ -8254,8 +8250,8 @@ export class HostStateStore {
     );
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     return this.#transactionWithProducerFence(() => {
-      const current = this.#assertMaintenanceReceipt(input);
-      this.#assertMaintenanceQuiescent();
+      const { fence: current, works } = this.#assertMaintenanceReceipt(input);
+      this.#assertMaintenanceQuiescent(works);
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });
       this.#writeMaintenanceFence(next, current);
       return snapshot(next);
@@ -9012,8 +9008,7 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     return this.#database
       .transaction(() => {
-        const held = this.#assertMaintenanceReceipt(input);
-        this.#assertMaintenanceProjects(held.binding);
+        this.#assertMaintenanceReceipt(input);
         return this.#withMaintenanceSnapshotReadScope(inspect);
       })
       .deferred();
@@ -9399,7 +9394,7 @@ export class HostStateStore {
   repairTaskSourceBindingWorkProjection(receipt: MaintenanceFenceReceipt): Readonly<Record<string, unknown>> {
     requireState(!this.#database.inTransaction, 'nested task source projection repair forbidden');
     return this.#transactionWithProducerFence(() =>
-      repairTaskSourceWorkProjection(this.#database, this.#workspaceId, this.#assertMaintenanceReceipt(receipt)),
+      repairTaskSourceWorkProjection(this.#database, this.#workspaceId, this.#assertMaintenanceReceipt(receipt).fence),
     ).immediate();
   }
 

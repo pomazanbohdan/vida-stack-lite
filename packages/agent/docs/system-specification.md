@@ -399,6 +399,11 @@ state without creating reader sidecars. They grant neither a multi-file snapshot
 nor write authority. The operation lock, maintenance fence and actual writer CAS
 remain required; capture errors preserve the existing failure/UNKNOWN handling.
 The Windows provider retains its declared best-effort capture profile.
+Provider checks require own data descriptors for the module binding getter
+and its pinned native methods. They refuse substituted accessors without
+invoking them. Once the provider records its module cache identities, both
+capture and mutation refuse missing or replaced entries before loading.
+Mutation rechecks the resolved native path and attests current package bytes.
 The optional Windows large-file custody capability observes one regular,
 single-link file up to 64 MiB as its identity, exact size and SHA-256. Its
 no-replace move snapshots and validates the caller's expected tuple before
@@ -791,6 +796,12 @@ matching assets. It never overwrites a tag, release body or asset, deletes an
 asset, or invents no-effect proof. Foreign, mismatched, starter or uncertain
 objects remain fenced for explicit reconciliation. A fully matching published
 retry performs no remote writes.
+
+If a newly created draft passes direct ID and metadata checks while its list
+entry is absent, the publisher repeats the list read with up to 60 seconds
+of cumulative delay. It requires a unique match and rechecks the annotated
+tag before uploading assets. A missing entry after the final read or a
+conflicting observation stops before uploads.
 
 Public assets are the native executable and unchanged target-qualified manifest
 for each platform, the installer's exact platform checksum file, the maintained

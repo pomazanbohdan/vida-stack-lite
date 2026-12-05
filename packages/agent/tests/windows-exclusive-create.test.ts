@@ -41,6 +41,7 @@ afterAll(() => {
 
 test('exclusive creation preserves collisions and arbitrates competing creators', async () => {
   const { root, access } = fixture();
+  expect(access.attested).toBe(true);
   const creator: ExclusiveRepositoryCreation = await access.prepareExclusiveCreation();
   await creator.ensureDirectory('nested/data', 'nested data');
   const results = await Promise.allSettled([
@@ -54,38 +55,6 @@ test('exclusive creation preserves collisions and arbitrates competing creators'
     expect(creator.writeExclusive('nested/data/value.txt', 'replacement', 'value')).rejects.toThrow(),
   );
   expect(readFileSync(path.join(root, 'nested/data/value.txt'), 'utf8')).toBe(value);
-  if (process.platform === 'win32') {
-    expect(access.attested).toBe(true);
-    const expected = createHash('sha256').update(value).digest('hex');
-    await Promise.resolve(
-      expect(
-        access.replaceAtomicAsync('nested/data/value.txt', expected, 'replacement', 'value'),
-      ).resolves.toBeUndefined(),
-    );
-    expect(readFileSync(path.join(root, 'nested/data/value.txt'), 'utf8')).toBe('replacement');
-
-    let enter: () => void = () => undefined;
-    let release: () => void = () => undefined;
-    const enteredPromise = new Promise<void>((resolve) => {
-      enter = resolve;
-    });
-    const releasePromise = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const holder = access.withExclusiveLockAsync('nested/data/held.lock', 'held lock', async () => {
-      enter();
-      await releasePromise;
-    });
-    await enteredPromise;
-    await Promise.resolve(
-      expect(
-        access.withExclusiveLockAsync('nested/data/held.lock', 'held lock', async () => undefined),
-      ).rejects.toThrow(/file lock timeout|already held/),
-    );
-    release();
-    await holder;
-    expect(readdirSync(path.join(root, 'nested/data'))).not.toContain('held.lock');
-  }
 });
 
 windowsOnlyTest('Windows no-replace move verifies the opened source and destination descriptors', async () => {
@@ -172,15 +141,17 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
   try {
     expect(readFileSync(path.join(root, 'operation.json'), 'utf8')).toBe(payload);
     expect(existsSync(path.join(root, 'operation.json.lock'))).toBe(true);
-    await Promise.resolve(
-      expect(
-        contender.withExclusiveLockAsync('operation.json', 'contender', async () => {
-          throw new Error('contender callback must not run');
-        }),
-      ).rejects.toThrow(
-        process.platform === 'linux' ? SafeRepositoryLockContentionError : /EEXIST|file lock timeout|already held/,
-      ),
-    );
+    for (const caller of process.platform === 'win32' ? [access, contender] : [contender]) {
+      await Promise.resolve(
+        expect(
+          caller.withExclusiveLockAsync('operation.json', 'contender', async () => {
+            throw new Error('contender callback must not run');
+          }),
+        ).rejects.toThrow(
+          process.platform === 'linux' ? SafeRepositoryLockContentionError : /EEXIST|file lock timeout|already held/,
+        ),
+      );
+    }
     if (process.platform === 'linux') {
       const child = spawnSync(
         process.execPath,
