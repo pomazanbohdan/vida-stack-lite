@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -19,6 +20,7 @@ import {
   classifyReleaseDispositionCensus,
   confirmedVersionBaseline,
   joinReleaseDispatchIntents,
+  main as releaseMain,
   normalizeLegacyReleaseDispatchIntent,
   parseDispositionPreparationArgs,
   parseVersionSelection,
@@ -237,6 +239,37 @@ test('disposition proposal reads stay inside the repository and require a bounde
       flag: 'wx',
     });
     assert.throws(() => readDispositionProposal(root, '.tmp/oversized.json'), /unsafe/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('release status reads the selected journal without provisioning scratch', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-release-status-'));
+  try {
+    const operation = 'status-pending';
+    const journal = {
+      schema: 'VidaLocalReleaseState/v1',
+      operation_id: operation,
+      version: '0.1.29',
+      status: 'awaiting_assurance',
+    };
+    const relative = `.agent/work/agent-local-release/${operation}/release.json`;
+    const scratch = path.join(root, '.tmp');
+    writeFixture(root, relative, journal);
+    const status: unknown = await releaseMain(['--status', operation], root);
+    assert.ok(isRecord(status));
+    const { custody_prerequisite, ...journalStatus } = status;
+    assert.deepEqual(journalStatus, journal);
+    assert.ok(isRecord(custody_prerequisite));
+    assert.equal(typeof custody_prerequisite.prerequisite, 'string');
+    await assert.rejects(releaseMain(['--status', 'status-missing'], root), /ENOENT/);
+    assert.equal(existsSync(scratch), false);
+
+    writeFileSync(scratch, 'unrelated scratch entry', { flag: 'wx' });
+    assert.deepEqual(await releaseMain(['--status', operation], root), status);
+    assert.equal(readFileSync(scratch, 'utf8'), 'unrelated scratch entry');
+    assert.equal(readFileSync(path.join(root, relative), 'utf8'), json(journal));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

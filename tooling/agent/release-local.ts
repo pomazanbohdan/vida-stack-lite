@@ -5456,17 +5456,17 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   )
     throw new Error(usageMessage);
   const operation = operationArgument;
-  const folder = directory(repositoryRoot, `.tmp/releases/${operation}`);
   if (commandName === '--status') {
     const status = requireJsonRecord(
-      read(journalFile(repositoryRoot, operation)),
+      read(journalFile(issueRoot, operation)),
       'Release journal status must be an object.',
     );
     return {
       ...status,
-      custody_prerequisite: releaseCustodyStatus(repositoryRoot),
+      custody_prerequisite: releaseCustodyStatus(issueRoot),
     };
   }
+  const folder = directory(repositoryRoot, `.tmp/releases/${operation}`);
   if (
     [
       '--worker',
