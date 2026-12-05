@@ -291,6 +291,7 @@ function attachObservedImplementationPolicyPreparation(input: {
   };
   const host = input.hostState.readHostStateSnapshot(identity);
   const work = host.work;
+  const hostMismatch = 'prewriter attachment Host owner, phase, risk or configuration differs';
   requireCurrent(
     work &&
       host.ledger &&
@@ -302,10 +303,14 @@ function attachObservedImplementationPolicyPreparation(input: {
       work.execution.run_id === journal.state.run_id &&
       work.lifecycle.phase === 'PLAN' &&
       work.lease !== null &&
-      work.lifecycle.assurance.correction_count === 0 &&
-      work.binding.config_digest === runtimeConfigDigest(loadRuntimeConfig(input.repositoryRoot)) &&
+      work.lifecycle.assurance.correction_count === 0,
+    hostMismatch,
+  );
+  const config = loadRuntimeConfig(input.repositoryRoot);
+  requireCurrent(
+    work.binding.config_digest === runtimeConfigDigest(config) &&
       work.lifecycle.config_binding.config_digest === work.binding.config_digest,
-    'prewriter attachment Host owner, phase, risk or configuration differs',
+    hostMismatch,
   );
   requireCurrent(
     journal.state.workspace_id === work.workspace_id &&
@@ -341,7 +346,6 @@ function attachObservedImplementationPolicyPreparation(input: {
     'prewriter attachment scope or owning thread differs from Host',
   );
 
-  const config = loadRuntimeConfig(input.repositoryRoot);
   const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
   requireCurrent(projectId !== null, 'prewriter attachment requires one admitted project');
   const admitted = readAdmittedSessionExecutionContext(input.repositoryRoot, input.hostState, projectId, input.workId);
