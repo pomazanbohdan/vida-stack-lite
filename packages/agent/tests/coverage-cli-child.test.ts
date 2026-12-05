@@ -281,8 +281,14 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
     assert.equal(failedResult, expected);
     assert.equal(failedCapture.finish().complete, false);
 
-    const alias = path.join(root, 'intake-alias.json');
-    symlinkSync(intake, alias);
+    let alias = path.join(root, 'intake-alias.json');
+    if (process.platform === 'win32') {
+      const linkedParent = path.join(root, 'intake-alias');
+      symlinkSync(path.dirname(intake), linkedParent, 'junction');
+      alias = path.join(linkedParent, path.basename(intake));
+    } else {
+      symlinkSync(intake, alias, 'file');
+    }
     const aliasCapture = createPreparedReadCapture(root, intake, [], undefined, ['intake'], preparedCliInputRoles);
     assert.deepEqual(aliasCapture.apis.readFileSync(alias), Buffer.from(expected));
     const aliasEvidence = aliasCapture.finish();
@@ -1009,6 +1015,8 @@ test.skipIf(process.platform === 'win32')(
   },
 );
 
+// The documentation fixture allows 30 seconds for each of three sequential CLI probes.
+const documentationFixtureTimeout = 100_000;
 for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as const) {
   test.skipIf(variant === 'run' && process.platform === 'win32')(
     `focused ${variant} CLI counters require native custody and canonical counter validation`,
@@ -1501,7 +1509,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           }
         }
         writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
-        symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+        symlinkSync(
+          path.join(packageRoot, 'node_modules'),
+          path.join(root, 'node_modules'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
         const digests = (files: readonly string[]) =>
           files.map((file) => {
             const bytes = inputs.get(file);
@@ -1617,7 +1629,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         const result = spawnSync(process.execPath, argv, {
           cwd: root,
           encoding: 'utf8',
-          timeout: 4000,
+          timeout: variant === 'doc' ? documentationFixtureTimeout : 4000,
           maxBuffer: 1024 * 1024,
           env: childEnvironment,
         });
@@ -2729,14 +2741,24 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           };
           expect(() => admit(withoutPin, report.cli_children)).toThrow('Captured Bun pin is missing.');
         }
-        for (const kind of ['symlink', 'hardlink'])
-          negative(kind, (ctx, row) => {
+        const originalReceipt = path.join(directory, String(record(child.receipt).path));
+        if (process.platform === 'win32') {
+          const linkedProofRoot = path.join(root, 'negative', 'junction');
+          mkdirSync(linkedProofRoot, { recursive: true });
+          symlinkSync(path.join(directory, 'cli'), path.join(linkedProofRoot, 'cli'), 'junction');
+          expect(() => admit({ ...context, directory: linkedProofRoot }, report.cli_children)).toThrow();
+        } else {
+          negative('symlink', (ctx, row) => {
             const target = path.join(ctx.directory, String(record(row.receipt).path));
             rmSync(target);
-            const original = path.join(directory, String(record(child.receipt).path));
-            if (kind === 'symlink') symlinkSync(original, target);
-            else linkSync(original, target);
+            symlinkSync(originalReceipt, target, 'file');
           });
+        }
+        negative('hardlink', (ctx, row) => {
+          const target = path.join(ctx.directory, String(record(row.receipt).path));
+          rmSync(target);
+          linkSync(originalReceipt, target);
+        });
         negative('oversized', (ctx, row) =>
           writeFileSync(path.join(ctx.directory, String(record(row.receipt).path)), Buffer.alloc(4 * 1024 * 1024 + 1)),
         );
@@ -2754,5 +2776,6 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         }
       }
     },
+    variant === 'doc' ? documentationFixtureTimeout + 20_000 : undefined,
   );
 }
