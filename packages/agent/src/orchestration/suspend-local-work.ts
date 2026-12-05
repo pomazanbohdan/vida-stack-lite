@@ -61,7 +61,8 @@ export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
       const current = input.store.readWorkSessionSnapshot(input.identity, input.journal.state.attempt),
         { work, ledger } = current.host;
       const expiresAt = ledger?.tickets.find((ticket) => ticket.ticket_id === work?.lease?.ticket_id)?.expires_at;
-      if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
+      const expired = typeof expiresAt === 'string' && Date.parse(expiresAt) <= Date.now();
+      if (expired) {
         requireSuspension(
           work &&
             ledger &&
@@ -72,11 +73,11 @@ export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
           'settled delivery failure journal, work or configuration differs',
         );
         requireSettledDeliveryFailure(configured, work, ledger, failedDelivery);
-        return suspendLocalWorkCore(input, false, false, false, false, false, false, undefined, undefined, true);
       }
+      return suspendLocalWorkCore(input, { capturedHost: current.host, settledDeliveryFailure: expired });
     }
   }
-  return suspendLocalWorkCore(input, false);
+  return suspendLocalWorkCore(input);
 }
 
 export type CompletedSourceWorkflowSuspensionInput = SuspensionInput & {
@@ -176,16 +177,20 @@ function releaseTerminalOwner(
       );
     }
   }
-  return suspendLocalWorkCore(input, false, false, inspectOnly, false, false, false, undefined, {
-    kind: input.kind,
-    requestDigest,
-    ownerTicketId: input.ownerTicketId,
-    ownerClaimId: input.ownerClaimId,
-    ownerGeneration: input.ownerGeneration,
-    ...(correctiveExecution ? { correctiveExecution } : {}),
-    ...(input.kind === 'ordinary_completed_writer_failed_test'
-      ? { verifiedCurrentSource: input.verifiedCurrentSource }
-      : {}),
+  return suspendLocalWorkCore(input, {
+    capturedHost: current.host,
+    inspectOnly,
+    terminalOwner: {
+      kind: input.kind,
+      requestDigest,
+      ownerTicketId: input.ownerTicketId,
+      ownerClaimId: input.ownerClaimId,
+      ownerGeneration: input.ownerGeneration,
+      ...(correctiveExecution ? { correctiveExecution } : {}),
+      ...(input.kind === 'ordinary_completed_writer_failed_test'
+        ? { verifiedCurrentSource: input.verifiedCurrentSource }
+        : {}),
+    },
   });
 }
 
@@ -451,7 +456,7 @@ export function suspendCompletedSourceWorkflowWork(input: CompletedSourceWorkflo
     'completed Source workflow journal or configuration differs',
   );
   requireCompletedSourceWorkflow(input, current.host.work);
-  return suspendLocalWorkCore(input, false, true);
+  return suspendLocalWorkCore(input, { capturedHost: current.host, settledWriter: true });
 }
 
 /** The one current issued delivery whose persisted terminal report is a decline, if any. */
@@ -689,7 +694,7 @@ function completedReadonlyWorkflowKind(
  */
 export function suspendCompletedReadOnlyWork(input: SuspensionInput): HostStateSnapshot {
   requireCompletedReadonly(input);
-  return suspendLocalWorkCore(input, true);
+  return suspendLocalWorkCore(input, { completedReadonly: true });
 }
 
 function requireCompletedReadonly(input: SuspensionInput): void {
@@ -1100,15 +1105,14 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
 /** Historical disposal grants no execution or configuration adoption. Engine and caller provenance are checked by the public entrypoint. */
 export function suspendHistoricalOwnerWork(input: HistoricalSuspensionInput): HostStateSnapshot {
   requireHistoricalPredicate(input);
-  return suspendLocalWorkCore(
-    input,
-    input.predicate === 'completed_readonly',
-    input.predicate === 'settled_writer_failed_validators',
-    false,
-    input.predicate === 'unissued_prepared',
-    input.predicate === 'settled_research',
-    input.predicate === 'readonly_bookkeeping' || input.predicate === 'terminal_synthesis_unaccepted',
-  );
+  return suspendLocalWorkCore(input, {
+    completedReadonly: input.predicate === 'completed_readonly',
+    settledWriter: input.predicate === 'settled_writer_failed_validators',
+    unissuedPrepared: input.predicate === 'unissued_prepared',
+    settledResearch: input.predicate === 'settled_research',
+    readonlyBookkeeping:
+      input.predicate === 'readonly_bookkeeping' || input.predicate === 'terminal_synthesis_unaccepted',
+  });
 }
 
 /** Capture one known-terminal unaccepted synthesis result and dispose only its original owner. */
@@ -1116,34 +1120,36 @@ export function captureHistoricalTerminalSynthesisOwnerWork(
   input: HistoricalTerminalSynthesisCaptureInput,
 ): HostStateSnapshot {
   requireHistoricalPredicate(input);
-  return suspendLocalWorkCore(input, false, false, false, false, false, true, input.capture);
+  return suspendLocalWorkCore(input, { readonlyBookkeeping: true, terminalSynthesisCapture: input.capture });
 }
 
 export function inspectHistoricalOwnerWork(input: HistoricalSuspensionInput): HostStateSnapshot {
   requireHistoricalPredicate(input);
-  return suspendLocalWorkCore(
-    input,
-    input.predicate === 'completed_readonly',
-    input.predicate === 'settled_writer_failed_validators',
-    true,
-    input.predicate === 'unissued_prepared',
-    input.predicate === 'settled_research',
-    input.predicate === 'readonly_bookkeeping' || input.predicate === 'terminal_synthesis_unaccepted',
-  );
+  return suspendLocalWorkCore(input, {
+    inspectOnly: true,
+    completedReadonly: input.predicate === 'completed_readonly',
+    settledWriter: input.predicate === 'settled_writer_failed_validators',
+    unissuedPrepared: input.predicate === 'unissued_prepared',
+    settledResearch: input.predicate === 'settled_research',
+    readonlyBookkeeping:
+      input.predicate === 'readonly_bookkeeping' || input.predicate === 'terminal_synthesis_unaccepted',
+  });
 }
 
-function suspendLocalWorkCore(
-  input: SuspensionInput,
-  completedReadonly: boolean,
-  settledWriter = false,
-  inspectOnly = false,
-  unissuedPrepared = false,
-  settledResearch = false,
-  readonlyBookkeeping = false,
-  terminalSynthesisCapture?: HistoricalTerminalSynthesisCaptureInput['capture'],
-  terminalOwner?: TerminalOwnerCoreBinding,
-  settledDeliveryFailure = false,
-): HostStateSnapshot {
+type SuspensionOptions = Readonly<{
+  capturedHost?: HostStateSnapshot;
+  completedReadonly?: boolean;
+  settledWriter?: boolean;
+  inspectOnly?: boolean;
+  unissuedPrepared?: boolean;
+  settledResearch?: boolean;
+  readonlyBookkeeping?: boolean;
+  terminalSynthesisCapture?: HistoricalTerminalSynthesisCaptureInput['capture'];
+  terminalOwner?: TerminalOwnerCoreBinding;
+  settledDeliveryFailure?: boolean;
+}>;
+
+function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions = {}): HostStateSnapshot {
   const {
     store,
     identity,
@@ -1155,6 +1161,18 @@ function suspendLocalWorkCore(
     requestIntent,
     documentationContext,
   } = input;
+  const {
+    capturedHost,
+    completedReadonly,
+    settledWriter,
+    inspectOnly,
+    unissuedPrepared,
+    settledResearch,
+    readonlyBookkeeping,
+    terminalSynthesisCapture,
+    terminalOwner,
+    settledDeliveryFailure,
+  } = options;
   requireSuspension(
     canonicalJsonDigest(journal.state) === journal.version.digest,
     'session journal evidence differs from its version',
@@ -1167,7 +1185,8 @@ function suspendLocalWorkCore(
       !/\p{Cc}/u.test(nativeSessionHandle + userRequestPointer),
     'native session or attributed request pointer is invalid',
   );
-  const host = store.readHostStateSnapshot(identity);
+  // The joined observation supplies the release plan. The Host CAS rechecks it before mutation.
+  const host = capturedHost ?? store.readHostStateSnapshot(identity);
   requireSuspension(
     input.expectedMaintenanceGeneration === undefined ||
       host.maintenanceGeneration === input.expectedMaintenanceGeneration,
