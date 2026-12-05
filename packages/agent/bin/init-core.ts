@@ -1884,14 +1884,14 @@ export async function initializeProjectFromBundle(
   );
 }
 
-/** Internal receipt preparation only; the caller owns admission, journal and CAS. */
+/** Derive a receipt from the capture obtained under this admission, then revalidate it. */
 export async function derivePendingConfigurationReceipt(
   request: import('./init-configuration.ts').VersionedConsumerConfigurationRequest,
+  capture: ReturnType<typeof import('./init-configuration.ts').captureConsumerConfiguration>,
   assertActive: () => void,
   recovery?: import('./init-configuration.ts').ConfigurationRecovery,
   executorModel?: string,
 ): Promise<{
-  readonly plan: import('./init-configuration.ts').ConsumerConfigurationPlan;
   readonly beforeReceipt: Buffer;
   readonly targetReceipt: string;
 }> {
@@ -1902,9 +1902,6 @@ export async function derivePendingConfigurationReceipt(
     consumerConfigurationProjectMappings,
   } = await import('./init-configuration.ts');
   assertActive();
-  const capture = recovery
-    ? captureConsumerConfigurationForRecovery(request, recovery, executorModel)
-    : captureConsumerConfiguration(request, executorModel);
   if (!capture.receipt) throw new Error('A pending initialization receipt is required');
   const context = initializationContext({
     projectRoot: request.projectRoot,
@@ -1958,8 +1955,10 @@ export async function derivePendingConfigurationReceipt(
     checked.plan.binding !== capture.plan.binding ||
     !checked.receipt?.equals(capture.receipt) ||
     checked.targetConfig !== capture.targetConfig ||
-    checked.targetPolicy !== capture.targetPolicy
+    checked.targetPolicy !== capture.targetPolicy ||
+    checked.before.length !== capture.before.length ||
+    checked.before.some((bytes, index) => !capture.before[index]?.equals(bytes))
   )
     throw new Error('Receipt inputs changed during derivation');
-  return { plan: capture.plan, beforeReceipt: capture.receipt, targetReceipt: JSON.stringify(receipt, null, 2) + '\n' };
+  return { beforeReceipt: capture.receipt, targetReceipt: JSON.stringify(receipt, null, 2) + '\n' };
 }

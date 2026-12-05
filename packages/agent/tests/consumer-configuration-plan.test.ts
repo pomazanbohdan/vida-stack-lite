@@ -216,7 +216,7 @@ test('pending receipt derivation preserves provenance and binds derived target w
     const before = await readFile(receiptPath, 'utf8');
     const workspace = deriveWorkspaceId(desired.repository, root);
     const result = await withExclusiveInitConfigAdmission(root, workspace, ({ assertActive }) =>
-      derivePendingConfigurationReceipt(desired, assertActive),
+      derivePendingConfigurationReceipt(desired, captureConsumerConfiguration(desired), assertActive),
     );
     const previous = await parseReceipt(before);
     const target = await parseReceipt(result.targetReceipt);
@@ -231,6 +231,31 @@ test('pending receipt derivation preserves provenance and binds derived target w
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     const policy = await readFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), 'utf8');
     expect(ctx.describePolicy(config, policy)).toMatchObject({ canonical_roots: [], map_paths: [] });
+  } finally {
+    console.info('Retained consumer fixture: ' + root);
+  }
+}, 30000);
+
+test('pending receipt derivation refuses byte drift after capturing the plan', async () => {
+  const { root, desired } = await fixture();
+  try {
+    const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
+    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+    const before = await readFile(configPath);
+    const changedReceipt = (await readFile(receiptPath, 'utf8')) + '\n';
+    const workspace = deriveWorkspaceId(desired.repository, root);
+    await withExclusiveInitConfigAdmission(root, workspace, async ({ assertActive }) => {
+      const capture = captureConsumerConfiguration(desired);
+      await writeFile(receiptPath, changedReceipt);
+      await Promise.resolve(
+        expect(derivePendingConfigurationReceipt(desired, capture, assertActive)).rejects.toThrow(
+          'Receipt inputs changed during derivation',
+        ),
+      );
+    });
+    expect(await readFile(receiptPath, 'utf8')).toBe(changedReceipt);
+    expect(await readFile(configPath)).toEqual(before);
+    expect(await Bun.file(path.join(root, '.agent/runtime-initialization.pending.v1.json')).exists()).toBe(false);
   } finally {
     console.info('Retained consumer fixture: ' + root);
   }

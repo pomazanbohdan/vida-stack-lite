@@ -416,10 +416,8 @@ export async function applyConsumerConfiguration(
     if (capture.plan.operation_id !== operationId)
       throw new Error('Configuration operation identity differs from plan');
     const derived = capture.receipt
-      ? await derivePendingConfigurationReceipt(frozenRequest, proof.assertActive, undefined, executorModel)
+      ? await derivePendingConfigurationReceipt(frozenRequest, capture, proof.assertActive, undefined, executorModel)
       : null;
-    if (derived && (derived.plan.binding !== capture.plan.binding || !derived.beforeReceipt.equals(capture.receipt!)))
-      throw new Error('Receipt inputs changed before intent');
     const record = validateConsumerConfigurationOperation({
       schema:
         frozenRequest.schema === 'ConsumerConfigurationRequest/v2'
@@ -459,8 +457,9 @@ export async function applyConsumerConfiguration(
       !Buffer.from(fresh.targetConfig).equals(decoded(record.target))
     )
       throw new Error('Configuration binding changed before intent');
-    await access.writeExclusiveAtomicAsync(pending, serialize(record), 'configuration intent');
-    return finishOperation(record, Buffer.from(serialize(record)), proof, executorModel);
+    const intent = serialize(record);
+    await access.writeExclusiveAtomicAsync(pending, intent, 'configuration intent');
+    return finishOperation(record, Buffer.from(intent), proof, executorModel);
   });
 }
 
@@ -565,16 +564,16 @@ async function observeArchivedCompletion(
       throw new Error('Frozen configuration binding changed');
     return capture;
   };
-  check();
+  const capture = check();
   if (record.receipt) {
     const derived = await derivePendingConfigurationReceipt(
       record.request,
+      capture,
       proof.assertActive,
       recovery,
       executorModel,
     );
     if (
-      derived.plan.binding !== record.binding ||
       !derived.beforeReceipt.equals(decoded(record.receipt.before)) ||
       !Buffer.from(derived.targetReceipt).equals(decoded(record.receipt.target))
     )
@@ -615,12 +614,12 @@ async function finishOperation(
     if (record.receipt) {
       const derived = await derivePendingConfigurationReceipt(
         record.request,
+        capture,
         proof.assertActive,
         recovery,
         executorModel,
       );
       if (
-        derived.plan.binding !== record.binding ||
         !derived.beforeReceipt.equals(decoded(record.receipt.before)) ||
         !Buffer.from(derived.targetReceipt).equals(decoded(record.receipt.target))
       )
