@@ -2302,22 +2302,23 @@ export class MastraSessionLedger {
     workId: string,
     attempt: number,
     observation: SessionBridgeObservation,
-  ): MastraSessionLedgerSnapshot | null {
+  ): { readonly snapshot: MastraSessionLedgerSnapshot; readonly item: MastraLedgerItem } | null {
     const current = this.#read(workId, attempt);
-    const recorded =
-      current &&
-      [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
-        (item) => item.request.action_id === observation.action_id && item.observation !== null,
-      );
-    if (!recorded)
-      return current && this.hostState.findArchivedReportedObservation(workId, attempt, observation) ? current : null;
+    if (!current) return null;
+    const recorded = [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
+      (item) => item.request.action_id === observation.action_id && item.observation !== null,
+    );
+    if (!recorded) {
+      const item = this.hostState.findArchivedReportedObservation(workId, attempt, observation);
+      return item ? { snapshot: current, item } : null;
+    }
     requireState(
       recorded.issue_id === observation.issue_id &&
         canonicalJsonDigest(recorded.observation) === canonicalJsonDigest(observation),
       'Mastra session observation retry differs from recorded terminal observation',
     );
-    this.#attachObservedPrewriterPreparation(workId, attempt, current!, observation);
-    return current!;
+    this.#attachObservedPrewriterPreparation(workId, attempt, current, observation);
+    return { snapshot: current, item: recorded };
   }
 
   #attachObservedPrewriterPreparation(

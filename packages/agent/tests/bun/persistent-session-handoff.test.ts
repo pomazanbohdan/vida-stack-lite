@@ -4182,13 +4182,17 @@ test.each(['writer', 'task-source'] as const)(
           items: [],
           completed: [],
         });
-        const archived = [...original.state.completed.flatMap((wave) => wave.items), ...original.state.items].find(
+        const archivedItem = [...original.state.completed.flatMap((wave) => wave.items), ...original.state.items].find(
           (item) => item.observation !== null,
-        )?.observation;
+        );
+        const archived = archivedItem?.observation;
         if (!archived) throw new Error('Corrective fixture has no original reported observation');
         const authorizedHost = current.store.readHostStateSnapshot(current.identity);
         expect(corrected.state.items).toEqual([]);
-        expect(current.ledger.retrieveReportedObservation(current.identity.work_id, 1, archived)).toEqual(corrected);
+        expect(current.ledger.retrieveReportedObservation(current.identity.work_id, 1, archived)).toEqual({
+          snapshot: corrected,
+          item: archivedItem,
+        });
         expect(current.ledger.resume(current.identity.work_id, 1)).toEqual(corrected);
         expect(current.store.readHostStateSnapshot(current.identity)).toEqual(authorizedHost);
         bridge = await MastraSessionBridge.open({
@@ -5242,7 +5246,10 @@ test('cooperative prewriter reports persist without creating a Host work or prep
   const observation = mastraObservation(item.request, item.issue_id, 'fixture:cooperative-prewriter');
   const reported = expectReturned(() => instance.report(workId, 1, journal.version, observation));
   expect(reported.state.items[0]?.observation).toEqual(observation);
-  expect(instance.retrieveReportedObservation(workId, 1, observation)).toEqual(reported);
+  expect(instance.retrieveReportedObservation(workId, 1, observation)).toEqual({
+    snapshot: reported,
+    item: mastraItemAt(reported, 0),
+  });
   expect(instance.hostState.readWorkspaceSnapshot()).toEqual(before);
   expect(instance.resume(workId, 1)).toEqual(reported);
   expect(performance.now()).toBeLessThan(caseDeadline);
@@ -5580,10 +5587,13 @@ describe('Mastra configured-wave ledger projections', () => {
       expect(advanced.state.items.map((item) => item.request)).toEqual(next.requests);
       expect(advanced.state.completed).toEqual([priorCompleted]);
       const firstObservation = observations[0];
-      if (firstObservation === undefined) throw new Error('configured validator wave produced no observation');
-      expect(instance.retrieveReportedObservation(workId, fixture.requestContext.attempt, firstObservation)).toEqual(
-        advanced,
-      );
+      const firstItem = priorCompleted.items[0];
+      if (firstObservation === undefined || firstItem === undefined)
+        throw new Error('configured validator wave produced no observation');
+      expect(instance.retrieveReportedObservation(workId, fixture.requestContext.attempt, firstObservation)).toEqual({
+        snapshot: advanced,
+        item: firstItem,
+      });
       const beforeRetry = persistedRow(database, workId);
       expect(instance.report(workId, fixture.requestContext.attempt, advanced.version, firstObservation)).toEqual(
         advanced,

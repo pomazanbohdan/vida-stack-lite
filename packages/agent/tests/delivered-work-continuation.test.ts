@@ -499,9 +499,17 @@ test.each([0, 12])(
     expect(currentEngine.requests).toEqual(recovered.successor_journal.items.map((item) => item.request));
     const firstFailedItem = requireFixtureValue(failed.items[0], 'first failed wave item'),
       firstFailedObservation = requireFixtureValue(firstFailedItem.observation, 'first failed observation');
-    expect(f.store.findArchivedReportedObservation(f.identity.work_id, 1, firstFailedObservation)).toEqual(
-      firstFailedItem,
-    );
+    const session = new MastraSessionLedger(f.db, workspaceId, config, root, f.store);
+    const readArchive = spyOn(f.store, 'findArchivedReportedObservation');
+    try {
+      expect(session.retrieveReportedObservation(f.identity.work_id, 1, firstFailedObservation)).toMatchObject({
+        snapshot: { version: recovered.journal_version, state: recovered.successor_journal },
+        item: firstFailedItem,
+      });
+      expect(readArchive).toHaveBeenCalledTimes(1);
+    } finally {
+      readArchive.mockRestore();
+    }
     const malformedObservation: unknown = {
       ...firstFailedObservation,
       summary: 'changed archived report',
@@ -607,7 +615,6 @@ test.each([0, 12])(
       };
       expect(() => validateFailedPrewriterRecoveryReceipt(invalid)).toThrow();
     }
-    const session = new MastraSessionLedger(f.db, workspaceId, config, root, f.store);
     let issued = session.issueWave(f.identity.work_id, 1, afterJournal.version);
     const evidence_ref = '.agent/recovered-fixture-evidence.md';
     writeFileSync(

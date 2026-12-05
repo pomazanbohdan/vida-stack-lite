@@ -8248,26 +8248,27 @@ export async function run(args: string[] = process.argv.slice(2)) {
     if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
       try {
         const observation = parseSessionBridgeObservation(reportValue);
-        let recorded: ReturnType<typeof ledger.retrieveReportedObservation> = null;
+        const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+        let retrieved: ReturnType<typeof ledger.retrieveReportedObservation>;
         try {
-          recorded = ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
+          retrieved = ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
         } catch (error) {
           // Attached post-commit processing can fail after the observation is
           // already persisted; retrieval still owes the caller that state.
           const persisted = ledger.resume(context.work_id, context.attempt);
-          const committed = persisted
-            ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].some(
+          const item = persisted
+            ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].find(
                 (item) =>
                   item.request.action_id === observation.action_id &&
                   item.observation !== null &&
                   canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
               )
-            : false;
-          if (!persisted || !committed) throw error;
-          recorded = persisted;
+            : undefined;
+          if (!persisted || !item) throw error;
+          retrieved = { snapshot: persisted, item };
         }
-        if (recorded) {
-          const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+        if (retrieved) {
+          const { snapshot: recorded, item } = retrieved;
           const project = loadProjectSetContext(
             values.project_root,
             config,
@@ -8280,10 +8281,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
             integrations_digest: project.integrations_digest,
             work_id: context.work_id,
           });
-          const item =
-            [...recorded.state.items, ...recorded.state.completed.flatMap((wave) => wave.items)].find(
-              (item) => item.request.action_id === observation.action_id,
-            ) ?? ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observation);
           if (
             !host.work ||
             host.work.binding.workflow_id !== values.workflow ||
@@ -8291,7 +8288,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
             host.work.binding.work_source_revision !== context.scope_digest ||
             host.work.execution.run_id !==
               (recorded.state.corrective_execution?.base_run_id ?? recorded.state.run_id) ||
-            !item ||
             item.request.workflow_id !== values.workflow ||
             item.request.scope_digest !== context.scope_digest ||
             item.request.config_digest !== configDigest
