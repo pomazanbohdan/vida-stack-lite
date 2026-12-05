@@ -520,6 +520,28 @@ const sourceCorrectionNextVersion = (version: string): string => {
 
 export type ReconcileOptions = NonNullable<Parameters<typeof reconcileEntrypoint>[1]>;
 
+export const profileOperation = 'profile-config-fixture';
+
+export function profilePlanArgs(root: string, target: string): string[] {
+  return [
+    'plan',
+    '--project-root',
+    root,
+    '--profile-target',
+    target,
+    '--operation',
+    profileOperation,
+    '--actor',
+    'fixture-operator',
+    '--instruction-ref',
+    'fixture:profiles',
+  ];
+}
+
+export function profileEffectArgs(root: string, mode: 'apply' | 'resume', approval: string): string[] {
+  return [mode, '--project-root', root, '--profile-operation', profileOperation, '--approve-plan', approval];
+}
+
 export async function fixtureCall<TResult>(
   entrypoint: (args: string[], options?: ReconcileOptions) => TResult | Promise<TResult>,
   args: string[],

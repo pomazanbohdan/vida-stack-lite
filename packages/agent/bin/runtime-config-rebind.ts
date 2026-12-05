@@ -3146,29 +3146,25 @@ function assertSourceSelectorAbsent(selection: RebindScopedSourceSnapshot) {
   );
 }
 
-function runtimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentRuntimeConfig, profileChange = false) {
+function captureSourceRuntimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentRuntimeConfig) {
   const bundle = config.runtime.bundle;
-  const selectedExists = access.fileExists(selectorPath, 'active selector presence');
-  if (bundle !== 'packages/agent') {
-    if (profileChange && !selectedExists && bundle === 'vida-agent') {
-      const native = currentNativeSelfAttestation();
-      requireRebind(native, 'initialized consumer profile rebind requires the executing standalone runtime');
-      return { selector_digest: canonicalJsonDigest(native), bundle_digest: native.resource_payload_id };
-    }
-    requireRebind(selectedExists, 'selector absence is supported only for the Source project');
-    const selected = selector(access);
-    requireRebind(typeof selected.value.payload_manifest_sha256 === 'string', 'selector payload digest invalid');
-    return { selector_digest: sha(selected.bytes), bundle_digest: selected.value.payload_manifest_sha256 };
-  }
-  requireRebind(!selectedExists, 'Source configuration rejects an active selector');
+  requireRebind(
+    !access.fileExists(selectorPath, 'active selector presence'),
+    'Source configuration rejects an active selector',
+  );
   requireRebind(
     bundle === 'packages/agent' &&
       config.projects.some((project) => project.project_id === 'agent' && project.project_root === bundle),
     'selector absence is supported only for the Source project',
   );
-  const workspace = parseJsonUnknown(access.readBytes('package.json', 'Source workspace').toString('utf8'));
-  const manifest = parseJsonUnknown(access.readBytes(bundle + '/package.json', 'Source package').toString('utf8'));
-  assertSourcePackageIdentity(workspace, manifest, bundle);
+  const manifestPath = bundle + '/package.json';
+  const workspace = access.readBytes('package.json', 'Source workspace');
+  const manifest = access.readBytes(manifestPath, 'Source package');
+  assertSourcePackageIdentity(
+    parseJsonUnknown(workspace.toString('utf8')),
+    parseJsonUnknown(manifest.toString('utf8')),
+    bundle,
+  );
   const packageRoot = path.join(access.repository_root, bundle);
   const inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot));
   assertSourceRuntimeInventory(inventory);
@@ -3179,10 +3175,30 @@ function runtimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentR
   assertSourceInventoryPresent(source);
   const selection = snapshotDeclaredSources(access, [selectorPath, 'package.json']);
   assertSourceSelectorAbsent(selection);
-  return {
-    selector_digest: selection.digest,
-    bundle_digest: source.digest,
-  };
+  requireRebind(
+    selection.entries.find((entry) => entry.path === 'package.json')?.sha256 === sha(workspace) &&
+      source.entries.find((entry) => entry.path === manifestPath)?.sha256 === sha(manifest),
+    'Source workspace or package manifest changed during capture',
+  );
+  return { selectorDigest: selection.digest, source };
+}
+
+function runtimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentRuntimeConfig, profileChange = false) {
+  const bundle = config.runtime.bundle;
+  if (bundle === 'packages/agent') {
+    const { selectorDigest, source } = captureSourceRuntimeBinding(access, config);
+    return { selector_digest: selectorDigest, bundle_digest: source.digest };
+  }
+  const selectedExists = access.fileExists(selectorPath, 'active selector presence');
+  if (profileChange && !selectedExists && bundle === 'vida-agent') {
+    const native = currentNativeSelfAttestation();
+    requireRebind(native, 'initialized consumer profile rebind requires the executing standalone runtime');
+    return { selector_digest: canonicalJsonDigest(native), bundle_digest: native.resource_payload_id };
+  }
+  requireRebind(selectedExists, 'selector absence is supported only for the Source project');
+  const selected = selector(access);
+  requireRebind(typeof selected.value.payload_manifest_sha256 === 'string', 'selector payload digest invalid');
+  return { selector_digest: sha(selected.bytes), bundle_digest: selected.value.payload_manifest_sha256 };
 }
 
 function frozenPlan(
@@ -4474,16 +4490,7 @@ function sourceCorrectionRequest({
       'schemas/runtime-initialization.v1.schema.json',
       'initialization schema',
     ),
-    binding = runtimeBinding(access, baseline),
-    sourceInventory = runtimeExecutableInventory(
-      path.join(root, baseline.runtime.bundle),
-      'source',
-      requireSafeRepositoryAccess(path.join(root, baseline.runtime.bundle)),
-    ),
-    newSource = snapshotDeclaredSources(
-      access,
-      sourceInventory.map((file) => baseline.runtime.bundle + '/' + file),
-    ),
+    { selectorDigest, source: newSource } = captureSourceRuntimeBinding(access, baseline),
     beforeimages = frozenRequest
       ? sourceBeforeimageBinding({
           access,
@@ -4526,8 +4533,7 @@ function sourceCorrectionRequest({
   const scopePaths = requestedScopePaths;
   requireRebind(
     sha(initSchema) === plan.initialization_schema_digest &&
-      binding.selector_digest === plan.selector_digest &&
-      binding.bundle_digest === newSource.digest &&
+      selectorDigest === plan.selector_digest &&
       oldSource.digest === plan.bundle_digest &&
       changes.length > 0 &&
       changes.every((change) => change.kind !== 'disappeared' && scopePaths.includes(change.path)) &&
@@ -5044,20 +5050,9 @@ function closedSourceDeliveryTransition({
       sameIdentity(root, target, currentReceipt.value),
     'closed source delivery configuration or released fence differs from its finite transition',
   );
-  const currentBinding = runtimeBinding(access, baseline),
-    sourceInventory = runtimeExecutableInventory(
-      path.join(root, baseline.runtime.bundle),
-      'source',
-      requireSafeRepositoryAccess(path.join(root, baseline.runtime.bundle)),
-    ),
-    currentSource = snapshotDeclaredSources(
-      access,
-      sourceInventory.map((file) => baseline.runtime.bundle + '/' + file),
-    );
+  const { selectorDigest, source: currentSource } = captureSourceRuntimeBinding(access, baseline);
   requireRebind(
-    currentBinding.selector_digest === plan.selector_digest &&
-      currentBinding.bundle_digest === request.new_source.digest &&
-      currentSource.digest === request.new_source.digest,
+    selectorDigest === plan.selector_digest && currentSource.digest === request.new_source.digest,
     'closed source delivery current Source differs from its retained repair snapshot',
   );
   const selfAttestation = currentNativeSelfAttestation();

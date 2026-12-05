@@ -98,6 +98,9 @@ import {
   parseSessionJournalPayload,
   persistedEffectDenialCases,
   prepareSourceCorrectionRepair,
+  profileEffectArgs,
+  profileOperation,
+  profilePlanArgs,
   querySqliteRow,
   readSessionLedgerSqlRow,
   readonlyJournalMutations,
@@ -220,28 +223,7 @@ test('profile rebind preserves optional architect profile presence', () => {
   expect(isExactProfileRebindDelta(withArchitect, executor)).toBe(false);
 });
 
-const profileOperation = 'profile-config-fixture';
 const profileIntegrationTimeout = 45_000;
-
-function profilePlanArgs(root: string, target: string): string[] {
-  return [
-    'plan',
-    '--project-root',
-    root,
-    '--profile-target',
-    target,
-    '--operation',
-    profileOperation,
-    '--actor',
-    'fixture-operator',
-    '--instruction-ref',
-    'fixture:profiles',
-  ];
-}
-
-function profileEffectArgs(root: string, mode: 'apply' | 'resume', approval: string): string[] {
-  return [mode, '--project-root', root, '--profile-operation', profileOperation, '--approve-plan', approval];
-}
 
 function configureProfile(args: string[]): Promise<unknown> {
   return fixtureCall((input) => configure(input), args);
