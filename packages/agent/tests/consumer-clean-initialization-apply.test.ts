@@ -900,25 +900,25 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     });
     restore = () => accessSpy.mockRestore();
 
-    const plan = (await cleanInitializationResult([
-      'plan',
+    const executorModel = 'gpt-6.2-sol';
+    const planOptions = [
       '--project-root',
       fixture.root,
       '--repository',
       fixture.request.repository,
       '--project',
       fixture.request.projectMappings[0]!,
-    ])) as { operation: ConsumerCleanInitializationOperationV2 };
+      '--executor-model',
+      executorModel,
+    ];
+    const plan = (await cleanInitializationResult(['plan', ...planOptions])) as {
+      operation: ConsumerCleanInitializationOperationV2;
+    };
     assertBudget('public plan');
     faultStage = 'archive';
     const applyArgs = [
       'apply',
-      '--project-root',
-      fixture.root,
-      '--repository',
-      fixture.request.repository,
-      '--project',
-      fixture.request.projectMappings[0]!,
+      ...planOptions,
       '--operation-id',
       plan.operation.operation_id,
       '--approve-plan',
@@ -1096,6 +1096,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       resumed.expectedState.pending_sha256,
     ]);
     expect(exactRetry).toEqual(retired);
+    expect(loadRuntimeConfig(fixture.root).agents.profiles.executor?.model).toBe(executorModel);
     assertBudget('exact retired metadata retry');
   } catch (error) {
     failed = true;

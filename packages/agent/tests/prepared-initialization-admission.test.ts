@@ -10,6 +10,7 @@ import {
 } from '../bin/init-core.ts';
 import { sealCleanInitializationOperationV2 } from '../bin/consumer-clean-initialization-v2.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { validateRuntimeConfigRepairTargetBytes } from '../src/config/runtime-config.ts';
 import {
   withExclusiveInitConfigAdmission,
   type InitConfigAdmissionProof,
@@ -218,6 +219,7 @@ test(
         projectRoot: root,
         repository: 'prepared-repo',
         projectMappings: ['agent=agent', 'codex=codex', 'powers=powers'],
+        executorModel: 'gpt-6.2-sol',
       };
       const sidecar = Buffer.from('project-owned sidecar bytes\n', 'utf8');
       for (const directory of ['.agent', 'agent', 'codex', 'powers']) {
@@ -310,6 +312,11 @@ test(
         expect(result.status).toBe('resumed_initialization');
         expect(readFileSync(path.join(root, 'AGENT.sidecar.md')).equals(sidecar)).toBe(true);
         expect(readFileSync(path.join(root, result.receipt), 'utf8')).toBe(prepared.intent);
+        const config = validateRuntimeConfigRepairTargetBytes(
+          readFileSync(path.join(root, 'agent-runtime.config.v1.yaml')),
+          root,
+        );
+        expect(config.agents.profiles.executor?.model).toBe(request.executorModel);
       });
     } catch (error) {
       failed = true;

@@ -827,12 +827,11 @@ function preparePendingInitialization(
   packageAccess: SafeRepositoryAccess,
   preparedResume?: ExactPreparedResumeContext,
   productRequest?: InitializationRequest,
-  archivedConfig?: AgentRuntimeConfig | null,
 ): {
   pendingBytes: Buffer;
   intent: RuntimeInitializationReceipt;
   rawSchema: string;
-  rendered: RenderedTemplate[];
+  rendered: readonly RenderedTemplate[];
   existing: { output: string; output_sha256: string }[];
   existingReceipt: RuntimeInitializationReceipt | null;
 } {
@@ -850,40 +849,35 @@ function preparePendingInitialization(
   const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
   const intent = validateReceipt(rawSchema, parsedIntent);
   if (preparedResume) {
-    if (
-      !pendingBytes.equals(Buffer.from(preparedResume.intent)) ||
-      preparedResume.receipt.provenance !== (preparedResume.preserved.length === 0 ? 'generated' : 'adopted_existing')
-    )
+    if (!pendingBytes.equals(Buffer.from(preparedResume.intent)))
       throw new Error('Prepared initialization resume context differs from witnessed intent');
   } else if (intent.provenance !== 'generated' || intent.workspace_binding_status !== 'pending') {
     throw new Error('Pending initialization intent is not a generated recovery intent');
   }
   if (intent.workspace_binding_status !== 'pending')
     throw new Error('Pending initialization intent has no pending workspace binding');
-  const rendered = renderTemplates(packageAccess, bundle, repository, selectedProjects, intent.created_at);
-  if (preparedResume) applyPreservedOutputs(preparedResume.access, rendered, preparedResume.preserved);
-  const { config, validatedConfig } = configureRenderedTemplates(
-    rendered,
-    selectedProjects,
-    productRequest,
-    undefined,
-    archivedConfig ?? undefined,
-  );
-  const planned = buildReceipt(
-    packageAccess,
-    bundle,
-    canonicalRoot,
-    config,
-    validatedConfig,
-    rendered,
-    preparedResume?.preserved.length ? 'adopted_existing' : 'generated',
-    intent.created_at,
-  ).receipt;
-  if (
-    JSON.stringify(intent) !== JSON.stringify(planned) ||
-    (preparedResume && JSON.stringify(planned, null, 2) + '\n' !== preparedResume.intent)
-  )
-    throw new Error('Pending initialization intent differs from the requested identity or current templates');
+  let rendered: readonly RenderedTemplate[];
+  let validatedConfig: AgentRuntimeConfig;
+  if (preparedResume) {
+    ({ rendered, validatedConfig } = preparedResume);
+  } else {
+    const templates = renderTemplates(packageAccess, bundle, repository, selectedProjects, intent.created_at);
+    const configured = configureRenderedTemplates(templates, selectedProjects, productRequest);
+    const planned = buildReceipt(
+      packageAccess,
+      bundle,
+      canonicalRoot,
+      configured.config,
+      configured.validatedConfig,
+      templates,
+      'generated',
+      intent.created_at,
+    ).receipt;
+    if (JSON.stringify(intent) !== JSON.stringify(planned))
+      throw new Error('Pending initialization intent differs from the requested identity or current templates');
+    rendered = templates;
+    validatedConfig = configured.validatedConfig;
+  }
   if (access.fileExists(initializationReceiptPath(), 'initialization receipt')) {
     const receipt = validateExistingReceipt(
       access,
@@ -952,7 +946,6 @@ async function resumePendingInitialization(
   assertActive: () => void,
   preparedResume?: ExactPreparedResumeContext,
   productRequest?: InitializationRequest,
-  archivedConfig?: AgentRuntimeConfig | null,
 ): Promise<{ status: string; receipt: string; config_digest: string }> {
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
   const { pendingBytes, intent, rawSchema, rendered, existing, existingReceipt } = preparePendingInitialization(
@@ -964,7 +957,6 @@ async function resumePendingInitialization(
     packageAccess,
     preparedResume,
     productRequest,
-    archivedConfig,
   );
   if (existingReceipt) {
     await archivePendingIntent(access, pendingBytes, intent, assertActive);
@@ -1344,10 +1336,10 @@ export type PreparedInitialization = Readonly<{
 }>;
 
 type ExactPreparedResumeContext = Readonly<{
-  access: SafeRepositoryAccess;
   intent: string;
   receipt: RuntimeInitializationReceipt;
-  preserved: readonly CleanInitializationPreservedFile[];
+  rendered: readonly RenderedTemplate[];
+  validatedConfig: AgentRuntimeConfig;
 }>;
 
 function snapshotInitializationRequest(input: InitializationRequest): InitializationRequest {
@@ -1698,6 +1690,7 @@ export async function finishPreparedInitializationUnderAdmission(
   );
   const expectedIntent = JSON.stringify(regenerated.receipt, null, 2) + '\n';
   if (expectedIntent !== prepared.intent) throw new Error('Prepared initialization inputs changed');
+  const intentBytes = Buffer.from(expectedIntent);
   const assertCurrent = () => {
     assertPreparedAdmission(proof, request);
     const currentContext = initializationContext({
@@ -1711,7 +1704,6 @@ export async function finishPreparedInitializationUnderAdmission(
       intent: expectedIntent,
     };
     if (!samePreparedInitialization(current, prepared)) throw new Error('Prepared initialization inputs changed');
-    const expected = JSON.parse(current.intent) as RuntimeInitializationReceipt;
     const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(currentContext.access);
     assertCleanWitness(access, cleanPendingHash, request, prepared);
     for (const entry of prepared.preserved ?? []) assertPreservedOutput(currentContext.access, entry);
@@ -1721,7 +1713,7 @@ export async function finishPreparedInitializationUnderAdmission(
       regenerated.rendered,
       currentContext.packageAccess,
     );
-    for (const entry of expected.templates)
+    for (const entry of regenerated.receipt.templates)
       if (
         access.fileExists(entry.output, 'initialization output') &&
         hash(access.readBytes(entry.output, 'initialization output')) !== entry.output_sha256
@@ -1729,7 +1721,7 @@ export async function finishPreparedInitializationUnderAdmission(
         throw new Error('Prepared initialization output differs');
     if (
       access.fileExists(initializationReceiptPath(), 'initialization receipt') &&
-      !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(Buffer.from(current.intent))
+      !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(intentBytes)
     )
       throw new Error('Prepared initialization receipt differs');
   };
@@ -1745,8 +1737,8 @@ export async function finishPreparedInitializationUnderAdmission(
       if (
         !hasArchive ||
         !hasReceipt ||
-        !access.readBytes(archive, 'archived initialization intent').equals(Buffer.from(prepared.intent)) ||
-        !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(Buffer.from(prepared.intent))
+        !access.readBytes(archive, 'archived initialization intent').equals(intentBytes) ||
+        !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(intentBytes)
       )
         throw new Error('Prepared initialization completion is unknown');
       const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
@@ -1785,14 +1777,9 @@ export async function finishPreparedInitializationUnderAdmission(
     reportCleanInitializationPhase('finish-publish', phaseStartedAt);
     return result;
   }
-  if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(Buffer.from(prepared.intent)))
+  if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(intentBytes))
     throw new Error('Pending initialization intent differs from prepared bytes');
-  const preparedResume: ExactPreparedResumeContext = Object.freeze({
-    access,
-    intent: prepared.intent,
-    receipt: regenerated.receipt,
-    preserved: Object.freeze((prepared.preserved ?? []).map((entry) => Object.freeze({ ...entry }))),
-  });
+  const preparedResume: ExactPreparedResumeContext = Object.freeze({ intent: expectedIntent, ...regenerated });
   const archive = `.agent/initialization-provenance/${parsed.created_at.replace(/[^0-9]/g, '')}.v1.json`;
   if (access.fileExists(archive, 'archived initialization intent'))
     throw new Error('Pending and archived initialization intents conflict');
@@ -1806,8 +1793,6 @@ export async function finishPreparedInitializationUnderAdmission(
     context.packageAccess,
     assertCurrent,
     preparedResume,
-    request,
-    witness.archivedConfig,
   );
   assertCurrent();
   return result;
