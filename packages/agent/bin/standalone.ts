@@ -2,7 +2,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { standaloneDiscoveryFiles } from './cli-metadata.ts';
+import { cliErrorResult, cliMetadataResult, isInstallCheckCommand, standaloneDiscoveryFiles } from './cli-metadata.ts';
 import {
   discoveryResourceIdentity,
   materializeResources,
@@ -10,7 +10,6 @@ import {
   type ResourceIndexEntry,
   type ResourceStartupPhase,
 } from './standalone-resources.ts';
-import { cliMetadataResult, cliErrorResult } from './cli-metadata.ts';
 
 // The build injects only its owned payload and inventory. These are not approval markers.
 const nativeIdentityOption = '--vida-internal-native-identity-v1';
@@ -125,7 +124,7 @@ async function runStandaloneExecution({ payload, index, payloadId, version }: St
     process.exitCode = 1;
     return;
   }
-  const discovery = argv[0] === 'instructions' || (argv.length === 2 && argv[0] === 'install' && argv[1] === '--check');
+  const discovery = argv[0] === 'instructions' || isInstallCheckCommand(argv);
   const progress = startupProgress(process.env.VIDA_AGENT_STARTUP_DEBUG === '1');
   let root: string;
   try {

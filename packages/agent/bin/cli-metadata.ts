@@ -73,6 +73,10 @@ export function cliCommandEntrypoint(command: string): string {
   return command + (typescriptCommands.has(command) ? '.ts' : '.mjs');
 }
 
+export function isInstallCheckCommand(argv: readonly string[]): boolean {
+  return argv.length === 2 && argv[0] === 'install' && argv[1] === '--check';
+}
+
 const commandDetailsByName: Readonly<Record<string, CliCommandDetail>> = cliCommandContracts;
 const developmentModes: Readonly<Record<string, DevelopmentMode>> = developmentControllerContract.modes;
 const aliasesFor = (manifest: CliManifest) =>
