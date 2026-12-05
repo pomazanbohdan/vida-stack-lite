@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { executionBudget } from '../bin/bun.ts';
 import { executeMutationCommand, junitOutcome, type MutationProcessResult } from './mutation-evidence.ts';
+import { isolatedToolEnvironment } from './staged-git-snapshot.ts';
 
 const selectedTests = [
   'tests/windows-owned-process.test.ts',
@@ -95,11 +96,13 @@ export async function runWindowsPushProfile(input: {
   await mkdir(scratchParent, { recursive: true });
   const outputRoot = await mkdtemp(path.join(scratchParent, `windows-push-${randomUUID()}-`));
   const budget = executionBudget(300_000, 30_000);
+  const environment = isolatedToolEnvironment(input.environment);
   const runPhase = async (name: string, args: string[]) => {
+    // Check before the next child. Between phases the profile writes only its owned receipts.
     input.assertStableInputs();
     const result = await executeMutationCommand([input.bunExecutable, ...args], input.packageRoot, budget.remaining(), {
       ownedProcessGroup: true,
-      env: input.environment,
+      env: environment,
       stdoutFile: path.join(outputRoot, `${name}.stdout.bin`),
       stderrFile: path.join(outputRoot, `${name}.stderr.bin`),
       outputByteLimit: 32 * 1024 * 1024,
@@ -110,7 +113,6 @@ export async function runWindowsPushProfile(input: {
       flag: 'wx',
     });
     assertSuccessfulOwnedCompletion(result, name);
-    input.assertStableInputs();
   };
 
   await runPhase('static', ['bin/bun.ts', 'run', 'quality:static:pinned']);

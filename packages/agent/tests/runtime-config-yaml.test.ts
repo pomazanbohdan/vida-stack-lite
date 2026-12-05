@@ -68,6 +68,7 @@ import {
   validateWorkflowConfiguration,
 } from '../src/config/runtime-config.ts';
 import { createRuntimeKernelHost } from '../src/runtime-kernel.ts';
+import { prepareSessionWorkflowHandoffFromConfig } from '../src/orchestration/session-handoff.ts';
 import type { TrustedHostServices, WorkExecutionContextRequest } from '../src/runtime-kernel.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
@@ -715,6 +716,53 @@ describe('one strict YAML authority', () => {
 });
 
 describe('profiles, work items, teams, and workflow graphs', () => {
+  test('opt-in Luna max survives config loading and session assignment formation', async () => {
+    const candidate = mutableClone(parseRuntimeConfigYaml(authorityText));
+    const lunaIds = Object.entries(candidate.agents.profiles)
+      .filter(([, profile]) => profile.model === 'gpt-6-luna')
+      .map(([id, profile]) => {
+        profile.reasoning = 'max';
+        return id;
+      });
+    expect(lunaIds).toContain('researcher');
+    const root = await fixtureRoot(stringifyYaml(candidate, { lineWidth: 0 }));
+    const config = loadRuntimeConfig(root);
+    for (const id of lunaIds) expect(resolveAgentRoleProfile(root, id).reasoning).toBe('max');
+    const selection: WorkItemSelection = {
+      team: 'default-development',
+      kind: 'research',
+      intent: 'information_research',
+      project: fixtureProject(config),
+      risk_flags: [],
+      labels: [],
+    };
+    const handoff = prepareSessionWorkflowHandoffFromConfig(config, selection, {
+      work_id: 'work-luna',
+      attempt: 1,
+      scope_digest: 'a'.repeat(64),
+    });
+    const actions = handoff.actions.filter((action) => action.model === 'gpt-6-luna');
+    expect(actions.length).toBeGreaterThan(0);
+    for (const action of actions) {
+      expect(action.reasoning).toBe('max');
+      expect(action.resolved_profile.reasoning).toBe('max');
+      expect(action.resolved_profile.mutation_scope).toBe('none');
+    }
+    for (const [field, value, message] of [
+      ['model', 'other', /gpt-6-luna/],
+      ['reasoning', 'high', /xhigh|max/],
+      ['execution_mode', 'standard', /fast/],
+      ['mutation_scope', 'repository_source', /mutation scope|read-only/],
+      ['tools_policy', 'missing', /tool policy/],
+      ['egress_policy', 'missing', /egress policy/],
+    ] as const) {
+      const invalid = mutableClone(candidate);
+      Reflect.set(required(invalid.agents.profiles.researcher, 'researcher'), field, value);
+      const invalidRoot = await fixtureRoot(stringifyYaml(invalid, { lineWidth: 0 }));
+      expect(() => loadRuntimeConfig(invalidRoot)).toThrow(message);
+    }
+  });
+
   test('uses Luna xhigh fast for every research profile', () => {
     const config = expectReturned(() => loadRuntimeConfig(repositoryRoot));
     for (const id of ['researcher', 'web-researcher', 'codebase-mapper']) {

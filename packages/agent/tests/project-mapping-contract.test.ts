@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,23 +114,25 @@ describe('explicit project mapping contract', () => {
     expect(() => projectMappings(['alpha=one', 'alpha=two/'])).toThrow('Project ids must be unique');
   });
 
-  test('the initializer rejects a parsed unsupported root before publishing authority', async () => {
+  test('the initializer rejects a non-directory mapped root before publishing authority', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-mapping-native-'));
     const packageRoot = fileURLToPath(new URL('..', import.meta.url));
     let completed = false;
     try {
       const bundleRoot = createInitializationBundle(packageRoot, root);
-      mkdirSync(path.join(root, 'dir=segment'));
+      const mappedRoot = path.join(root, 'dir=segment');
+      writeFileSync(mappedRoot, 'existing user file');
       await Promise.resolve(
         expect(
           initializeProjectFromBundle(
             { projectRoot: root, repository: 'mapping-repository', projectMappings: ['alpha=dir=segment'] },
             bundleRoot,
           ),
-        ).rejects.toThrow('/projects/0/project_root must match pattern'),
+        ).rejects.toThrow(/configured project root alpha|ENOTDIR: .*dir=segment/),
       );
       for (const entry of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.agent'])
         expect(existsSync(path.join(root, entry))).toBe(false);
+      expect(readFileSync(mappedRoot, 'utf8')).toBe('existing user file');
       completed = true;
     } finally {
       if (completed) rmSync(root, { recursive: true, force: true });

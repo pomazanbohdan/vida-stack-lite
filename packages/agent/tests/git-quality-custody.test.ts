@@ -163,6 +163,32 @@ for (const flag of ['assume-unchanged', 'skip-worktree'])
       }
     }));
 
+test('checked input proof preserves captured bytes through Git text and ident conversion', () =>
+  withFixture((root) => {
+    git(root, 'config', 'core.autocrlf', 'true');
+    git(root, 'config', 'core.safecrlf', 'false');
+    const converted = 'packages/agent/src/line endings.ts';
+    const expanded = 'packages/agent/src/ident.ts';
+    writeFileSync(path.join(root, '.git/info/attributes'), `${expanded} ident\n`);
+    writeFileSync(path.join(root, converted), 'export const converted = 1;\r\n');
+    writeFileSync(path.join(root, expanded), "export const expanded = '$Id: working-copy $';\n");
+    git(root, 'add', '--', converted, expanded);
+
+    expect(git(root, 'show', `:${converted}`)).toBe('export const converted = 1;\n');
+    expect(git(root, 'show', `:${expanded}`)).toBe("export const expanded = '$Id$';\n");
+    const files = git(root, 'ls-files', '-z')
+      .split('\0')
+      .filter((file) => file && file !== '.gitignore')
+      .sort();
+    expect(stableInputs(root)).toBe(
+      JSON.stringify([
+        git(root, 'rev-parse', 'HEAD'),
+        git(root, 'ls-files', '--stage', '-z'),
+        files.map((file) => [file, readFileSync(path.join(root, file)).toString('base64')]),
+      ]),
+    );
+  }));
+
 test('staged verification uses Git filters and preserves captured mode and unrelated index entries', () =>
   withFixture((root) => {
     const file = 'packages/agent/src/initial.ts';

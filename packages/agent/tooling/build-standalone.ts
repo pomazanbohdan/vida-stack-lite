@@ -15,6 +15,7 @@ import {
   type OwnedDirectoryIdentity,
 } from './owned-staging.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
+import { captureStandaloneDependencies } from './standalone-dependency-capture.ts';
 
 const targetName = (): string => 'bun-' + process.platform.replace('win32', 'windows') + '-' + process.arch;
 const manifestName = 'manifest.json';
@@ -81,8 +82,8 @@ function sourceIndex(value: unknown, label: string): SourceInput[] {
   return result;
 }
 
-function packageDependencies(root: string): PackageDependencies {
-  const manifest = readJsonRecord(readResource(root, 'package.json'), 'package manifest');
+function packageDependencies(bytes: Uint8Array): PackageDependencies {
+  const manifest = readJsonRecord(bytes, 'package manifest');
   const version = stringProperty(manifest, 'version', 'package manifest');
   const dependencies = manifest.dependencies;
   if (!isRecord(dependencies)) throw new Error('package manifest.dependencies must be an object');
@@ -97,19 +98,35 @@ function packageDependencies(root: string): PackageDependencies {
 function isStandalonePayloadInput(entry: SourceInput): boolean {
   return (
     !entry.path.startsWith('tooling/build-standalone') &&
-    !entry.path.startsWith('tooling/pack-sdk') &&
-    !entry.path.startsWith('tooling/owned-staging')
+    entry.path !== 'tooling/standalone-dependency-capture.ts' &&
+    !entry.path.startsWith('tooling/pack-sdk')
   );
 }
 
-function sortedPayload(entries: SourceInput[], payload: Map<string, Uint8Array>): Record<string, Uint8Array> {
-  const sortedEntries: [string, Uint8Array][] = [];
-  for (const entry of entries) {
-    const bytes = payload.get(entry.path);
-    if (bytes === undefined) throw new Error(`Standalone payload entry is missing: ${entry.path}`);
-    sortedEntries.push([entry.path, bytes]);
+export function verifyDependencyManifests(
+  stage: string,
+  dependencies: Readonly<Record<string, string>>,
+  payload: ReadonlyMap<string, Uint8Array>,
+): void {
+  for (const [name, version] of Object.entries(dependencies)) {
+    const label = `dependency ${name} manifest`;
+    const relative = 'node_modules/' + name + '/package.json';
+    const current = readResource(stage, relative);
+    const captured = payload.get(relative);
+    assert.ok(captured && current.equals(captured), `Dependency manifest differs from payload: ${name}`);
+    const observed = stringProperty(readJsonRecord(captured, label), 'version', label);
+    assert.equal(observed, version, 'Frozen production dependency differs');
   }
-  return Object.fromEntries(sortedEntries);
+}
+
+function payloadEntry(payload: ReadonlyMap<string, Uint8Array>, relative: string): Uint8Array {
+  const bytes = payload.get(relative);
+  if (bytes === undefined) throw new Error(`Standalone payload entry is missing: ${relative}`);
+  return bytes;
+}
+
+function sortedPayload(entries: SourceInput[], payload: ReadonlyMap<string, Uint8Array>): Record<string, Uint8Array> {
+  return Object.fromEntries(entries.map(({ path }) => [path, payloadEntry(payload, path)]));
 }
 
 function manifestPayloadId(value: Record<string, unknown>): string {
@@ -179,10 +196,12 @@ function standaloneManifest(bytes: Uint8Array): StandaloneManifest {
   };
 }
 
-function sourceInputs(root: string): SourceInput[] {
+function sourceInputs(root: string, payload?: Map<string, Uint8Array>): SourceInput[] {
   return standaloneBuildInputInventory(root).map((relative) => {
     const bytes = readResource(root, relative);
-    return { path: relative, bytes: bytes.length, sha256: resourceDigest(bytes) };
+    const input = { path: relative, bytes: bytes.length, sha256: resourceDigest(bytes) };
+    if (payload && isStandalonePayloadInput(input)) payload.set(relative, bytes);
+    return input;
   });
 }
 
@@ -225,20 +244,28 @@ export function standaloneEntrySource(input: {
   return `import payload from './payload.tar.gz' with {type:'file'}; import {runStandalone} from ${JSON.stringify(entry)}; await runStandalone({payload,index:${JSON.stringify(index)},payloadId:${JSON.stringify(payloadId)},resourceIndexDigest:${JSON.stringify(resourceIndexDigest)},version:${JSON.stringify(version)},pin:${JSON.stringify(pin)}});`;
 }
 
-export async function verifyStandalone(input: {
+type StandaloneVerificationInput = {
   readonly root: string;
   readonly folder?: string;
-}): Promise<BuildResult> {
+};
+
+function assertStandaloneInventory(folder: string, file: string, message: string): void {
+  assert.deepEqual(readdirSync(folder).sort(), [manifestName, file].sort(), message);
+}
+
+function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedManifest?: Buffer) {
   const { root, folder = path.join(input.root, 'dist/standalone') } = input;
   resourceDirectory(root);
   resourceDirectory(folder);
   assert.equal(Bun.version, readPin(root));
   checkManifest(root, Bun.version);
-  const manifestPath = path.join(folder, manifestName),
-    manifestBytes = readResource(folder, manifestName),
-    manifest = standaloneManifest(manifestBytes);
+  const manifestPath = path.join(folder, manifestName);
+  const manifestBytes = readResource(folder, manifestName);
+  if (expectedManifest)
+    assert.ok(manifestBytes.equals(expectedManifest), 'Standalone publication manifest differs from build output');
+  const manifest = standaloneManifest(manifestBytes);
   assert.equal(manifest.schema, 'VidaStandaloneBuild/v1');
-  assert.equal(manifest.version, packageDependencies(root).version);
+  assert.equal(manifest.version, packageDependencies(readResource(root, 'package.json')).version);
   assert.equal(manifest.pin, Bun.version);
   assert.equal(manifest.target, targetName());
   assert.deepEqual(
@@ -247,11 +274,7 @@ export async function verifyStandalone(input: {
     'Standalone inputs changed; rebuild the current generated output',
   );
   assert.equal(manifest.asset.file, 'vida-agent-' + manifest.target + (process.platform === 'win32' ? '.exe' : ''));
-  assert.deepEqual(
-    readdirSync(folder).sort(),
-    [manifestName, manifest.asset.file].sort(),
-    'Standalone output inventory differs',
-  );
+  assertStandaloneInventory(folder, manifest.asset.file, 'Standalone output inventory differs');
   const bytes = readResource(folder, manifest.asset.file);
   assert.equal(bytes.length, manifest.asset.bytes);
   assert.equal(resourceDigest(bytes), manifest.asset.sha256);
@@ -263,28 +286,36 @@ export async function verifyStandalone(input: {
     payloadId: manifest.payloadId,
     resourceIndexDigest: manifest.payloadId,
   });
-  assert.deepEqual(
-    readResource(folder, manifest.asset.file),
-    bytes,
+  assert.ok(
+    readResource(folder, manifest.asset.file).equals(bytes),
     'Standalone asset changed during identity inspection',
   );
-  assert.deepEqual(
-    readResource(folder, manifestName),
-    manifestBytes,
+  assert.ok(
+    readResource(folder, manifestName).equals(manifestBytes),
     'Standalone manifest changed during identity inspection',
+  );
+  assertStandaloneInventory(
+    folder,
+    manifest.asset.file,
+    'Standalone output inventory changed during identity inspection',
   );
   assert.deepEqual(sourceInputs(root), manifest.inputs, 'Standalone source changed during identity inspection');
   return {
     manifestPath,
-    assets: [
-      {
-        path: path.join(folder, manifest.asset.file),
-        target: manifest.target,
-        bytes: bytes.length,
-        sha256: manifest.asset.sha256,
-      },
-    ],
+    manifestBytes,
+    assetBytes: bytes,
+    asset: {
+      path: path.join(folder, manifest.asset.file),
+      target: manifest.target,
+      bytes: bytes.length,
+      sha256: manifest.asset.sha256,
+    },
   };
+}
+
+export async function verifyStandalone(input: StandaloneVerificationInput): Promise<BuildResult> {
+  const { manifestPath, asset } = verifyStandaloneSnapshot(input);
+  return { manifestPath, assets: [asset] };
 }
 
 export async function buildStandalone(input: { readonly root: string }): Promise<BuildResult> {
@@ -302,17 +333,17 @@ export async function buildStandalone(input: { readonly root: string }): Promise
   const destinationParent = path.dirname(destination);
   resourceDirectory(destinationParent);
   const destinationParentIdentity = ownedDirectoryIdentity(destinationParent);
-  const inputs = sourceInputs(root),
-    manifest = packageDependencies(root);
+  const payload = new Map<string, Uint8Array>();
+  const inputs = sourceInputs(root, payload);
+  const manifest = packageDependencies(payloadEntry(payload, 'package.json'));
   const stageWorkspace = ownedTempWorkspace('vida-native-build-');
   const stage = stageWorkspace.dir;
   let publication: string | undefined;
   let publicationIdentity: OwnedDirectoryIdentity | undefined;
   let primaryFailure: { readonly error: unknown } | undefined;
   try {
-    writeFileSync(path.join(stage, 'package.json'), readResource(root, 'package.json'));
-    writeFileSync(path.join(stage, 'bun.lock'), readResource(root, 'bun.lock'));
-    writeFileSync(path.join(stage, 'bunfig.toml'), readResource(root, 'bunfig.toml'));
+    for (const relative of ['package.json', 'bun.lock', 'bunfig.toml'])
+      writeFileSync(path.join(stage, relative), payloadEntry(payload, relative));
     const env = standaloneEnvironment();
     const result = spawnSync(
       process.execPath,
@@ -339,38 +370,13 @@ export async function buildStandalone(input: { readonly root: string }): Promise
     assert.equal(result.error, undefined, spawnErrorMessage(result.error));
     assert.equal(result.signal, null);
     assert.equal(result.status, 0, result.stderr + result.stdout);
-    const payload = new Map<string, Uint8Array>();
-    const entries: SourceInput[] = [];
-    const add = (relative: string, bytes: Uint8Array): void => {
-      payload.set(relative, bytes);
-      entries.push({ path: relative, bytes: bytes.length, sha256: resourceDigest(bytes) });
-    };
-    for (const inputEntry of inputs.filter(isStandalonePayloadInput))
-      add(inputEntry.path, readResource(root, inputEntry.path));
-    const visit = (relative: string): void => {
-      for (const entry of readdirSync(path.join(stage, relative), { withFileTypes: true })) {
-        const name = relative + '/' + entry.name;
-        if (name === 'node_modules/.bin') continue;
-        assert.ok(!entry.isSymbolicLink(), 'Production payload contains a link');
-        if (entry.isDirectory()) visit(name);
-        else {
-          assert.ok(entry.isFile());
-          add(name, readResource(stage, name));
-        }
-      }
-    };
-    visit('node_modules');
+    const entries = inputs.filter(isStandalonePayloadInput);
+    for (const { path, bytes } of await captureStandaloneDependencies(stage)) {
+      payload.set(path, bytes);
+      entries.push({ path, bytes: bytes.length, sha256: resourceDigest(bytes) });
+    }
     entries.sort((a, b) => a.path.localeCompare(b.path, 'en'));
-    for (const [name, version] of Object.entries(manifest.dependencies))
-      assert.equal(
-        stringProperty(
-          readJsonRecord(readResource(stage, 'node_modules/' + name + '/package.json'), `dependency ${name} manifest`),
-          'version',
-          `dependency ${name} manifest`,
-        ),
-        version,
-        'Frozen production dependency differs',
-      );
+    verifyDependencyManifests(stage, manifest.dependencies, payload);
     const resourceIndexDigest = resourceDigest(JSON.stringify(entries)),
       payloadId = resourceIndexDigest,
       payloadPath = path.join(stage, 'payload.tar.gz');
@@ -409,8 +415,7 @@ export async function buildStandalone(input: { readonly root: string }): Promise
     assert.ok(built.success, JSON.stringify(built.logs));
     assert.deepEqual(sourceInputs(root), inputs, 'Standalone source changed during build');
     const bytes = readResource(output, file);
-    writeFileSync(
-      path.join(output, manifestName),
+    const manifestBytes = Buffer.from(
       JSON.stringify(
         {
           schema: 'VidaStandaloneBuild/v1',
@@ -424,21 +429,19 @@ export async function buildStandalone(input: { readonly root: string }): Promise
         null,
         2,
       ) + '\n',
-      { flag: 'wx' },
     );
     assert.ok(!resourceEntryExists(destination), 'Standalone output appeared during build');
     // Build staging can be on another volume. Copy files exclusively into an owned sibling, then publish once.
     publication = mkdtempSync(path.join(path.dirname(destination), '.standalone-pending-'));
     publicationIdentity = ownedDirectoryIdentity(publication);
-    for (const name of [file, manifestName])
-      writeFileSync(path.join(publication, name), readResource(output, name), {
-        flag: 'wx',
-        mode: name === file ? 0o755 : 0o600,
-      });
-    const verifiedPublication = await verifyStandalone({ root, folder: publication });
-    const verifiedBytes = readResource(publication, file);
-    const verifiedManifest = readResource(publication, manifestName);
-    assert.deepEqual(sourceInputs(root), inputs, 'Standalone source changed before publication');
+    writeFileSync(path.join(publication, file), bytes, { flag: 'wx', mode: 0o755 });
+    writeFileSync(path.join(publication, manifestName), manifestBytes, { flag: 'wx', mode: 0o600 });
+    const verifiedPublication = verifyStandaloneSnapshot({ root, folder: publication }, manifestBytes);
+    assert.deepEqual(
+      ownedDirectoryIdentity(publication),
+      publicationIdentity,
+      'Standalone publication directory changed',
+    );
     assert.deepEqual(
       ownedDirectoryIdentity(destinationParent),
       destinationParentIdentity,
@@ -451,22 +454,18 @@ export async function buildStandalone(input: { readonly root: string }): Promise
       destinationParentIdentity,
       'Standalone output parent changed',
     );
-    assert.deepEqual(readResource(destination, file), verifiedBytes, 'Published standalone asset differs');
-    assert.deepEqual(
-      readResource(destination, manifestName),
-      verifiedManifest,
+    assert.ok(
+      readResource(destination, file).equals(verifiedPublication.assetBytes),
+      'Published standalone asset differs',
+    );
+    assert.ok(
+      readResource(destination, manifestName).equals(verifiedPublication.manifestBytes),
       'Published standalone manifest differs',
     );
-    assert.deepEqual(
-      readdirSync(destination).sort(),
-      [manifestName, file].sort(),
-      'Published standalone inventory differs',
-    );
-    const published = verifiedPublication.assets[0];
-    assert.ok(published !== undefined, 'Verified standalone asset is missing');
+    assertStandaloneInventory(destination, file, 'Published standalone inventory differs');
     return {
       manifestPath: path.join(destination, manifestName),
-      assets: [{ ...published, path: path.join(destination, file) }],
+      assets: [{ ...verifiedPublication.asset, path: path.join(destination, file) }],
     };
   } catch (error) {
     primaryFailure = { error };

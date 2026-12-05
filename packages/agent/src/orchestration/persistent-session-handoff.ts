@@ -20,7 +20,12 @@ import {
   type WorkItemSelection,
 } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { closeWorkspaceDatabaseWithAdmission } from '../config/storage-read-admission.js';
+import {
+  closeWorkspaceDatabaseWithAdmission,
+  observeMissingWorkspaceDatabase,
+  openAdmittedWorkspaceDatabase,
+} from '../config/storage-read-admission.js';
+import { inspectLocalSessionSnapshot, type LocalSessionInspectionInput } from './inspect-local-session.js';
 import { finishWorkspaceDatabaseClose } from '../config/workspace-database-raw.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 import {
@@ -93,7 +98,7 @@ import {
   type TaskSourceMutationPolicyRequest,
   type TaskSourcePreparedOperationBinding,
 } from './source-preflight-operations.js';
-import { resolveTaskSourceRoot } from './task-source-binding.js';
+import { resolveTaskSourceRoot, type TaskSourceBinding } from './task-source-binding.js';
 import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import {
   validateActivationUse,
@@ -416,8 +421,8 @@ function sourceWritePreflightResolver(
       const current = readEvidence(request);
       if (
         canonicalJsonDigest(current.hostSnapshot) !== canonicalJsonDigest(initial.hostSnapshot) ||
-        canonicalJsonDigest(current.journal) !== canonicalJsonDigest(initial.journal) ||
-        canonicalJsonDigest(current.planningJournal) !== canonicalJsonDigest(initial.planningJournal) ||
+        [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') !==
+          [canonicalJsonDigest(initial.journal), canonicalJsonDigest(initial.planningJournal)].join(':') ||
         runtimeConfigDigest(current.config) !== runtimeConfigDigest(initial.config) ||
         canonicalJsonDigest(current.projectContext) !== canonicalJsonDigest(initial.projectContext) ||
         canonicalJsonDigest(current.taskPacket) !== canonicalJsonDigest(initial.taskPacket) ||
@@ -648,8 +653,8 @@ function taskSourceMutationPolicyResolver(
       const current = readEvidence(request, identity, originalRequest.attempt as number);
       requireState(
         canonicalJsonDigest(current.hostSnapshot) === canonicalJsonDigest(initial.hostSnapshot) &&
-          canonicalJsonDigest(current.journal) === canonicalJsonDigest(initial.journal) &&
-          canonicalJsonDigest(current.planningJournal) === canonicalJsonDigest(initial.planningJournal) &&
+          [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') ===
+            [canonicalJsonDigest(initial.journal), canonicalJsonDigest(initial.planningJournal)].join(':') &&
           runtimeConfigDigest(current.config) === runtimeConfigDigest(initial.config) &&
           canonicalJsonDigest(current.projectContext) === canonicalJsonDigest(initial.projectContext) &&
           canonicalJsonDigest(current.taskPacket) === canonicalJsonDigest(initial.taskPacket) &&
@@ -701,7 +706,6 @@ function taskSourceMutationPolicyResolver(
     };
     const { evaluateTaskSourceMutationPolicy } = await import('./source-preflight-operations.js');
     await assertCurrent();
-    void operation;
     return evaluateTaskSourceMutationPolicy({ repositoryRoot, request, context });
   };
 }
@@ -718,7 +722,7 @@ export function configuredHostPreOpenValidator(repositoryRoot: string, config: A
     authority.binding.repository_id === config.repository.repository_id &&
       authority.binding.workspace_id === deriveWorkspaceId(config.repository.repository_id, repositoryRoot) &&
       authority.binding.config_digest === runtimeConfigDigest(config) &&
-      canonicalJsonDigest(authority.binding.project_ids) ===
+      canonicalJsonDigest([...authority.binding.project_ids].sort()) ===
         canonicalJsonDigest(config.projects.map((project) => project.project_id).sort()),
     'runtime initialization binding is stale',
   );
@@ -1309,6 +1313,7 @@ export class MastraSessionLedger {
   readonly #configDigest: string;
   readonly #repositoryRoot: string;
   readonly #openedMaintenanceGeneration: number;
+  readonly #inspection: boolean;
   #producerSync: SessionProducerHandle | undefined;
 
   constructor(
@@ -1317,8 +1322,10 @@ export class MastraSessionLedger {
     config: AgentRuntimeConfig,
     repositoryRoot: string,
     hostState: HostStateStore,
+    inspection = false,
   ) {
     this.#database = database;
+    this.#inspection = inspection;
     this.#workspaceId = workspaceId;
     this.#config = config;
     this.#configDigest = runtimeConfigDigest(config);
@@ -1326,14 +1333,25 @@ export class MastraSessionLedger {
     this.hostState = hostState;
     Object.defineProperty(this, 'hostState', { writable: false, configurable: false });
     this.#openedMaintenanceGeneration = this.#maintenanceState().generation;
-    database.exec('PRAGMA synchronous=FULL');
-    database.exec(
-      'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id, work_id, attempt))',
-    );
+    if (!inspection) {
+      database.exec('PRAGMA synchronous=FULL');
+      database.exec(
+        'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id, work_id, attempt))',
+      );
+    }
   }
 
   close(): void {
     closeWorkspaceDatabaseWithAdmission(this.#database);
+  }
+
+  inspectSession(input: Omit<LocalSessionInspectionInput, 'repositoryRoot' | 'config'>) {
+    requireState(this.#inspection, 'Mastra session inspection requires its read-only ledger');
+    return inspectLocalSessionSnapshot(
+      { ...input, repositoryRoot: this.#repositoryRoot, config: this.#config },
+      this.#workspaceId,
+      this.#database,
+    );
   }
 
   /** Read the Host-owned receipt only for this fresh, exact ProjectContext. */
@@ -1657,10 +1675,9 @@ export class MastraSessionLedger {
         requireState(
           current &&
             plan &&
-            current.version.revision === expected.revision &&
-            current.version.digest === expected.digest &&
-            plan.mastra_version.revision === expected.revision &&
-            plan.mastra_version.digest === expected.digest,
+            [current.version, plan.mastra_version].every(
+              (version) => version.revision === expected.revision && version.digest === expected.digest,
+            ),
           'read-only dispatch plan or journal CAS version changed',
         );
         requireState(
@@ -2341,6 +2358,7 @@ export class MastraSessionLedger {
     expected: StateVersion,
     observation: SessionBridgeObservation,
     sourceScope: ScopedSourceSnapshot | null = null,
+    taskSourceBinding?: TaskSourceBinding,
   ): MastraSessionLedgerSnapshot {
     requireState(observation.recovery_reason === undefined, 'Mastra session report cannot carry a recovery marker');
     const current = this.#read(workId, attempt);
@@ -2436,29 +2454,37 @@ export class MastraSessionLedger {
       const next = update(current.state);
       const hostIdentity = issued.host_reservation.receipt.identity;
       const hostLease = issued.host_reservation.receipt.attempt.lease;
-      const currentSourceBinding = this.hostState.readCurrentTaskSourceBinding(
-        hostIdentity,
-        hostLease.thread_id,
-        attempt,
-      );
-      const sourceRoot = resolveTaskSourceRoot(this.#repositoryRoot, currentSourceBinding?.source_root);
+      const splitBinding =
+        taskSourceBinding ??
+        (issued.host_reservation.approvalAction === 'source.write'
+          ? this.hostState.readTaskSourceWriterReport(hostIdentity, { attempt, expectedJournal: expected, observation })
+              ?.binding
+          : undefined);
+      const sourceRoot = splitBinding
+        ? null
+        : resolveTaskSourceRoot(
+            this.#repositoryRoot,
+            this.hostState.readCurrentTaskSourceBinding(hostIdentity, hostLease.thread_id, attempt)?.source_root,
+          );
       this.hostState.commitCompletedSourceReport({
         identity: hostIdentity,
         attempt,
         expectedJournal: expected,
         actionId: observation.action_id,
         nextJournal: next,
+        ...(splitBinding ? { taskSourceBinding: splitBinding } : {}),
         verifyCurrent: () => {
           this.#assertWorkingGeneration();
           this.#assertFreshConfig();
-          requireState(
-            sourceScope &&
-              snapshotDeclaredSources(
-                requireSafeRepositoryAccess(sourceRoot),
-                sourceScope.entries.map((entry) => entry.path),
-              ).digest === sourceScope.digest,
-            'new source report snapshot changed before atomic acceptance',
-          );
+          if (sourceRoot !== null)
+            requireState(
+              sourceScope &&
+                snapshotDeclaredSources(
+                  requireSafeRepositoryAccess(sourceRoot),
+                  sourceScope.entries.map((entry) => entry.path),
+                ).digest === sourceScope.digest,
+              'new source report snapshot changed before atomic acceptance',
+            );
         },
       });
       return this.#read(workId, attempt)!;
@@ -2469,32 +2495,58 @@ export class MastraSessionLedger {
   }
 }
 
-export function openConfiguredMastraSessionLedger(repositoryRoot: string): MastraSessionLedger {
-  const config = loadRuntimeConfig(repositoryRoot);
+export function openConfiguredMastraSessionLedger(
+  repositoryRoot: string,
+  inspection: { readonly config: AgentRuntimeConfig },
+): MastraSessionLedger | null;
+export function openConfiguredMastraSessionLedger(repositoryRoot: string): MastraSessionLedger;
+export function openConfiguredMastraSessionLedger(
+  repositoryRoot: string,
+  inspection?: { readonly config: AgentRuntimeConfig },
+): MastraSessionLedger | null {
+  const config = inspection?.config ?? loadRuntimeConfig(repositoryRoot);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const validate = configuredHostPreOpenValidator(repositoryRoot, config);
-  const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
-  try {
-    const stats = lstatSync(databasePath);
-    requireState(
-      stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1,
-      'Mastra session ledger database path is unsafe',
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  const relative = sessionHandoffDatabaseRelativePath(config);
+  if (inspection) {
+    if (observeMissingWorkspaceDatabase(repositoryRoot, relative, workspaceId, validate)) return null;
+  } else {
+    const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
+    try {
+      const stats = lstatSync(databasePath);
+      requireState(
+        stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1,
+        'Mastra session ledger database path is unsafe',
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
   }
-  const database = openHostStateDatabase(
-    repositoryRoot,
-    sessionHandoffDatabaseRelativePath(config),
-    workspaceId,
-    () => {
-      validate();
-      access.ensureDirectory(config.control.work_root, 'Mastra session ledger root');
-      return undefined;
-    },
-  );
+  const database = inspection
+    ? openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, true, false, validate, 'existing')
+    : openHostStateDatabase(repositoryRoot, relative, workspaceId, () => {
+        validate();
+        access.ensureDirectory(config.control.work_root, 'Mastra session ledger root');
+        return undefined;
+      });
   try {
+    if (inspection) {
+      const host = new HostStateStore(
+        database,
+        workspaceId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        repositoryRoot,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      return new MastraSessionLedger(database, workspaceId, config, repositoryRoot, host, true);
+    }
     let hostState!: HostStateStore, ledger!: MastraSessionLedger;
     const approvalVerifier = createLocalSourceWriteApprovalVerifier(
       repositoryRoot,

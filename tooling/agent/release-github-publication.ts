@@ -48,9 +48,25 @@ const sha64 = /^[a-f0-9]{64}$/;
 const safeOperation = /^[a-z0-9][a-z0-9-]{0,95}$/;
 const safeFile = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const maxAssetBytes = 256 * 1024 * 1024;
+type PublicationFailureReason =
+  | 'release_list_invalid'
+  | 'release_list_ambiguous'
+  | 'release_metadata_mismatch'
+  | 'created_draft_missing_by_id'
+  | 'created_draft_id_mismatch'
+  | 'created_draft_missing_from_list'
+  | 'tag_changed_during_draft_readback'
+  | 'release_readback_mismatch';
+const publicationFailures = new WeakMap<Error, PublicationFailureReason>();
 
-function fail(message: string): never {
-  throw new Error(`GitHub publication: ${message}`);
+export function publicationFailureReason(error: unknown): PublicationFailureReason | undefined {
+  return error instanceof Error ? publicationFailures.get(error) : undefined;
+}
+
+function fail(message: string, reason?: PublicationFailureReason): never {
+  const error = new Error(`GitHub publication: ${message}`);
+  if (reason !== undefined) publicationFailures.set(error, reason);
+  throw error;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -88,7 +104,8 @@ function parseTag(value: unknown, version: string, source: string, message: stri
 
 function parseRelease(value: unknown): Release {
   const item = record(value);
-  if (typeof item.prerelease !== 'boolean' || typeof item.draft !== 'boolean') fail('release state invalid');
+  if (typeof item.prerelease !== 'boolean' || typeof item.draft !== 'boolean')
+    fail('release state invalid', 'release_metadata_mismatch');
   return {
     id: numberField(item.id, 'release id'),
     tag_name: stringField(item.tag_name, 'release tag'),
@@ -236,10 +253,19 @@ async function requireTag(api: PublicationAPI, version: string, source: string, 
   return sha;
 }
 
-async function listReleases(api: PublicationReadAPI): Promise<Release[]> {
+async function findListedRelease(api: PublicationReadAPI, tag: string): Promise<Release | null> {
   const value = await api.json('GET', '/releases?per_page=100');
-  if (!Array.isArray(value) || value.length > 100) fail('release list is incomplete or invalid');
-  return value.map(parseRelease);
+  if (!Array.isArray(value) || value.length > 100)
+    fail('release list is incomplete or invalid', 'release_list_invalid');
+  let match: Release | null = null;
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.tag_name !== 'string')
+      fail('release list tag invalid', 'release_list_invalid');
+    if (entry.tag_name !== tag) continue;
+    if (match) fail('multiple releases use publication tag', 'release_list_ambiguous');
+    match = parseRelease(entry);
+  }
+  return match;
 }
 
 function assertRelease(release: Release, id: PublicationIdentity, body: string, draft: boolean): void {
@@ -251,7 +277,7 @@ function assertRelease(release: Release, id: PublicationIdentity, body: string, 
     release.prerelease ||
     release.draft !== draft
   )
-    fail('release metadata differs from publication claim');
+    fail('release metadata differs from publication claim', 'release_metadata_mismatch');
 }
 
 async function verifyAssetBytes(
@@ -333,9 +359,9 @@ export async function observePublishedRelease(args: {
   if (!sameJSON(claim.assets.map((asset) => asset.file).sort(), names)) fail('publication asset inventory differs');
   const claim_sha256 = releaseDigest(releaseJSON(claim));
   const body = `${prefix}${claim_sha256}\n`;
-  const releases = (await listReleases(api)).filter((release) => release.tag_name === `v${identity.version}`);
-  if (releases.length !== 1 || !releases[0]) fail('published release missing or ambiguous');
-  const release = releases[0];
+  const releaseTag = `v${identity.version}`;
+  const release = await findListedRelease(api, releaseTag);
+  if (!release) fail('published release missing or ambiguous', 'release_readback_mismatch');
   assertRelease(release, identity, body, false);
   const assets = parseAssets(await api.json('GET', `/releases/${release.id}/assets?per_page=100`));
   if (assets.length !== claim.assets.length || new Set(assets.map((asset) => asset.id)).size !== assets.length)
@@ -346,9 +372,9 @@ export async function observePublishedRelease(args: {
     await verifyAssetBytes(api, matches[0], expected);
   }
   const latestAssets = parseAssets(await api.json('GET', `/releases/${release.id}/assets?per_page=100`));
-  const latest = (await listReleases(api)).filter((item) => item.tag_name === `v${identity.version}`);
-  if (latest.length !== 1 || !sameJSON(latest[0], release) || !sameJSON(latestAssets, assets))
-    fail('publication changed during observation');
+  const latest = await findListedRelease(api, releaseTag);
+  if (!sameJSON(latest, release) || !sameJSON(latestAssets, assets))
+    fail('publication changed during observation', 'release_readback_mismatch');
   const latestTag = await readTag(api, identity.version, identity.source_commit, message);
   if (latestTag !== tagSha) fail('tag changed during observation');
   return {
@@ -474,9 +500,8 @@ export async function publishGitHubRelease(args: {
     if (ref.ref !== `refs/tags/${tag}` || record(ref.object).sha !== tagSha) fail('created tag ref differs');
     tagSha = await requireTag(api, identity.version, identity.source_commit, claimMessage);
   }
-  const listed = (await listReleases(api)).filter((release) => release.tag_name === tag);
-  if (listed.length > 1) fail('multiple releases use publication tag');
-  let release = listed[0];
+  const initiallyListed = await findListedRelease(api, tag);
+  let release = initiallyListed;
   if (!release) {
     const createdValue = await api.json('POST', '/releases', {
       tag_name: tag,
@@ -488,17 +513,30 @@ export async function publishGitHubRelease(args: {
     });
     const created = parseRelease(createdValue);
     assertRelease(created, identity, body, true);
-    const refreshed = (await listReleases(api)).filter((item) => item.tag_name === tag);
-    if (refreshed.length !== 1 || refreshed[0]?.id !== created.id) fail('created release readback ambiguous');
-    release = refreshed[0];
+    release = await findListedRelease(api, tag);
+    const initiallyUnlisted = release === null;
+    if (initiallyUnlisted) {
+      const exactValue = await api.json('GET', `/releases/${created.id}`, undefined, true);
+      if (exactValue === null) fail('created draft not found by id', 'created_draft_missing_by_id');
+      const exact = parseRelease(exactValue);
+      if (exact.id !== created.id) fail('created draft id differs', 'created_draft_id_mismatch');
+      assertRelease(exact, identity, body, true);
+      release = await findListedRelease(api, tag);
+    }
+    if (!release) fail('created draft missing from release list', 'created_draft_missing_from_list');
+    if (release.id !== created.id) fail('created draft list id differs', 'created_draft_id_mismatch');
+    assertRelease(release, identity, body, true);
+    if (initiallyUnlisted && (await requireTag(api, identity.version, identity.source_commit, claimMessage)) !== tagSha)
+      fail('annotated tag changed during draft readback', 'tag_changed_during_draft_readback');
+  } else {
+    assertRelease(release, identity, body, release.draft);
   }
-  if (!release) fail('release missing after reconciliation');
-  assertRelease(release, identity, body, release.draft);
   const uploadedAssets = new Map(formed.assets.map((asset) => [asset.file, asset.data]));
   await reconcileAssets(api, release.id, claim, uploadedAssets, release.draft);
   await requireTag(api, identity.version, identity.source_commit, claimMessage);
-  let fresh = (await listReleases(api)).find((item) => item.id === release?.id);
-  if (!fresh) fail('release disappeared during reconciliation');
+  let fresh = await findListedRelease(api, tag);
+  if (!fresh || fresh.id !== release.id)
+    fail('release disappeared or changed during reconciliation', 'release_readback_mismatch');
   assertRelease(fresh, identity, body, fresh.draft);
   if (fresh.draft) {
     await reconcileAssets(api, fresh.id, claim, uploadedAssets, false);
@@ -506,8 +544,9 @@ export async function publishGitHubRelease(args: {
       draft: false,
       make_latest: 'true',
     });
-    fresh = (await listReleases(api)).find((item) => item.id === release?.id);
-    if (!fresh || fresh.draft) fail('publication state readback failed');
+    fresh = await findListedRelease(api, tag);
+    if (!fresh || fresh.id !== release.id || fresh.draft)
+      fail('publication state readback failed', 'release_readback_mismatch');
   }
   assertRelease(fresh, identity, body, false);
   await reconcileAssets(api, fresh.id, claim, uploadedAssets, false);
@@ -519,6 +558,6 @@ export async function publishGitHubRelease(args: {
     release_id: fresh.id,
     url: `https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/${tag}`,
     claim_sha256,
-    status: listed.length > 0 && !listed[0]?.draft ? 'already-published' : 'published',
+    status: initiallyListed?.draft === false ? 'already-published' : 'published',
   };
 }

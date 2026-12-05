@@ -10,6 +10,7 @@ import { captureSdkFormationInputs } from '../tooling/build-package.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 import { sdkCompatibilityManifest, verifySdkPackage } from '../tooling/pack-sdk.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
+import { expectedJavascriptFiles } from '../tooling/maintained-source-inventory.ts';
 import * as trustedHost from '../src/trusted-host.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -138,14 +139,16 @@ test('SDK package publication inventories contain every captured schema at sourc
   expect(value.files).toContain('dist/schemas/local-work-item.v1.schema.json');
 });
 
-test('SDK compatibility manifest omits root bun.lock while retaining the portable lock', () => {
+test('SDK compatibility manifest omits the root lock and tests while retaining the portable lock', () => {
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-lock-projection-'));
   try {
     const versions = sourceVersions();
-    writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock']);
+    writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock', 'tests', 'tests/**']);
     const { value } = sdkCompatibilityManifest({ root: temporary });
     expect(value.files).not.toContain('bun.lock');
     expect(value.files).toContain('dist/portable/bun.lock');
+    expect(value.files).not.toContain('tests');
+    expect(value.files).not.toContain('tests/**');
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
@@ -204,6 +207,42 @@ test('SDK verification checks the exact Bun pin before package artifacts', async
   }
 });
 
+test('SDK verification rejects schema drift and non-file manifest entries after reading required files', async () => {
+  const versions = sourceVersions();
+  const root = packageFixture(versions.npm, versions.node);
+  try {
+    const explicit = 'required.txt';
+    const sourceSchema = 'schemas/resource.json';
+    const distSchema = `dist/${sourceSchema}`;
+    const files = ['src/index.ts', explicit, sourceSchema, distSchema, 'dist/portable/bun.lock'];
+    writeManifest(root, versions, versions.npm, files);
+    for (const relative of [
+      ...sdkCompatibilityManifest({ root }).value.files,
+      ...expectedJavascriptFiles.map((name) => `dist/src/${name}`),
+      'index.js',
+      'index.d.ts',
+      'instructions/guide.md',
+      'templates/AGENTS.template.md',
+      'templates/AGENT.sidecar.template.md',
+      'templates/agent-runtime.config.template.v1.yaml',
+      'templates/documentation-policy.template.v1.json',
+    ]) {
+      const file = path.join(root, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '{}');
+    }
+    writeFileSync(path.join(root, distSchema), '[]');
+    await expectRejection(verifySdkPackage({ root }), /SDK schema copy differs: resource\.json/u);
+    writeFileSync(path.join(root, distSchema), '{}');
+    const explicitPath = path.join(root, explicit);
+    rmSync(explicitPath);
+    mkdirSync(explicitPath);
+    await expectRejection(verifySdkPackage({ root }), /SDK payload file missing: required\.txt/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('distributed runtime denies implicit governance even with test process flags', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-sdk-authentication-'));
   let passed = false;
@@ -214,7 +253,9 @@ test('distributed runtime denies implicit governance even with test process flag
     for (const relative of emitted.paths) {
       const destination = path.join(sdkSubject, relative);
       mkdirSync(path.dirname(destination), { recursive: true });
-      writeFileSync(destination, emitted.readBytes(relative), { flag: 'wx' });
+      const bytes = emitted.readBytes(relative);
+      expect(bytes.toString('utf8')).not.toMatch(/^\/\/ .*\.tmp[\\/]sdk-formation-[^\\/]+[\\/]/mu);
+      writeFileSync(destination, bytes, { flag: 'wx' });
     }
     writeFileSync(path.join(sdkSubject, 'package.json'), '{"type":"module"}\n', { flag: 'wx' });
     symlinkSync(

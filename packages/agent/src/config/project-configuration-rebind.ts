@@ -6,8 +6,10 @@ import type { AgentRuntimeConfig } from './runtime-config.js';
 import { projectConfigurationInputDigest } from './project-configuration.js';
 import { projectConfigurationRebindPath } from './project-paths.js';
 import type { ProjectInitializationReceipt } from './project-initialization-record.js';
-import type { SafeRepositoryAccess, SafeRepositoryObservation } from './safe-repository-access.js';
+import type { SafeRepositoryObservation } from './safe-repository-access.js';
 import { projectInitializationIdentityDigest } from './project-activation.js';
+
+type RebindReader = Pick<SafeRepositoryObservation, 'repository_root' | 'readText'>;
 
 const AjvConstructor = Ajv2020 as unknown as new (options: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
@@ -66,11 +68,7 @@ function validateInputSet(value: ProjectConfigurationInputSet): void {
     throw new Error('Project configuration rebind input digest differs.');
 }
 
-function readOperation(
-  access: SafeRepositoryAccess | SafeRepositoryObservation,
-  config: AgentRuntimeConfig,
-  operationId: string,
-): ConfigRebindOperation {
+function readOperation(access: RebindReader, config: AgentRuntimeConfig, operationId: string): ConfigRebindOperation {
   const value: unknown = JSON.parse(
     access.readText(projectConfigurationRebindPath(operationId), 'completed project configuration rebind'),
   );
@@ -112,7 +110,7 @@ function valueWorkspaceId(value: string): string {
 
 /** Require either the initial activation image or the exact completed current-v1 config rebind. */
 export function assertCurrentProjectConfigurationBinding(
-  access: SafeRepositoryAccess | SafeRepositoryObservation,
+  access: RebindReader,
   config: AgentRuntimeConfig,
   inputDigest: string,
   receipt: ProjectInitializationReceipt,

@@ -344,7 +344,9 @@ test('sealed admission supports the maintained attested fs-safe root and native 
     '@openclaw/fs-safe/file-lock',
     '@openclaw/fs-safe/errors',
     './fs-safe-attestation.js',
-    // Literal root resolution, bounded native resolution, binary identity and two platform loads.
+    // Literal root resolution, bounded native resolution, binary identity, both loads and two Windows cache keys.
+    '@openclaw/fs-safe',
+    '@openclaw/fs-safe',
     '@openclaw/fs-safe',
     '@openclaw/fs-safe',
     '@openclaw/fs-safe',
@@ -361,13 +363,13 @@ const nativeDenials: readonly [string, string, string, number][] = [
     'foreign root',
     "path.join(fsSafePackageRoot, 'dist', 'native.js')",
     "path.join(foreignRoot, 'dist', 'native.js')",
-    2,
+    3,
   ],
   [
     'foreign module',
     "path.join(fsSafePackageRoot, 'dist', 'native.js')",
     "path.join(fsSafePackageRoot, 'dist', 'foreign.js')",
-    2,
+    3,
   ],
   [
     'unresolved root',
@@ -416,6 +418,32 @@ const nativeDenials: readonly [string, string, string, number][] = [
     "false || process.platform !== 'win32'",
     1,
   ],
+  [
+    'Windows native methods read through accessors',
+    'Object.getOwnPropertyDescriptor(binding, key)?.value',
+    'binding[key]',
+    1,
+  ],
+  ['changed source of the qualified Windows binding getter', 'modules?.getter ??', '', 1],
+  [
+    'missing Windows cache check before mutation',
+    'if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;',
+    '',
+    1,
+  ],
+  ['unconditional Windows JS module loading', 'modules?.exports ??', '', 1],
+  [
+    'unverified resolved Windows native path',
+    "path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey",
+    'true',
+    1,
+  ],
+  [
+    'unsealed Windows method list reference',
+    'let qualifiedWindowsBinding: WindowsNativeBinding | undefined;',
+    'windowsNativeMethods.reverse();\nlet qualifiedWindowsBinding: WindowsNativeBinding | undefined;',
+    1,
+  ],
   ['foreign digest map', "} from './fs-safe-attestation.js';", "} from './foreign-attestation.js';", 1],
   [
     'reassigned loader',
@@ -451,21 +479,58 @@ const nativeDenials: readonly [string, string, string, number][] = [
     'unchecked identity attestation flag',
     'matchesAttestedNativeBinding(binding, packageStillAttested)',
     'matchesAttestedNativeBinding(binding, true)',
-    2,
+    1,
   ],
   [
     'missing identity attestation argument',
     'matchesAttestedNativeBinding(binding, packageStillAttested)',
     'matchesAttestedNativeBinding(binding)',
-    2,
+    1,
   ],
   [
     'reversed identity attestation arguments',
     'matchesAttestedNativeBinding(binding, packageStillAttested)',
     'matchesAttestedNativeBinding(packageStillAttested, binding)',
-    2,
+    1,
   ],
   ['extra native call argument', 'packageRequire.resolve(name)', 'packageRequire.resolve(name, foreignOptions)', 1],
+  [
+    'different Windows JS cache key',
+    "const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot, 'dist', 'native.js'));",
+    "const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot, 'dist', 'other.js'));",
+    1,
+  ],
+  [
+    'different Windows native cache key',
+    "const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));",
+    "const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'other.node'));",
+    1,
+  ],
+  ['changed pinned reader bound', 'before.size > BigInt(limit)', 'before.size > BigInt(limit - 1)', 1],
+  [
+    'changed pinned capture identity check',
+    '!sameFsSafeCaptureMetadata(before, afterPath),',
+    'sameFsSafeCaptureMetadata(before, afterPath),',
+    1,
+  ],
+  [
+    'changed pinned capture prefix bound',
+    'Buffer.allocUnsafe(captureReadLimit(length))',
+    'Buffer.allocUnsafe(length)',
+    1,
+  ],
+  [
+    'changed attestation rejection branch',
+    '[no, yes][Number(Boolean(condition))]!()',
+    '[yes, no][Number(Boolean(condition))]!()',
+    1,
+  ],
+  [
+    'changed attestation failure',
+    'throw new Error(`safe repository access unavailable: ${message}`);',
+    'throw new Error(message);',
+    1,
+  ],
 ];
 for (const [label, before, after, expectedOccurrences] of nativeDenials)
   test('sealed native admission rejects ' + label, () => {
@@ -508,6 +573,22 @@ for (const [name, next, replacement] of [
     expect(changed).not.toBe(nativeSource);
     expect(() => scanAdmittedRuntimeImports(changed, parser, nativeFile)).toThrow('computed require is unsealed');
   });
+
+test('sealed native admission ignores formatting at the Windows qualification boundary', () => {
+  const changed = nativeSource.replace(
+    'function loadWindowsNativeBinding()',
+    '// Cache identity\n\nfunction loadWindowsNativeBinding()',
+  );
+  expect(changed).not.toBe(nativeSource);
+  expect(scanAdmittedRuntimeImports(changed, parser, nativeFile)).toEqual(
+    scanAdmittedRuntimeImports(nativeSource, parser, nativeFile),
+  );
+});
+
+test('sealed native admission refuses an external qualification-state reference', () => {
+  const changed = nativeSource + '\nvoid qualifiedWindowsBinding;\n';
+  expect(() => scanAdmittedRuntimeImports(changed, parser, nativeFile)).toThrow('computed require is unsealed');
+});
 
 test('sealed admission treats imported assertion require as a sealed ordinary function', () => {
   expect(

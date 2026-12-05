@@ -362,7 +362,7 @@ describe('current-v1 exact-byte config repair boundary', () => {
       writeFileSync(lockPath, lockBytes, { flag: 'wx' });
       const identity = lstatSync(lockPath, { bigint: true });
       try {
-        expect(() => loadRuntimeConfig(root)).toThrow(/lock/i);
+        expect(() => loadRuntimeConfig(root)).toThrow(safeRepositoryAccess.SafeRepositoryLockContentionError);
         expect(readFileSync(lockPath)).toEqual(lockBytes);
         const after = lstatSync(lockPath, { bigint: true });
         expect(after.dev).toBe(identity.dev);

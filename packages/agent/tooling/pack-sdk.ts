@@ -19,7 +19,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkManifest, pinnedEnvironment, readPin, resolvePinnedBun } from '../bin/bun.ts';
-import { readBunPackMetadata, type BunPackEntry } from './bun-pack-metadata.ts';
+import { readBunArchive, readBunPackBytes, verifyArchiveCompression, type BunPackEntry } from './bun-pack-metadata.ts';
 import { resourceDirectory } from '../bin/standalone-resources.ts';
 import { assertRuntimePackageExports, runtimeExecutableInventory } from './maintained-source-inventory.ts';
 import { assertCandidatePreflight } from './preflight.ts';
@@ -121,18 +121,18 @@ function loadTarModule(value: unknown): TarModule {
 }
 
 async function verifySdkArchive(input: {
-  archive: string;
+  archiveBytes: Buffer;
   root: string;
   manifestBytes: Buffer;
   entry: BunPackEntry;
   tar: TarModule;
 }): Promise<Set<string>> {
-  const { archive, root, manifestBytes, entry, tar } = input;
+  const { archiveBytes, root, manifestBytes, entry, tar } = input;
   const listed = new Set(entry.files.map((file) => file.path));
   const observed = new Set<string>();
   await tar.t({
-    file: archive,
-    onentry(item) {
+    input: archiveBytes,
+    async onEntry(item) {
       const relative = item.path.replace(/^package\//, '');
       assert.ok(
         item.path.startsWith('package/') && item.type === 'File',
@@ -146,17 +146,15 @@ async function verifySdkArchive(input: {
       );
       assert.ok(listed.has(relative) && !observed.has(relative), 'SDK archive inventory differs');
       observed.add(relative);
-      const chunks: Buffer[] = [];
-      item.on('data', (chunk: Buffer | string) => chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
-      item.on('end', () =>
-        assert.deepEqual(
-          Buffer.concat(chunks),
-          relative === 'package.json' ? manifestBytes : regular(root, relative),
-          `SDK archive bytes differ: ${relative}`,
-        ),
+      const bytes = Buffer.from(await item.bytes());
+      assert.deepEqual(
+        bytes,
+        relative === 'package.json' ? manifestBytes : regular(root, relative),
+        `SDK archive bytes differ: ${relative}`,
       );
     },
   });
+  await verifyArchiveCompression(archiveBytes);
   assert.equal(observed.size, listed.size);
   return listed;
 }
@@ -236,7 +234,7 @@ export function sdkCompatibilityManifest(input: { root: string }): { value: Pack
     if (/standalone|release-notes|release-publish/.test(entry)) return false;
     if (entry === 'TESTING.md' || entry === 'tsconfig.json' || entry === '.oxfmtrc.json') return false;
     if (['oxlint.config.json', 'stryker.config.ts'].includes(entry)) return false;
-    if (entry.startsWith('tests/')) return false;
+    if (firstPathSegment(entry) === 'tests') return false;
     if (entry.startsWith('tooling/')) return verifierFileSet.has(entry);
     return true;
   });
@@ -278,11 +276,13 @@ function regular(root: string, relative: string): Buffer {
   const file = path.join(root, relative);
   const parts = relative.split(/[\\/]/).filter((part) => part !== '.');
   let current = root;
-  for (const part of parts) {
-    current = path.join(current, part);
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = path.join(current, parts[i]!);
     assert.ok(!lstatSync(current).isSymbolicLink(), `SDK payload link forbidden: ${relative}`);
   }
-  assert.ok(lstatSync(file).isFile(), `SDK payload file missing: ${relative}`);
+  const leaf = lstatSync(file);
+  if (parts.length > 0) assert.ok(!leaf.isSymbolicLink(), `SDK payload link forbidden: ${relative}`);
+  assert.ok(leaf.isFile(), `SDK payload file missing: ${relative}`);
   return readFileSync(file);
 }
 
@@ -306,17 +306,27 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
   const pin = readPin(root);
   checkManifest(root, pin);
   assertRuntimePackageExports(root);
-  for (const relative of runtimeExecutableInventory(root, 'dist')) regular(root, relative);
+  const unreadFiles = new Set(runtimeExecutableInventory(root, 'dist'));
+  for (const entry of manifest.files) {
+    if (entry.startsWith('!') || entry.startsWith('dist/standalone/')) continue;
+    if (!entry.includes('*')) unreadFiles.add(entry);
+  }
+  function readRequiredFile(relative: string): Buffer {
+    const bytes = regular(root, relative);
+    unreadFiles.delete(relative);
+    return bytes;
+  }
   const targets = (value: unknown): string[] =>
     typeof value === 'string' ? [value] : isRecord(value) ? Object.values(value).flatMap(targets) : [];
+  const exported = targets(manifest.exports);
   assert.equal(manifest.bin, undefined, 'SDK libraries must not register public CLI commands');
-  for (const relative of [...targets(manifest.exports), manifest.main, manifest.types])
-    assert.ok(regular(root, relative).length > 0, `SDK public target is empty: ${relative}`);
+  for (const relative of new Set([...exported, manifest.main, manifest.types]))
+    assert.ok(readRequiredFile(relative).length > 0, `SDK public target is empty: ${relative}`);
   const declarations = new Set<string>();
   function verifyDeclaration(relative: string): void {
     if (declarations.has(relative)) return;
     declarations.add(relative);
-    const text = regular(root, relative).toString('utf8');
+    const text = readRequiredFile(relative).toString('utf8');
     assert.ok(
       !/export\s+(?:declare\s+)?function\s+(?:createTest\w*|\w*ForTests)\b/.test(text),
       'SDK declaration exposes a test issuer',
@@ -330,12 +340,8 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
       verifyDeclaration(target);
     }
   }
-  for (const relative of targets(manifest.exports).filter((entry) => entry.endsWith('.d.ts')))
+  for (const relative of exported.filter((entry) => entry.endsWith('.d.ts')))
     verifyDeclaration(relative.replace(/^\.\//, ''));
-  for (const entry of manifest.files) {
-    if (entry.startsWith('!') || entry.startsWith('dist/standalone/')) continue;
-    if (!entry.includes('*')) regular(root, entry);
-  }
   for (const directory of ['schemas', 'templates', 'instructions'])
     assert.ok(readdirSync(path.join(root, directory)).length > 0, `SDK resource directory is empty: ${directory}`);
   for (const file of [
@@ -344,18 +350,19 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
     'agent-runtime.config.template.v1.yaml',
     'documentation-policy.template.v1.json',
   ])
-    assert.ok(regular(root, 'templates/' + file).length > 0, `SDK template is empty: ${file}`);
+    assert.ok(readRequiredFile('templates/' + file).length > 0, `SDK template is empty: ${file}`);
   for (const file of readdirSync(path.join(root, 'schemas')).filter((entry) => entry.endsWith('.json')))
     assert.deepEqual(
-      regular(root, 'dist/schemas/' + file),
-      regular(root, 'schemas/' + file),
+      readRequiredFile('dist/schemas/' + file),
+      readRequiredFile('schemas/' + file),
       `SDK schema copy differs: ${file}`,
     );
   const rootLockExists = lstatSync(path.join(root, 'bun.lock'), { throwIfNoEntry: false }) !== undefined;
   const lockRelative = rootLockExists ? 'bun.lock' : 'dist/portable/bun.lock';
-  const lockBytes = regular(root, lockRelative);
+  const lockBytes = readRequiredFile(lockRelative);
   if (rootLockExists)
-    assert.deepEqual(regular(root, 'dist/portable/bun.lock'), lockBytes, 'SDK portable frozen lock differs');
+    assert.deepEqual(readRequiredFile('dist/portable/bun.lock'), lockBytes, 'SDK portable frozen lock differs');
+  for (const relative of unreadFiles) regular(root, relative);
   assertCandidatePreflight(root);
   run(
     bun,
@@ -399,7 +406,7 @@ async function packSdkCompatibilityOperation(input: {
   const temporary = temporaryWorkspace.dir;
   const stage = path.join(temporary, 'package');
   const archiveDirectory = path.join(temporary, 'archives');
-  const excluded = new Set(['node_modules', '.git', '.tmp', '.agent', '.pack-inspect', 'coverage']);
+  const excluded = new Set(['node_modules', '.git', '.tmp', '.agent', '.pack-inspect', 'coverage', 'tests']);
   let publication: string | undefined;
   let publicationIdentity: OwnedDirectoryIdentity | undefined;
   let primaryFailure: { error: unknown } | undefined;
@@ -434,8 +441,9 @@ async function packSdkCompatibilityOperation(input: {
     }
     const expected = path.join(archiveDirectory, finalName);
     run(pinnedBun, ['pm', 'pack', '--filename', expected], stage, env);
-    const metadata = await readBunPackMetadata({
-      archive: expected,
+    const verifiedArchive = readBunArchive(expected);
+    const metadata = await readBunPackBytes({
+      bytes: verifiedArchive,
       name: manifest.value.name,
       version: manifest.value.version,
       filename: finalName,
@@ -445,18 +453,14 @@ async function packSdkCompatibilityOperation(input: {
     assert.equal(entry.name, manifest.value.name);
     assert.equal(entry.version, manifest.value.version);
     assert.equal(entry.filename, path.basename(expected));
-    assert.equal(
-      entry.integrity,
-      'sha512-' + createHash('sha512').update(regular(archiveDirectory, entry.filename)).digest('base64'),
-    );
-    const verifiedArchive = regular(archiveDirectory, entry.filename);
+    assert.equal(entry.integrity, 'sha512-' + createHash('sha512').update(verifiedArchive).digest('base64'));
     const listed = new Set(entry.files.map((file) => file.path));
     assert.ok(listed.has('tooling/pack-sdk.ts'));
     assert.ok(listed.has('tooling/owned-staging.ts'));
     assert.ok(listed.has('tooling/bun-pack-metadata.ts'));
     const tarValue: unknown = createRequire(import.meta.url)('tar');
     const tar = loadTarModule(tarValue);
-    await verifySdkArchive({ archive: expected, root, manifestBytes: manifest.bytes, entry, tar });
+    await verifySdkArchive({ archiveBytes: verifiedArchive, root, manifestBytes: manifest.bytes, entry, tar });
     assert.ok(listed.has('dist/src/index.js') && listed.has('dist/src/trusted-host.d.ts'));
     if (existingArchive !== undefined) {
       const existingIdentity: OwnedDirectoryIdentity = { dev: existingArchive.dev, ino: existingArchive.ino };
@@ -466,8 +470,8 @@ async function packSdkCompatibilityOperation(input: {
         'SDK destination directory was replaced',
       );
       assertSameExistingArchive(finalArchive, existingIdentity);
-      const existingBytes = regular(destination, finalName);
-      await verifySdkArchive({ archive: finalArchive, root, manifestBytes: manifest.bytes, entry, tar });
+      const existingBytes = readBunArchive(finalArchive);
+      await verifySdkArchive({ archiveBytes: existingBytes, root, manifestBytes: manifest.bytes, entry, tar });
       assert.deepEqual(regular(destination, finalName), existingBytes, 'SDK archive changed during retry verification');
       assertSameExistingArchive(finalArchive, existingIdentity);
       assert.deepEqual(

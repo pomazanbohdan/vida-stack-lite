@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database, type Changes, type SQLQueryBindings } from 'bun:sqlite';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -1272,7 +1273,7 @@ describe('persisted TaskSource binding operations', () => {
       thread_id: request.thread_id,
       branch_ref: request.branch_ref,
       source_root: sourceRootFor(request),
-      proposed_argv: ['git', '-C', root, 'worktree', 'add', '--branch', 'codex/task-source', sourceRootFor(request)],
+      proposed_argv: ['git', '-C', root, 'worktree', 'add', '-b', 'codex/task-source', sourceRootFor(request)],
       prepared_record_cas: { operation_id: request.operation_id, state_version: prepared.state_version },
     });
     const { operation_hash, ...unsigned } = dto;
@@ -1475,7 +1476,7 @@ describe('persisted TaskSource binding operations', () => {
     expect(issued).toMatchObject({
       schema: 'TaskSourceBindingActionResult/v1',
       status: 'issued',
-      command_argv: [['-C', root, 'worktree', 'add', '--branch', 'codex/task-source', sourceRootFor(request)]],
+      command_argv: [['-C', root, 'worktree', 'add', '-b', 'codex/task-source', sourceRootFor(request)]],
       action: {
         schema: 'TaskSourceBindingAction/v1',
         status: 'issued',
@@ -1490,6 +1491,38 @@ describe('persisted TaskSource binding operations', () => {
       command_argv: null,
       action: issued.action,
     });
+
+    const hooks = path.join(root, 'fixture-empty-hooks');
+    mkdirSync(hooks);
+    const git = (argv: readonly string[]) => {
+      const result = spawnSync('git', ['-c', 'core.hooksPath=' + hooks, ...argv], {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    git(['init', '--quiet']);
+    git([
+      '-c',
+      'user.name=TaskSource fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '--allow-empty',
+      '--quiet',
+      '-m',
+      'Fixture parent',
+    ]);
+    const commands = issued.command_argv;
+    assert.ok(Array.isArray(commands) && commands.length === 1);
+    const argv: unknown = commands[0];
+    assert.ok(Array.isArray(argv) && argv.every((argument) => typeof argument === 'string'));
+    git(argv);
+    expect(git(['-C', sourceRootFor(request), 'branch', '--show-current']).trim()).toBe('codex/task-source');
   });
 
   test.each(['issued', 'unknown', 'malformed_reported', 'reported_observed'])(
@@ -3245,7 +3278,7 @@ test('public run awaits configured TaskSource policy and serializes the persiste
         schema: 'TaskSourceBindingActionResult/v1',
         status: 'issued',
         command_argv: [
-          ['-C', repositoryRoot, 'worktree', 'add', '--branch', branchRef.slice('refs/heads/'.length), sourceRoot],
+          ['-C', repositoryRoot, 'worktree', 'add', '-b', branchRef.slice('refs/heads/'.length), sourceRoot],
         ],
         action: {
           schema: 'TaskSourceBindingAction/v1',

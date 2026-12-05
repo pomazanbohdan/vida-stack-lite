@@ -16,7 +16,7 @@ import path from 'node:path';
 import { deriveWorkspaceId } from './workspace-identity.js';
 import {
   assertWorkspaceDatabaseRelativePath,
-  openExistingWorkspaceDatabase,
+  inspectWorkspaceDatabaseSnapshot,
   queryWorkspaceRowUnknown,
   queryWorkspaceRowsUnknown,
 } from './config/workspace-database.js';
@@ -91,6 +91,8 @@ import {
   type LifecyclePhase,
 } from './lifecycle/lifecycle-state.js';
 import {
+  createFinalAssuranceState,
+  prepareBoundFinalAssurance,
   validateFinalAssuranceState,
   validateFinalAssuranceProgress,
   finalAssuranceStatus,
@@ -103,6 +105,11 @@ import {
   type FinalAssuranceState,
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
+import {
+  captureTerminalAssurancePreparation,
+  requireTerminalAssuranceAuthorization,
+  verifyTerminalAssuranceEvidence,
+} from './orchestration/terminal-assurance-evidence.js';
 import { requireSafeRepositoryAccess } from './config/safe-repository-access.js';
 import {
   compareScopedSourceSnapshots,
@@ -1107,6 +1114,16 @@ export interface WorkState {
   readonly artifacts: readonly WorkArtifactReference[];
 }
 export type { CoordinationClaim, CoordinationLedger, CoordinationTicket } from './contracts/envelopes.js';
+export interface TaskSourceWriterReport {
+  readonly attempt: number;
+  readonly expectedJournal: StateVersion;
+  readonly observation: SessionBridgeObservation;
+}
+export interface TaskSourceWriterReportSnapshot {
+  readonly binding: TaskSourceBinding;
+  readonly source: ScopedSourceSnapshot;
+}
+
 export interface WorkIdentity {
   readonly repository_id: string;
   readonly project_ids: readonly string[];
@@ -1164,6 +1181,28 @@ export interface WorkSessionJournalSnapshot {
 export interface HostWorkSessionSnapshot {
   readonly host: HostStateSnapshot;
   readonly journal: WorkSessionJournalSnapshot | null;
+}
+export interface ExpiredTerminalAssuranceOwnerRequest {
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly nativeSessionHandle: string;
+  readonly generation: number;
+  readonly expectedWork: StateVersion;
+  readonly expectedLedger: StateVersion;
+  readonly expectedJournal: StateVersion;
+  readonly expectedMaintenanceGeneration: number;
+}
+export interface ExpiredTerminalAssurancePreparationRequest extends ExpiredTerminalAssuranceOwnerRequest {
+  readonly preparationPath: string;
+}
+interface ExpiredTerminalAssurancePreparation {
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly version: StateVersion;
+  readonly work: WorkState;
+  readonly ledger: CoordinationLedger;
+  readonly sourceRoot: string;
+  readonly capturedInputs: ReadonlyMap<string, Buffer>;
 }
 export interface GuardedArtifactMutation<T> {
   readonly repositoryRoot: string;
@@ -1268,16 +1307,7 @@ export function createTaskSourceMutationPolicyRequest(input: {
       lease,
       branch_ref: request.branch_ref,
       source_root: sourceRoot,
-      proposed_argv: Object.freeze([
-        'git',
-        '-C',
-        repositoryRoot,
-        'worktree',
-        'add',
-        '--branch',
-        branchName,
-        sourceRoot,
-      ]),
+      proposed_argv: Object.freeze(['git', '-C', repositoryRoot, 'worktree', 'add', '-b', branchName, sourceRoot]),
       prepared_record_cas: Object.freeze({
         operation_id: request.operation_id,
         state_version: Object.freeze({ revision: stateVersion.revision, digest: stateVersion.digest }),
@@ -5309,132 +5339,118 @@ export function inspectHostWorkspaceDatabase(
     path.isAbsolute(repositoryRoot) && hashPattern.test(workspaceId),
     'workspace inspection identity invalid',
   );
-  const database = openExistingWorkspaceDatabase(repositoryRoot, databaseRelativePath, workspaceId, true);
-  try {
-    return database
-      .transaction(() => {
+  return inspectWorkspaceDatabaseSnapshot(repositoryRoot, databaseRelativePath, workspaceId, (database) => {
+    assertConsumerAdmissionMetadata(database, workspaceId);
+    assertWorkspaceInspectionBudget(database, workspaceId, workspaceInspectionTables);
+    const rows = queryWorkspaceRowsUnknown(
+      database,
+      'SELECT workspace_id,kind,id,revision,digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_state WHERE workspace_id=? ORDER BY kind,id',
+      [workspaceId],
+    ).map((row) => decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database));
+    let ledger: CoordinationLedger | null = null;
+    const work: { identity: WorkIdentity; version: StateVersion; state: WorkState }[] = [];
+    for (const row of rows) {
+      const value = row.value;
+      requireState(isPlainRecord(value), 'workspace inspection payload must be an object');
+      requireState(
+        value.revision === row.revision && value.workspace_id === workspaceId,
+        'workspace inspection row integrity differs',
+      );
+      if (row.kind === 'work') {
+        const state = checkedStoredWork(database, workspaceId, value),
+          identity = workIdentity(state);
+        requireState(identityKey(identity) === row.id, 'workspace inspection work key differs');
+        work.push({ identity, version: { revision: row.revision, digest: row.digest }, state });
+      } else {
         requireState(
-          (database.query('PRAGMA quick_check').get() as { quick_check: string })?.quick_check === 'ok',
-          'workspace inspection database integrity failed',
+          row.kind === 'ledger' && row.id === 'shared' && ledger === null,
+          'workspace inspection state kind invalid',
         );
-        assertConsumerAdmissionMetadata(database, workspaceId);
-        assertWorkspaceInspectionBudget(database, workspaceId, workspaceInspectionTables);
-        const rows = queryWorkspaceRowsUnknown(
+        ledger = checkedLedger(value);
+      }
+    }
+    for (const entry of work)
+      requireState(
+        ledger && (validatePair(entry.state, ledger), true),
+        'workspace inspection coordination unavailable',
+      );
+    const hasJournals = Boolean(
+      database
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
+        .get(),
+    );
+    const journalRows = hasJournals
+      ? queryWorkspaceRowsUnknown(
           database,
-          'SELECT workspace_id,kind,id,revision,digest,' +
+          'SELECT workspace_id,work_id,attempt,revision,digest,' +
             boundedWorkspacePayloadProjection +
-            ' FROM agent_host_state WHERE workspace_id=? ORDER BY kind,id',
+            ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? ORDER BY work_id,attempt',
           [workspaceId],
-        ).map((row) => decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database));
-        let ledger: CoordinationLedger | null = null;
-        const work: { identity: WorkIdentity; version: StateVersion; state: WorkState }[] = [];
-        for (const row of rows) {
-          const value = row.value;
-          requireState(isPlainRecord(value), 'workspace inspection payload must be an object');
-          requireState(
-            value.revision === row.revision && value.workspace_id === workspaceId,
-            'workspace inspection row integrity differs',
-          );
-          if (row.kind === 'work') {
-            const state = checkedStoredWork(database, workspaceId, value),
-              identity = workIdentity(state);
-            requireState(identityKey(identity) === row.id, 'workspace inspection work key differs');
-            work.push({ identity, version: { revision: row.revision, digest: row.digest }, state });
-          } else {
-            requireState(
-              row.kind === 'ledger' && row.id === 'shared' && ledger === null,
-              'workspace inspection state kind invalid',
-            );
-            ledger = checkedLedger(value);
-          }
-        }
-        for (const entry of work)
-          requireState(
-            ledger && (validatePair(entry.state, ledger), true),
-            'workspace inspection coordination unavailable',
-          );
-        const hasJournals = Boolean(
-          database
-            .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
-            .get(),
-        );
-        const journalRows = hasJournals
-          ? queryWorkspaceRowsUnknown(
-              database,
-              'SELECT workspace_id,work_id,attempt,revision,digest,' +
-                boundedWorkspacePayloadProjection +
-                ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? ORDER BY work_id,attempt',
-              [workspaceId],
-            ).map((row) => decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId, database))
-          : [];
-        const workOwners = work.reduceRight(
-          (owners, entry) => owners.set(entry.identity.work_id, entry),
-          new Map<string, (typeof work)[number]>(),
-        );
-        const journals = journalRows.map((row) => {
-          const state = parseMastraSessionLedgerState(row.value);
-          const owner = workOwners.get(row.work_id);
-          requireState(
-            owner &&
-              state.workspace_id === workspaceId &&
-              state.work_id === row.work_id &&
-              state.attempt === row.attempt &&
-              state.schema === 'MastraSessionLedger/v1',
-            'workspace inspection journal integrity differs',
-          );
-          validateWorkSessionBinding(owner.state, state, repositoryRoot);
-          return {
-            work_id: row.work_id,
-            attempt: row.attempt,
-            version: { revision: row.revision, digest: row.digest },
-            state,
-          };
-        });
-        const governance = queryWorkspaceRowsUnknown(
-          database,
-          'SELECT workspace_id,store_id,kind,record_key,revision,digest,' +
-            boundedWorkspacePayloadProjection +
-            ' FROM agent_host_governance WHERE workspace_id=? ORDER BY store_id,kind,record_key',
-          [workspaceId],
-        ).map((value) => {
-          const row = decodeWorkspaceSqlRow('agent_host_governance', value, workspaceId, database);
-          const state = row.value;
-          requireState(isPlainRecord(state), 'workspace inspection governance must be an object');
-          requireState(
-            ['operation', 'approval'].includes(row.kind),
-            'workspace inspection governance integrity differs',
-          );
-          return {
-            store_id: row.store_id,
-            kind: row.kind,
-            record_key: row.record_key,
-            version: { revision: row.revision, digest: row.digest },
-            state,
-          };
-        });
-        return freezeJsonValue({
-          schema: 'HostWorkspaceInspection/v1' as const,
-          workspace_id: workspaceId,
-          work,
-          ledger,
-          ledger_version: version(ledger, 'ledger'),
-          journals,
-          governance,
-          admission_attempts: database
-            .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_admission_attempt'")
-            .get()
-            ? (database
-                .query(
-                  'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
-                )
-                .all(workspaceId) as Record<string, unknown>[])
-            : [],
-        });
-      })
-      .deferred();
-  } finally {
-    closeWorkspaceDatabaseWithAdmission(database);
-  }
+        ).map((row) => decodeWorkspaceSqlRow('agent_host_mastra_session_ledger', row, workspaceId, database))
+      : [];
+    const workOwners = work.reduceRight(
+      (owners, entry) => owners.set(entry.identity.work_id, entry),
+      new Map<string, (typeof work)[number]>(),
+    );
+    const journals = journalRows.map((row) => {
+      const state = parseMastraSessionLedgerState(row.value);
+      const owner = workOwners.get(row.work_id);
+      requireState(
+        owner &&
+          state.workspace_id === workspaceId &&
+          state.work_id === row.work_id &&
+          state.attempt === row.attempt &&
+          state.schema === 'MastraSessionLedger/v1',
+        'workspace inspection journal integrity differs',
+      );
+      validateWorkSessionBinding(owner.state, state, repositoryRoot);
+      return {
+        work_id: row.work_id,
+        attempt: row.attempt,
+        version: { revision: row.revision, digest: row.digest },
+        state,
+      };
+    });
+    const governance = queryWorkspaceRowsUnknown(
+      database,
+      'SELECT workspace_id,store_id,kind,record_key,revision,digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_governance WHERE workspace_id=? ORDER BY store_id,kind,record_key',
+      [workspaceId],
+    ).map((value) => {
+      const row = decodeWorkspaceSqlRow('agent_host_governance', value, workspaceId, database);
+      const state = row.value;
+      requireState(isPlainRecord(state), 'workspace inspection governance must be an object');
+      requireState(['operation', 'approval'].includes(row.kind), 'workspace inspection governance integrity differs');
+      return {
+        store_id: row.store_id,
+        kind: row.kind,
+        record_key: row.record_key,
+        version: { revision: row.revision, digest: row.digest },
+        state,
+      };
+    });
+    return freezeJsonValue({
+      schema: 'HostWorkspaceInspection/v1' as const,
+      workspace_id: workspaceId,
+      work,
+      ledger,
+      ledger_version: version(ledger, 'ledger'),
+      journals,
+      governance,
+      admission_attempts: database
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_admission_attempt'")
+        .get()
+        ? (database
+            .query(
+              'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
+            )
+            .all(workspaceId) as Record<string, unknown>[])
+        : [],
+    });
+  });
 }
 
 export function openHostStateDatabase(
@@ -7749,13 +7765,15 @@ export class HostStateStore {
     );
     return value;
   }
-  #assertMaintenanceQuiescent(): CoordinationLedger | null {
-    this.#assertGovernanceQuiescent();
-    const rows = this.#database
-      .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-      .all(this.#workspaceId) as { id: string }[];
+  #assertMaintenanceQuiescent(works?: readonly WorkState[]): CoordinationLedger | null {
+    this.#assertGovernanceQuiescent(works);
+    const rows =
+      works ??
+      (this.#database
+        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId) as { id: string }[]);
     for (const row of rows) {
-      const work = this.#load('work', row.id) as WorkState;
+      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
       requireState(work.lease === null, 'active work lease blocks maintenance');
     }
     const ledger = this.#load('ledger', 'shared') as CoordinationLedger | null;
@@ -7766,7 +7784,7 @@ export class HostStateStore {
     );
     return ledger;
   }
-  #assertMaintenanceProjects(binding: MaintenanceFenceBinding): void {
+  #assertMaintenanceProjects(binding: MaintenanceFenceBinding): WorkState[] {
     requireState(
       this.#maintenanceProjectIds !== undefined &&
         canonicalJsonDigest(binding.project_ids) === canonicalJsonDigest(this.#maintenanceProjectIds),
@@ -7775,8 +7793,10 @@ export class HostStateStore {
     const rows = this.#database
       .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
       .all(this.#workspaceId) as { id: string }[];
+    const works: WorkState[] = [];
     for (const row of rows) {
       const work = this.#load('work', row.id) as WorkState;
+      works.push(work);
       requireState(
         work.binding.project_ids.length > 0 &&
           new Set(work.binding.project_ids).size === work.binding.project_ids.length &&
@@ -7786,6 +7806,7 @@ export class HostStateStore {
         'maintenance scope excludes persisted project',
       );
     }
+    return works;
   }
   #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt): MaintenanceFence {
     requireState(
@@ -7884,8 +7905,8 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => {
       const prior = this.#readMaintenanceFence();
       requireState(prior?.status !== 'held', 'maintenance fence already held');
-      this.#assertMaintenanceProjects(input);
-      this.#assertMaintenanceQuiescent();
+      const works = this.#assertMaintenanceProjects(input);
+      this.#assertMaintenanceQuiescent(works);
       this.#assertMaintenanceAcquisition(input, prior);
       const token = randomUUID();
       const draft: MaintenanceFence = {
@@ -7922,8 +7943,8 @@ export class HostStateStore {
         this.#assertMaintenanceReceipt(receipt);
         return snapshot(receipt);
       }
-      this.#assertMaintenanceProjects(input);
-      this.#assertMaintenanceQuiescent();
+      const works = this.#assertMaintenanceProjects(input);
+      this.#assertMaintenanceQuiescent(works);
       const draft: MaintenanceFence = {
         schema: 'MaintenanceFence/v1',
         workspace_id: this.#workspaceId,
@@ -8277,12 +8298,14 @@ export class HostStateStore {
       'governance write blocked during reconciliation restore',
     );
   }
-  #assertGovernanceQuiescent(): void {
-    const workRows = this.#database
-      .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-      .all(this.#workspaceId) as { id: string }[];
+  #assertGovernanceQuiescent(works?: readonly WorkState[]): void {
+    const workRows =
+      works ??
+      (this.#database
+        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId) as { id: string }[]);
     for (const row of workRows) {
-      const work = this.#load('work', row.id) as WorkState;
+      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
       requireState(
         work.execution.assignment_attempts.every(
           (attempt) => attempt.status !== 'started' && attempt.status !== 'uncertain',
@@ -8807,7 +8830,9 @@ export class HostStateStore {
         readonly frontier: InitialSourceFrontierCodeRebindReceipt | null;
         readonly completed: CompletedSourceReportRecoveryReceipt | null;
         readonly configured: ConfiguredFrontierRecoveryView | null;
+        readonly delivered: DeliveredWorkContinuationReceipt | null;
       },
+      sourceRoot: string,
     ) => QualifiedRuntimeCodeEndpoints,
   ): QualifiedRuntimeCodeContinuationReceipt {
     const request = validateQualifiedRuntimeCodeContinuationRequest(input),
@@ -8845,6 +8870,7 @@ export class HostStateStore {
           ? this.#readInitialSourceFrontierCodeRebindReceipt(request.identity, request.attempt, initial.continuation_id)
           : null,
         completed: this.#readCompletedSourceReportRecoveryReceiptRow(request.identity, request.attempt),
+        delivered: original,
         configured:
           original?.request.action.kind === 'configured_frontier'
             ? {
@@ -8870,16 +8896,31 @@ export class HostStateStore {
         runtimeConfigDigest(config) === work.binding.config_digest,
         'qualified code adoption configuration changed',
       );
+      const resolveOrdinarySource = () => {
+        requireState(
+          this.#readReconciliationGate()?.status !== 'open',
+          'ordinary code adoption blocked by open reconciliation gate',
+        );
+        return this.#resolveTaskSourceBinding(request.identity, request.nativeSessionHandle, request.attempt, false);
+      };
+      const sourceBinding =
+        state.lineage.initial || state.lineage.delivered
+          ? null
+          : this.#database.inTransaction
+            ? resolveOrdinarySource()
+            : this.#database.transaction(resolveOrdinarySource).deferred();
+      const sourceRoot = sourceBinding?.source_root ?? this.#repositoryRoot;
       const scope = state.journal.state.source_scope!;
       const actual = snapshotDeclaredSources(
-        requireSafeRepositoryAccess(this.#repositoryRoot),
+        requireSafeRepositoryAccess(sourceRoot),
         scope.entries.map((item) => item.path),
       );
       requireState(sameJson(actual, scope), 'qualified code adoption cannot absorb Source changes');
-      return validateQualifiedRuntimeCodeEndpoints(
-        verifyCurrent(request, state.host, state.journal, state.lineage),
+      const endpoints = validateQualifiedRuntimeCodeEndpoints(
+        verifyCurrent(request, state.host, state.journal, state.lineage, sourceRoot),
         request,
       );
+      return { endpoints, sourceRoot };
     };
     const first = readState(),
       proof = verifyState(first);
@@ -8912,7 +8953,7 @@ export class HostStateStore {
         schema: 'QualifiedRuntimeCodeContinuationReceipt/v1',
         request,
         request_digest: requestId,
-        endpoint_proof: currentProof,
+        endpoint_proof: currentProof.endpoints,
         protected_work_digest: runtimeCodeContinuationProtectedWorkDigest(work),
         ...qualifiedRuntimeTerminalCustody(work),
         work_version: { revision: next.revision, digest: canonicalJsonDigest(next) },
@@ -9100,6 +9141,160 @@ export class HostStateStore {
       })
       .deferred();
   }
+  /** Observe the exact expired attempt under the same producer fence as recovery. */
+  inspectExpiredTerminalAssurance(input: ExpiredTerminalAssuranceOwnerRequest) {
+    requireState(!this.#database.inTransaction, 'nested terminal assurance inspection forbidden');
+    return this.#transactionWithProducerFence(() => this.#proveExpiredTerminalAssurance(input).evidence).immediate();
+  }
+
+  #proveExpiredTerminalAssurance(input: ExpiredTerminalAssuranceOwnerRequest) {
+    const { identity, attempt } = input,
+      repositoryRoot = this.#repositoryRoot;
+    requireState(
+      repositoryRoot && Number.isSafeInteger(attempt) && attempt > 0 && this.#database.inTransaction,
+      'terminal assurance inspection requires an original Host transaction and attempt',
+    );
+    this.#assertReconciliationWritesAllowed();
+    requireState(
+      this.#readReconciliationGate()?.status !== 'open',
+      'terminal assurance preparation is blocked by an open reconciliation gate',
+    );
+    this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+    const host = this.#read(identity),
+      work = host.work,
+      ledger = host.ledger,
+      lease = work?.lease;
+    matchesExpected(host.workVersion, input.expectedWork);
+    matchesExpected(host.ledgerVersion, input.expectedLedger);
+    const journal = this.#readWorkSessionJournal(identity, work, attempt);
+    matchesExpected(journal?.version, input.expectedJournal);
+
+    const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+    const claims =
+      ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
+    const claim = claims[0],
+      resource = 'execution:' + identity.work_id,
+      now = Date.now();
+    requireState(
+      ledger &&
+        lease?.thread_id === input.nativeSessionHandle &&
+        lease.generation === input.generation &&
+        ticket?.thread_id === lease.thread_id &&
+        ticket.work_id === identity.work_id &&
+        ticket.generation === lease.generation &&
+        ticket.status === 'active' &&
+        ticket.expires_at !== null &&
+        timestamp(ticket.expires_at) <= now &&
+        claims.length === 1 &&
+        claim?.thread_id === lease.thread_id &&
+        claim.work_id === identity.work_id &&
+        claim.generation === lease.generation &&
+        sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
+        timestamp(claim.lease_expires_at) <= now &&
+        sameCoordinationStrings(ticket.exclusive_resources, [resource]) &&
+        sameCoordinationStrings(ticket.active_resources, [resource]) &&
+        sameCoordinationStrings(claim.resources, [resource]) &&
+        ticket.blocked_resources.length === 0,
+      'terminal assurance expired execution owner differs',
+    );
+    requireState(
+      !ledger.claims.some(
+        (entry) =>
+          entry.status === 'active' && entry.ticket_id !== ticket.ticket_id && entry.resources.includes(resource),
+      ) &&
+        !ledger.tickets.some(
+          (entry) =>
+            entry.status === 'queued' &&
+            entry.sequence < ticket.sequence &&
+            entry.exclusive_resources.includes(resource),
+        ),
+      'terminal assurance execution ownership is contested',
+    );
+    const binding = this.#resolveTaskSourceBinding(identity, lease.thread_id, attempt, true);
+    const sourceRoot = binding?.source_root ?? repositoryRoot;
+    const evidence = verifyTerminalAssuranceEvidence({
+      repositoryRoot,
+      sourceRoot,
+      identity,
+      current: { host, journal },
+    });
+    requireState(work?.lease && ledger && journal, 'terminal assurance original state disappeared');
+    return { evidence, work, ledger, journal, ticket, claim, sourceRoot };
+  }
+
+  #expiredTerminalAssuranceRequestBinding(input: ExpiredTerminalAssurancePreparationRequest) {
+    const root = this.#repositoryRoot;
+    requireState(root, 'expired terminal assurance requires a configured canonical Host root');
+    const proved = this.#proveExpiredTerminalAssurance(input);
+    const preparation = captureTerminalAssurancePreparation(root, input.preparationPath);
+    const requestDigest = canonicalJsonDigest({
+      action: 'assurance.prepare',
+      identity: input.identity,
+      attempt: input.attempt,
+      work: proved.evidence.work,
+      ledger: proved.evidence.ledger,
+      journal: proved.evidence.journal,
+      maintenance_generation: proved.evidence.maintenanceGeneration,
+      engine: proved.evidence.engineDigest,
+      source: proved.evidence.sourceDigest,
+      owner: proved.work.lease,
+      expired_ticket: proved.ticket.ticket_id,
+      expired_claim: proved.claim.claim_id,
+      preparation: preparation.digest,
+    });
+    return { ...proved, requestDigest, preparation };
+  }
+
+  inspectExpiredTerminalAssurancePreparation(input: ExpiredTerminalAssurancePreparationRequest) {
+    requireState(!this.#database.inTransaction, 'nested terminal assurance inspection forbidden');
+    return this.#transactionWithProducerFence(() => {
+      const { requestDigest, evidence } = this.#expiredTerminalAssuranceRequestBinding(input);
+      return { requestDigest, evidence };
+    }).deferred();
+  }
+
+  /** The local controller obtains attributable owner consent for this exact operation. */
+  prepareExpiredTerminalAssurance(input: ExpiredTerminalAssurancePreparationRequest, authorizationPath: string) {
+    const root = this.#repositoryRoot;
+    requireState(root && !this.#database.inTransaction, 'expired terminal assurance requires its own Host transaction');
+    return this.#transactionWithProducerFence(() => {
+      const { requestDigest, preparation, work, ledger, journal, sourceRoot } =
+        this.#expiredTerminalAssuranceRequestBinding(input);
+      const authority = requireTerminalAssuranceAuthorization(
+        root,
+        authorizationPath,
+        input.nativeSessionHandle,
+        requestDigest,
+      );
+      requireState(
+        this.readFinalAssurance(input.identity, input.attempt) === null,
+        'expired terminal assurance applies only to a new preparation',
+      );
+      const permit: ExpiredTerminalAssurancePreparation = {
+        identity: input.identity,
+        attempt: input.attempt,
+        version: journal.version,
+        work,
+        ledger,
+        sourceRoot,
+        capturedInputs: preparation.files,
+      };
+      const assurance = this.#prepareBoundFinalAssurance(root, input.identity, journal, input.preparationPath, permit);
+      const currentAuthority = requireTerminalAssuranceAuthorization(
+        root,
+        authorizationPath,
+        input.nativeSessionHandle,
+        requestDigest,
+      );
+      requireState(
+        currentAuthority.authorizationDigest === authority.authorizationDigest &&
+          captureTerminalAssurancePreparation(root, input.preparationPath).digest === preparation.digest,
+        'terminal assurance authorization or preparation changed before commit',
+      );
+      return { assurance, requestDigest, ...authority };
+    }).immediate();
+  }
+
   #readWorkSessionJournal(
     identity: WorkIdentity,
     work: WorkState | null,
@@ -9651,6 +9846,108 @@ export class HostStateStore {
       .deferred();
   }
 
+  /** Read the postimage of one issued writer from its already observed TaskSource. */
+  readTaskSourceWriterReport(
+    identity: WorkIdentity,
+    report: TaskSourceWriterReport,
+  ): TaskSourceWriterReportSnapshot | null {
+    requireState(!this.#database.inTransaction, 'nested task source writer report read forbidden');
+    return this.#database.transaction(() => this.#readTaskSourceWriterReport(identity, report)).deferred();
+  }
+
+  #readTaskSourceWriterReport(
+    identity: WorkIdentity,
+    report: TaskSourceWriterReport,
+  ): TaskSourceWriterReportSnapshot | null {
+    const current = this.#read(identity);
+    const work = current.work;
+    const lease = work?.lease;
+    requireState(work && lease && current.ledger, 'task source writer report has no Host owner');
+    const row = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
+    requireState(
+      row?.attempt === report.attempt &&
+        row.revision === report.expectedJournal.revision &&
+        row.digest === report.expectedJournal.digest &&
+        canonicalJsonDigest(row.value) === row.digest,
+      'task source writer report journal CAS changed',
+    );
+    const journal = parseMastraSessionLedgerState(row.value);
+    validateWorkSessionBinding(work, journal, this.#repositoryRoot);
+    const observation = report.observation;
+    const item = journal.items.find((entry) => entry.request.action_id === observation.action_id);
+    const reservation = item?.host_reservation;
+    const issued = reservation?.receipt.attempt;
+    const actual = work.execution.assignment_attempts.find((entry) => entry.attempt_id === issued?.attempt_id);
+    requireState(
+      journal.step_id !== null &&
+        journal.research_wave_exposure !== 'preparing' &&
+        item?.observation === null &&
+        item.issue_id === observation.issue_id &&
+        observation.status === 'reported_complete' &&
+        observation.recovery_reason === undefined &&
+        observation.output_digest === canonicalJsonDigest(observation.summary) &&
+        reservation?.approvalAction === 'source.write' &&
+        sameJson(reservation.receipt.identity, identity) &&
+        reservation.receipt.maintenanceGeneration === current.maintenanceGeneration &&
+        issued?.status === 'started' &&
+        issued.attempt_id === observation.host_attempt_id &&
+        sameJson(issued.lease, lease) &&
+        actual &&
+        sameJson(expiredIssuedAttemptBinding(actual), expiredIssuedAttemptBinding(issued)) &&
+        (actual.status === 'started'
+          ? sameJson(actual, issued)
+          : actual.status === 'completed' && completedSourceJournalObservationMatches(work, { ...item, observation })),
+      'task source writer report differs from the open authorized issuance',
+    );
+    const binding = this.#resolveTaskSourceBinding(identity, lease.thread_id, report.attempt, false);
+    if (!binding) return null;
+    requireState(
+      ![...journal.items, ...journal.completed.flatMap((wave) => wave.items)].some(
+        (entry) => entry.observation?.tool_call_ref === observation.tool_call_ref,
+      ),
+      'task source writer report tool call reference was already used',
+    );
+    const ticket = current.ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
+    const claim = current.ledger.claims.find(
+      (entry) =>
+        entry.ticket_id === lease.ticket_id && entry.thread_id === lease.thread_id && entry.status === 'active',
+    );
+    requireState(
+      ticket?.status === 'active' &&
+        ticket.work_id === identity.work_id &&
+        ticket.thread_id === lease.thread_id &&
+        ticket.generation === lease.generation &&
+        ticket.expires_at !== null &&
+        timestamp(ticket.expires_at) > Date.now() &&
+        ticket.blocked_resources.length === 0 &&
+        claim?.work_id === identity.work_id &&
+        claim.generation === lease.generation &&
+        ticket.claim_ids.includes(claim.claim_id) &&
+        timestamp(claim.lease_expires_at) > Date.now() &&
+        completedSourceTicketEpochMatches(work.execution.assignment_attempts, lease, current.ledger.open_generation),
+      'task source writer report lease is stale',
+    );
+    const before = validateTaskSourceJournalScope(journal.source_scope);
+    const source = this.#snapshotTaskSourceFiles(
+      work,
+      binding,
+      before.entries.map((entry) => entry.path),
+    );
+    const changed = compareScopedSourceSnapshots(before, source).map((entry) => entry.path);
+    requireState(
+      Array.isArray(observation.changed_paths) &&
+        sameJson(changed, [...observation.changed_paths].sort()) &&
+        changed.every(
+          (relative) =>
+            work.binding.implementation_paths.includes(relative) &&
+            ticket.active_resources.includes('file:' + relative) &&
+            claim.resources.includes('file:' + relative),
+        ),
+      'task source writer report differs from owned scoped file changes',
+    );
+    return Object.freeze({ binding, source });
+  }
+
   #resolveTaskSourceBinding(
     identity: WorkIdentity,
     threadId: string,
@@ -9988,8 +10285,16 @@ export class HostStateStore {
     attempt?: number,
   ): ScopedSourceSnapshot {
     requireState(this.#repositoryRoot !== undefined, 'task source snapshot requires a configured canonical Host root');
-    const binding = this.readCurrentTaskSourceBinding(identity, threadId, attempt),
-      work = this.readHostStateSnapshot(identity).work;
+    const binding = this.readCurrentTaskSourceBinding(identity, threadId, attempt);
+    return this.#snapshotTaskSourceFiles(this.readHostStateSnapshot(identity).work, binding, paths);
+  }
+
+  #snapshotTaskSourceFiles(
+    work: WorkState | null,
+    binding: TaskSourceBinding | null,
+    paths: readonly string[],
+  ): ScopedSourceSnapshot {
+    requireState(this.#repositoryRoot !== undefined, 'task source snapshot requires a configured canonical Host root');
     requireState(work, 'task source snapshot Work is missing');
     const allowedPaths = new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]);
     requireState(
@@ -10004,8 +10309,7 @@ export class HostStateStore {
         ),
       'task source snapshot paths exceed current Work scope',
     );
-    const sourceRoot = binding?.source_root ?? this.#repositoryRoot;
-    return snapshotDeclaredSources(requireSafeRepositoryAccess(sourceRoot), paths);
+    return snapshotDeclaredSources(requireSafeRepositoryAccess(binding?.source_root ?? this.#repositoryRoot), paths);
   }
 
   /** Consume current TaskSource policy evidence and issue one durable fixed Git action. */
@@ -18055,6 +18359,7 @@ export class HostStateStore {
     readonly expectedJournal: StateVersion;
     readonly actionId: string;
     readonly nextJournal: MastraSessionLedgerState;
+    readonly taskSourceBinding?: TaskSourceBinding;
     readonly verifyCurrent: () => void;
   }): HostStateSnapshot {
     const before = this.readHostStateSnapshot(input.identity),
@@ -18134,7 +18439,25 @@ export class HostStateStore {
         },
         nextLedger: handoff.nextLedger,
       },
-      { actionId: input.actionId, next: input.nextJournal, verifyCurrent: input.verifyCurrent },
+      {
+        actionId: input.actionId,
+        next: input.nextJournal,
+        verifyCurrent: () => {
+          if (!input.taskSourceBinding) return input.verifyCurrent();
+          requireSynchronousVerification(input.verifyCurrent(), 'terminal Source proof must finish synchronously');
+          const captured = this.#readTaskSourceWriterReport(input.identity, {
+            attempt: input.attempt,
+            expectedJournal: input.expectedJournal,
+            observation: item.observation!,
+          });
+          requireState(
+            captured &&
+              sameJson(captured.binding, input.taskSourceBinding) &&
+              captured.source.digest === input.nextJournal.source_scope?.digest,
+            'new source report snapshot changed before atomic acceptance',
+          );
+        },
+      },
     );
   }
 
@@ -19490,6 +19813,75 @@ export class HostStateStore {
       })
       .deferred();
   }
+  /** Prepare an ordinary terminal attempt with one Host commit, keeping ordinary lease checks. */
+  prepareFinalAssuranceAtomically(input: {
+    readonly identity: WorkIdentity;
+    readonly attempt: number;
+    readonly expectedWork: StateVersion;
+    readonly expectedLedger: StateVersion;
+    readonly expectedJournal: StateVersion;
+    readonly expectedMaintenanceGeneration: number;
+    readonly preparationPath: string;
+  }): FinalAssuranceSnapshot {
+    const { identity, attempt, preparationPath } = input,
+      root = this.#repositoryRoot;
+    requireState(
+      root && !this.#database.inTransaction && Number.isSafeInteger(attempt) && attempt > 0,
+      'final assurance preparation requires its original Host transaction and repository',
+    );
+    return this.#transactionWithProducerFence(() => {
+      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+      const host = this.#read(identity),
+        work = host.work;
+      matchesExpected(host.workVersion, input.expectedWork);
+      matchesExpected(host.ledgerVersion, input.expectedLedger);
+      const journal = this.#readWorkSessionJournal(identity, work, attempt);
+      matchesExpected(journal?.version, input.expectedJournal);
+      requireState(work?.lease && host.ledger && journal, 'current final assurance work is missing');
+      const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
+      requireState(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now(), 'final assurance lease expired');
+      if (!this.readFinalAssurance(identity, attempt)) {
+        const binding = this.#resolveTaskSourceBinding(identity, work.lease.thread_id, attempt, true);
+        verifyTerminalAssuranceEvidence({
+          repositoryRoot: root,
+          sourceRoot: binding?.source_root ?? root,
+          identity,
+          current: { host, journal },
+        });
+      }
+      return this.#prepareBoundFinalAssurance(root, identity, journal, preparationPath);
+    }).immediate();
+  }
+
+  #prepareBoundFinalAssurance(
+    root: string,
+    identity: WorkIdentity,
+    journal: WorkSessionJournalSnapshot,
+    preparationPath: string,
+    permit?: ExpiredTerminalAssurancePreparation,
+  ): FinalAssuranceSnapshot {
+    return prepareBoundFinalAssurance({
+      root,
+      config: loadRuntimeConfig(root),
+      identity,
+      journal: { version: journal.version, state: journal.state, resume_status: 'complete' },
+      preparationPath,
+      ...(permit ? { capturedInputs: permit.capturedInputs } : {}),
+      store: {
+        readHostStateSnapshot: (workIdentity) => this.#read(workIdentity),
+        projectLifecycleTransition: (...args) => this.projectLifecycleTransition(...args),
+        compareAndSwapHostState: (request) =>
+          this.#commitHostState(request, undefined, 'producer-fenced', [], undefined, undefined, undefined, permit),
+        readFinalAssurance: (...args) => this.readFinalAssurance(...args),
+        compareAndSwapFinalAssurance: (request) => this.#writeFinalAssurance(request, permit),
+        snapshotCurrentTaskSourceSources: (workIdentity, thread, paths, sourceAttempt) => {
+          const binding = this.#resolveTaskSourceBinding(workIdentity, thread, sourceAttempt, true);
+          return this.#snapshotTaskSourceFiles(this.#read(workIdentity).work, binding, paths);
+        },
+      },
+    });
+  }
+
   /** The Host owns the new assurance journal; references in WorkState remain the lifecycle authority. */
   readFinalAssurance(identity: WorkIdentity, attempt: number): FinalAssuranceSnapshot | null {
     const work = this.#read(identity).work;
@@ -19516,7 +19908,12 @@ export class HostStateStore {
     this.#assertFinalAssuranceBinding(work, state, false);
     return snapshot({ version: { revision: row.revision, digest: row.digest }, state });
   }
-  #assertFinalAssuranceBinding(work: WorkState, state: FinalAssuranceState, currentSource: boolean): void {
+  #assertFinalAssuranceBinding(
+    work: WorkState,
+    state: FinalAssuranceState,
+    currentSource: boolean,
+    sourceRoot?: string,
+  ): void {
     const packet = state.packet;
     requireState(
       packet.work_id === work.binding.lifecycle_work_id &&
@@ -19536,8 +19933,10 @@ export class HostStateStore {
       requireState(this.#repositoryRoot, 'current assurance requires repository binding');
       const access = requireSafeRepositoryAccess(this.#repositoryRoot);
       requireState(
-        snapshotDeclaredSources(access, work.lifecycle.scope.allowed_paths).digest ===
-          packet.implementation_fingerprint,
+        snapshotDeclaredSources(
+          sourceRoot ? requireSafeRepositoryAccess(sourceRoot) : access,
+          work.lifecycle.scope.allowed_paths,
+        ).digest === packet.implementation_fingerprint,
         'source changed; normal correction and new assurance required',
       );
       const bytes = access.readBytes(ref.path, 'current review packet');
@@ -19556,55 +19955,73 @@ export class HostStateStore {
     expectedLedger: StateVersion;
     next: FinalAssuranceState;
   }): FinalAssuranceSnapshot {
+    requireState(!this.#database.inTransaction, 'nested final assurance transaction forbidden');
+    return this.#transactionWithProducerFence(() => this.#writeFinalAssurance(input)).immediate();
+  }
+
+  #writeFinalAssurance(
+    input: Parameters<HostStateStore['compareAndSwapFinalAssurance']>[0],
+    permit?: ExpiredTerminalAssurancePreparation,
+  ): FinalAssuranceSnapshot {
+    requireState(this.#database.inTransaction, 'assurance write requires the Host producer transaction');
     const state = validateFinalAssuranceState(input.next);
     requireState(state.packet.attempt === input.attempt, 'final assurance attempt differs');
-    requireState(!this.#database.inTransaction, 'nested final assurance transaction forbidden');
-    return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceAvailable();
-      const host = this.#read(input.identity);
-      matchesExpected(host.workVersion, input.expectedWork);
-      matchesExpected(host.ledgerVersion, input.expectedLedger);
-      requireState(host.work?.lease && host.ledger, 'current final assurance lease missing');
-      const ticket = host.ledger.tickets.find((ticket) => ticket.ticket_id === host.work!.lease!.ticket_id);
+    this.#assertMaintenanceAvailable();
+    const host = this.#read(input.identity);
+    matchesExpected(host.workVersion, input.expectedWork);
+    matchesExpected(host.ledgerVersion, input.expectedLedger);
+    requireState(host.work?.lease && host.ledger, 'current final assurance lease missing');
+    const ticket = host.ledger.tickets.find((ticket) => ticket.ticket_id === host.work!.lease!.ticket_id);
+    if (permit) {
+      requireState(
+        sameJson(input.identity, permit.identity) &&
+          input.attempt === permit.attempt &&
+          input.expected === null &&
+          sameJson(host.work.lease, permit.work.lease) &&
+          sameJson(state, createFinalAssuranceState(state.packet)),
+        'expired terminal assurance may only prepare the original attempt',
+      );
+    } else {
       requireState(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now(), 'final assurance lease expired');
-      this.#assertFinalAssuranceBinding(host.work, state, true);
-      requireState(host.work.lifecycle.phase === 'VERIFY', 'final assurance cannot progress after delivery');
-      const before = this.readFinalAssurance(input.identity, input.attempt);
-      matchesExpected(before?.version ?? null, input.expected);
-      validateFinalAssuranceProgress(before?.state ?? null, state);
-      const revision = (before?.version.revision ?? 0) + 1,
-        digest = canonicalJsonDigest(state);
-      const saved = before
-        ? this.#database
-            .query(
-              'UPDATE agent_host_final_assurance SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND generation=? AND revision=? AND digest=?',
-            )
-            .run(
-              revision,
-              canonicalJson(state),
-              digest,
-              this.#workspaceId,
-              input.identity.work_id,
-              input.attempt,
-              state.packet.generation,
-              before.version.revision,
-              before.version.digest,
-            )
-        : this.#database
-            .query('INSERT INTO agent_host_final_assurance VALUES(?,?,?,?,?,?,?)')
-            .run(
-              this.#workspaceId,
-              input.identity.work_id,
-              input.attempt,
-              state.packet.generation,
-              revision,
-              canonicalJson(state),
-              digest,
-            );
-      requireState(saved.changes === 1, 'final assurance journal CAS conflict');
-      return snapshot({ version: { revision, digest }, state });
-    }).immediate();
+    }
+    this.#assertFinalAssuranceBinding(host.work, state, true, permit?.sourceRoot);
+    requireState(host.work.lifecycle.phase === 'VERIFY', 'final assurance cannot progress after delivery');
+    const before = this.readFinalAssurance(input.identity, input.attempt);
+    matchesExpected(before?.version ?? null, input.expected);
+    validateFinalAssuranceProgress(before?.state ?? null, state);
+    const revision = (before?.version.revision ?? 0) + 1,
+      digest = canonicalJsonDigest(state);
+    const saved = before
+      ? this.#database
+          .query(
+            'UPDATE agent_host_final_assurance SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND generation=? AND revision=? AND digest=?',
+          )
+          .run(
+            revision,
+            canonicalJson(state),
+            digest,
+            this.#workspaceId,
+            input.identity.work_id,
+            input.attempt,
+            state.packet.generation,
+            before.version.revision,
+            before.version.digest,
+          )
+      : this.#database
+          .query('INSERT INTO agent_host_final_assurance VALUES(?,?,?,?,?,?,?)')
+          .run(
+            this.#workspaceId,
+            input.identity.work_id,
+            input.attempt,
+            state.packet.generation,
+            revision,
+            canonicalJson(state),
+            digest,
+          );
+    requireState(saved.changes === 1, 'final assurance journal CAS conflict');
+    return snapshot({ version: { revision, digest }, state });
   }
+
   /** Validate the append and phase transition separately, publish both in one Host transaction. */
   commitFinalAssuranceDelivery(input: {
     identity: WorkIdentity;
@@ -19733,6 +20150,7 @@ export class HostStateStore {
     },
     sourceRetirementRequest?: InterruptedSourceRetirementRequest,
     resourceTransition?: TaskSourceResourceTransitionReceipt,
+    terminalAssurance?: ExpiredTerminalAssurancePreparation,
   ): HostStateSnapshot {
     const { documentationContext, expectedSessionJournal, ...stateInput } = input;
     const data = snapshotHostComponents(stateInput);
@@ -19908,7 +20326,24 @@ export class HostStateStore {
           taskSourceResourceAdditions,
           resourceTransition,
         );
-      if (work.lease) {
+      if (terminalAssurance) {
+        const original = terminalAssurance.work;
+        requireState(
+          transactionMode === 'producer-fenced' &&
+            !terminalJournal &&
+            !resourceTransition &&
+            !sourceRetirementRequest &&
+            sameJson(workIdentity(work), terminalAssurance.identity) &&
+            sameJson(expectedSessionJournal, {
+              attempt: terminalAssurance.attempt,
+              version: terminalAssurance.version,
+            }) &&
+            sameJson({ ...work, revision: original.revision, lifecycle: original.lifecycle }, original) &&
+            sameJson({ ...ledger, revision: terminalAssurance.ledger.revision }, terminalAssurance.ledger) &&
+            ['PLAN', 'EXECUTE', 'VERIFY'].includes(work.lifecycle.phase),
+          'expired terminal assurance may only prepare the original attempt',
+        );
+      } else if (work.lease) {
         const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id)!;
         requireState(
           ticket.expires_at !== null && timestamp(ticket.expires_at) > Date.now(),

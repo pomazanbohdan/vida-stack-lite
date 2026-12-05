@@ -295,14 +295,15 @@ test('resources drain disjoint writes before releasing the owned lock on a faile
 
 // Construction-like full-payload subprocess evidence is kept separate from the
 // inert/resource cases above; delivery formation and installation are CI-owned.
-test('runtime and initialization routes retain the complete payload outside the discovery view', async () => {
+test('runtime startup reports cold phases, keeps warm stdout exact, and rejects corrupt resources', async () => {
   const value = fixture();
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   let terminal = true;
   try {
     const payload = path.join(value.cache, 'payload.tar.gz');
+    const stdout = '{"status":"fixture ready"}\n';
     const owned = {
-      'bin/vida-agent.ts': "throw Error('TEST SETUP complete route reached');",
+      'bin/vida-agent.ts': `process.stdout.write(${JSON.stringify(stdout)});`,
       'node_modules/owned-runtime.txt': 'TEST SETUP production closure retained',
     };
     const index = Object.entries(owned).map(([name, content]) => ({
@@ -318,41 +319,106 @@ test('runtime and initialization routes retain the complete payload outside the 
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
       for (const name of Object.keys(env))
         if (
-          ['NODE_OPTIONS', 'BUN_OPTIONS', 'BUN_BE_BUN', 'VIDA_STANDALONE_ROOT', 'VIDA_STANDALONE_EXECUTABLE'].includes(
-            name.toUpperCase(),
-          )
+          [
+            'NODE_OPTIONS',
+            'BUN_OPTIONS',
+            'BUN_BE_BUN',
+            'VIDA_STANDALONE_ROOT',
+            'VIDA_STANDALONE_EXECUTABLE',
+            'VIDA_AGENT_STARTUP_DEBUG',
+          ].includes(name.toUpperCase())
         )
           delete env[name];
-      const program =
-        'const {runStandalone}=await import(' +
-        JSON.stringify(path.join(root, 'bin/standalone.ts').replaceAll('\\', '/')) +
-        '); process.argv=[process.execPath,"TEST SETUP owned entry",...' +
-        JSON.stringify(args) +
-        ']; await runStandalone(' +
-        JSON.stringify({
-          payload,
+      const invoke = (archive: string, childEnv = env, childArgs: readonly string[] = args) => {
+        const input = {
+          payload: archive,
           index,
           payloadId,
           resourceIndexDigest: payloadId,
           version: value.version,
           pin: Bun.version,
-        }) +
-        ');';
-      const child = spawnSync(
-        process.execPath,
-        ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), '-e', program],
-        { env, encoding: 'utf8', windowsHide: true, timeout: 5_000 },
+        };
+        const program =
+          'const {runStandalone}=await import(' +
+          JSON.stringify(path.join(root, 'bin/standalone.ts').replaceAll('\\', '/')) +
+          '); process.argv=[process.execPath,"TEST SETUP owned entry",...' +
+          JSON.stringify(childArgs) +
+          ']; await runStandalone(' +
+          JSON.stringify(input) +
+          ');';
+        const child = spawnSync(
+          process.execPath,
+          ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), '-e', program],
+          { env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 5_000 },
+        );
+        if (child.error || child.signal || child.status === null) terminal = false;
+        assert.equal(child.error, undefined);
+        assert.equal(child.signal, null);
+        return child;
+      };
+      if (args[0] === 'run') {
+        for (const first of [undefined, '--version', 'unknown-command']) {
+          const refused = invoke(payload, env, first === undefined ? [] : [first]);
+          assert.equal(refused.status, 1);
+          assert.equal(refused.stdout, '');
+          assert.deepEqual(JSON.parse(refused.stderr), {
+            schema: 'VidaAgentCommandResult/v1',
+            status: 'blocked',
+            code: 'GAP-VIDA-CLI-001',
+            message: 'Unsupported public command; run vida-agent --help to list supported commands.',
+          });
+          assert.equal(lstatSync(path.join(home, '.vida-agent'), { throwIfNoEntry: false }), undefined);
+        }
+      }
+      const cold = invoke(payload);
+      assert.equal(cold.status, 0, cold.stderr);
+      assert.equal(cold.stdout, stdout);
+      assert.deepEqual(
+        cold.stderr.trimEnd().split(/\r?\n/u),
+        ['prepare-cache', 'unpack', 'verify-stage', 'publish'].flatMap((phase) => [
+          `vida-agent: startup ${phase} start`,
+          `vida-agent: startup ${phase} complete`,
+        ]),
       );
-      if (child.error || child.signal || child.status === null) terminal = false;
-      assert.equal(child.error, undefined);
-      assert.match(child.stderr, /TEST SETUP complete route reached/);
       const cache = path.join(home, '.vida-agent/runtime');
       const published = readdirSync(cache);
       assert.equal(published.length, 1);
-      assert.equal(
-        readFileSync(path.join(cache, published[0]!, 'node_modules/owned-runtime.txt'), 'utf8'),
-        owned['node_modules/owned-runtime.txt'],
+      const installedResource = path.join(cache, published[0]!, 'node_modules/owned-runtime.txt');
+      assert.equal(readFileSync(installedResource, 'utf8'), owned['node_modules/owned-runtime.txt']);
+      if (args[0] !== 'run') continue;
+
+      const missing = path.join(value.cache, 'private-fixture-archive-name.tar.gz');
+      const warm = invoke(missing);
+      assert.equal(warm.status, 0, warm.stderr);
+      assert.equal(warm.stdout, stdout);
+      assert.equal(warm.stderr, '');
+
+      const debugEnv = { ...env, VIDA_AGENT_STARTUP_DEBUG: '1' };
+      const debug = invoke(missing, debugEnv);
+      assert.equal(debug.status, 0, debug.stderr);
+      assert.equal(debug.stdout, stdout);
+      assert.match(
+        debug.stderr,
+        /^vida-agent: startup verify-cache start resources=2\r?\nvida-agent: startup verify-cache complete \(\d+ ms\) resources=2\r?\n$/u,
       );
+
+      writeFileSync(installedResource, owned['node_modules/owned-runtime.txt'].replace('production', 'substitute'));
+      const corrupt = invoke(missing);
+      assert.equal(corrupt.status, 1);
+      assert.equal(corrupt.stdout, '');
+      assert.equal(
+        corrupt.stderr.trim(),
+        'vida-agent: startup verify-cache failed: cached resources failed verification',
+      );
+
+      const failureHome = path.join(value.cache, 'consumer-failed-unpack');
+      mkdirSync(failureHome);
+      const failure = invoke(missing, { ...debugEnv, HOME: failureHome, USERPROFILE: failureHome });
+      assert.equal(failure.status, 1);
+      assert.equal(failure.stdout, '');
+      assert.match(failure.stderr, /startup unpack failed \(\d+ ms\) resources=2: archive read or staging failed/u);
+      assert.doesNotMatch(failure.stderr, /private-fixture-archive-name|publish complete/u);
+      assert.deepEqual(readdirSync(path.join(failureHome, '.vida-agent/runtime')), []);
     }
   } finally {
     if (terminal) rmSync(value.cache, { recursive: true, force: true });

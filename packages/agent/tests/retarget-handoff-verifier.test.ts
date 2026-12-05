@@ -115,6 +115,7 @@ async function fixture(
     'bun.lock',
     'bunfig.toml',
     'tooling/build-standalone.ts',
+    'tooling/standalone-dependency-capture.ts',
     'tooling/pack-sdk.ts',
     'tooling/owned-staging.ts',
     ...expectedJavascriptFiles.map((file) => 'dist/src/' + file),

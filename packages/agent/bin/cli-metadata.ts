@@ -54,10 +54,10 @@ interface HelpRequest {
   modes: string[];
 }
 
-export const commands = cliCommandSet;
-
 const typescriptCommands = new Set([
   'scope',
+  'work-item',
+  'recover-issued-source-report',
   'run',
   'documentation-clear',
   'reconcile-artifacts',
@@ -71,6 +71,10 @@ const typescriptCommands = new Set([
 /** Select the maintained filename after the caller validates its command allowlist. */
 export function cliCommandEntrypoint(command: string): string {
   return command + (typescriptCommands.has(command) ? '.ts' : '.mjs');
+}
+
+export function isInstallCheckCommand(argv: readonly string[]): boolean {
+  return argv.length === 2 && argv[0] === 'install' && argv[1] === '--check';
 }
 
 const commandDetailsByName: Readonly<Record<string, CliCommandDetail>> = cliCommandContracts;
@@ -312,7 +316,7 @@ function resolveHelpRequest(argv: string[], manifest: CliManifest) {
   if (args[0] !== '--help') return undefined;
   const commandAliases = commandAliasMap(manifest);
   const canonical = commandAliases.get(command) ?? command;
-  if (!(commands.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
+  if (!(cliCommandSet.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
   if (args.length > 4) throw Error('help accepts at most three nested selectors');
   const selectorLimit =
     cliHelpSelectorLimits.routes[`${canonical}/${args[1]}`] ??
@@ -348,6 +352,8 @@ export function cliMetadataResult(argv: string[], manifest: CliManifest) {
     if (args.length) throw Error('version accepts no arguments');
     return { schema: 'VidaAgentPackage/v1', name: manifest.name, version: manifest.version };
   }
+  if (command !== 'instructions' && !cliCommandSet.has(command))
+    throw new Error('Unsupported public command; run vida-agent --help to list supported commands.');
   return null;
 }
 

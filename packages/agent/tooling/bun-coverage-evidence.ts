@@ -129,6 +129,9 @@ export const coverageToolInputs: string[] = [
   'tooling/coverage-cli-sqlite.ts',
   'tooling/coverage-cli-sql-join.ts',
   'bin/cli-command-contracts.ts',
+  'bin/cli-error-properties.ts',
+  'bin/cli-metadata.ts',
+  'bin/reconcile-cli-contracts.ts',
   'bin/run-cli-options.ts',
   'tooling/source-instrumentation.ts',
   'tooling/coverage-gate.ts',
@@ -289,6 +292,7 @@ const computedModuleEntryPointsByTest: Readonly<Record<string, readonly string[]
   'tests/host-capability-boundary.test.ts': ['src/config/host-capability.ts'],
   'tests/project-upgrade-existing-storage.test.ts': ['src/config/project-upgrade-existing-storage.ts'],
   'tests/runtime-facade-boundary.test.ts': ['src/lifecycle/runtime-facade.ts'],
+  'tests/work-item-cli.test.ts': ['bin/vida-agent.ts'],
   'tests/bun/service-operation-launch-capability.test.ts': [`${repositoryToolingInputPrefix}/release-local.ts`],
 });
 export const repositoryTestContextInputPrefix = '_repository/test-context';

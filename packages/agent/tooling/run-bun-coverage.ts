@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertCoverageSnapshotBytes, validateCapturedFocusedShardCounters } from './bun-coverage-report-validator.js';
 import { executionBudget } from '../bin/bun.ts';
 import { assertPublishedFixtureChildren, assertPublishedFixtureProcess } from './published-coverage-inputs.js';
-import { cliCoverageChildMaps } from './coverage-cli-child.ts';
+import { cliCoverageChildMaps, focusedCliCoverage } from './coverage-cli-child.ts';
 import {
   historicalInventoryChildId,
   historicalReferenceJUnit,
@@ -1642,6 +1642,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       : bunTestInvocation(evidence.tests, manifest, manifestPath, reportDirectory);
     commandBudget.remaining();
     manifest.active_argv = invocation.args;
+    if (focusedCliCoverage(manifest)) manifest.execution_scope.cli_fixture_temporary_root = path.resolve(tmpdir());
     if (!preparedShards && focused?.contour === 'bun-cli-run') {
       invocation.env.BUN_TEST_WORKER_ID = '1';
       invocation.env.JEST_WORKER_ID = '1';
@@ -1763,6 +1764,8 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         .filter((file) => file.endsWith('.json'))
         .sort();
       if (!reportFiles.length) reportRejected('Bun coverage run produced no per-process reports.');
+      if (focusedCliCoverage(manifest) && reportFiles.length !== 1)
+        reportRejected('Focused CLI counters require exactly one parent coverage process.');
       const childCoverageMaps: Record<string, unknown>[] = [];
       const processReceipts: { file: string; pid: number; shard_id: 'bun-test'; sha256: string }[] = [];
       const expectedPaths = evidence.sources.map((entry) => path.resolve(root, entry.path)).sort();

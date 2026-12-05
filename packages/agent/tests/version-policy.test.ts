@@ -465,55 +465,59 @@ test('independent successor refuses missing, changed, foreign and active predece
   }
 });
 
-test('successor chain rejects cycles, foreign or missing history and changed version or journal', async () => {
-  for (const scenario of ['cycle', 'foreign', 'missing', 'version', 'journal']) {
-    const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-chain-deny-'));
-    try {
-      writeFixture(root, 'packages/agent/package.json', {
-        name: 'vida-agent',
-        version: '0.1.4',
-        bin: { 'vida-agent': './bin/vida-agent.ts' },
-        engines: { bun: selectedBunPin },
-        packageManager: `bun@${selectedBunPin}`,
-      });
-      writeFixture(root, 'packages/agent/.bun-version', Buffer.from(`${selectedBunPin}\n`));
-      const old = await prepareRelease(root);
-      assert.ok(old);
-      const next = await prepareIndependentSuccessor(root, old.operation_id);
-      assert.ok(next);
-      const base = '.agent/work/agent-local-release';
-      const receiptPath = path.join(root, base, next.operation_id, 'preparation.json');
-      const receipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
-      const previous =
-        scenario === 'cycle'
-          ? next
-          : scenario === 'foreign'
-            ? { ...old, operation_id: 'foreign-operation' }
-            : scenario === 'version'
-              ? { ...old, version: '0.1.6' }
-              : old;
-      if (['cycle', 'foreign', 'version'].includes(scenario)) {
-        assert.ok(isRecord(receipt));
-        assert.ok(Array.isArray(receipt.targets));
-        const target: unknown = receipt.targets.at(-1);
-        assert.ok(isRecord(target));
-        target.before = Buffer.from(json(previous)).toString('base64');
-        writeFileSync(receiptPath, json(receipt));
-      }
-      if (scenario === 'missing') rmSync(path.join(root, base, old.operation_id, 'preparation.json'));
-      if (scenario === 'journal')
-        writeFixture(root, `${base}/${old.operation_id}/release.json`, { ...old, status: 'running' });
-      const pendingPath = path.join(root, base, 'pending.json');
-      const beforePending = readFileSync(pendingPath);
-      const beforeReceipt = readFileSync(receiptPath);
-      const beforeNames = readdirSync(path.join(root, base)).sort();
-      await assert.rejects(prepareIndependentSuccessor(root, next.operation_id));
-      assert.deepEqual(readFileSync(pendingPath), beforePending);
-      assert.deepEqual(readFileSync(receiptPath), beforeReceipt);
-      assert.deepEqual(readdirSync(path.join(root, base)).sort(), beforeNames);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+test.each([
+  { scenario: 'cycle', reason: /preparation chain is cyclic/ },
+  { scenario: 'foreign', reason: /ENOENT|path missing/ },
+  { scenario: 'missing', reason: /preparation chain is invalid/ },
+  { scenario: 'version', reason: /predecessor differs/ },
+  { scenario: 'journal', reason: /predecessor journal differs/ },
+])('successor chain rejects $scenario', async ({ scenario, reason }) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-independent-chain-deny-'));
+  try {
+    writeFixture(root, 'packages/agent/package.json', {
+      name: 'vida-agent',
+      version: '0.1.4',
+      bin: { 'vida-agent': './bin/vida-agent.ts' },
+      engines: { bun: selectedBunPin },
+      packageManager: `bun@${selectedBunPin}`,
+    });
+    writeFixture(root, 'packages/agent/.bun-version', Buffer.from(`${selectedBunPin}\n`));
+    const old = await prepareRelease(root);
+    assert.ok(old);
+    const next = await prepareIndependentSuccessor(root, old.operation_id);
+    assert.ok(next);
+    const base = '.agent/work/agent-local-release';
+    const receiptPath = path.join(root, base, next.operation_id, 'preparation.json');
+    const receipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    const previous =
+      scenario === 'cycle'
+        ? next
+        : scenario === 'foreign'
+          ? { ...old, operation_id: 'foreign-operation' }
+          : scenario === 'version'
+            ? { ...old, version: '0.1.6' }
+            : old;
+    if (['cycle', 'foreign', 'version'].includes(scenario)) {
+      assert.ok(isRecord(receipt));
+      assert.ok(Array.isArray(receipt.targets));
+      const target: unknown = receipt.targets.at(-1);
+      assert.ok(isRecord(target));
+      target.before = Buffer.from(json(previous)).toString('base64');
+      writeFileSync(receiptPath, json(receipt));
     }
+    if (scenario === 'missing') rmSync(path.join(root, base, old.operation_id, 'preparation.json'));
+    if (scenario === 'journal')
+      writeFixture(root, `${base}/${old.operation_id}/release.json`, { ...old, status: 'running' });
+    const pendingPath = path.join(root, base, 'pending.json');
+    const beforePending = readFileSync(pendingPath);
+    const beforeReceipt = readFileSync(receiptPath);
+    const beforeNames = readdirSync(path.join(root, base)).sort();
+    await assert.rejects(prepareIndependentSuccessor(root, next.operation_id), reason);
+    assert.deepEqual(readFileSync(pendingPath), beforePending);
+    assert.deepEqual(readFileSync(receiptPath), beforeReceipt);
+    assert.deepEqual(readdirSync(path.join(root, base)).sort(), beforeNames);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

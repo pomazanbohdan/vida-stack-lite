@@ -2035,7 +2035,7 @@ test.each(['schema', 'static', 'foreign', 'duplicate', 'inventory', 'counter', '
   },
 );
 
-test('file adapter merges independent producer outputs, exports a durable snapshot and preserves it after input failure', () => {
+test('file adapter merges independent producer outputs, publishes a snapshot and preserves it after input failure', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'contour-progress-'));
   try {
     recordContourReport(root, coverage(), '/retained/coverage.json');

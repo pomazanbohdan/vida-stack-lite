@@ -4,7 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { resolvePinnedBun, runPinnedBun, standaloneRuntime } from './bun.ts';
-import { commands, cliMetadataResult, cliErrorResult, cliCommandEntrypoint, type CliManifest } from './cli-metadata.ts';
+import {
+  cliMetadataResult,
+  cliErrorResult,
+  cliCommandEntrypoint,
+  isInstallCheckCommand,
+  type CliManifest,
+} from './cli-metadata.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 
 function isStringMap(value: unknown): value is Record<string, string> {
@@ -160,13 +166,23 @@ export async function main({
     const metadata = cliMetadataResult([command, ...args], context.manifest);
     if (metadata) output(metadata);
     else if (command === 'instructions') output(instructionResult(context, args));
-    else if (command === 'run' && args[0] === '--recover-issued-source-report') {
+    else if (context.embedded && isInstallCheckCommand(suppliedArgs)) {
+      const { install } = await import('./install.ts');
+      output(install(args));
+    } else if (command === 'work-item' && !context.embedded) {
+      const { runWorkItemCommand, workItemExitCode } = await import('./work-item.ts');
+      const result = await runWorkItemCommand(args);
+      output(result);
+      exit.exitCode = workItemExitCode(result);
+    } else if (command === 'run' && args[0] === '--recover-issued-source-report') {
       if (args[1] !== 'true') throw new Error('Issued Source report recovery requires its exact separate signal');
-      const normalized = commandArguments(args);
-      const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
-      output(recoverIssuedSourceReport(normalized.slice(2)));
-    } else if (commands.has(command)) exit.exitCode = forwardPublicCommand(context, command, args);
-    else throw new Error('Unsupported public command; run vida-agent --help to list supported commands.');
+      if (context.embedded) {
+        exit.exitCode = forwardPublicCommand(context, 'recover-issued-source-report', args);
+      } else {
+        const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
+        output(recoverIssuedSourceReport(commandArguments(args.slice(2))));
+      }
+    } else exit.exitCode = forwardPublicCommand(context, command, args);
   } catch (error: unknown) {
     process.stderr.write(`${JSON.stringify(cliErrorResult(error))}\n`);
     exit.exitCode = 1;

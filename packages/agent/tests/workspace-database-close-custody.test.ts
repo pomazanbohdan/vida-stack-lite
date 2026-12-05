@@ -622,6 +622,19 @@ test('fresh factory closes its acquired gate when the pre-open identity guard fa
     const gateReceivers: Database[] = [];
     let gateCloseAttempts = 0;
     let openerCalls = 0;
+    let gateReplaced = false;
+
+    if (process.platform === 'win32') {
+      // Bun's open SQLite handle prevents a physical rename on Windows.
+      const nativeStat = fs.lstatSync;
+      const statSpy = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
+        const observed = nativeStat(...args);
+        if (gateReplaced && args[0] === gatePath && observed && typeof observed.ino === 'bigint')
+          return Object.assign(observed, { ino: observed.ino + 1n });
+        return observed;
+      }) as typeof fs.lstatSync);
+      addCleanup(() => statSpy.mockRestore());
+    }
 
     const nativeFreeze = Reflect.get(Object, 'freeze') as <T>(value: T) => Readonly<T>;
     const nativeExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
@@ -647,8 +660,11 @@ test('fresh factory closes its acquired gate when the pre-open identity guard fa
           closeCapturedAdmission = () => {
             Reflect.apply(savedClose, actualAdmission, []);
           };
-          renameSync(gatePath, displacedGatePath);
-          writeFileSync(gatePath, '', { flag: 'wx' });
+          if (process.platform === 'win32') gateReplaced = true;
+          else {
+            renameSync(gatePath, displacedGatePath);
+            writeFileSync(gatePath, '', { flag: 'wx' });
+          }
         }
       }
       return frozen;

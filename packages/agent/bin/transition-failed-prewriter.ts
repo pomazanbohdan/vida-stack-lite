@@ -2,6 +2,7 @@ import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
   openCliWorkspaceDatabase,
+  assertCliWorkspaceDatabaseFile,
 } from './workspace-database-cli.ts';
 import path from 'node:path';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
@@ -241,7 +242,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
   );
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const file = sessionHandoffDatabasePath(root, config);
-  access.readBytes(path.relative(root, file).split(path.sep).join('/'), 'configured Host database');
+  assertCliWorkspaceDatabaseFile(access, file);
   const database = openCliWorkspaceDatabase(root, file, workspaceId, inspecting);
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);

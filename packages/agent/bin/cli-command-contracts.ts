@@ -140,6 +140,28 @@ export const cliCommandContracts = freezeCliDeclaration({
     example:
       'vida-agent scope --project-root /workspace/project --repository example --project agent --path packages/agent/src/index.ts',
   },
+  'work-item': {
+    purpose: 'Inspect, resolve, create, reclassify, reparent, or resume a product work item.',
+    syntax:
+      'vida-agent work-item inspect|resolve|create|reclassify|reparent|resume --project-root ABS --repository ID --project ID [--request RELATIVE_JSON]',
+    options: [
+      { name: '--project-root', arity: 1, type: 'absolute-path', required: true },
+      { name: '--repository', arity: 1, type: 'repository-id', required: true },
+      { name: '--project', arity: 1, type: 'project-id', required: true },
+      {
+        name: '--request',
+        arity: 1,
+        type: 'repository-relative-json-file',
+        requiredIn: 'resolve|create|reclassify|reparent|resume',
+      },
+    ],
+    constraints: [
+      'Repository and project must match the active runtime configuration. The configured product owns the store, types, and hierarchy.',
+      'inspect takes no request. Other modes read one UTF-8 JSON request of at most 32768 bytes inside the repository.',
+      'resolve takes one of uuid, key, or alias. resume takes operation_id. Mutations use the exact operation_id for retry and the current record revision for reclassification or reparenting.',
+    ],
+    example: 'vida-agent work-item inspect --project-root /workspace/project --repository example --project agent',
+  },
   'development-controller': {
     purpose: 'Prepare, inspect, verify, or execute through a qualified development controller.',
     syntax: 'vida-agent development-controller prepare|inspect|verify|exec <mode options>',

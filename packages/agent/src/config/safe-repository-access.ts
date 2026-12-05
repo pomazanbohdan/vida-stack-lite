@@ -301,63 +301,71 @@ function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
   );
   return [undefined, binding][Number(available)];
 }
+const windowsNativeMethods = [
+  'renameNoReplace',
+  'renameReplace',
+  'openBeneath',
+  'mkdirBeneath',
+  'fstatIdentity',
+  'sha256File',
+] as const satisfies readonly (keyof WindowsNativeBinding)[];
+
+function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly unknown[] {
+  return windowsNativeMethods.map((key): unknown => Object.getOwnPropertyDescriptor(binding, key)?.value);
+}
+
 let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
 let qualifiedWindowsMethods: readonly unknown[] | undefined;
-let qualifiedWindowsModules:
-  | {
-      readonly jsKey: string;
-      readonly nativeKey: string;
-      readonly jsEntry: NodeModule;
-      readonly nativeEntry: NodeModule;
-      readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
-      readonly getter: () => WindowsNativeBinding | undefined;
-    }
-  | undefined;
+interface QualifiedWindowsModules {
+  readonly jsKey: string;
+  readonly nativeKey: string;
+  readonly jsEntry: NodeModule;
+  readonly nativeEntry: NodeModule;
+  readonly exports: { getNativeBinding?: () => WindowsNativeBinding | undefined };
+  readonly getter: () => WindowsNativeBinding | undefined;
+}
+let qualifiedWindowsModules: QualifiedWindowsModules | undefined;
+
+function windowsModuleEntriesCurrent(modules: QualifiedWindowsModules): boolean {
+  return (
+    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
+    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
+    modules.jsEntry.exports === modules.exports &&
+    modules.nativeEntry.exports === qualifiedWindowsBinding &&
+    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter
+  );
+}
+
+function matchesWindowsNativeBinding(
+  binding: WindowsNativeBinding,
+  modules: QualifiedWindowsModules | undefined,
+): boolean {
+  if (modules === undefined) return matchesAttestedNativeBinding(binding, true);
+  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+  return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
+}
+
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
+  const expectedMethods = qualifiedWindowsMethods;
   if (
     !fsSafePackageAttested ||
     process.platform !== 'win32' ||
     getFsSafeNativeConfig().mode === 'off' ||
     !qualifiedWindowsBinding ||
-    !qualifiedWindowsMethods ||
+    !expectedMethods ||
     !qualifiedWindowsModules
   )
     return undefined;
   const modules = qualifiedWindowsModules;
-  const current = () =>
-    moduleRequire.cache[modules.jsKey] === modules.jsEntry &&
-    moduleRequire.cache[modules.nativeKey] === modules.nativeEntry &&
-    modules.jsEntry.exports === modules.exports &&
-    modules.nativeEntry.exports === qualifiedWindowsBinding &&
-    Object.getOwnPropertyDescriptor(modules.exports, 'getNativeBinding')?.value === modules.getter;
-  if (!current()) return undefined;
+  if (!windowsModuleEntriesCurrent(modules)) return undefined;
   const binding = modules.getter.call(modules.exports);
   if (!binding || binding !== qualifiedWindowsBinding) return undefined;
-  const methods = [
-    binding.renameNoReplace,
-    binding.renameReplace,
-    binding.openBeneath,
-    binding.mkdirBeneath,
-    binding.fstatIdentity,
-    binding.sha256File,
-  ];
   if (
-    methods.some((method, index) => typeof method !== 'function' || method !== qualifiedWindowsMethods![index]) ||
-    !current() ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
+    !windowsModuleEntriesCurrent(modules) ||
     getFsSafeNativeConfig().mode === 'off' ||
-    methods.some(
-      (method, index) =>
-        method !==
-        [
-          binding.renameNoReplace,
-          binding.renameReplace,
-          binding.openBeneath,
-          binding.mkdirBeneath,
-          binding.fstatIdentity,
-          binding.sha256File,
-        ][index],
-    ) ||
-    !current() ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
+    !windowsModuleEntriesCurrent(modules) ||
     getFsSafeNativeConfig().mode === 'off'
   )
     return undefined;
@@ -366,26 +374,25 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
-  const nativeModule = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as {
-    getNativeBinding?: () => WindowsNativeBinding | undefined;
-  };
-  const getter = nativeModule.getNativeBinding;
-  const binding = getter?.call(nativeModule);
-  const methods = [
-    binding?.renameNoReplace,
-    binding?.renameReplace,
-    binding?.openBeneath,
-    binding?.mkdirBeneath,
-    binding?.fstatIdentity,
-    binding?.sha256File,
-  ];
-  if (!binding || methods.some((method) => typeof method !== 'function')) return undefined;
+  const modules = qualifiedWindowsModules;
+  if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+  const nativeModule =
+    modules?.exports ??
+    (moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as QualifiedWindowsModules['exports']);
+  const getter =
+    modules?.getter ??
+    (Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value as typeof nativeModule.getNativeBinding);
+  if (typeof getter !== 'function') return undefined;
+  const binding = getter.call(nativeModule);
+  if (!binding) return undefined;
+  const methods = windowsNativeMethodValues(binding);
+  if (methods.some((method) => typeof method !== 'function')) return undefined;
   if (
     qualifiedWindowsBinding &&
     (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
   )
     return undefined;
-  if (qualifiedWindowsBinding && !matchesAttestedNativeBinding(binding, true)) return undefined;
+  if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
   const packageStillAttested =
     expected !== undefined &&
@@ -397,19 +404,9 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (
     !packageStillAttested ||
     getFsSafeNativeConfig().mode === 'off' ||
-    !matchesAttestedNativeBinding(binding, true) ||
-    methods.some(
-      (method, index) =>
-        method !==
-        [
-          binding.renameNoReplace,
-          binding.renameReplace,
-          binding.openBeneath,
-          binding.mkdirBeneath,
-          binding.fstatIdentity,
-          binding.sha256File,
-        ][index],
-    )
+    !matchesWindowsNativeBinding(binding, modules) ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
+    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
   )
     return undefined;
   if (!qualifiedWindowsBinding) {
@@ -421,7 +418,6 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
       const jsEntry = moduleRequire.cache[jsKey];
       const nativeEntry = moduleRequire.cache[nativeKey];
       if (
-        getter &&
         Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
         jsEntry?.exports === nativeModule &&
         nativeEntry?.exports === binding
@@ -456,7 +452,17 @@ export interface LargeFileObservation {
   readonly size: number;
   readonly sha256: string;
 }
+export interface VerifiedFileObservation {
+  readonly size: number;
+  readonly sha256: string;
+  readonly version: string;
+}
 type CaptureFile = (target: string, label: string, maxBytes?: number) => Buffer;
+type ConsumeCaptureChunk = (bytes: Buffer) => void;
+type PinnedCapture<T> = {
+  readonly read: (fd: number, before: BigIntStats) => T;
+  readonly accept?: (result: T, after: BigIntStats) => void;
+};
 type VerifiedCaptureFile = CaptureFile & {
   /** Reuse one verified root only while the synchronous capture callback runs. */
   readonly withRoot?: <T>(use: (read: CaptureFile) => T) => T;
@@ -494,6 +500,13 @@ export interface SafeRepositoryAccess {
   readonly readCapturedBytes: (target: string, label: string, maxBytes?: number) => Buffer;
   /** Optional verified one-file observation without writes; not CAS ownership or a multi-file snapshot. */
   readonly readVerifiedCaptureBytes?: VerifiedCaptureFile;
+  readonly readVerifiedCapturePrefix?: (target: string, label: string, length: number) => Buffer;
+  /** Consume each borrowed chunk synchronously. The observation becomes valid after the final path checks. */
+  readonly observeVerifiedCaptureFile?: (
+    target: string,
+    label: string,
+    consume?: ConsumeCaptureChunk,
+  ) => VerifiedFileObservation;
   /** Optional cooperative stable read under one per-file CAS lock; null is twice-observed absence. */
   readonly readStableBytes?: (target: string, label: string) => Buffer | null;
   /** Windows best-effort, single-file observation; fixed 64 MiB maximum. */
@@ -1297,6 +1310,42 @@ function readBoundedBuffer(
     }
   }
 }
+function digestPinnedFile(
+  fd: number,
+  before: BigIntStats,
+  label: string,
+  consume?: ConsumeCaptureChunk,
+): VerifiedFileObservation {
+  const size = Number(before.size);
+  reject(before.size < 0n || !Number.isSafeInteger(size), label + ' file size is unsupported');
+  const buffer = Buffer.allocUnsafe(boundedReadChunkBytes);
+  const hash = createHash('sha256');
+  let offset = 0;
+  while (offset < size) {
+    const count = readSync(fd, buffer, 0, Math.min(buffer.length, size - offset), null);
+    reject(count === 0, label + ' ended before the observed file size');
+    const chunk = buffer.subarray(0, count);
+    hash.update(chunk);
+    consume?.(chunk);
+    offset += count;
+  }
+  reject(readSync(fd, buffer, 0, 1, null) !== 0, label + ' file grew during capture');
+  return {
+    size,
+    sha256: hash.digest('hex'),
+    version: [before.dev, before.ino, before.nlink, before.size, before.mtimeNs, before.ctimeNs].join('/'),
+  };
+}
+function readExactPrefix(fd: number, label: string, length: number): Buffer {
+  const prefix = Buffer.allocUnsafe(captureReadLimit(length));
+  let offset = 0;
+  while (offset < prefix.length) {
+    const read = readSync(fd, prefix, offset, prefix.length - offset, null);
+    reject(read === 0, label + ' prefix is shorter than requested');
+    offset += read;
+  }
+  return prefix;
+}
 function readBoundedText(fd: number, label: string): string {
   return readBoundedBuffer(fd, label).toString('utf8');
 }
@@ -1548,14 +1597,8 @@ function assertCaptureIdle(parentFd: number, targetName: string, label: string):
   rejectRetainedLockQuarantine(parentFd, lockName, label, 'admission');
   rejectLinuxOrphanBackups(parentFd, targetName, label);
 }
-function linuxReadVerifiedCaptureBytes(
-  root: string,
-  target: string,
-  label: string,
-  limit = maxRepositoryReadBytes,
-): Buffer {
+function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string, capture: PinnedCapture<T>): T {
   reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
-  const maximum = captureReadLimit(limit);
   const segments = safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
@@ -1569,8 +1612,7 @@ function linuxReadVerifiedCaptureBytes(
     regularFile(beforeFd, label);
     regularFile(beforePath, label);
     reject(!sameCaptureMetadata(beforeFd, beforePath, captureFileFields), label + ' pathname changed before capture');
-    const expectedSize = boundedStatSize(beforeFd, maximum, label);
-    const bytes = readBoundedBuffer(fd, label, maximum, false, expectedSize);
+    const captured = capture.read(fd, beforeFd);
     const afterFd = fstatSync(fd, { bigint: true });
     const afterPath = lstatSync(childPath(parent.fd, parent.name), { bigint: true });
     regularFile(afterFd, label);
@@ -1580,7 +1622,7 @@ function linuxReadVerifiedCaptureBytes(
         !sameCaptureMetadata(beforePath, afterPath, captureFileFields),
       label + ' changed during capture',
     );
-    reject(bytes.length !== Number(afterFd.size), label + ' did not reach the exact file EOF');
+    capture.accept?.(captured, afterFd);
     reject(!sameFileIdentity(afterFd, afterPath), label + ' pathname no longer names the captured file');
     assertCaptureIdle(parent.fd, parent.name, label);
     const afterChain = captureDirectoryChain(root, segments.slice(0, -1), label);
@@ -1590,7 +1632,7 @@ function linuxReadVerifiedCaptureBytes(
         !sameCaptureMetadata(openedParent, afterChain.at(-1)!, captureDirectoryFields),
       label + ' root or parent-chain identity changed during capture',
     );
-    return bytes;
+    return captured;
   } finally {
     try {
       if (fd >= 0) closeQuietly(fd);
@@ -1598,6 +1640,27 @@ function linuxReadVerifiedCaptureBytes(
       closeQuietly(parent.fd);
     }
   }
+}
+
+function linuxReadVerifiedCaptureBytes(
+  root: string,
+  target: string,
+  label: string,
+  limit = maxRepositoryReadBytes,
+  prefixLength?: number,
+): Buffer {
+  const maximum = captureReadLimit(limit);
+  return linuxCaptureVerifiedFile(root, target, label, {
+    read: (fd, before) =>
+      prefixLength === undefined
+        ? readBoundedBuffer(fd, label, maximum, false, boundedStatSize(before, maximum, label))
+        : readExactPrefix(fd, label, prefixLength),
+    accept: (bytes, after) => {
+      if (prefixLength === undefined) {
+        reject(bytes.length !== Number(after.size), label + ' did not reach the exact file EOF');
+      }
+    },
+  });
 }
 
 function readBytesUnlocked(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
@@ -2346,15 +2409,15 @@ function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boole
     left.mtimeNs === right.mtimeNs
   );
 }
-function windowsReadPinnedFile(
+function windowsCapturePinnedFile<T>(
   root: string,
   rootFd: number,
   relative: string,
   binding: WindowsNativeBinding,
   label: string,
-  limit: number,
   singleLink: boolean,
-): Buffer {
+  capture: PinnedCapture<T>,
+): T {
   const absolute = path.join(root, relative);
   const checkPath = () => {
     windowsCheckReadRoot(root, rootFd, label);
@@ -2390,11 +2453,10 @@ function windowsReadPinnedFile(
         before.ino === 0n ||
         (singleLink && before.nlink !== 1n) ||
         !sameFsSafeCaptureMetadata(before, byPath) ||
-        before.size < 0n ||
-        before.size > BigInt(limit),
+        before.size < 0n,
       label + ' file is unsafe: ' + relative,
     );
-    const bytes = readBoundedBuffer(fileFd, label, limit, false, Number(before.size));
+    const captured = capture.read(fileFd, before);
     const after = fstatSync(fileFd, { bigint: true });
     checkPath();
     if (parentFd !== rootFd) windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
@@ -2404,11 +2466,11 @@ function windowsReadPinnedFile(
         !afterPath.isFile() ||
         afterPath.isSymbolicLink() ||
         !sameFsSafeCaptureMetadata(before, after) ||
-        !sameFsSafeCaptureMetadata(before, afterPath) ||
-        BigInt(bytes.length) !== after.size,
+        !sameFsSafeCaptureMetadata(before, afterPath),
       label + ' file changed: ' + relative,
     );
-    return bytes;
+    capture.accept?.(captured, after);
+    return captured;
   } finally {
     try {
       if (fileFd !== undefined) closeSync(fileFd);
@@ -2417,19 +2479,59 @@ function windowsReadPinnedFile(
     }
   }
 }
-function windowsReadBytes(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
+function windowsReadPinnedFile(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  limit: number,
+  singleLink: boolean,
+  prefixLength?: number,
+): Buffer {
+  return windowsCapturePinnedFile(root, rootFd, relative, binding, label, singleLink, {
+    read: (fd, before) => {
+      if (prefixLength !== undefined) return readExactPrefix(fd, label, prefixLength);
+      reject(before.size > BigInt(limit), label + ' file is unsafe: ' + relative);
+      return readBoundedBuffer(fd, label, limit, false, Number(before.size));
+    },
+    accept: (bytes, after) => {
+      reject(
+        BigInt(bytes.length) !== (prefixLength === undefined ? after.size : BigInt(prefixLength)),
+        label + ' file changed: ' + relative,
+      );
+    },
+  });
+}
+function withWindowsReadRoot<T>(
+  root: string,
+  target: string,
+  label: string,
+  use: (rootFd: number, relative: string, binding: WindowsNativeBinding) => T,
+): T {
   const relative = safeRelative(root, target, label).join('/');
   const binding = liveQualifiedWindowsBinding();
   if (!binding) fail(label + ' requires the live qualified Windows native provider');
   assertAncestorChain(root, label);
   const rootFd = windowsOpenRoot(root, label).fd;
   try {
-    const bytes = windowsReadPinnedFile(root, rootFd, relative, binding, label, limit, true);
+    const result = use(rootFd, relative, binding);
     reject(liveQualifiedWindowsBinding() !== binding, label + ' Windows native provider changed during read');
-    return bytes;
+    return result;
   } finally {
     closeSync(rootFd);
   }
+}
+function windowsReadBytes(
+  root: string,
+  target: string,
+  label: string,
+  limit = maxRepositoryReadBytes,
+  prefixLength?: number,
+): Buffer {
+  return withWindowsReadRoot(root, target, label, (fd, relative, binding) =>
+    windowsReadPinnedFile(root, fd, relative, binding, label, limit, true, prefixLength),
+  );
 }
 function withWindowsVerifiedCaptureReader<T>(root: string, use: (read: CaptureFile) => T): T {
   const label = 'verified capture sequence';
@@ -3101,8 +3203,9 @@ function windowsReplaceAtomicUnlocked(
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_RDONLY),
     ).fd;
-    const currentIdentity = fstatSync(currentFd, { bigint: true });
+    let currentIdentity: BigIntStats;
     try {
+      currentIdentity = fstatSync(currentFd, { bigint: true });
       reject(
         !currentIdentity.isFile() || currentIdentity.nlink !== 1n,
         label + ' target must be a regular single-link file',
@@ -3123,9 +3226,10 @@ function windowsReplaceAtomicUnlocked(
       !stagedIdentity.isFile() || stagedIdentity.nlink !== 1n,
       label + ' staging must be a regular single-link file',
     );
-    for (const [name, identity, expected] of [
-      [opened.basename, currentIdentity, expectedHash],
-      [tempName, stagedIdentity, rawHash(bytes)],
+    const inputChanged = label + ' replacement input identity or content changed';
+    for (const [name, identity] of [
+      [opened.basename, currentIdentity],
+      [tempName, stagedIdentity],
     ] as const) {
       const fd = windowsNativeBinding!.openBeneath(
         opened.parentFd,
@@ -3135,13 +3239,12 @@ function windowsReplaceAtomicUnlocked(
       try {
         const actual = fstatSync(fd, { bigint: true });
         reject(
-          !actual.isFile() ||
-            actual.nlink !== 1n ||
-            actual.dev !== identity.dev ||
-            actual.ino !== identity.ino ||
-            rawHash(readBoundedBuffer(fd, label)) !== expected,
-          label + ' replacement input identity or content changed',
+          !actual.isFile() || actual.nlink !== 1n || actual.dev !== identity.dev || actual.ino !== identity.ino,
+          inputChanged,
         );
+        const observed = readBoundedBuffer(fd, label);
+        const matches = name === tempName ? observed.equals(bytes) : rawHash(observed) === expectedHash;
+        reject(!matches, inputChanged);
       } finally {
         closeQuietly(fd);
       }
@@ -3166,7 +3269,7 @@ function windowsReplaceAtomicUnlocked(
             resultIdentity.nlink !== 1n ||
             resultIdentity.dev !== stagedIdentity.dev ||
             resultIdentity.ino !== stagedIdentity.ino ||
-            rawHash(readBoundedBuffer(resultFd, label)) !== rawHash(bytes),
+            !readBoundedBuffer(resultFd, label).equals(bytes),
           label + ' replacement verification failed',
         );
       } finally {
@@ -3481,6 +3584,7 @@ function linuxFileExists(root: string, target: string, label: string): boolean {
   }
 }
 function linuxListFiles(root: string, target: string, label: string): readonly string[] {
+  if (target === '.') return linuxObserveListFiles(root, target, label);
   const segments = safeRelative(root, target, label);
   const parent = openParent(root, segments, label);
   let directoryFd = -1;
@@ -3549,13 +3653,14 @@ function linuxObserveFileExists(root: string, target: string, label: string): bo
   }
 }
 function linuxObserveListFiles(root: string, target: string, label: string): readonly string[] {
-  const segments = safeRelative(root, target, label);
+  const observeRoot = target === '.';
+  const segments = observeRoot ? ['.'] : safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
   let directoryFd = -1;
   try {
     const openedParent = fstatSync(parent.fd, { bigint: true });
-    assertCaptureIdle(parent.fd, parent.name, label);
+    if (!observeRoot) assertCaptureIdle(parent.fd, parent.name, label);
     directoryFd = openSync(childPath(parent.fd, parent.name), fsConstants.O_RDONLY | directoryFlag | noFollow);
     const before = fstatSync(directoryFd, { bigint: true });
     reject(!before.isDirectory(), label + ' must be a real directory');
@@ -3572,7 +3677,7 @@ function linuxObserveListFiles(root: string, target: string, label: string): rea
         !sameDirectoryEntries(entries, repeatedEntries),
       label + ' directory entries changed during observation',
     );
-    assertCaptureIdle(parent.fd, parent.name, label);
+    if (!observeRoot) assertCaptureIdle(parent.fd, parent.name, label);
     const afterChain = captureDirectoryChain(root, segments.slice(0, -1), label);
     reject(
       beforeChain.length !== afterChain.length ||
@@ -3827,6 +3932,14 @@ function windowsAccess(root: string): SafeRepositoryAccess {
         windowsReadBytes(root, target, label, captureReadLimit(limit)),
       { withRoot: <T>(use: (read: CaptureFile) => T) => withWindowsVerifiedCaptureReader(root, use) },
     ),
+    readVerifiedCapturePrefix: (target, label, length) =>
+      windowsReadBytes(root, target, label, maxRepositoryReadBytes, length),
+    observeVerifiedCaptureFile: (target, label, consume) =>
+      withWindowsReadRoot(root, target, label, (rootFd, relative, binding) =>
+        windowsCapturePinnedFile(root, rootFd, relative, binding, label, true, {
+          read: (fd, before) => digestPinnedFile(fd, before, label, consume),
+        }),
+      ),
     observeLargeFile: (target, label) => windowsWithLargeFile(root, target, label, (observation) => observation),
     observeReadOnlyLargeFile: (target, label) =>
       windowsWithLargeFile(root, target, label, (observation) => observation, windowsReadOnlyMetadataProvider),
@@ -3857,7 +3970,6 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
       reject(!windowsNativeBinding, label + ' requires the pinned native atomic create provider');
-      checkCreateCapability();
       const opened = await createHandle();
       const relative = checkParents(target, label);
       assertFsSafeNativeCreateEnabled(label);
@@ -3870,14 +3982,14 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     replaceAtomic: (target, expectedHash, contents, label) =>
       windowsReplaceAtomic(root, target, expectedHash, contents, label),
     replaceAtomicAsync: async (target, expectedHash, contents, label) => {
-      checkCreateCapability();
+      assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
       return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened);
     },
     withExclusiveLock: (target, label, operation) => windowsWithExclusiveLock(root, target, label, operation),
     withExclusiveLockAsync: async (target, label, operation) => {
-      checkCreateCapability();
+      assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
       checkCreateCapability();
       return windowsWithExclusiveLockAsync(root, target, label, operation, opened);
@@ -3960,6 +4072,12 @@ function linuxAccess(root: string): SafeRepositoryAccess {
       readBytesUnlocked(root, target, label, captureReadLimit(limit)),
     readVerifiedCaptureBytes: (target, label, limit = maxRepositoryReadBytes) =>
       linuxReadVerifiedCaptureBytes(root, target, label, limit),
+    readVerifiedCapturePrefix: (target, label, length) =>
+      linuxReadVerifiedCaptureBytes(root, target, label, maxRepositoryReadBytes, length),
+    observeVerifiedCaptureFile: (target, label, consume) =>
+      linuxCaptureVerifiedFile(root, target, label, {
+        read: (fd, before) => digestPinnedFile(fd, before, label, consume),
+      }),
     readStableBytes: (target, label) => linuxReadStableBytes(root, target, label),
     fileExists: (target, label) => linuxFileExists(root, target, label),
     listFiles: (target, label) => linuxListFiles(root, target, label),

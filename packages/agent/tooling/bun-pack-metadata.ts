@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync } from 'node:fs';
 import path from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip, createZstdDecompress } from 'node:zlib';
 import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
-import { Parser, type ReadEntry } from 'tar';
+import { entries } from 'tar';
 
 type BunPackFile = { path: string; size: number };
 export type BunPackEntry = {
@@ -19,6 +22,7 @@ const maxFileBytes = 64 * 1024 * 1024;
 const maxNativeAssetBytes = 240 * 1024 * 1024;
 const maxExpandedBytes = 512 * 1024 * 1024;
 const maxManifestBytes = 1024 * 1024;
+const maxDecompressionRatio = 1000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -51,6 +55,13 @@ export async function readBunPackMetadata(input: {
   if (!path.isAbsolute(archive)) throw new Error('Bun package archive path must be absolute');
   if (!filename || path.basename(filename) !== filename || filename !== path.basename(archive))
     throw new Error('Bun package archive filename differs');
+  const bytes = readBunArchive(archive);
+  return readBunPackBytes({ ...input, bytes });
+}
+
+/** Capture one bounded archive image without following links. */
+export function readBunArchive(archive: string): Buffer {
+  if (!path.isAbsolute(archive)) throw new Error('Bun package archive path must be absolute');
   const opened = openRootFileSync({
     absolutePath: archive,
     rootPath: path.dirname(archive),
@@ -83,7 +94,30 @@ export async function readBunPackMetadata(input: {
     closeSync(opened.fd);
   }
 
-  return readBunPackBytes({ ...input, bytes });
+  return bytes;
+}
+
+/** Verify compression completion on the same captured bytes used for archive inspection. */
+export async function verifyArchiveCompression(bytes: Buffer): Promise<void> {
+  const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
+  const zstd = bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd;
+  if (!gzip && !zstd) return;
+  // tar 8 can stop at tar EOF before the compressed stream is complete.
+  let expanded = 0;
+  await pipeline(
+    Readable.from([bytes]),
+    gzip ? createGunzip() : createZstdDecompress(),
+    new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        expanded += chunk.length;
+        callback(
+          expanded > bytes.length * maxDecompressionRatio
+            ? new Error('Bun package archive decompression ratio exceeded')
+            : null,
+        );
+      },
+    }),
+  );
 }
 
 /** Reads metadata and verifies the manifest in already captured archive bytes. */
@@ -113,68 +147,40 @@ export async function readBunPackBytes(input: {
   let expandedBytes = 0;
   let manifestBytes: Buffer | undefined;
   const files: BunPackFile[] = [];
-  const parser = new Parser({ strict: true, maxMetaEntrySize: maxManifestBytes });
-  parser.on('entry', (entry: ReadEntry) => {
-    let relative: string;
-    try {
-      if (entry.type !== 'File') throw new Error('Bun package archive must contain regular files only');
-      if (entry.header.path !== entry.path)
-        throw new Error(`Bun package archive path is not canonical: ${entry.header.path}`);
-      relative = canonicalPackagePath(entry.path);
-      if (paths.has(relative)) throw new Error(`Bun package archive contains a duplicate path: ${relative}`);
-      if (paths.size >= maxFiles) throw new Error('Bun package archive contains too many files');
-      const fileLimit = relative === nativeAsset ? maxNativeAssetBytes : maxFileBytes;
-      if (!Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > fileLimit)
-        throw new Error(`Bun package archive file exceeds its size limit: ${relative}`);
-      paths.add(relative);
-    } catch (error: unknown) {
-      parser.abort(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
+  for await (const entry of entries(bytes, { strict: true, maxMetaEntrySize: maxManifestBytes })) {
+    if (entry.type !== 'File') throw new Error('Bun package archive must contain regular files only');
+    if (entry.header.path !== entry.path)
+      throw new Error(`Bun package archive path is not canonical: ${entry.header.path}`);
+    const relative = canonicalPackagePath(entry.path);
+    if (paths.has(relative)) throw new Error(`Bun package archive contains a duplicate path: ${relative}`);
+    if (paths.size >= maxFiles) throw new Error('Bun package archive contains too many files');
+    const fileLimit = relative === nativeAsset ? maxNativeAssetBytes : maxFileBytes;
+    if (!Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > fileLimit)
+      throw new Error(`Bun package archive file exceeds its size limit: ${relative}`);
+    paths.add(relative);
     const collect = relative === 'package.json';
     const chunks: Buffer[] = [];
     let actualSize = 0;
-    let fileFailure = false;
-    entry.on('data', (chunk: Buffer | string) => {
-      const value = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-      actualSize += value.length;
-      if (actualSize > entry.size || (collect && actualSize > maxManifestBytes)) {
-        fileFailure = true;
-        parser.abort(new Error(`Bun package archive file exceeds its size limit: ${relative}`));
-        return;
+    const reader = entry.body.getReader();
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        actualSize += chunk.value.byteLength;
+        if (actualSize > entry.size || (collect && actualSize > maxManifestBytes))
+          throw new Error(`Bun package archive file exceeds its size limit: ${relative}`);
+        if (collect) chunks.push(Buffer.from(chunk.value));
       }
-      if (collect) chunks.push(value);
-    });
-    entry.once('end', () => {
-      if (fileFailure) return;
-      if (actualSize !== entry.size) {
-        parser.abort(new Error(`Bun package archive file size differs: ${relative}`));
-        return;
-      }
-      expandedBytes += actualSize;
-      if (expandedBytes > maxExpandedBytes) {
-        parser.abort(new Error('Bun package archive exceeds its expanded size limit'));
-        return;
-      }
-      files.push({ path: relative, size: actualSize });
-      if (collect) manifestBytes = Buffer.concat(chunks);
-    });
-    entry.resume();
-  });
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    parser.once('end', () => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    });
-    parser.once('error', (error: unknown) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    });
-    parser.end(bytes);
-  });
+    } finally {
+      reader.releaseLock();
+    }
+    if (actualSize !== entry.size) throw new Error(`Bun package archive file size differs: ${relative}`);
+    expandedBytes += actualSize;
+    if (expandedBytes > maxExpandedBytes) throw new Error('Bun package archive exceeds its expanded size limit');
+    files.push({ path: relative, size: actualSize });
+    if (collect) manifestBytes = Buffer.concat(chunks);
+  }
+  await verifyArchiveCompression(bytes);
   if (manifestBytes === undefined) throw new Error('Bun package archive has no package.json');
   if (input.manifest !== undefined && !manifestBytes.equals(input.manifest))
     throw new Error('Bun package archive manifest differs from Source');

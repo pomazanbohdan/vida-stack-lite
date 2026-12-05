@@ -111,6 +111,7 @@ export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): { root:
   const root = env.VIDA_STANDALONE_ROOT;
   const executable = env.VIDA_STANDALONE_EXECUTABLE;
   if (root === undefined && executable === undefined) return null;
+  const invalidMarkers = 'Embedded runtime markers do not match the executing pinned Bun payload.';
   if (
     typeof process.versions.bun !== 'string' ||
     env.BUN_BE_BUN !== '1' ||
@@ -118,10 +119,11 @@ export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): { root:
     !path.isAbsolute(root) ||
     path.resolve(root) !== root ||
     typeof executable !== 'string' ||
-    !path.isAbsolute(executable) ||
-    realpathSync(executable) !== realpathSync(process.execPath)
+    !path.isAbsolute(executable)
   )
-    throw new Error('Embedded runtime markers do not match the executing pinned Bun payload.');
+    throw new Error(invalidMarkers);
+  const executing = realpathSync.native(process.execPath);
+  if (executable !== process.execPath && realpathSync.native(executable) !== executing) throw new Error(invalidMarkers);
   for (let current = root; ; current = path.dirname(current)) {
     const info = lstatSync(current);
     if (!info.isDirectory() || info.isSymbolicLink())
@@ -133,7 +135,7 @@ export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): { root:
   const pin = readPin(root);
   checkManifest(root, pin);
   if (pin !== process.versions.bun) throw new Error('Embedded runtime pin differs.');
-  return { root, executable: realpathSync(executable) };
+  return { root, executable: executing };
 }
 
 export function standaloneEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

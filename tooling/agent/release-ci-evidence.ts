@@ -13,10 +13,12 @@ import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { observePublishedRelease } from './release-github-publication.ts';
 import { readBunPackBytes, type BunPackEntry } from '../../packages/agent/tooling/bun-pack-metadata.ts';
 import { sdkCompatibilityManifest } from '../../packages/agent/tooling/pack-sdk.ts';
 import { fsSafeArchiveEntry } from '../../packages/agent/tooling/fs-safe-archive-entry.ts';
 import { ownedTempWorkspace, cleanupOwnedWorkspace } from '../../packages/agent/tooling/owned-staging.ts';
+import { finishWorkspaceDatabaseClose } from '../../packages/agent/src/config/workspace-database-raw.js';
 import { readRuntimeConfigIdentityForObservation } from '../../packages/agent/src/config/runtime-config.ts';
 import type {
   AgentFsSafeArchiveModule,
@@ -30,14 +32,16 @@ import {
   releasePath,
   releaseDirectory,
   releaseState,
+  decodeReleaseStateBytes,
   saveReleaseState as saveReceipt,
   releaseSourceBinding,
   parseReleaseVersion,
   releaseIdPattern,
   assertCommittedReleaseAncestry,
   materializeCommittedReleaseSource,
-  withCommittedReleaseSource,
+  readCommittedReleaseEvidence,
   withReleaseAdmission,
+  type BoundCommittedReleaseSource,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
   readNativeRetargetCandidate,
@@ -194,7 +198,7 @@ export interface FormationPointer {
   digest: string;
 }
 type NativeReleaseTarget = 'bun-linux-x64' | 'bun-windows-x64';
-interface TargetFormationRow {
+export interface TargetFormationRow {
   target: NativeReleaseTarget;
   request_id: string;
   run_id: string;
@@ -210,6 +214,22 @@ export interface FormationPointerV2 {
   source_binding: string;
   targets: TargetFormationRow[];
   digest: string;
+}
+export function createTargetFormation(
+  operation: string,
+  version: string,
+  sourceBinding: string,
+  targets: TargetFormationRow[],
+): FormationPointerV2 {
+  const body: Omit<FormationPointerV2, 'digest'> = {
+    schema: 'VidaLocalReleaseFormation/v2',
+    authority: 'local_consistency_only',
+    operation_id: operation,
+    version,
+    source_binding: sourceBinding,
+    targets,
+  };
+  return { ...body, digest: digest(canonicalJSON(body)) };
 }
 type TargetCI = {
   target: NativeReleaseTarget;
@@ -279,6 +299,33 @@ function equal(left: unknown, right: unknown): boolean {
 }
 function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+/** Validate receipt bytes against a separately observed release; this is not provider proof. */
+export function validateGitHubPublicationReceiptBytes(input: {
+  bytes: Buffer;
+  observed: Pick<Awaited<ReturnType<typeof observePublishedRelease>>, 'releaseId' | 'claimDigest'> & {
+    claim: Pick<Awaited<ReturnType<typeof observePublishedRelease>>['claim'], 'version'>;
+  };
+}): void {
+  check(input.bytes.length > 0 && input.bytes.length <= 1024 * 1024, 'publication receipt size differs');
+  const text = input.bytes.toString('utf8');
+  check(Buffer.from(text, 'utf8').equals(input.bytes), 'publication receipt encoding differs');
+  const receipt: unknown = parseJSON(text);
+  exact(receipt, ['schema', 'tag', 'release_id', 'url', 'claim_sha256', 'status']);
+  check(text === JSON.stringify(receipt) + '\n', 'publication receipt serialization differs');
+  const tag = `v${input.observed.claim.version}`;
+  check(
+    receipt.schema === 'VidaGitHubPublicationReceipt/v1' &&
+      receipt.tag === tag &&
+      receipt.release_id === input.observed.releaseId &&
+      isPositiveSafeInteger(receipt.release_id) &&
+      receipt.url === `https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/${tag}` &&
+      receipt.claim_sha256 === input.observed.claimDigest &&
+      typeof receipt.claim_sha256 === 'string' &&
+      hex.test(receipt.claim_sha256) &&
+      (receipt.status === 'published' || receipt.status === 'already-published'),
+    'publication receipt differs from observed release',
+  );
 }
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
@@ -395,14 +442,14 @@ function regularBytes(root: string, relative: string, limit = 8 * 1024 * 1024): 
   check(stat.isFile() && stat.size <= limit, 'CI file unsafe or oversized');
   return readFileSync(file);
 }
-function requestBody(args: {
+type RequestBodyArgs = {
   root: string;
   operation: string;
   context: { schema?: string; repository_id: string; project_ids: string[] };
   target: string;
   source_binding?: string;
-}): Omit<CIDeliveryRequest, 'request_id'> {
-  const { root, operation, context, target, source_binding } = args;
+};
+function validateRequestBodyArgs({ operation, context, target }: RequestBodyArgs): void {
   check(
     releaseIdPattern.test(operation) &&
       context?.schema === 'ProjectContext/v1' &&
@@ -411,6 +458,23 @@ function requestBody(args: {
     'request context invalid',
   );
   projects(context.project_ids);
+}
+function requestBodyFromVersion(args: RequestBodyArgs, version: string): Omit<CIDeliveryRequest, 'request_id'> {
+  const { root, operation, context, target, source_binding } = args;
+  validateRequestBodyArgs(args);
+  return {
+    schema: 'VidaCIDeliveryRequest/v1',
+    operation_id: operation,
+    version,
+    repository_id: context.repository_id,
+    project_ids: [...context.project_ids],
+    target,
+    source_binding: source_binding ?? releaseSourceBinding(root).source_binding,
+  };
+}
+function requestBody(args: RequestBodyArgs): Omit<CIDeliveryRequest, 'request_id'> {
+  const { root, operation } = args;
+  validateRequestBodyArgs(args);
   const state = releaseState(releasePath(root, `.agent/work/agent-local-release/${operation}/release.json`));
   const pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
   check(
@@ -420,15 +484,7 @@ function requestBody(args: {
       !state.install_started,
     'request operation differs or installation started',
   );
-  return {
-    schema: 'VidaCIDeliveryRequest/v1',
-    operation_id: operation,
-    version: state.version,
-    repository_id: context.repository_id,
-    project_ids: [...context.project_ids],
-    target,
-    source_binding: source_binding ?? releaseSourceBinding(root).source_binding,
-  };
+  return requestBodyFromVersion(args, state.version);
 }
 function requestShape(record: Record<string, unknown>): boolean {
   return (
@@ -677,10 +733,12 @@ export async function issueApprovedNativePair(args: { root: string; operation: s
     const file = releasePath(args.root, relative, true);
     const sealed = existsSync(file);
     if (!sealed) assertNativePairRequestCustody(args.root, args.operation, null);
-    const state = releaseState(
-      releasePath(args.root, `.agent/work/agent-local-release/${args.operation}/release.json`),
-    );
-    const pending = releaseState(releasePath(args.root, '.agent/work/agent-local-release/pending.json'));
+    const journalPath = `.agent/work/agent-local-release/${args.operation}/release.json`;
+    const pendingPath = '.agent/work/agent-local-release/pending.json';
+    const journalBytes = readReleaseBytes(args.root, journalPath);
+    const pendingBytes = readReleaseBytes(args.root, pendingPath);
+    const state = decodeReleaseStateBytes(journalBytes);
+    const pending = decodeReleaseStateBytes(pendingBytes);
     check(
       state.operation_id === args.operation &&
         pending.operation_id === args.operation &&
@@ -693,58 +751,71 @@ export async function issueApprovedNativePair(args: { root: string; operation: s
       operation_id: args.operation,
       version: pending.version,
     });
-    return withCommittedReleaseSource(args.root, args.commit, (sourceRoot) => {
-      const context = {
-        schema: 'ProjectContext/v1',
-        repository_id: identity.repository_id,
-        project_ids: ['agent'],
-      };
-      const source_binding = releaseSourceBinding(sourceRoot).source_binding;
-      const manifestBytes = readReleaseBytes(sourceRoot, 'packages/agent/package.json');
-      const manifestValue: unknown = parseJSON(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
+    const committed = readCommittedReleaseEvidence(args.root, args.commit, { linuxInstaller: false });
+    const { source_binding } = committed;
+    const manifestBytes = committed.readManifest();
+    const context = {
+      schema: 'ProjectContext/v1',
+      repository_id: identity.repository_id,
+      project_ids: ['agent'],
+    };
+    const manifestValue: unknown = parseJSON(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
+    check(
+      isRecord(manifestValue) &&
+        manifestValue.name === 'vida-agent' &&
+        manifestValue.version === pending.version &&
+        parseReleaseVersion(manifestValue.version) !== null,
+      'committed manifest identity or version differs from the pending journal',
+    );
+    if (recipe) {
       check(
-        isRecord(manifestValue) &&
-          manifestValue.name === 'vida-agent' &&
-          manifestValue.version === pending.version &&
-          parseReleaseVersion(manifestValue.version) !== null,
-        'committed manifest identity or version differs from the pending journal',
+        recipe.expected_source_binding === source_binding &&
+          manifestBytes.equals(Buffer.from(recipe.manifest_after, 'base64')),
+        'committed Source differs from the prepared release afterimage; preserve issued evidence',
       );
-      if (recipe) {
-        check(
-          recipe.expected_source_binding === source_binding &&
-            manifestBytes.equals(Buffer.from(recipe.manifest_after, 'base64')),
-          'committed Source differs from the prepared release afterimage; preserve issued evidence',
-        );
-        assertCommittedReleaseAncestry(args.root, recipe.commit, args.commit);
-      }
-      const requestArgs = { root: args.root, operation: args.operation, context, source_binding };
-      const linuxBody = requestBody({ ...requestArgs, target: 'bun-linux-x64' });
-      const windowsBody = requestBody({ ...requestArgs, target: 'bun-windows-x64' });
-      const linuxRequest = requestIdentity(linuxBody);
-      const windowsRequest = requestIdentity(windowsBody);
-      const selection = nativePairSelection({
-        operation: args.operation,
-        version: pending.version,
-        commit: args.commit,
-        source_binding,
-        linux_request_id: linuxRequest.request_id,
-        windows_request_id: windowsRequest.request_id,
-      });
-      if (sealed) {
-        check(
-          readReleaseBytes(args.root, relative).equals(Buffer.from(canonicalJSON(selection))),
-          'native pair selection differs; preserve issued evidence',
-        );
-        assertNativePairRequestCustody(args.root, args.operation, [linuxRequest, windowsRequest]);
-      } else {
-        releaseDirectory(args.root, path.posix.dirname(relative));
-        saveReceipt(file, selection);
-      }
-      return {
-        linux: persistCIDeliveryRequest(args.root, linuxRequest),
-        windows: persistCIDeliveryRequest(args.root, windowsRequest),
-      };
+      assertCommittedReleaseAncestry(args.root, recipe.commit, args.commit);
+    }
+    const currentJournalBytes = readReleaseBytes(args.root, journalPath);
+    const currentPendingBytes = readReleaseBytes(args.root, pendingPath);
+    const currentState = decodeReleaseStateBytes(currentJournalBytes);
+    const currentPending = decodeReleaseStateBytes(currentPendingBytes);
+    check(
+      currentJournalBytes.equals(journalBytes) &&
+        currentPendingBytes.equals(pendingBytes) &&
+        currentState.operation_id === args.operation &&
+        currentPending.operation_id === args.operation &&
+        currentState.version === currentPending.version &&
+        !currentState.install_started &&
+        !currentPending.install_started,
+      'request operation differs or installation started',
+    );
+    const requestArgs = { root: args.root, operation: args.operation, context, source_binding };
+    const linuxBody = requestBodyFromVersion({ ...requestArgs, target: 'bun-linux-x64' }, currentState.version);
+    const windowsBody = requestBodyFromVersion({ ...requestArgs, target: 'bun-windows-x64' }, currentState.version);
+    const linuxRequest = requestIdentity(linuxBody);
+    const windowsRequest = requestIdentity(windowsBody);
+    const selection = nativePairSelection({
+      operation: args.operation,
+      version: currentState.version,
+      commit: args.commit,
+      source_binding,
+      linux_request_id: linuxRequest.request_id,
+      windows_request_id: windowsRequest.request_id,
     });
+    if (sealed) {
+      check(
+        readReleaseBytes(args.root, relative).equals(Buffer.from(canonicalJSON(selection))),
+        'native pair selection differs; preserve issued evidence',
+      );
+      assertNativePairRequestCustody(args.root, args.operation, [linuxRequest, windowsRequest]);
+    } else {
+      releaseDirectory(args.root, path.posix.dirname(relative));
+      saveReceipt(file, selection);
+    }
+    return {
+      linux: persistCIDeliveryRequest(args.root, linuxRequest),
+      windows: persistCIDeliveryRequest(args.root, windowsRequest),
+    };
   });
 }
 
@@ -889,34 +960,65 @@ export function readNativePairSelection(
   return { selection, linux, windows, recipe };
 }
 
-export function openNativePairCommittedSource(root: string, { selection, recipe }: NativePairSelectionContext) {
-  const materialized = materializeCommittedReleaseSource(root, selection.commit, { linuxInstaller: true });
+function assertNativePairCommittedManifest(
+  root: string,
+  { selection, recipe }: NativePairSelectionContext,
+  bytes: Buffer,
+) {
+  const manifest: unknown = parseJSON(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  check(
+    isRecord(manifest) &&
+      manifest.name === 'vida-agent' &&
+      manifest.version === selection.version &&
+      parseReleaseVersion(manifest.version) !== null,
+    'native pair committed manifest differs from the selection',
+  );
+  if (recipe) {
+    check(
+      recipe.expected_source_binding === selection.source_binding &&
+        bytes.equals(Buffer.from(recipe.manifest_after, 'base64')),
+      'native pair committed Source differs from the prepared release afterimage',
+    );
+    assertCommittedReleaseAncestry(root, recipe.commit, selection.commit);
+  }
+}
+
+export function readNativePairCommittedEvidence(root: string, context: NativePairSelectionContext) {
+  const { selection } = context;
+  const source = readCommittedReleaseEvidence(root, selection.commit, {
+    expectedSourceBinding: selection.source_binding,
+  });
+  assertNativePairCommittedManifest(root, context, source.readManifest());
+  return source;
+}
+
+export function openNativePairCommittedSource(root: string, context: NativePairSelectionContext) {
+  const { selection } = context;
+  const materialized = materializeCommittedReleaseSource(root, selection.commit, {
+    linuxInstaller: true,
+    expectedSourceBinding: selection.source_binding,
+  });
   try {
-    check(
-      releaseSourceBinding(materialized.sourceRoot).source_binding === selection.source_binding,
-      'native pair committed Source differs',
+    const { boundSource } = materialized;
+    check(boundSource, 'native pair committed Source differs');
+    assertNativePairCommittedManifest(
+      root,
+      context,
+      readReleaseBytes(materialized.sourceRoot, 'packages/agent/package.json'),
     );
-    const manifestBytes = readReleaseBytes(materialized.sourceRoot, 'packages/agent/package.json');
-    const manifestValue: unknown = parseJSON(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
-    check(
-      isRecord(manifestValue) &&
-        manifestValue.name === 'vida-agent' &&
-        manifestValue.version === selection.version &&
-        parseReleaseVersion(manifestValue.version) !== null,
-      'native pair committed manifest differs from the selection',
-    );
-    if (recipe) {
-      check(
-        recipe.expected_source_binding === selection.source_binding &&
-          manifestBytes.equals(Buffer.from(recipe.manifest_after, 'base64')),
-        'native pair committed Source differs from the prepared release afterimage',
-      );
-      assertCommittedReleaseAncestry(root, recipe.commit, selection.commit);
-    }
-    return materialized;
+    return {
+      sourceRoot: materialized.sourceRoot,
+      matchesSource: boundSource.matchesSource,
+      boundSource,
+      release: materialized.release,
+    };
   } catch (error) {
-    materialized.release();
-    throw error;
+    return finishWorkspaceDatabaseClose(
+      materialized,
+      { ok: false, error },
+      (source) => source.release(),
+      'Committed producer Source validation and cleanup failed.',
+    );
   }
 }
 /** Recheck the exact sealed identities after async boundaries and at owner CAS. */
@@ -1522,6 +1624,9 @@ export function readConfirmedCIDeliveryFormation(root: string): FormationPointer
   const file = releasePath(root, relative, true);
   if (!existsSync(file)) return null;
   const raw = parseJSON(regularBytes(root, relative).toString('utf8'));
+  return verifyRetainedCIDeliveryFormation(root, raw);
+}
+export function verifyRetainedCIDeliveryFormation(root: string, raw: unknown): FormationPointer | FormationPointerV2 {
   if (isRecord(raw) && raw.schema === 'VidaLocalReleaseFormation/v2') return readConfirmedTargetFormation(root, raw);
   const pointer = formationPointer(raw);
   const journal = releaseState(
@@ -1709,10 +1814,11 @@ export async function verifyCIDeliveryFormationPair(args: {
   version: string;
   targets: readonly TargetCI[];
   sourceRoot?: string | undefined;
+  boundSource?: BoundCommittedReleaseSource | undefined;
   recheck?: (() => void) | undefined;
   recheckLocalTests: () => void;
 }): Promise<FormationPointerV2> {
-  const { root, operation, version, targets, recheckLocalTests } = args;
+  const { root, operation, version, targets, recheckLocalTests, boundSource, sourceRoot } = args;
   check(
     Array.isArray(targets as unknown) && targets.length === 2 && typeof recheckLocalTests === 'function',
     'two target observations required',
@@ -1722,11 +1828,16 @@ export async function verifyCIDeliveryFormationPair(args: {
     selected[0]?.target === 'bun-linux-x64' && selected[1]?.target === 'bun-windows-x64',
     'exact Linux and Windows targets required',
   );
+  const recheck = () => {
+    args.recheck?.();
+    check(!boundSource || boundSource.matchesSource(), 'Committed producer Source changed during formation.');
+  };
   const primary = readNativeRetargetCandidate({
     root,
     operation,
     published: true,
-    sourceRoot: args.sourceRoot,
+    sourceRoot,
+    boundSource,
   });
   check(
     primary.version === version && selected.some((entry) => entry.target === primary.manifest.target),
@@ -1746,9 +1857,10 @@ export async function verifyCIDeliveryFormationPair(args: {
             root,
             operation,
             target: selectedTarget.target,
-            sourceRoot: args.sourceRoot,
+            sourceRoot,
+            boundSource,
           });
-    args.recheck?.();
+    recheck();
     const requestBytes = readReleaseBytes(root, requestPath(operation, selectedTarget.request_id));
     const requestValue: unknown = selectedTarget.request ?? parseJSON(requestBytes.toString('utf8'));
     validateCIDeliveryRequest(requestValue);
@@ -1768,7 +1880,7 @@ export async function verifyCIDeliveryFormationPair(args: {
       request: structuredClone(requestValue),
       candidate: structuredClone(candidate),
     });
-    args.recheck?.();
+    recheck();
     recheckNativeRetargetCandidate(root, candidate);
     check(
       regularBytes(root, requestPath(operation, requestValue.request_id)).equals(
@@ -1827,7 +1939,7 @@ export async function verifyCIDeliveryFormationPair(args: {
       'pending release changed',
     );
     recheckLocalTests();
-    args.recheck?.();
+    recheck();
     for (const item of observations) {
       recheckNativeRetargetCandidate(root, item.candidate);
       validateCIDeliveryObservation(item);
@@ -1842,13 +1954,11 @@ export async function verifyCIDeliveryFormationPair(args: {
       if (existsSync(file))
         check(regularBytes(root, relative).equals(item.observation.result_bytes), 'target result already differs');
     }
-    const body: Omit<FormationPointerV2, 'digest'> = {
-      schema: 'VidaLocalReleaseFormation/v2',
-      authority: 'local_consistency_only',
-      operation_id: operation,
+    const pointer = createTargetFormation(
+      operation,
       version,
-      source_binding: first.request.source_binding,
-      targets: observations.map(({ request, observation }) => ({
+      first.request.source_binding,
+      observations.map(({ request, observation }) => ({
         target: request.target as NativeReleaseTarget,
         request_id: request.request_id,
         run_id: observation.run_id,
@@ -1856,11 +1966,7 @@ export async function verifyCIDeliveryFormationPair(args: {
         artifact_id: observation.artifact_id,
         result_sha256: digest(observation.result_bytes),
       })),
-    };
-    const pointer: FormationPointerV2 = {
-      ...body,
-      digest: digest(canonicalJSON(body)),
-    };
+    );
     const current = readConfirmedCIDeliveryFormation(root);
     if (current?.operation_id === operation) {
       check(equal(current, pointer), 'formation operation already differs');
@@ -2258,14 +2364,47 @@ async function responseBytes(response: Response, limit: number): Promise<Buffer>
   }
   return Buffer.concat(chunks, size);
 }
+function checkClosedProducerRun(required: boolean, run: GitHubRun): void {
+  if (required)
+    check(
+      run.status === 'completed' && (run.conclusion === 'success' || run.conclusion === 'failure'),
+      'qualified producer run is not completed with an allowed conclusion',
+    );
+}
+function checkClosedProducerStep(required: boolean, job: GitHubJob, name: string, message: string): void {
+  if (!required) return;
+  const steps = job.steps.filter((step) => step.name === name);
+  check(steps.length === 1 && steps[0]?.status === 'completed' && steps[0].conclusion === 'success', message);
+}
+type ProducerWorkflowGet = (suffix: string, route: 'producer-workflow') => Promise<unknown>;
+type ProducerWorkflowCheck = (
+  policy: GitHubPolicy,
+  run: GitHubRun,
+  get: ProducerWorkflowGet,
+  token: string | undefined,
+) => Promise<void>;
+async function verifyProducerWorkflow(policy: GitHubPolicy, run: GitHubRun, get: ProducerWorkflowGet): Promise<void> {
+  const definition = await get(`/contents/${policy.workflow_path}?ref=${run.head_sha}`, 'producer-workflow');
+  check(
+    isRecord(definition) &&
+      typeof definition.encoding === 'string' &&
+      typeof definition.content === 'string' &&
+      definition.encoding === 'base64' &&
+      digest(Buffer.from(definition.content, 'base64')) === policy.workflow_sha256,
+    'workflow definition differs',
+  );
+}
 async function downloadGitHubArtifact(
   options: DownloadOptions,
   requireCompletedWorkflow: boolean,
+  requireClosedProducer = false,
+  workflowCheck?: ProducerWorkflowCheck,
 ): Promise<{
   transport_path: string;
   run_id: string;
   run_attempt: number;
   artifact_id: string;
+  proof: { run: GitHubRun; job: GitHubJob; quality_job: GitHubJob | null; artifact: GitHubArtifact };
 }> {
   const { root, token, signal } = options;
   const request = structuredClone(options.request);
@@ -2344,16 +2483,10 @@ async function downloadGitHubArtifact(
       run.repository.full_name === policy.repository,
     'selected download run differs',
   );
+  checkClosedProducerRun(requireClosedProducer, run);
   if (!requireCompletedWorkflow) {
-    const definition = await get(`/contents/${policy.workflow_path}?ref=${run.head_sha}`, 'producer-workflow');
-    check(
-      isRecord(definition) &&
-        typeof definition.encoding === 'string' &&
-        typeof definition.content === 'string' &&
-        definition.encoding === 'base64' &&
-        digest(Buffer.from(definition.content, 'base64')) === policy.workflow_sha256,
-      'workflow definition differs',
-    );
+    if (workflowCheck) await workflowCheck(policy, run, get, token);
+    else await verifyProducerWorkflow(policy, run, get);
   }
   const jobs = githubJobs(
     await get(`/actions/runs/${run_id}/attempts/${run_attempt}/jobs?per_page=100`, 'producer-jobs'),
@@ -2375,6 +2508,13 @@ async function downloadGitHubArtifact(
       selectedJob.conclusion === 'success',
     'selected download job differs',
   );
+  let qualityProof: GitHubJob | null = null;
+  checkClosedProducerStep(
+    requireClosedProducer,
+    selectedJob,
+    'native-build',
+    'qualified producer native-build step differs',
+  );
   if (!requireCompletedWorkflow) {
     if (request.target === 'bun-linux-x64') {
       const qualityJobs = jobs.jobs.filter((job) => isRecord(job) && job.name === 'release-assurance');
@@ -2386,6 +2526,13 @@ async function downloadGitHubArtifact(
         'provider job IDs are not unique',
       );
       assertLinuxPublicationQualityJob(qualityJobs[0], qualityJob, selectedJob, Number(run_id), run_attempt);
+      checkClosedProducerStep(
+        requireClosedProducer,
+        qualityJob,
+        'release-assurance',
+        'qualified producer assurance step differs',
+      );
+      qualityProof = qualityJob;
     }
   }
   const artifact = githubArtifact(await get(`/actions/artifacts/${artifact_id}`, 'producer-artifact'));
@@ -2453,7 +2600,12 @@ async function downloadGitHubArtifact(
     run_id: String(run_id),
     run_attempt,
     artifact_id: String(artifact_id),
+    proof: { run, job: selectedJob, quality_job: qualityProof, artifact },
   };
+}
+function withoutProducerProof(result: Awaited<ReturnType<typeof downloadGitHubArtifact>>) {
+  const { transport_path, run_id, run_attempt, artifact_id } = result;
+  return { transport_path, run_id, run_attempt, artifact_id };
 }
 export async function downloadGitHubCIDelivery(options: DownloadOptions): Promise<{
   transport_path: string;
@@ -2461,7 +2613,7 @@ export async function downloadGitHubCIDelivery(options: DownloadOptions): Promis
   run_attempt: number;
   artifact_id: string;
 }> {
-  return downloadGitHubArtifact(options, true);
+  return withoutProducerProof(await downloadGitHubArtifact(options, true));
 }
 export async function downloadGitHubCIProducerArtifact(options: DownloadOptions): Promise<{
   transport_path: string;
@@ -2488,7 +2640,66 @@ export async function downloadGitHubCIProducerArtifact(options: DownloadOptions)
       policy.job === jobByTarget[options.request.target],
     'approved native producer profile required',
   );
-  return downloadGitHubArtifact(options, false);
+  return withoutProducerProof(await downloadGitHubArtifact(options, false));
+}
+/** Stricter original-attempt evidence; callers must first verify the publication join. */
+async function downloadClosedProducer(options: DownloadOptions, workflowCheck?: ProducerWorkflowCheck) {
+  const profile = structuredClone(options.profile);
+  const policy = profile.github;
+  const jobs: Record<string, string> = { 'bun-windows-x64': 'native-windows-x64', 'bun-linux-x64': 'native-linux-x64' };
+  check(
+    equal(profile.required_checks, minimumNativeDeliveryChecks) &&
+      policy.artifact_hosts === undefined &&
+      policy.repository_id === 1340911900 &&
+      policy.workflow_path === '.github/workflows/agent-native-delivery.yml' &&
+      equal(
+        policy.steps.map((item) => item.id),
+        ['native-build'],
+      ) &&
+      policy.job === jobs[options.request.target],
+    'approved native producer profile required',
+  );
+  return downloadGitHubArtifact(options, false, true, workflowCheck);
+}
+export async function downloadClosedGitHubCIProducerArtifact(options: DownloadOptions) {
+  return downloadClosedProducer(options);
+}
+/** One sequential pair shares only a workflow definition authenticated by its own first download. */
+export function createClosedGitHubProducerPairObserver() {
+  let verifiedKey: string | undefined;
+  let verifiedToken: string | undefined;
+  let calls = 0;
+  let busy = false;
+  const workflowCheck: ProducerWorkflowCheck = async (policy, run, get, token) => {
+    check(typeof token === 'string' && token.length > 0, 'paired producer authentication required');
+    const key = JSON.stringify([
+      policy.repository,
+      policy.repository_id,
+      run.head_sha,
+      policy.workflow_path,
+      policy.workflow_id,
+      policy.workflow_sha256,
+    ]);
+    if (verifiedKey !== undefined) {
+      check(key === verifiedKey && token === verifiedToken, 'paired producer workflow identity differs');
+      return;
+    }
+    await verifyProducerWorkflow(policy, run, get);
+    verifiedKey = key;
+    verifiedToken = token;
+  };
+  return {
+    async download(options: DownloadOptions) {
+      check(!busy && calls < 2, 'paired producer observation scope exhausted');
+      busy = true;
+      calls++;
+      try {
+        return await downloadClosedProducer(options, workflowCheck);
+      } finally {
+        busy = false;
+      }
+    },
+  };
 }
 interface CISdkIdentity {
   source_commit: string;
@@ -2554,8 +2765,10 @@ export async function readCIProducerFormationMembers(args: {
   transport_path: string;
   installer_bytes: Buffer;
   source_root?: string | undefined;
+  reader_root?: string | undefined;
   sdk?: CISdkIdentity;
-}): Promise<FormationMembers> {
+  expected_transport_digest?: string;
+}): Promise<FormationMembers & { transport_sha256: string }> {
   const { root, request, transport_path, installer_bytes, source_root = root, sdk } = args;
   validateCIDeliveryRequest(request);
   check(Buffer.isBuffer(installer_bytes), 'source installer must be bytes');
@@ -2581,7 +2794,17 @@ export async function readCIProducerFormationMembers(args: {
     transportInfo.ctimeMs,
   ]);
   const transport = regularBytes(root, transport_path, ciTransportLimit);
-  const { extractArchive, loadZipArchiveWithPreflight } = await qualifiedZIPReader(root, source_root);
+  const transportSha256 = digest(transport);
+  if (args.expected_transport_digest !== undefined)
+    check(
+      /^sha256:[a-f0-9]{64}$/.test(args.expected_transport_digest) &&
+        `sha256:${transportSha256}` === args.expected_transport_digest,
+      'producer transport digest differs from provider artifact',
+    );
+  const { extractArchive, loadZipArchiveWithPreflight } = await qualifiedZIPReader(
+    args.reader_root ?? root,
+    source_root,
+  );
   const archiveName = `vida-agent-${request.version}.tgz`;
   const assetName = `vida-agent-${target}${target === 'bun-windows-x64' ? '.exe' : ''}`;
   const names = ['candidate.json', archiveName, 'manifest.json', assetName, 'native-build.result.json'];
@@ -2601,15 +2824,7 @@ export async function readCIProducerFormationMembers(args: {
   let failure: unknown;
   let cleanupFailure: Error | undefined;
   try {
-    const workspaceInfo = lstatSync(snapshot.dir, { bigint: true });
-    check(
-      workspaceInfo.isDirectory() &&
-        !workspaceInfo.isSymbolicLink() &&
-        snapshot.exactIdentity !== undefined &&
-        workspaceInfo.dev === snapshot.exactIdentity.dev &&
-        workspaceInfo.ino === snapshot.exactIdentity.ino,
-      'producer workspace identity invalid',
-    );
+    checkCIWorkspaceIdentity(snapshot, 'producer workspace identity invalid');
     snapshot.store.write('formation.zip', transport, { maxBytes: ciTransportLimit });
     const zip = snapshot.path('formation.zip');
     const info = lstatSync(zip);
@@ -2639,14 +2854,9 @@ export async function readCIProducerFormationMembers(args: {
       onFiltered: 'reject-archive',
     });
     const after = lstatSync(zip);
-    const workspaceAfter = lstatSync(snapshot.dir, { bigint: true });
+    checkCIWorkspaceIdentity(snapshot, 'producer snapshot changed');
     check(
-      workspaceAfter.isDirectory() &&
-        !workspaceAfter.isSymbolicLink() &&
-        snapshot.exactIdentity !== undefined &&
-        workspaceAfter.dev === snapshot.exactIdentity.dev &&
-        workspaceAfter.ino === snapshot.exactIdentity.ino &&
-        after.isFile() &&
+      after.isFile() &&
         !after.isSymbolicLink() &&
         after.nlink === 1 &&
         JSON.stringify([after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs]) === identity &&
@@ -2701,7 +2911,242 @@ export async function readCIProducerFormationMembers(args: {
   if (failure) throw failure;
   if (cleanupFailure) throw cleanupFailure;
   check(result !== undefined, 'producer members missing');
-  return result;
+  return { ...result, transport_sha256: transportSha256 };
+}
+function checkCIWorkspaceIdentity(snapshot: ReturnType<typeof ownedTempWorkspace>, message: string): void {
+  const directory = lstatSync(snapshot.dir, { bigint: true });
+  check(
+    directory.isDirectory() &&
+      !directory.isSymbolicLink() &&
+      snapshot.exactIdentity !== undefined &&
+      directory.dev === snapshot.exactIdentity.dev &&
+      directory.ino === snapshot.exactIdentity.ino,
+    message,
+  );
+}
+function checkGitHubRunIdentity(input: {
+  run: GitHubRun;
+  policy: GitHubPolicy;
+  runId: DownloadOptions['run_id'];
+  runAttempt: DownloadOptions['run_attempt'];
+}): void {
+  const { run, policy, runId, runAttempt } = input;
+  check(
+    equal(
+      {
+        id: run.id,
+        attempt: run.run_attempt,
+        repositoryId: run.repository.id,
+        headRepositoryId: run.head_repository.id,
+        repository: run.repository.full_name,
+        workflow: run.workflow_id,
+        path: run.path,
+        event: run.event,
+        status: run.status,
+        commit: run.head_sha,
+      },
+      {
+        id: Number(runId),
+        attempt: runAttempt,
+        repositoryId: policy.repository_id,
+        headRepositoryId: policy.repository_id,
+        repository: policy.repository,
+        workflow: policy.workflow_id,
+        path: policy.workflow_path,
+        event: 'workflow_dispatch',
+        status: 'completed',
+        commit: policy.source_commit,
+      },
+    ),
+    'run/attempt/workflow differs',
+  );
+}
+/** Read publisher evidence only; the caller must independently join the hosted release. */
+export async function observeGitHubPublisherAttempt(input: {
+  root: string;
+  source_root?: string;
+  policy: GitHubPolicy;
+  run_id: DownloadOptions['run_id'];
+  run_attempt: DownloadOptions['run_attempt'];
+  token?: string;
+  signal?: AbortSignal;
+}): Promise<{
+  receipt_bytes: Buffer;
+  run_id: string;
+  run_attempt: number;
+  job_id: number;
+  artifact_id: number;
+  transport_sha256: string;
+  receipt_sha256: string;
+  proof: { run: GitHubRun; job: GitHubJob; artifact: GitHubArtifact };
+}> {
+  const { policy, run_id, run_attempt, token, signal } = input;
+  check(
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(policy.repository) &&
+      isPositiveSafeInteger(policy.repository_id) &&
+      isPositiveSafeInteger(policy.workflow_id) &&
+      /^[a-f0-9]{40}$/.test(policy.source_commit) &&
+      hex.test(policy.workflow_sha256) &&
+      /^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(policy.workflow_path) &&
+      approvedProviderNumber(run_id) &&
+      isPositiveSafeInteger(run_attempt) &&
+      (token === undefined || (token.length > 0 && !/[\p{Cc}]/u.test(token))),
+    'publication provider selection invalid',
+  );
+  const base = `https://api.github.com/repos/${policy.repository}`;
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2026-03-10',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const options = { ...(signal === undefined ? {} : { signal }), redirect: 'error' as const };
+  const get = async (suffix: string): Promise<unknown> =>
+    parseJSON(
+      (await responseBytes(await fetch(base + suffix, { ...options, headers }), 8 * 1024 * 1024)).toString('utf8'),
+    );
+  const run = githubRun(await get(`/actions/runs/${run_id}/attempts/${run_attempt}`));
+  checkGitHubRunIdentity({ run, policy, runId: run_id, runAttempt: run_attempt });
+  check(run.conclusion === 'success', 'publication run failed');
+  const definition = await get(`/contents/${policy.workflow_path}?ref=${run.head_sha}`);
+  check(
+    isRecord(definition) &&
+      definition.encoding === 'base64' &&
+      typeof definition.content === 'string' &&
+      digest(Buffer.from(definition.content, 'base64')) === policy.workflow_sha256,
+    'publication workflow differs',
+  );
+  const jobs = githubJobs(await get(`/actions/runs/${run_id}/attempts/${run_attempt}/jobs?per_page=100`));
+  check(jobs.jobs.length === jobs.total_count, 'publication jobs incomplete');
+  const selected = jobs.jobs.filter((job) => isRecord(job) && job.name === 'publish-public-release');
+  check(selected.length === 1, 'publication job missing or ambiguous');
+  const job = selectedGitHubJob(selected[0]);
+  check(
+    isPositiveSafeInteger(job.id) &&
+      jobs.jobs.filter((item) => isRecord(item) && item.id === job.id).length === 1 &&
+      equal(
+        { run: job.run_id, attempt: job.run_attempt, status: job.status, conclusion: job.conclusion },
+        { run: Number(run_id), attempt: run_attempt, status: 'completed', conclusion: 'success' },
+      ),
+    'publication job identity differs',
+  );
+  const interval = jobInterval(job);
+  const publish = job.steps.filter((step) => step.name === 'publish-release');
+  const upload = job.steps.filter((step) => step.name === 'upload-publication-receipt');
+  check(publish.length === 1 && upload.length === 1, 'publication steps missing or ambiguous');
+  const published = publicationStep(publish[0], 'publish-release');
+  const uploaded = publicationStep(upload[0], 'upload-publication-receipt');
+  check(
+    interval.start <= published.start &&
+      published.end <= uploaded.start &&
+      uploaded.end <= interval.end &&
+      published.number < uploaded.number,
+    'publication step interval differs',
+  );
+  const list = await get(`/actions/runs/${run_id}/artifacts?per_page=100`);
+  check(
+    isRecord(list) && Array.isArray(list.artifacts) && list.total_count === list.artifacts.length,
+    'publication artifacts incomplete',
+  );
+  const matches = list.artifacts.filter(
+    (item) => isRecord(item) && item.name === `vida-publication-${run_id}-${run_attempt}`,
+  );
+  check(matches.length === 1, 'publication artifact missing or ambiguous');
+  const listedArtifact = githubArtifact(matches[0]);
+  const artifact = githubArtifact(await get(`/actions/artifacts/${listedArtifact.id}`));
+  check(equal(artifact, listedArtifact), 'publication artifact readback differs');
+  const created = Date.parse(artifact.created_at);
+  check(
+    isPositiveSafeInteger(artifact.id) &&
+      list.artifacts.filter((item) => isRecord(item) && item.id === artifact.id).length === 1 &&
+      equal(
+        {
+          expired: artifact.expired,
+          run: artifact.workflow_run.id,
+          repository: artifact.workflow_run.repository_id,
+          headRepository: artifact.workflow_run.head_repository_id,
+          commit: artifact.workflow_run.head_sha,
+        },
+        {
+          expired: false,
+          run: Number(run_id),
+          repository: policy.repository_id,
+          headRepository: policy.repository_id,
+          commit: policy.source_commit,
+        },
+      ) &&
+      /^sha256:[a-f0-9]{64}$/.test(artifact.digest) &&
+      Number.isFinite(created) &&
+      published.end <= created &&
+      created <= interval.end,
+    'publication artifact identity differs',
+  );
+  const redirect = await fetch(`${base}/actions/artifacts/${artifact.id}/zip`, {
+    ...options,
+    headers,
+    redirect: 'manual',
+  });
+  check(redirect.status === 302, 'publication artifact redirect missing');
+  const location = validateCIProducerArtifactLocation(redirect.headers.get('location'));
+  const zipBytes = await responseBytes(await fetch(location, options), 2 * 1024 * 1024);
+  check(`sha256:${digest(zipBytes)}` === artifact.digest, 'publication artifact digest differs');
+  const reader = await qualifiedZIPReader(input.root, input.source_root ?? input.root);
+  const inventory = await reader.loadZipArchiveWithPreflight(zipBytes, {
+    maxArchiveBytes: 2 * 1024 * 1024,
+    maxEntries: 1,
+    maxEntryBytes: 1024 * 1024,
+    maxExtractedBytes: 1024 * 1024,
+  });
+  check(equal(Object.keys(inventory.files), ['receipt.json']), 'publication ZIP member set differs');
+  const snapshot = ownedTempWorkspace('vida-publication-receipt-');
+  let receipt: Buffer | undefined;
+  let failure: unknown;
+  try {
+    checkCIWorkspaceIdentity(snapshot, 'publication ZIP workspace differs');
+    snapshot.store.write('publication.zip', zipBytes, { maxBytes: 2 * 1024 * 1024 });
+    const file = snapshot.path('publication.zip');
+    const before = lstatSync(file);
+    check(
+      before.isFile() &&
+        !before.isSymbolicLink() &&
+        before.nlink === 1 &&
+        snapshot.read('publication.zip').equals(zipBytes),
+      'publication ZIP snapshot differs',
+    );
+    receipt = await reader.readArchiveEntry(file, 'receipt.json', { kind: 'zip', maxBytes: 1024 * 1024 });
+    const after = lstatSync(file);
+    checkCIWorkspaceIdentity(snapshot, 'publication ZIP snapshot changed');
+    check(
+      after.isFile() &&
+        !after.isSymbolicLink() &&
+        after.nlink === 1 &&
+        equal(
+          [before.dev, before.ino, before.size, before.mtimeMs, before.ctimeMs],
+          [after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs],
+        ) &&
+        snapshot.read('publication.zip').equals(zipBytes),
+      'publication ZIP snapshot changed',
+    );
+  } catch (error) {
+    failure = error;
+  }
+  const cleaned = cleanupOwnedWorkspace(snapshot);
+  if (cleaned !== 'removed') {
+    const cleanup = Error('publication ZIP cleanup incomplete');
+    if (failure) throw new AggregateError([failure, cleanup], 'publication ZIP read and cleanup failed');
+    throw cleanup;
+  }
+  if (failure) throw failure;
+  check(receipt !== undefined, 'publication receipt missing');
+  return {
+    receipt_bytes: receipt,
+    run_id: String(run_id),
+    run_attempt,
+    job_id: job.id,
+    artifact_id: artifact.id,
+    transport_sha256: digest(zipBytes),
+    receipt_sha256: digest(receipt),
+    proof: { run, job, artifact },
+  };
 }
 async function observeGitHubCIDeliveryInternal(
   options: ObserveGitHubFormationOptions & { candidate?: CIDeliveryCandidate },
@@ -2772,20 +3217,8 @@ async function observeGitHubCIDeliveryInternal(
       ).toString('utf8'),
     );
   const run = githubRun(await get(`/actions/runs/${run_id}/attempts/${run_attempt}`));
-  check(
-    run.id === Number(run_id) &&
-      run.run_attempt === run_attempt &&
-      run.repository.id === policy.repository_id &&
-      run.head_repository.id === policy.repository_id &&
-      run.repository.full_name === policy.repository &&
-      run.workflow_id === policy.workflow_id &&
-      run.path === policy.workflow_path &&
-      run.event === 'workflow_dispatch' &&
-      run.status === 'completed' &&
-      run.conclusion === 'success' &&
-      run.head_sha === policy.source_commit,
-    'run/attempt/workflow differs',
-  );
+  checkGitHubRunIdentity({ run, policy, runId: run_id, runAttempt: run_attempt });
+  check(run.conclusion === 'success', 'run/attempt/workflow differs');
   const definition = await get(`/contents/${policy.workflow_path}?ref=${run.head_sha}`);
   check(
     isRecord(definition) &&

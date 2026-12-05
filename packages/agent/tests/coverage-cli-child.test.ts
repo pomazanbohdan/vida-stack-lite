@@ -281,8 +281,14 @@ test('prepared input capture binds complete readFileSync bytes and rejects unsup
     assert.equal(failedResult, expected);
     assert.equal(failedCapture.finish().complete, false);
 
-    const alias = path.join(root, 'intake-alias.json');
-    symlinkSync(intake, alias);
+    let alias = path.join(root, 'intake-alias.json');
+    if (process.platform === 'win32') {
+      const linkedParent = path.join(root, 'intake-alias');
+      symlinkSync(path.dirname(intake), linkedParent, 'junction');
+      alias = path.join(linkedParent, path.basename(intake));
+    } else {
+      symlinkSync(intake, alias, 'file');
+    }
     const aliasCapture = createPreparedReadCapture(root, intake, [], undefined, ['intake'], preparedCliInputRoles);
     assert.deepEqual(aliasCapture.apis.readFileSync(alias), Buffer.from(expected));
     const aliasEvidence = aliasCapture.finish();
@@ -431,6 +437,122 @@ test('documentation CLEAR CLI custody requires its complete focused selection', 
     { ...manifest, tests: tests.slice(1) },
   ])
     expect(focusedCliCoverage(changed)).toBe(false);
+});
+
+test('WorkItem CLI custody rejects a partial selection and unexpected operation before launching', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'work-item-cli-observer-'));
+  let passed = false;
+  try {
+    const base = preparedObserverContext(directory);
+    const sources = ['bin/vida-agent.ts', 'bin/work-item.ts'];
+    const tests = ['tests/work-item-cli.test.ts'];
+    const manifest = {
+      ...base.manifest,
+      sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+      tests,
+      test_selection: { mode: 'focused-diagnostic', contour: 'work-item-cli', sources, tests },
+    };
+    expect(focusedCliCoverage(manifest)).toBe(true);
+    expect(focusedCliCoverage({ ...manifest, sources: manifest.sources.slice(1) })).toBe(false);
+    expect(focusedCliCoverage({ ...manifest, tests: [...tests, 'tests/unrelated.test.ts'] })).toBe(false);
+
+    const combinedSources = [
+      ...sources,
+      'src/work-items/catalog.ts',
+      'src/work-items/key.ts',
+      'src/work-items/store.ts',
+    ];
+    const combinedTests = [
+      ...tests,
+      'tests/local-work-item-fixture-custody.test.ts',
+      'tests/local-work-item-hardening.test.ts',
+      'tests/local-work-item-recovery.test.ts',
+      'tests/local-work-item-store.test.ts',
+      'tests/work-item-catalog.test.ts',
+    ];
+    const combined = {
+      ...manifest,
+      sources: combinedSources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+      tests: combinedTests,
+      test_selection: {
+        ...manifest.test_selection,
+        contour: 'work-item-source',
+        sources: combinedSources,
+        tests: combinedTests,
+      },
+    };
+    expect(focusedCliCoverage(combined)).toBe(true);
+    expect(focusedCliCoverage({ ...combined, tests: combinedTests.slice(1) })).toBe(false);
+    const [launcher, ...declaredSources] = combined.sources;
+    if (!launcher) throw new Error('Missing WorkItem launcher test input');
+    const declared = {
+      ...combined,
+      sources: declaredSources,
+      module_inputs: [...combined.module_inputs, launcher],
+      tool_inputs: [...combined.tool_inputs, launcher],
+      test_selection: {
+        ...combined.test_selection,
+        contour: 'bun-work-items',
+        sources: declaredSources.map((entry) => entry.path),
+      },
+    };
+    expect(focusedCliCoverage(declared)).toBe(true);
+    expect(focusedCliCoverage({ ...declared, sources: combined.sources })).toBe(false);
+    expect(() => focusedCliCoverage({ ...declared, module_inputs: combined.module_inputs })).toThrow(
+      'WorkItem CLI launcher is not bound to matching module and tool inputs.',
+    );
+    expect(() =>
+      focusedCliCoverage({
+        ...declared,
+        tool_inputs: [...combined.tool_inputs, { ...launcher, sha256: 'a'.repeat(64) }],
+      }),
+    ).toThrow('WorkItem CLI launcher is not bound to matching module and tool inputs.');
+    expect(
+      focusedCliCoverage({
+        ...combined,
+        test_selection: { ...combined.test_selection, sources: [...combinedSources, 'src/foreign.ts'] },
+      }),
+    ).toBe(false);
+    const observer = createCliCoverageObserver(
+      { ...base, manifest: combined },
+      {
+        spawnSync: () => {
+          throw new Error('ordinary child dispatch');
+        },
+      },
+    );
+    const root = path.join(os.tmpdir(), 'vida-work-item-cli-' + manifest.run_id);
+    const prefix = [
+      '--no-env-file',
+      '--no-install',
+      '--config=' + path.join(base.root, 'bunfig.toml'),
+      path.join(base.root, 'bin', 'vida-agent.ts'),
+      'work-item',
+    ];
+    const args = [...prefix, 'inspect', '--project-root', root, '--repository', 'vida-agent', '--project', 'agent'];
+    const options = {
+      cwd: directory,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 25000,
+    };
+    expect(() => observer.spawnSync(process.execPath, [...args, '--unexpected'], options)).toThrow(
+      'Unexpected WorkItem CLI scenario.',
+    );
+    expect(() => observer.spawnSync(process.execPath, args, options)).toThrow(
+      'CLI observation requires the unchanged bounded native invocation.',
+    );
+    expect(() => observer.spawnSync(process.execPath, [...prefix, '--help'], options)).toThrow(
+      'ordinary child dispatch',
+    );
+    expect(() => observer.finish()).toThrow('Focused CLI launches were not all observed.');
+    expect(readdirSync(directory)).toEqual([]);
+    passed = true;
+  } finally {
+    if (passed) rmSync(directory, { recursive: true, force: true });
+    else console.error('Retained WorkItem CLI observer fixture: ' + directory);
+  }
 });
 
 test('documentation CLEAR observer collects only its three exact native roles', () => {
@@ -893,6 +1015,8 @@ test.skipIf(process.platform === 'win32')(
   },
 );
 
+// The documentation fixture allows 30 seconds for each of three sequential CLI probes.
+const documentationFixtureTimeout = 100_000;
 for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as const) {
   test.skipIf(variant === 'run' && process.platform === 'win32')(
     `focused ${variant} CLI counters require native custody and canonical counter validation`,
@@ -1385,7 +1509,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           }
         }
         writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
-        symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+        symlinkSync(
+          path.join(packageRoot, 'node_modules'),
+          path.join(root, 'node_modules'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
         const digests = (files: readonly string[]) =>
           files.map((file) => {
             const bytes = inputs.get(file);
@@ -1501,7 +1629,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         const result = spawnSync(process.execPath, argv, {
           cwd: root,
           encoding: 'utf8',
-          timeout: 4000,
+          timeout: variant === 'doc' ? documentationFixtureTimeout : 4000,
           maxBuffer: 1024 * 1024,
           env: childEnvironment,
         });
@@ -2613,14 +2741,24 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           };
           expect(() => admit(withoutPin, report.cli_children)).toThrow('Captured Bun pin is missing.');
         }
-        for (const kind of ['symlink', 'hardlink'])
-          negative(kind, (ctx, row) => {
+        const originalReceipt = path.join(directory, String(record(child.receipt).path));
+        if (process.platform === 'win32') {
+          const linkedProofRoot = path.join(root, 'negative', 'junction');
+          mkdirSync(linkedProofRoot, { recursive: true });
+          symlinkSync(path.join(directory, 'cli'), path.join(linkedProofRoot, 'cli'), 'junction');
+          expect(() => admit({ ...context, directory: linkedProofRoot }, report.cli_children)).toThrow();
+        } else {
+          negative('symlink', (ctx, row) => {
             const target = path.join(ctx.directory, String(record(row.receipt).path));
             rmSync(target);
-            const original = path.join(directory, String(record(child.receipt).path));
-            if (kind === 'symlink') symlinkSync(original, target);
-            else linkSync(original, target);
+            symlinkSync(originalReceipt, target, 'file');
           });
+        }
+        negative('hardlink', (ctx, row) => {
+          const target = path.join(ctx.directory, String(record(row.receipt).path));
+          rmSync(target);
+          linkSync(originalReceipt, target);
+        });
         negative('oversized', (ctx, row) =>
           writeFileSync(path.join(ctx.directory, String(record(row.receipt).path)), Buffer.alloc(4 * 1024 * 1024 + 1)),
         );
@@ -2638,5 +2776,6 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         }
       }
     },
+    variant === 'doc' ? documentationFixtureTimeout + 20_000 : undefined,
   );
 }

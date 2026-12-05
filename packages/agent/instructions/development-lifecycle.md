@@ -681,6 +681,10 @@ prove faster execution. Cache only data with valid input/version bindings; read
 current ownership, CAS and UNKNOWN state at each effect boundary. Two seconds
 is an optimization target, not a timeout or permission to skip required work.
 Record an actual tool or external-service latency limit when it applies.
+Record elapsed time separately for build, artifact acquisition and verification,
+installer execution and the required readiness check when those phases run.
+When the required checks pass within their hard bounds, record a missed
+performance target for follow-up and continue from the verified result.
 
 Keep every public CLI command and option discoverable through root and
 command-specific help. Update the shared declarations, help and contract checks

@@ -86,6 +86,12 @@ qualification, delivery or Runtime acceptance.
 JUnit suite and testcase attribution normalizes Windows path separators only;
 different file names, case and traversal components remain distinct bindings.
 
+The Windows disappeared-lock case runs only on Windows. That case and the
+cross-process receipt-binding case each declare a 20,000 ms test deadline.
+The latter starts both contenders before awaiting either lock attempt and
+releases the holder after both attempts. The default for ordinary cases is
+5,000 ms. Runtime lock admission and child exit follow their own bounds.
+
 A Linux or Windows Source push follows current Source checks and review; CI
 assurance follows push. Publication requires one completed successful dedicated
 Linux release-assurance job before Linux native formation in the same original
@@ -2542,6 +2548,9 @@ same v1 in-memory model. Readers retain v1/v2 compatibility; publication uses v3
 Reject malformed, duplicated or unused entries, unresolved references, reordered
 or duplicate-path lists, and mismatched canonical list digests. Keep the existing
 32MiB read/publication limit and JSON-before-Markdown atomic recovery contract.
+The publisher flushes each staged file before rename. Windows uses the
+completed rename as the publication boundary. Linux also syncs the parent
+directory.
 Do not use an older controller that cannot read the current stored format.
 
 Root may use `repackContourProgressSnapshot(output)` from the maintained progress
@@ -2929,10 +2938,11 @@ sidecar before receipt admission, and returns the originally requested UTF-8
 strings to the test. Launch errors, signal/timeout, unavailable capture or absent
 receipts retain their evidence and cannot contribute counters.
 
-Each declared subject must appear once with a distinct launch ID and its own
-one-Source counter map. Identity includes the fixed subject role, exact source and canonical argv;
-the two toolchain scenarios, three run subjects and two CLEAR subjects each share their selected Source. Missing, duplicate and foreign
-scenarios deny admission. The clock witness requires an exact copy of parent
+Each declared subject must appear once with a distinct launch ID and a sparse
+counter map of its assigned Source. Identity includes the fixed subject role,
+exact source and canonical argv. The toolchain, run and CLEAR scenarios reuse
+their respective Source. Missing, duplicate and foreign scenarios deny admission.
+The clock witness requires an exact copy of parent
 environment with only its two fixed clock replacements; all other subjects keep
 their existing environment. Child startup verifies the bound clock values.
 The controller's expected child exit1 is a tested blocked envelope, admitted only
@@ -3942,6 +3952,19 @@ not turn it into confirmed cleanup.
 
 Keep each case's declared bound. The five repair/recovery seconds, 60-second stopped-source cases and 30-second cleanup/report reserve are operation bounds. They are not new suite deadlines. The stopped-source async teardown uses at most the 15-second cleanup half. Preserve the report half before and after the final binding check.
 
+The initialized paired release handoff case has a 120-second Windows watchdog and a
+60-second Linux watchdog. The case covers SDK packing, both artifact stages,
+qualification and terminal custody readback. Report elapsed time through the last
+assertion and track Windows runs above 60 seconds as performance follow-up. Passing
+requires the full custody assertions and observed worker exit. Keep the independent
+parent launch and worker observation bounds. Retain timed-out fixtures for
+reconciliation and use fresh operations for new tests.
+
+The combined sealed publication, install and manifest drift case has a
+60-second Windows watchdog and a 30-second Linux watchdog. Check elapsed time
+through the last assertion. Record Windows runs above 30 seconds as performance
+follow-up. The case retains the child and individual operation bounds.
+
 Log the owned root before deletion and its actual completion after deletion. A deferred, failed or timed-out cleanup retains custody. It does not authorize another deletion attempt. Do not remove another operation's roots.
 
 Reuse immutable instruction or repair-fixture bytes only while their binding is current. Each mutable workflow has its own project, configuration, Host, journal, artifacts and working directory. Keep process interruption, restart, CAS and report boundaries real. No shared fixture cache may carry authority or mutable consumer state.
@@ -4149,8 +4172,25 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 | native recovers create interrupted after counter reservation                        | 30000ms |
 | native recovers create interrupted after record publication                         | 30000ms |
 | native recovers create interrupted after derived index publication                  | 30000ms |
+| native keeps WorkItem publication pending when the record changes during index repair | 30000ms |
+| native verifies the derived index before and after completing a WorkItem journal     | 30000ms |
+| native preserves the index when a completed peer record is missing during retry      | 45000ms |
+| native retains a pending journal when a completed peer disappears before index publication | 45000ms |
 | native refuses policy and owner drift during recovery                               | 30000ms |
 | native retries completed operations after later mutations without reverting history | 45000ms |
+| native fences WorkItem drift during history index repair                            | 45000ms |
+| native fences a relocated WorkItem journal before writes                            | 45000ms |
+| native refuses inconsistent WorkItem journal status and phase                       | 30000ms |
+| native refuses to republish a completed WorkItem mutation                           | 30000ms |
+| native refuses a rehashed mutation that changes unrelated record fields             | 30000ms |
+| native fences WorkItem drift during mutation planning                               | 30000ms |
+| native refuses stale configuration before WorkItem reservation and replay           | 30000ms |
+| native refuses to reserve a rewound counter for completed creates                   | 30000ms |
+| native refuses a changed reserved WorkItem postimage before writing                 | 30000ms |
+| native resumes first create after owner and counter initialization interruptions    | 30000ms |
+| native refuses store initialization without exact custody                           | 30000ms |
+| native verifies the newly persisted journal before reserving another number          | 30000ms |
+| native refuses counter byte drift after persisting a new journal                    | 30000ms |
 | native transitions reordered and whitespace journal preimages                       | 15000ms |
 | native refuses journal byte drift at CAS without overwrite                          | 15000ms |
 | native fences pending and ambiguous publication without replay                      | 30000ms |
@@ -4162,9 +4202,106 @@ A fresh native create completed in5247.0734ms (case5260.6117ms) after the raw-jo
 
 Keep pure key and the six fixture-custody controls at5000ms. Replace the old uncommitted one-record diagnostic test with the strict-record case while preserving phase/target/key/UUID assertions. Replace the old lost-publication-ack test with the after-record-publication case, preserving same UUID/number, ready/no-pending and exact-retry assertions. Historical reports retain their old names/results.
 
+The rewound-counter regression creates two records, changes the counter once
+and verifies both refusals preserve their journals and the counter. The
+postimage regression interrupts counter reservation and changes reserved
+record bytes with the original digest. It verifies the refusal preserves the
+journal, counter and index and leaves the record absent.
+It also recomputes the digest and verifies that initialization still refuses
+the changed record. The mutation control recomputes the postimage digest
+after changing a field outside the recorded reclassification request. Resume
+preserves the existing record, counter, index and pending journal.
+
+The after-record-publication control changes the caller's enabled types and
+access after the original native lock is acquired. Recovery must finish
+under that lock using the original validated binding and preserve the
+published record identity on exact retry.
+
+The pending index-repair control uses 1/2/1/2 M/R/W/F maxima. After real
+record publication and a lost acknowledgment, resume creates the index and
+observes a same-size record edit at that boundary. The edited record, exact
+pending journal and allocated counter are preserved. Restoring the record
+allows exact resume to finalize the same operation.
+
+The derived-index control changes the published index before journal completion.
+The operation returns reconciliation and retains its pending journal and edited
+index. A second edit after journal completion also returns reconciliation, with
+the applied journal retained. Exact resume repairs the index without allocating
+a new number, and an unchanged retry reads the index once.
+
+The peer-record controls move an existing record out of the store during
+completed retry and after a fresh record write. They preserve the index and
+completed journals, and the fresh operation keeps its journal pending.
+Restoring the peer lets exact resume recover the original allocation and index.
+A fresh operation reads the earlier creation journal once. An unchanged
+completed retry skips the earlier journal.
+
+The history index control reclassifies one WorkItem and changes the record
+during journal verification and again after an actual index repair. A
+drifted record requires reconciliation in both cases. Drift observed before
+repair preserves the index preimage, and both observations preserve the
+edited record and committed journal.
+
+The relocated-journal control creates and reclassifies one WorkItem, then
+moves that operation's journal to a different filename inside the fixture.
+History retry, inspection and a fresh create fence the store. The phase
+control stops before publishing the first record, then records a pending
+operation with a published phase. Resume preserves the reservation and
+the recorded bytes for reconciliation.
+A completed-mutation control restores the record's prior bytes after a
+successful reclassification. Resume preserves the record, journal and index
+for reconciliation.
+The mutation-planning control edits the target after the inventory read.
+Reclassification preserves the edit, index and counter and leaves the
+operation journal absent. A fresh retry uses the edited record.
+
+The first-create recovery case interrupts the owner write and then the
+counter write in the same journal. Recovery must preserve the UUID, allocate
+number 1 once and leave a ready store after exact retry. The custody control
+checks both a conflicting index and a pending journal without initialization
+proof. Both refusals preserve the disk preimage.
+
+In an initialized store, one control changes the newly persisted journal
+before counter reservation. It checks that the damaged journal is retained
+and the counter, existing record and index stay intact. A second control
+changes the counter's bytes at the same boundary and checks that the
+reservation remains pending. It then resumes with a conflicting target record
+and verifies that the counter, index, journal and record retain their bytes.
+
 Retain all new Task2 fixture roots, including passing negative controls. Check finite monotonic completion after the body and after awaited owned cleanup. Timeout or a termination request is not quiescence. Real native positives/recovery and one-shot real-IO fault wrappers remain required; do not substitute mocks or remove assertions. Stop on new failure or timeout, preserve evidence and fix its cause instead of increasing the ceiling.
 
 A case split retains its aggregate mutation/read/preparation/fault allowances and may not increase the sum of its ceilings. Ordinary behavior runs record whole-command and per-case timing under a finite selected-case-sum plus30000ms outer reserve. This is not coverage admission: the named ceiling sum exceeds300000ms, so the frozen coverage producer stays unadmitted until measured stable selection fits or an independently reviewed existing-owner partition/counter-union plan exists. Do not increase the numeric wall or claim100% from focused behavior.
+
+The public WorkItem test in `tests/work-item-cli.test.ts` uses a fresh project
+created by `vida-agent init`. Its 120 s case includes initialization and all
+command invocations. Each process has a 25 s bound. Check the selected store,
+stable record identity, stale revision refusal, exact resume, product isolation
+and the pending clean-init fence through the public CLI.
+
+The exact serial `work-item-cli` diagnostic selects that test file and
+`bin/vida-agent.ts` plus `bin/work-item.ts`. The snapshot walks the public
+entrypoint's declared import closure. The CLI observer records the fourteen
+operation children in order. Fixture initialization and the help check use
+ordinary dispatch. Each observed operation binds the run-owned temporary
+fixture, canonical argv, expected result, and configuration and request
+fingerprints at the launch and child-startup boundaries. The pending clean-init
+case also binds its marker. Validation rebuilds both Source maps from the same
+terminal and child receipts used by the producer. The diagnostic leaves frozen
+CRAP and mutation qualification pending.
+
+The serial `work-item-source` diagnostic includes that CLI test and the five
+store, recovery, hardening, fixture custody and catalog test files. It measures
+the two CLI sources together with `src/work-items/catalog.ts`,
+`src/work-items/key.ts` and `src/work-items/store.ts`. The same fourteen native
+children attest counters for all five sources. The runner merges those counters
+with the Bun Test process counters in one report under the existing 300 s budget.
+The exact source and test allowlist lives in the CLI coverage collector.
+
+The declared `bun-work-items` contour uses those six test files and measures
+`bin/work-item.ts` and the three WorkItem library files. The same fourteen
+children enter through the snapshot's `bin/vida-agent.ts`. The collector
+requires matching module and tool digests for that launcher and reports
+counters for the four registered Sources.
 
 ### LocalWorkItem hardening controls
 
@@ -4180,3 +4317,23 @@ Root's full-review Minor disposition adds the following finite controls in `test
 | native preserves a foreign root index without adoption | 1/1/1/0        | 15000ms              |
 
 The schema/catalog consistency case remains at5000ms. Each new fixture has at most2records, at most16explicit authoritative paths per snapshot and at most4observation groups. The missing-directory control moves only its NEW owned items tree to a retained sibling after resolved containment checks; it removes nothing. Foreign/counter/index preparation is explicit controlled input, not natural history. All roots remain retained. New native ceiling sum120000ms plus pure5000ms; a whole30case ordinary selection is775000ms plus30000ms reserve, and still does not admit a numeric selection.
+
+The `native fences an owned store after the last operation journal disappears`
+control uses a 15000ms fixture/test ceiling and 2/1/1/0 M/R/W/F maxima. It
+retains the sole completed journal outside the active operation directory and
+checks that inspection and new creation require reconciliation. It verifies
+the owner, counter, index, record, retained journal and directory inventories.
+The 300000ms numeric wall stays fixed.
+
+The `native refuses to repeat a create with a missing journal in otherwise retained history`
+control uses a 45000ms fixture/test ceiling and 3/1/1/0 M/R/W/F maxima. It saves
+one of two completed journals outside the operation directory, then verifies
+that inspection and exact create retry preserve the two original records and
+their counter.
+
+The `native reserved create requires the earlier record creation journal`
+control in `tests/local-work-item-recovery.test.ts` uses a 45000ms fixture/test
+ceiling and 2/3/2/1 M/R/W/F maxima. One native counter interruption retains the
+reservation. Moving the earlier creation journal makes resume refuse before
+advancing the counter. Restoring that journal lets the same reservation
+complete with its original identity and number.

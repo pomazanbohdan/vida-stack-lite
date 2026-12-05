@@ -5,12 +5,14 @@ import { cliCommandEntrypoint } from '../bin/cli-metadata.ts';
 import path from 'node:path';
 import { maintainedSourceInventory, standaloneDiscoveryFiles } from '../tooling/maintained-source-inventory.ts';
 
+const fixtureRoot = path.resolve('clean-init-argument-fixture');
+
 test('clean-init parser accepts only explicit plan and read-only inspect inputs', () => {
   expect(
     cleanInitializationArguments([
       'plan',
       '--project-root',
-      'C:\\fixture',
+      fixtureRoot,
       '--repository',
       'vida',
       '--project',
@@ -18,19 +20,19 @@ test('clean-init parser accepts only explicit plan and read-only inspect inputs'
     ]),
   ).toEqual({
     mode: 'plan',
-    projectRoot: 'C:\\fixture',
+    projectRoot: fixtureRoot,
     repository: 'vida',
     projectMappings: ['agent=packages/agent'],
   });
-  expect(cleanInitializationArguments(['inspect', '--project-root', 'C:\\fixture'])).toEqual({
+  expect(cleanInitializationArguments(['inspect', '--project-root', fixtureRoot])).toEqual({
     mode: 'inspect',
-    projectRoot: 'C:\\fixture',
+    projectRoot: fixtureRoot,
   });
   expect(
     cleanInitializationArguments([
       'apply',
       '--project-root',
-      'C:\\fixture',
+      fixtureRoot,
       '--repository',
       'vida',
       '--project',
@@ -46,7 +48,7 @@ test('clean-init parser accepts only explicit plan and read-only inspect inputs'
       cleanInitializationArguments([
         mode,
         '--project-root',
-        'C:\\fixture',
+        fixtureRoot,
         '--operation-id',
         '00000000-0000-4000-8000-000000000001',
         '--approve-plan',
@@ -59,9 +61,9 @@ test('clean-init parser accepts only explicit plan and read-only inspect inputs'
 });
 
 for (const args of [
-  ['plan', '--project-root', 'C:\\fixture', '--repository', 'vida', '--project', 'agent=packages/agent', '--approve'],
-  ['inspect', '--project-root', 'C:\\fixture', '--repository', 'vida'],
-  ['plan', '--project-root', 'C:\\fixture', '--repository', 'vida', '--project', 'agent=../outside'],
+  ['plan', '--project-root', fixtureRoot, '--repository', 'vida', '--project', 'agent=packages/agent', '--approve'],
+  ['inspect', '--project-root', fixtureRoot, '--repository', 'vida'],
+  ['plan', '--project-root', fixtureRoot, '--repository', 'vida', '--project', 'agent=../outside'],
   ['plan', '--project-root', 'relative', '--repository', 'vida', '--project', 'agent=.'],
 ]) {
   test(`clean-init parser rejects ambiguous or unowned CLI fields (${JSON.stringify(args)})`, () => {
@@ -70,7 +72,7 @@ for (const args of [
 }
 
 test('clean-init executor-model option is scoped to plan/apply with the supported scalar grammar', () => {
-  const root = 'C:\\fixture';
+  const root = fixtureRoot;
   const operationId = '00000000-0000-4000-8000-000000000001';
   const binding = 'a'.repeat(64);
   const pending = 'b'.repeat(64);

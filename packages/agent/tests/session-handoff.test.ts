@@ -245,8 +245,7 @@ describe('advisory session agent handoff', () => {
       context,
     );
     const reseal = (candidate: SessionWorkflowHandoff): SessionWorkflowHandoff => {
-      const { digest, ...body } = candidate;
-      void digest;
+      const { digest: _digest, ...body } = candidate;
       return { ...body, digest: canonicalJsonDigest(body) };
     };
     const schema = { ...state };

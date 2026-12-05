@@ -22,11 +22,13 @@ import {
   retainFailedWorkspaceDatabaseClose,
   retryPendingWorkspaceDatabaseCloses,
   workspaceDatabaseFileIdentity,
+  withWorkspaceDatabaseClose,
 } from './workspace-database-raw.js';
 
 export { STORAGE_ADMISSION_GATE_FILE };
 const gateRelative = '.vida/' + STORAGE_ADMISSION_GATE_FILE;
 const gateLabel = 'project storage admission';
+const sqliteSidecars = ['-wal', '-shm', '-journal'] as const;
 const gateSchema = 'VidaStorageAdmission/v1';
 const busyTimeoutMs = 250;
 const gateSql =
@@ -49,7 +51,7 @@ function requireAdmission(value: unknown, message: string): asserts value {
 
 function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAccess>): void {
   const observation = repositoryReadOnlyObservation(access);
-  for (const suffix of ['-wal', '-shm', '-journal'])
+  for (const suffix of sqliteSidecars)
     requireAdmission(!observation.fileExists(gateRelative + suffix, gateLabel), 'gate sidecar is present: ' + suffix);
 }
 
@@ -309,13 +311,23 @@ function assertLeaseOwner(admission: StorageReadAdmission, root: string, relativ
   assertGateIdentity(root, state.gateIdentity);
 }
 
-/** Hold a real SQLite SHARED lock for the full lifetime of one associated source connection. */
-export function acquireStorageReadAdmission(root: string, workspaceId: string, relative: string): StorageReadAdmission {
+function acquireStorageReadAdmissionForGate(
+  root: string,
+  workspaceId: string,
+  relative: string,
+  mode: 'initialize' | 'existing',
+): StorageReadAdmission {
   assertSupportedArguments(root, workspaceId);
   assertWorkspaceDatabaseRelativePath(relative);
-  retryPendingWorkspaceDatabaseCloses();
-  ensureGate(root, workspaceId);
+  if (mode === 'initialize') {
+    retryPendingWorkspaceDatabaseCloses();
+    ensureGate(root, workspaceId);
+  } else {
+    const observation = repositoryReadOnlyObservation(requireSafeRepositoryAccess(root));
+    requireAdmission(observation.fileExists(gateRelative, gateLabel), 'existing storage gate is unavailable');
+  }
   const identity = gateIdentity(root);
+  requireAdmission(identity.size > 0n, 'existing storage gate is empty');
   const database = openGate(root, true);
   try {
     database.exec('BEGIN DEFERRED');
@@ -355,6 +367,33 @@ export function acquireStorageReadAdmission(root: string, workspaceId: string, r
     }
     throw error;
   }
+}
+
+/** Hold a real SQLite SHARED lock for the full lifetime of one associated source connection. */
+export function acquireStorageReadAdmission(root: string, workspaceId: string, relative: string): StorageReadAdmission {
+  return acquireStorageReadAdmissionForGate(root, workspaceId, relative, 'initialize');
+}
+
+/** Hold an existing gate while a read-only observation validates a private copy. */
+export function withWorkspaceDatabaseReadAdmission<T>(
+  root: string,
+  workspaceId: string,
+  relative: string,
+  observe: () => T,
+): T {
+  const admission = acquireStorageReadAdmissionForGate(root, workspaceId, relative, 'existing');
+  return withWorkspaceDatabaseClose(
+    admission,
+    () => {
+      assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(requireSafeRepositoryAccess(root)));
+      assertLeaseOwner(admission, root, relative, workspaceId);
+      const result = observe();
+      assertLeaseOwner(admission, root, relative, workspaceId);
+      return result;
+    },
+    (lease) => lease.close(),
+    'workspace SQLite observation and admission close failed',
+  );
 }
 
 function bindWorkspaceStorageAdmission(
@@ -406,6 +445,36 @@ export function closeWorkspaceDatabaseWithAdmission(database: Database): void {
   }
 }
 
+/** Observe a fresh workspace without creating a database or initializing its storage gate. */
+export function observeMissingWorkspaceDatabase(
+  root: string,
+  relative: string,
+  workspaceId: string,
+  validate: () => undefined,
+): boolean {
+  assertSupportedArguments(root, workspaceId);
+  assertWorkspaceDatabaseRelativePath(relative);
+  const access = requireSafeRepositoryAccess(root);
+  const observation = repositoryReadOnlyObservation(access);
+  if (observation.fileExists(relative, 'workspace database inspection')) return false;
+  const observe = () => {
+    validate();
+    if (observation.fileExists(relative, 'workspace database inspection')) return false;
+    for (const suffix of sqliteSidecars)
+      requireAdmission(
+        !observation.fileExists(relative + suffix, 'workspace database sidecar inspection'),
+        'workspace database is absent with retained sidecar: ' + suffix,
+      );
+    return true;
+  };
+  const observeWithGate = () => withWorkspaceDatabaseReadAdmission(root, workspaceId, relative, observe);
+  if (observation.fileExists(gateRelative, gateLabel)) return observeWithGate();
+  assertNoGateSidecars(access);
+  assertConsumerCleanInitializationInactive(observation);
+  const missing = observe();
+  return observation.fileExists(gateRelative, gateLabel) ? observeWithGate() : missing;
+}
+
 /** Acquire before the existing-only source open, with paired cleanup on any open/validation error. */
 export function openAdmittedWorkspaceDatabase(
   root: string,
@@ -414,6 +483,7 @@ export function openAdmittedWorkspaceDatabase(
   readonly: boolean,
   safeIntegers = false,
   validateBeforeOpen?: () => undefined,
+  admissionMode: 'initialize' | 'existing' = 'initialize',
 ): Database {
   assertSupportedArguments(root, workspaceId, readonly, safeIntegers);
   assertWorkspaceDatabaseRelativePath(relative);
@@ -423,6 +493,7 @@ export function openAdmittedWorkspaceDatabase(
     relative,
     (capture) => openUnadmittedWorkspaceDatabase(root, relative, readonly, safeIntegers, capture),
     validateBeforeOpen,
+    admissionMode,
   );
 }
 
@@ -450,11 +521,12 @@ export function openDatabaseWithStorageAdmission<T extends Database>(
   relative: string,
   open: (capture: (database: T) => void) => T,
   validateBeforeOpen?: () => undefined,
+  admissionMode: 'initialize' | 'existing' = 'initialize',
 ): T {
   assertSupportedArguments(root, workspaceId);
   assertWorkspaceDatabaseRelativePath(relative);
   requireAdmission(typeof open === 'function', 'database opener callback is required');
-  const admission = acquireStorageReadAdmission(root, workspaceId, relative);
+  const admission = acquireStorageReadAdmissionForGate(root, workspaceId, relative, admissionMode);
   try {
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(requireSafeRepositoryAccess(root)));
     if (validateBeforeOpen !== undefined) {

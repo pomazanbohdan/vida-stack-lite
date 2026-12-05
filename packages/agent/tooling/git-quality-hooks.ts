@@ -1,6 +1,19 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { functionInventory as sharedFunctionInventory } from './function-inventory.js';
@@ -13,6 +26,7 @@ export { runReleaseSourceAssurance };
 type SyncResult = SpawnSyncReturns<string>;
 type Environment = Record<string, string | undefined>;
 type StagedEntry = { oid: string | undefined; mode: string | undefined };
+type FileCapture = readonly [file: string, contents: Buffer];
 type FunctionComplexityInventory = Map<string, number>;
 type CrapFunctionRow = {
   file: string;
@@ -137,6 +151,74 @@ function parsePushRefRow(row: string): { localObject: string; remoteObject: stri
   return { localObject, remoteObject };
 }
 
+function plainTextPaths(attributes: string): Set<string> {
+  const fields = attributes.split('\0');
+  if (fields.pop() !== '' || fields.length % 3 !== 0) throw new Error('Invalid Git attribute output.');
+  const text = new Set<string>();
+  const lf = new Set<string>();
+  const other = new Set<string>();
+  for (let index = 0; index < fields.length; index += 3) {
+    const [file, attribute, value] = fields.slice(index, index + 3);
+    if (!file || !attribute || value === undefined) throw new Error('Invalid Git attribute output.');
+    if (attribute === 'text' && (value === 'auto' || value === 'set')) text.add(file);
+    else if (attribute === 'eol' && value === 'lf') lf.add(file);
+    else other.add(file);
+  }
+  return new Set([...lf].filter((file) => text.has(file) && !other.has(file)));
+}
+
+function hashCapturedBlobs(root: string, tempRoot: string, captures: FileCapture[]): Map<string, string> {
+  const directory = mkdtempSync(path.join(tempRoot, 'vida-git-blobs-'));
+  const written: string[] = [];
+  try {
+    // Numbered files let Git hash the captured buffers without reopening the worktree.
+    for (const [, contents] of captures) {
+      const file = path.join(directory, String(written.length));
+      const descriptor = openSync(file, 'wx', 0o600);
+      written.push(file);
+      try {
+        writeFileSync(descriptor, contents);
+      } finally {
+        closeSync(descriptor);
+      }
+    }
+    const input = written.map((file) => file.split(path.sep).join('/')).join('\n') + '\n';
+    const oids = git(root, ['hash-object', '--no-filters', '--stdin-paths'], input).trim().split(/\r?\n/u);
+    if (oids.length !== captures.length) throw new Error('Invalid Git blob hash count.');
+    const hashes = new Map<string, string>();
+    for (const [index, [file, contents]] of captures.entries()) {
+      const copy = written[index];
+      const oid = oids[index];
+      if (!copy || !oid || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid)) throw new Error('Invalid Git blob hash.');
+      if (!readFileSync(copy).equals(contents)) throw new Error(`Captured Git input changed: ${file}`);
+      hashes.set(file, oid);
+    }
+    return hashes;
+  } finally {
+    for (const file of written) unlinkSync(file);
+    rmdirSync(directory);
+  }
+}
+
+function batchPlainTextHashes(root: string, tree: string, captures: FileCapture[]) {
+  const candidates = captures.filter(([file, contents]) => !file.endsWith('.gitattributes') && !contents.includes(13));
+  if (candidates.length < 2) return undefined;
+  const args = ['--attr-source=' + tree, 'check-attr', '--all', '--stdin', '-z'];
+  const input = candidates.map(([file]) => file).join('\0') + '\0';
+  const attributes = git(root, args, input);
+  const plain = plainTextPaths(attributes);
+  const selected = candidates.filter(([file]) => plain.has(file));
+  if (selected.length < 2) return undefined;
+  const tempRoot = realpathSync(tmpdir());
+  if (/[\r\n]/u.test(tempRoot)) return undefined;
+  return {
+    hashes: hashCapturedBlobs(root, tempRoot, selected),
+    verifyAttributes() {
+      if (git(root, args, input) !== attributes) throw new Error('Git attributes changed after validation.');
+    },
+  };
+}
+
 export function stableInputs(root: string, push = false): string {
   const changed = nul(git(root, ['diff', '--name-only', '-z'])).filter(maintained);
   const unknown = nul(git(root, ['ls-files', '--others', '--exclude-standard', '-z'])).filter(maintained);
@@ -148,13 +230,12 @@ export function stableInputs(root: string, push = false): string {
   const files = nul(git(root, ['ls-files', '-z']))
     .filter(maintained)
     .sort();
-  const bytes: Array<[string, string]> = files.map((file) => {
+  const bytes = files.map((file): FileCapture => {
     const absolute = path.join(root, file);
-    if (!existsSync(absolute)) throw new Error(`Checked input is missing: ${file}`);
-    if (!lstatSync(absolute).isFile() || lstatSync(absolute).isSymbolicLink())
-      throw new Error(`Checked input is not a regular file: ${file}`);
-    const entry: [string, string] = [file, readFileSync(absolute).toString('base64')];
-    return entry;
+    const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    if (!stat) throw new Error(`Checked input is missing: ${file}`);
+    if (!stat.isFile()) throw new Error(`Checked input is not a regular file: ${file}`);
+    return [file, readFileSync(absolute)];
   });
   const index = git(root, ['ls-files', '--stage', '-z']);
   const attributes = git(root, ['write-tree']).trim();
@@ -164,18 +245,22 @@ export function stableInputs(root: string, push = false): string {
   );
   const expected = indexObjects(index),
     objects: Array<[string, string]> = [];
+  const batch = batchPlainTextHashes(root, attributes, ordered);
   for (const [file, contents] of ordered) {
-    const oid = git(
-      root,
-      ['--attr-source=' + attributes, 'hash-object', '--path=' + file, '--stdin'],
-      Buffer.from(contents, 'base64'),
-    ).trim();
+    const oid =
+      batch?.hashes.get(file) ??
+      git(root, ['--attr-source=' + attributes, 'hash-object', '--path=' + file, '--stdin'], contents).trim();
     if (expected.get(file)?.oid !== oid)
       throw new Error('Staged bytes or mode changed after validation; commit denied.');
     objects.push([file, oid]);
   }
+  batch?.verifyAttributes();
   verifyStagedObjects(root, objects, index);
-  return JSON.stringify([git(root, ['rev-parse', 'HEAD']), index, bytes]);
+  return JSON.stringify([
+    git(root, ['rev-parse', 'HEAD']),
+    index,
+    bytes.map(([file, contents]) => [file, contents.toString('base64')]),
+  ]);
 }
 
 function environment(pkg: string): Environment {

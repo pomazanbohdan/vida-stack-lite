@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-11-26.
+Owner: repository maintainers. Updated: 2026-12-05.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -9,7 +9,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 | Контур | Записів | Перша робота |
 | --- | ---: | --- |
-| [Agent](#agent) | 18 | Довести виправлення профілів і Runtime Task 6 до перевіреного запуску |
+| [Agent](#agent) | 18 | Кваліфікувати поставку WorkItem і провести приймання Runtime Task 6 |
 | [Powers](#powers) | 14 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
 | [Plugin](#plugin) | 0 | Перевіряти Codex у контурі, який змінює його інтеграцію або поставку |
 | Разом | 32 | Кожен заголовок задачі рахується один раз |
@@ -30,15 +30,11 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 #### Runtime Task 6 — профілі, поставка і звичайна задача
 
-**P0 · v0.1.24 встановлено, профілі застосовано.** Злиття `3fc287fa` містить 15 перевірених файлів Agent. Наступний етап — звичайна задача на чинному Host із доказами фактичного запуску Terra і Devin. [PR #17](https://github.com/pomazanbohdan/vida-stack-lite/pull/17) · [Докази поставки](#current-delivery-state) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+**P0 · Перевірено WorkItem у Source, native-поставка відкрита.** [Стан поставки](#current-delivery-state) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
 
-1. Завершено інтеграцію Agent Source. Штатний Windows pre-push дав 123 проходження, Linux Source assurance — 219 проходжень і один пропуск.
-2. Завершено обидві native збірки, release assurance та публікацію v0.1.24 для commit `085f5704`. [CI attempt 2](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909/attempts/2)
-3. Завершено оновлення через Windows-інсталятор. Перевірено версію, digest, ефективний PATH і незмінність YAML під час оновлення.
-4. Завершено звільнення простроченого YAML owner через штатний CAS. Work перейшов 8 → 9, Ledger 256 → 257. Journal 20 зберіг digest. Точний повтор підтвердив той самий результат.
-5. Завершено прив’язку receipt і окремий config apply. YAML містить Terra 6.1 `xhigh` для writer та Devin SWE-2 Flash Medium для двох валідаторів. Точний resume повернув `applied` і той самий SHA-256.
-6. Через актуальний встановлений runtime видати свіжу звичайну Agent-задачу. Зберегти фактичні native launch, writer, validation, test, delivery та потрібні recovery reports.
-7. Звірити решту матриці Task 6 з чинними доказами і зафіксувати технічний результат. Користувацьке Runtime acceptance записати за окремим спостереженням користувача.
+1. Прив’язати release assurance до точного кандидата, кваліфікувати пару native-артефактів і підтвердити встановлення за версією, SHA-256 і ресурсами.
+2. Через поставлений Runtime видати свіжу звичайну Agent-задачу. Зберегти фактичні запуски writer і погоджених валідаторів, результати тестів, доставки та відновлення.
+3. Закрити матрицю робочих операцій, перерваного відновлення та перевірок якості. Записати користувацьке Runtime acceptance за окремим спостереженням користувача.
 
 #### Host maintenance — Work-read і recovery guards
 
@@ -321,13 +317,13 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 ## Current delivery cycle
 
-Current actions and dependencies are in the [active task list](#active-task-list). This section retains delivery evidence and the established operating decision.
+The [active task list](#active-task-list) owns current actions and dependencies.
 
 Follow [one task per runtime-first delivery cycle](decisions/work-items/runtime-first-development.md).
 
 ### Retained Bun 1.4.5 delivery evidence
 
-During the v0.1.21 baseline, inspection of
+On installed runtime 0.1.21, inspection of
 `agent-bun-145-20261120-r2`, attempt 1, returned Work 8, Ledger 146 and
 Journal 19 with an expired lease, no pending actions and no recovery route.
 The Source repair passed 11 focused cases, including ordinary live suspension
@@ -414,8 +410,7 @@ Retained runtime-model status and evidence. The [active task list](#active-task-
 
 The approved full model is active in this repository. Delivered runtime
 0.1.20 completed the historical Host-present adoption and public
-init reconciliation. The installed runtime is v0.1.21. Repository prefix
-is VIDA; products are agent/AGENT,
+init reconciliation. The repository prefix is VIDA. Products are agent/AGENT,
 codex/CODEX and powers/POWERS. The explicit local plugin-to-codex map is applied.
 The unchanged model values are in
 [the approved setup model](decisions/configuration/project-config.proposed.yaml).
@@ -425,13 +420,90 @@ The filename remains stable for existing references.
 | --- | --- | --- |
 | [Task 3, clean-init effect owner](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) | Delivered; C3 and R17/R18/R19 corrections included in current runtime | Retained local release-journal closeout and wider fault/recovery qualification; no repeat implementation. |
 | [Task 4, config/context adoption and Codex identity](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity) | Delivered; approved product model is active in the real repository as unified `AgentRuntimeConfig/v1` | Numeric, full-suite and wider recovery qualification remain open. |
-| [Task 5, interactive init/config/help and package parity](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity) | Delivered; fresh native init/configure/refusal/resume consumer passes | Physical TTY/SIGINT and wider qualification remain open. |
-| [Task 6, full-model qualification and repository adoption](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery) | Real repository adoption and public init reconciliation completed on 0.1.20 | Complete the wider work-operation, interrupted-recovery and numeric matrices; user Runtime acceptance remains unproved. |
+| [Task 5, interactive init/config/help and package parity](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity) | Delivered. Private v0.1.29 artifacts passed interactive `init` and `configure plan` on Linux PTY and Windows ConPTY, including Ctrl+C and no-TTY refusal. | Wider qualification on the delivered release remains open. |
+| [Task 6, full-model qualification and repository adoption](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery) | Repository adoption and public init reconciliation completed on 0.1.20. The paired candidate passed SDK build, replay, adoption, configuration and staging checks on both platforms. Initialized handoff passed on Source commit `94fc1c03` with Bun 1.4.5. The Linux test took 26.3 s and the Windows supervisor recorded 105.1 s within the 120 s watchdog. The [Windows build timing record](installation.md#windows-build-timing) covers standalone compilation. | Continue functional qualification on the exact delivery commit. Qualify and install the paired native release, finish the work-operation, interrupted-recovery and numeric checks, and record attributable user acceptance. |
 
 The [implementation plan](plans/runtime-project-model.md) describes these same
 tasks. Continue still-current work through the updated installed runtime with
 fresh admission and current configuration bindings; old ownership disposal
 grants no successor rights. Do not repeat completed implementation or init.
+
+LocalWorkItem creation refuses a missing owned items directory before
+reserving a journal. An owned store with no operation journals requires
+reconciliation before inspection reports readiness or a new operation reserves
+a journal. Inspection and reservation check that every record has a creation
+journal, including the current pending creation during counter recovery. A
+lost journal fences exact create retry even when other history remains.
+Recovery requires the persisted store owner to match.
+Only a pending create in the reserved phase can advance an exact counter
+reservation. A completed or publishing create refuses an equal or lower
+counter before writing it. Before advancing a pending reservation, recovery
+checks that the target record is absent or matches the journal postimage. It
+reads the target again before proceeding with publication. Explicit root
+storage uses the existing repository directory.
+
+On Bun 1.4.5, the Linux matrix recorded 32 passes and five failures. All five
+failed cases passed in fresh isolated runs, with the test updated to recognize
+the Linux `ENOTDIR` response for a no-follow directory open. Windows passed
+all seven focused counter, recovery and root-storage cases. Its two-product
+case reached the 15 s deadline. The retained second store has its owner and
+lock with the counter absent. The journal digest correction then passed
+all 13 Linux recovery cases and six focused Windows controls. The receipts
+and original outcomes are in `.agent/work/task6-workitem-counter-20261203/WORK.md`.
+
+First WorkItem creation now persists its reservation before writing the owner
+and counter. The first counter write reserves number 1. Exact recovery can
+finish an interrupted initialization from the recorded reservation. Linux
+passed all 15 recovery cases and six store controls on Bun 1.4.5. Windows
+passed five initialization, recovery and root-storage controls. The
+reordered-journal control still reached its 15 s limit and retained a
+publishing journal with its record and index. The earlier two-product
+timeout predates the initialization journal. Both fixtures remain available
+for reconciliation.
+
+WorkItem creation and recovery now reserve a number through the same path.
+Creation verifies the persisted journal against the prepared operation,
+then checks the exact counter bytes used to select the number. Journal or
+counter drift leaves the pending operation available for reconciliation and
+preserves the observed counter, records and index.
+
+WorkItem recovery also checks that the journal postimage matches its
+recorded request before attempting an effect. It derives a create from the
+request and reserved identity. When a mutation's preimage is still present,
+recovery derives the replacement from the request and that preimage.
+
+On Bun 1.4.5, Linux passed all 17 recovery tests and five store controls.
+Windows passed both new drift tests and both counter-interruption controls.
+The Linux two-product control exceeded its 15 s limit. The grouped run
+published both records. The fresh isolated run retained a pending
+publication for reconciliation. Both outcomes are recorded in
+`.agent/work/task6-workitem-counter-20261203/WORK.md`.
+
+Explicit WorkItem recovery captures the repository access and validated
+product model before taking the store lock. WorkItem mutations derive the
+owner and storage paths from that same model validation.
+Linux passed all 12 store cases and 15 of 17 grouped recovery cases. The
+two recovery cases that exceeded their limits passed separately within
+the same limits. Windows passed both binding and exact-retry controls.
+
+WorkItem inspection, mutation and recovery validate the journal's encoded
+filename and publication state. Only a reserved operation can publish a
+missing record or replace a record preimage. If a completed operation's
+record has returned to its prior bytes, recovery requires reconciliation.
+On Bun 1.4.5, Linux passed 20 recovery cases and 12 store cases. Windows
+passed the three refusal cases and the reserved-create recovery case.
+
+WorkItem history retry derives the index from one inventory that matches
+the verified record bytes. Pending operations recheck the record after
+index publication before marking the journal applied. Recovery checks
+the record again after journal publication before reporting success.
+On Bun 1.4.5, Linux passed 21 recovery cases and 12 store cases. Windows
+passed controls for record drift, completed history retry and recovery
+after derived index publication.
+
+New WorkItem mutations compare the target's raw bytes with the same
+inventory that supplied the mutation inputs. Drift before reservation
+requires reconciliation and preserves the edited record.
 
 ## Execution catalog architecture
 
@@ -604,7 +676,43 @@ local vertical slice and its own decision.
 
 ## Current delivery state
 
-The published and installed Windows runtime is [v0.1.24](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.24), built from `085f570426c219f6b5222b943009fc0b5799a8be`. CI attempt 2 passed assurance, both native builds, publication and external Linux installation. Attempt 1 left a matching empty draft, which was reconciled before retry. The Windows installer receipt confirms SHA-256 `d97ca04fc9128194766d3255738dbdc93a04e9d3a50e2fbbc2e2d33f3589c59a` and complete cleanup. Attributable Runtime acceptance remains open. Local receipts are in `.agent/work/p0-task6-profile-rebind-20261126/`. [Delivery CI](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909/attempts/2)
+The retained release readback verified v0.1.28 and its nine published assets.
+The tag resolves to `555bb9f5e3d900901266f906d946c9e4fa8892d9`.
+[GitHub release](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.28) ·
+[Source commit](https://github.com/pomazanbohdan/vida-stack-lite/commit/555bb9f5e3d900901266f906d946c9e4fa8892d9)
+
+The effective Windows executable reports runtime 0.1.28 and matches the
+published Windows asset SHA-256
+`b77104e5cdda7a4275077c839f8b21791431513abfca8e026282abf29d94fcf6`.
+The readback is recorded in
+`.agent/work/task6-workitem-counter-20261203/task6-current-delivery-readback-20261204.json`.
+
+The 0.1.29 Source candidate exposes the [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
+over the existing product store. Public `init` supplies the repository and product
+binding. The command uses the existing journal for changes and recovery. Source
+`38a2ae5f` passed six Windows recovery cases and 64 WorkItem tests in WSL.
+The exact receipts are indexed in `.agent/work/task6-workitem-counter-20261203/WORK.md`.
+Native delivery, numeric qualification and attributable Runtime acceptance remain open.
+
+### Retained v0.1.24 delivery and profile evidence
+
+[Release v0.1.24](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.24)
+binds Source `085f570426c219f6b5222b943009fc0b5799a8be`. CI attempt 2 passed assurance,
+both native builds, publication and external Linux installation. Attempt 1 left
+a matching empty draft that was reconciled before retry. The Windows installer
+receipt confirms SHA-256 `d97ca04fc9128194766d3255738dbdc93a04e9d3a50e2fbbc2e2d33f3589c59a`,
+the effective PATH, complete cleanup and preservation of the YAML during update.
+The [merged Agent Source](https://github.com/pomazanbohdan/vida-stack-lite/pull/17)
+at `3fc287fa` contained 15 checked files. Windows pre-push passed 123 checks.
+Linux assurance passed 219 checks with one skip.
+
+The expired YAML owner was released through CAS. Work advanced from 8 to 9,
+Ledger advanced from 256 to 257, and Journal 20 retained its digest. Exact
+retry returned the same result. A separate configuration apply bound the
+receipt and selected Terra 6.1 `xhigh` for the writer and Devin SWE-2 Flash
+Medium for two validators. Exact resume returned `applied` with the same hash.
+Local receipts are in `.agent/work/p0-task6-profile-rebind-20261126/`.
+[Delivery CI](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909/attempts/2)
 
 ### Retained v0.1.23 delivery evidence
 
@@ -612,7 +720,7 @@ The v0.1.23 tag resolves to [Source `7a1b67a7`](https://github.com/pomazanbohdan
 
 ### Retained v0.1.21 delivery evidence
 
-The earlier runtime was
+The earlier delivery published and installed
 [v0.1.21](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.21),
 Source [8a4947a7](https://github.com/pomazanbohdan/vida-stack-lite/commit/8a4947a72ef0e385f8d4e0b661fea9c3a2c73541).
 [CI44425055346](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/44425055346)
@@ -712,11 +820,27 @@ on a warm cache only — see
 `.agent/work/installer-qualification-v0.1.20-20261117/WORK.md`. A separate
 v0.1.20 cold-cache run is observed in `COLD-CACHE-PROOF.md` in the same
 directory: Luna's narrow PASS carries a raw subprocess environment snapshot
-gap. Offline resource discovery and Windows rollback through the maintained
-installer owner remain open; the installer has no isolation mode, so mutating
-install/update/rollback/uninstall cases stay unexercised. Reuse matching
-Task 6 evidence for shared scenarios. Preserve ambiguous installer/process
-effects for their reconciliation owner.
+gap. A v0.1.28 Windows AppContainer run published 27 embedded resources and
+then failed when it resolved its executable path. The Source correction
+passed cold and warm offline instruction lookup and rejected a same-length
+cache change using the verified executable's pinned Bun. See
+`.agent/work/task6-windows-native-20261203/WORK.md#offline-windows-resource-discovery`.
+
+The private v0.1.29 Windows x64 executable from `8a9f0661` resolved instructions
+on a cold cache and on warm reuse in a zero-capability AppContainer. It used an
+empty PATH and an unrelated working directory. A same-length cache change was
+refused and preserved. The same executable's `install --check` stopped while
+preparing a child Bun process. Source commit `4ec5f915` runs the read-only
+check inside the dispatcher and passed in the AppContainer. Repeat that check
+on the next qualified Windows executable. The receipts are recorded in
+`.agent/work/task6-workitem-counter-20261203/WORK.md#qualify-offline-windows-discovery-and-repair-install-check`.
+
+The Windows rollback correction restores hash-matching originals after a
+partial executable or receipt replacement. Source checks on PowerShell 5.1
+and 7 verified replacement states and preserved conflicts for reconciliation.
+Full native install, update, rollback and uninstall qualification remains
+open in an isolated Windows environment. Reuse matching Task 6 evidence for
+shared scenarios. Preserve ambiguous effects for their reconciliation owner.
 
 Completion: each claimed recovery/offline path has attributable native evidence.
 

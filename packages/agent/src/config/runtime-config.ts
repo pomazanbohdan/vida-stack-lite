@@ -9,6 +9,7 @@ import { Composer, CST, Parser, isAlias, type Document } from 'yaml';
 import {
   repositoryReadOnlyObservation,
   requireSafeRepositoryAccess,
+  SafeRepositoryLockContentionError,
   type SafeRepositoryAccess,
   type SafeRepositoryObservation,
 } from './safe-repository-access.js';
@@ -1095,10 +1096,19 @@ function assertAgentReferences(config: AgentRuntimeConfig): void {
   assertCondition(profiles.researcher?.model === 'gpt-6-luna', 'researcher model must be gpt-6-luna');
   ['researcher', 'web-researcher', 'codebase-mapper'].forEach((id) => {
     const profile = profiles[id];
-    assertCondition(Boolean(profile), 'research profile ' + id + ' must use gpt-6-luna/xhigh/fast');
-    assertCondition(profile?.model === 'gpt-6-luna', 'research profile ' + id + ' must use gpt-6-luna/xhigh/fast');
-    assertCondition(profile?.reasoning === 'xhigh', 'research profile ' + id + ' must use gpt-6-luna/xhigh/fast');
-    assertCondition(profile?.execution_mode === 'fast', 'research profile ' + id + ' must use gpt-6-luna/xhigh/fast');
+    assertCondition(Boolean(profile), 'research profile ' + id + ' must use gpt-6-luna/xhigh-or-max/fast');
+    assertCondition(
+      profile?.model === 'gpt-6-luna',
+      'research profile ' + id + ' must use gpt-6-luna/xhigh-or-max/fast',
+    );
+    assertCondition(
+      profile?.reasoning === 'xhigh' || profile?.reasoning === 'max',
+      'research profile ' + id + ' must use gpt-6-luna/xhigh-or-max/fast',
+    );
+    assertCondition(
+      profile?.execution_mode === 'fast',
+      'research profile ' + id + ' must use gpt-6-luna/xhigh-or-max/fast',
+    );
     assertCondition(profile?.mutation_scope === 'none', 'research profile ' + id + ' must be read-only');
   });
 }
@@ -1861,7 +1871,9 @@ function loadRuntimeConfigForSelectedSource(repositoryRoot: string): AgentRuntim
 
 /** Consumer configuration owns the pending slot; only valid legacy init intents pass. */
 export function assertConsumerConfigurationInactive(access: SafeRepositoryAccess | SafeRepositoryObservation): void {
-  if (!access.fileExists(RUNTIME_INITIALIZATION_PENDING_PATH, 'pending initialization intent')) return;
+  const label = 'pending initialization intent';
+  const pending = readIdleConfigSlot(access, (view) => view.fileExists(RUNTIME_INITIALIZATION_PENDING_PATH, label));
+  if (!pending) return;
   const bytes = access.readBytes(RUNTIME_INITIALIZATION_PENDING_PATH, 'pending initialization intent');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   assertCondition(Buffer.from(text, 'utf8').equals(bytes), 'pending initialization intent UTF-8 differs');
@@ -1888,23 +1900,29 @@ function readRuntimeConfigSnapshot(
   readonly source_digest: string;
 } {
   assertConsumerConfigurationInactive(access);
-  const selection = selectRuntimeConfigurationSource(access);
+  const projectFiles = cached ? warmProjectFiles(access) : access;
+  const selection = selectRuntimeConfigurationSource(access, projectFiles);
   const source = selection.source;
   const loaded =
     source === CONFIG_FILE
       ? readLegacyRuntimeConfiguration(access, root, cached)
-      : readProjectRuntimeConfiguration(access, root, selection, cached);
-  const config = choose(
-    cacheMatches(cached, loaded.source_digest),
-    () => (cached as CachedConfig).config,
-    () => loaded.config,
-  );
+      : readProjectRuntimeConfiguration(projectFiles, root, selection, cached);
   assertConsumerConfigurationInactive(access);
   assertCondition(
-    recheckRuntimeConfigurationSelection(access, selection),
+    recheckRuntimeConfigurationSelection(access, selection, projectFiles),
     'runtime configuration source changed during its read.',
   );
-  return { config, source, source_digest: loaded.source_digest };
+  return { ...loaded, source };
+}
+
+type ProjectConfigurationFiles = Pick<SafeRepositoryObservation, 'repository_root' | 'readText' | 'readBytes'>;
+
+function warmProjectFiles(access: SafeRepositoryAccess | SafeRepositoryObservation): ProjectConfigurationFiles {
+  return {
+    repository_root: access.repository_root,
+    readText: (target, label) => readIdleConfigSlot(access, (view) => view.readText(target, label)),
+    readBytes: (target, label) => readIdleConfigSlot(access, (view) => view.readBytes(target, label)),
+  };
 }
 
 interface RuntimeConfigurationSelection {
@@ -1977,6 +1995,7 @@ function hasProjectUpgradeOutputEvidence(access: SafeRepositoryAccess | SafeRepo
 
 function selectRuntimeConfigurationSource(
   access: SafeRepositoryAccess | SafeRepositoryObservation,
+  files: ProjectConfigurationFiles = access,
 ): RuntimeConfigurationSelection {
   if (!observedProjectPathExists(access, PROJECT_ACTIVATION_PATH, 'project activation')) {
     assertCondition(
@@ -1986,10 +2005,10 @@ function selectRuntimeConfigurationSource(
     return { source: CONFIG_FILE };
   }
   assertProjectConfigurationBundleCapability();
-  const activationBytes = access.readText(PROJECT_ACTIVATION_PATH, 'project activation');
+  const activationBytes = files.readText(PROJECT_ACTIVATION_PATH, 'project activation');
   const activation = validateProjectActivation(JSON.parse(activationBytes) as unknown);
   const historyPath = projectUpgradeHistoryPath(activation.operation_id);
-  const historyBytes = access.readText(historyPath, 'completed project upgrade history');
+  const historyBytes = files.readText(historyPath, 'completed project upgrade history');
   const outputs = assertCompletedProjectActivationHistory(
     historyBytes,
     activationBytes,
@@ -2013,6 +2032,7 @@ function selectedRuntimeConfigurationSource(access: SafeRepositoryAccess): Runti
 function recheckRuntimeConfigurationSelection(
   access: SafeRepositoryAccess | SafeRepositoryObservation,
   selection: RuntimeConfigurationSelection,
+  files: ProjectConfigurationFiles,
 ): boolean {
   if (selection.source === CONFIG_FILE)
     return (
@@ -2020,8 +2040,8 @@ function recheckRuntimeConfigurationSelection(
       !hasProjectUpgradeOutputEvidence(access)
     );
   return (
-    access.readText(PROJECT_ACTIVATION_PATH, 'project activation') === selection.activation_bytes &&
-    access.readText(selection.history_path!, 'completed project upgrade history') === selection.history_bytes
+    files.readText(PROJECT_ACTIVATION_PATH, 'project activation') === selection.activation_bytes &&
+    files.readText(selection.history_path!, 'completed project upgrade history') === selection.history_bytes
   );
 }
 
@@ -2034,18 +2054,39 @@ function readLegacyRuntimeConfiguration(
   readonly config: AgentRuntimeConfig;
 } {
   const target = resolveConfigPath(root, CONFIG_FILE, 'runtime config');
-  const raw = access.readText(target, 'runtime config');
-  const sourceDigest = CONFIG_FILE + ':' + createHash('sha256').update(raw, 'utf8').digest('hex');
+  const capture = (view: SafeRepositoryAccess | SafeRepositoryObservation) => view.readBytes(target, 'runtime config');
+  const bytes = cached ? readIdleConfigSlot(access, capture) : capture(access);
+  const sourceDigest = CONFIG_FILE + ':' + createHash('sha256').update(bytes).digest('hex');
   return {
     source_digest: sourceDigest,
     config: cacheMatches(cached, sourceDigest)
       ? cached!.config
-      : validateRuntimeConfigWithAccess(parseRuntimeConfigDocument(raw), root, CONFIG_FILE, access),
+      : validateRuntimeConfigWithAccess(parseRuntimeConfigDocument(bytes.toString('utf8')), root, CONFIG_FILE, access),
   };
 }
 
-function readProjectRuntimeConfiguration(
+function readIdleConfigSlot<T>(
   access: SafeRepositoryAccess | SafeRepositoryObservation,
+  read: (view: SafeRepositoryAccess | SafeRepositoryObservation) => T,
+): T {
+  if (
+    !('withExclusiveLock' in access) ||
+    !access.observeFileExists ||
+    !access.observeListFiles ||
+    !access.readVerifiedCaptureBytes
+  )
+    return read(access);
+  try {
+    return read(repositoryReadOnlyObservation(access));
+  } catch (error) {
+    // Keep the ordinary reader responsible for lock contention and abandoned-owner recovery.
+    if (!(error instanceof SafeRepositoryLockContentionError)) throw error;
+    return read(access);
+  }
+}
+
+function readProjectRuntimeConfiguration(
+  access: ProjectConfigurationFiles,
   root: string,
   selection: RuntimeConfigurationSelection,
   cached: CachedConfig | undefined,
@@ -2101,7 +2142,7 @@ function assertProjectInputIdentity(
 }
 
 function assertProjectOutputClosure(
-  access: SafeRepositoryAccess | SafeRepositoryObservation,
+  access: Pick<ProjectConfigurationFiles, 'readBytes'>,
   outputs: readonly ProjectActivationOutput[],
   preparedArtifacts: ReturnType<typeof validateProjectInitializationReceipt>['prepared_artifacts'],
 ): void {

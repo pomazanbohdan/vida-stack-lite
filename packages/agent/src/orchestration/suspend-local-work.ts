@@ -87,12 +87,17 @@ export type CompletedSourceWorkflowSuspensionInput = SuspensionInput & {
 export type TerminalOwnerSuspensionInput = SuspensionInput & {
   readonly config: AgentRuntimeConfig;
   readonly expectedMaintenanceGeneration: number;
-  readonly kind: 'corrective_source_frontier' | 'observed_terminal_readonly' | 'completed_source_workflow';
+  readonly kind:
+    | 'corrective_source_frontier'
+    | 'observed_terminal_readonly'
+    | 'completed_source_workflow'
+    | 'ordinary_completed_writer_failed_test';
   readonly engineSnapshot?: SessionBridgeSnapshot;
   readonly ownerTicketId: string;
   readonly ownerClaimId: string;
   readonly ownerGeneration: number;
   readonly terminalIssue?: { readonly action_id: string; readonly issue_id: string };
+  readonly verifiedCurrentSource?: ScopedSourceSnapshot;
 };
 
 type TerminalOwnerCoreBinding = {
@@ -102,6 +107,7 @@ type TerminalOwnerCoreBinding = {
   readonly ownerClaimId: string;
   readonly ownerGeneration: number;
   readonly correctiveExecution?: CorrectiveExecution;
+  readonly verifiedCurrentSource?: ScopedSourceSnapshot;
 };
 
 /** Release one exact terminal owner after the public caller has reread its bound evidence. */
@@ -148,6 +154,8 @@ function releaseTerminalOwner(
   let correctiveExecution: CorrectiveExecution | undefined;
   if (input.kind === 'corrective_source_frontier') {
     correctiveExecution = requireCorrectiveTerminalFrontier(input, work, items);
+  } else if (input.kind === 'ordinary_completed_writer_failed_test') {
+    requireOrdinaryFailedTest(input, work, current.host);
   } else if (input.kind === 'observed_terminal_readonly') {
     requireObservedTerminalReadonly(input, work, items);
   } else {
@@ -175,7 +183,120 @@ function releaseTerminalOwner(
     ownerClaimId: input.ownerClaimId,
     ownerGeneration: input.ownerGeneration,
     ...(correctiveExecution ? { correctiveExecution } : {}),
+    ...(input.kind === 'ordinary_completed_writer_failed_test'
+      ? { verifiedCurrentSource: input.verifiedCurrentSource }
+      : {}),
   });
+}
+
+function requireOrdinaryFailedTest(
+  input: TerminalOwnerSuspensionInput,
+  work: WorkState,
+  host: HostStateSnapshot,
+): void {
+  const state = input.journal.state,
+    { observed, inert } = settledSessionItems(state),
+    tester = state.items[0],
+    source = input.verifiedCurrentSource;
+  requireSuspension(
+    input.journal.resume_status === 'ready_to_resume' &&
+      state.step_id !== null &&
+      state.items.length === 1 &&
+      tester &&
+      tester.issue_id &&
+      tester.observation &&
+      tester.observation.status === 'reported_failed' &&
+      input.terminalIssue?.action_id === tester.request.action_id &&
+      input.terminalIssue.issue_id === tester.issue_id &&
+      !state.corrective_execution &&
+      work.lifecycle.assurance.correction_count === 0 &&
+      inert.length === 0 &&
+      state.source_scope &&
+      source &&
+      runtimeConfigDigest(loadRuntimeConfig(input.documentationContext.repository_root)) ===
+        work.binding.config_digest &&
+      work.execution.assignment_attempts.length === 1 &&
+      work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
+    'ordinary failed tester frontier, configuration or Source effects differ',
+  );
+  compareScopedSourceSnapshots(state.source_scope, source);
+  const stage = input.config.workflows[work.binding.workflow_id]?.stages.find(
+    (entry) => entry.id === tester.request.stage_id,
+  );
+  const assignment = stage?.assignments[tester.request.assignment_index],
+    profile = assignment && input.config.agents.profiles[assignment.profile],
+    tools = profile && input.config.agents.tool_policies[profile.tools_policy],
+    engine = input.engineSnapshot;
+  requireSuspension(
+    stage?.kind === 'test' &&
+      stage.assignments.length === 1 &&
+      assignment?.role === tester.request.role &&
+      profile?.mutation_scope === 'none' &&
+      tools?.source_write === false &&
+      engine?.run_id === state.run_id &&
+      engine.status === 'suspended' &&
+      engine.step_id === state.step_id &&
+      engine.requests.length === 1 &&
+      canonicalJsonDigest(engine.requests[0]) === canonicalJsonDigest(tester.request) &&
+      parseObservedTesterVerdict(tester.observation).status === 'fail' &&
+      observed.length > 1 &&
+      observed.at(-1) === tester &&
+      new Set(observed.map((item) => item.request.action_id)).size === observed.length &&
+      observed.every(
+        (item) =>
+          item.issue_id !== null &&
+          item.observation !== null &&
+          !item.research_activation &&
+          !item.research_normalization &&
+          !item.request.corrective_execution &&
+          item.request.run_id === state.run_id &&
+          item.request.workflow_id === work.binding.workflow_id &&
+          item.request.config_digest === work.binding.config_digest &&
+          item.request.scope_digest === work.binding.work_source_revision &&
+          item.observation.action_id === item.request.action_id &&
+          item.observation.issue_id === item.issue_id &&
+          item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
+      ),
+    'ordinary failed tester action or observation differs',
+  );
+  const predecessors = observed.filter((item) => item !== tester);
+  requireSuspension(
+    canonicalJsonDigest(engine.observations) === canonicalJsonDigest(predecessors.map((item) => item.observation)),
+    'ordinary failed tester engine observations differ from the completed journal',
+  );
+  const kinds = predecessors.map((item) => completedWorkflowItemKind(input, work, item));
+  requireSuspension(
+    !tester.host_reservation &&
+      kinds.filter((kind) => kind === 'develop').length === 1 &&
+      kinds.includes('validate-code') &&
+      !kinds.includes('test') &&
+      !kinds.includes('deliver') &&
+      predecessors.filter((item) => item.host_reservation).length === 1,
+    'ordinary failed tester predecessors differ',
+  );
+  if (work.lease) {
+    const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
+    requireSuspension(
+      ticket?.expires_at &&
+        Date.parse(ticket.expires_at) <= Date.now() &&
+        host.ledger?.tickets.filter((entry) => entry.work_id === input.identity.work_id && entry.status === 'active')
+          .length === 1 &&
+        host.ledger.claims.filter((entry) => entry.work_id === input.identity.work_id && entry.status === 'active')
+          .length === 1 &&
+        sameCoordinationStrings(ticket.exclusive_resources, [`execution:${input.identity.work_id}`]),
+      'ordinary failed tester requires the exact expired execution ticket',
+    );
+    requireSuspension(
+      input.store.snapshotHistoricalTaskSourceSources({
+        identity: input.identity,
+        threadId: input.nativeSessionHandle,
+        canonicalHostRoot: input.documentationContext.repository_root,
+        paths: source.entries.map((entry) => entry.path),
+        attempt: state.attempt,
+      }).digest === source.digest,
+      'ordinary failed tester current Source differs from inspected binding',
+    );
+  }
 }
 
 function requireCorrectiveTerminalFrontier(
@@ -1475,6 +1596,20 @@ function suspendLocalWorkCore(
       provenance: terminalSynthesisCapture.provenance,
     });
     return result.snapshot;
+  }
+  if (terminalOwner?.kind === 'ordinary_completed_writer_failed_test') {
+    const source = terminalOwner.verifiedCurrentSource;
+    requireSuspension(
+      source &&
+        store.snapshotHistoricalTaskSourceSources({
+          identity,
+          threadId: nativeSessionHandle,
+          canonicalHostRoot: documentationContext.repository_root,
+          paths: source.entries.map((entry) => entry.path),
+          attempt: journal.state.attempt,
+        }).digest === source.digest,
+      'ordinary failed tester current Source changed before CAS',
+    );
   }
   return store.compareAndSwapHostState(stateChange);
 }

@@ -1,12 +1,5 @@
 #!/usr/bin/env bun
 import path from 'node:path';
-import {
-  applyConsumerCleanInitialization,
-  inspectConsumerCleanInitialization,
-  planConsumerCleanInitialization,
-  retireConsumerCleanInitialization,
-  resumeConsumerCleanInitialization,
-} from './consumer-clean-initialization-operation.ts';
 import { projectMappings as validateProjectMappings } from './project-mapping-contract.ts';
 
 type Parsed =
@@ -134,6 +127,13 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
 
 export async function cleanInitializationResult(args: readonly string[]): Promise<unknown> {
   const parsed = cleanInitializationArguments(args);
+  const {
+    applyConsumerCleanInitialization,
+    inspectConsumerCleanInitialization,
+    planConsumerCleanInitialization,
+    retireConsumerCleanInitialization,
+    resumeConsumerCleanInitialization,
+  } = await import('./consumer-clean-initialization-operation.ts');
   if (parsed.mode === 'inspect') return inspectConsumerCleanInitialization(parsed.projectRoot);
   if (parsed.mode === 'plan')
     return planConsumerCleanInitialization({
@@ -177,7 +177,11 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
 
 if (import.meta.main) {
   try {
-    process.stdout.write(`${JSON.stringify(await cleanInitializationResult(process.argv.slice(2)))}\n`);
+    const args = process.argv.slice(2);
+    if (args[0] === '--help') {
+      const { cliMetadataResult } = await import('./cli-metadata.ts');
+      process.stdout.write(`${JSON.stringify(cliMetadataResult(['clean-init', ...args], {}))}\n`);
+    } else process.stdout.write(`${JSON.stringify(await cleanInitializationResult(args))}\n`);
   } catch (error) {
     process.stderr.write(
       `${JSON.stringify({ schema: 'VidaAgentCommandResult/v1', status: 'blocked', message: error instanceof Error ? error.message : 'Unknown clean-init error' })}\n`,

@@ -20,6 +20,7 @@ import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import {
+  capturedRuntimeConfigurationBinding,
   loadRuntimeConfig,
   runtimeConfigDigest,
   runtimePackageAccess,
@@ -33,9 +34,14 @@ import {
   type WorkIdentity,
 } from '../../src/host-state.ts';
 import { loadProjectContext, loadProjectSetContext } from '../../src/config/project-context.ts';
+import {
+  PROJECT_CONFIGURATION_PATHS,
+  PROJECT_INITIALIZATION_PATH,
+  PROJECT_WORKSPACE_DATABASE_PATH,
+} from '../../src/config/project-paths.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.ts';
-import { makeFreshRepository } from '../helpers/project-upgrade-fixture.ts';
+import { completeProjectUpgradeFixture, makeFreshRepository } from '../helpers/project-upgrade-fixture.ts';
 import { configuredTestContext } from '../configured-context.ts';
 import { expectAsyncReturned, expectReturned, rejectionReason } from '../helpers/expect-rejection.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
@@ -88,6 +94,7 @@ import {
   MastraSessionLedger,
   mastraLedgerStatus,
   PersistentSessionHandoffStore,
+  configuredHostPreOpenValidator,
   openConfiguredMastraSessionLedger,
   openConfiguredSessionHandoffStore,
   sessionHandoffDatabasePath,
@@ -2272,6 +2279,36 @@ async function freshMultiProjectApprovalSetup(kind: 'source' | 'tasksource') {
   };
 }
 
+test('configured Host pre-open verifies the active project receipt bytes', async () => {
+  const root = await makeFreshRepository('handoff-active-project-preopen-');
+  let completed = false;
+  try {
+    await completeProjectUpgradeFixture(root);
+    const config = loadRuntimeConfig(root);
+    const receiptPath = path.join(root, PROJECT_INITIALIZATION_PATH);
+    const databasePath = path.join(root, PROJECT_WORKSPACE_DATABASE_PATH);
+    const [receipt, database] = await Promise.all([readFile(receiptPath), readFile(databasePath)]);
+    const binding = capturedRuntimeConfigurationBinding(config);
+    const validate = configuredHostPreOpenValidator(root, config);
+
+    expect(binding.source).toBe(PROJECT_CONFIGURATION_PATHS.project);
+    expect(validate()).toBeUndefined();
+    await writeFile(receiptPath, Buffer.concat([receipt, Buffer.from('\n')]));
+    const drifted = capturedRuntimeConfigurationBinding(loadRuntimeConfig(root));
+    expect(drifted.source).toBe(binding.source);
+    expect(drifted.source_digest).not.toBe(binding.source_digest);
+    expect(validate).toThrow('runtime configuration source changed before Host open');
+
+    await writeFile(receiptPath, receipt);
+    expect(validate()).toBeUndefined();
+    expect(await readFile(databasePath)).toEqual(database);
+    completed = true;
+  } finally {
+    if (completed) await rm(root, { recursive: true, force: true });
+    else console.info('Retained project pre-open fixture: ' + root);
+  }
+});
+
 test('configured source approval reaches the fresh multi-project refusal without writes', async () => {
   caseDeadline = performance.now() + 5_000;
   const {
@@ -3781,7 +3818,7 @@ test('configured TaskSource proposal binds real admitted policy evidence before 
         request_id: request.request_id,
       });
       expect(issued.action.command_argv).toEqual([
-        ['-C', fixture.root, 'worktree', 'add', '--branch', 'codex/fixture-configured-policy', request.source_root],
+        ['-C', fixture.root, 'worktree', 'add', '-b', 'codex/fixture-configured-policy', request.source_root],
       ]);
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(journal);
       const pendingTaskSource = initialSourceHostDatabase(fixture).query<Record<string, unknown>, [string, string]>(
@@ -5327,8 +5364,7 @@ test('native research normalization reserves only the observed plan and survives
                 )
                 .get(host.workspaceId, fixture.identity.work_id, 1);
             const beforeRow = row();
-            const { digest, ...body } = plan;
-            void digest;
+            const { digest: _digest, ...body } = plan;
             const wrongBody = { ...body, observation_digest: '0'.repeat(64) };
             expect(() =>
               ledger.reserveResearchNormalization(fixture.identity.work_id, 1, journal.version, request.action_id, {

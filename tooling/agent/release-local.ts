@@ -1,6 +1,7 @@
 // No compiler or typed-lint run has qualified this draft.
 import {
   releaseState,
+  decodeReleaseStateBytes,
   saveReleaseState as save,
   releaseDirectory as directory,
   releaseJournalFile as journalFile,
@@ -8,6 +9,7 @@ import {
   withReleaseAdmission,
   withReleaseRepairLocks,
   releaseJSON,
+  readSelectedTarball,
   selectedTarball,
   packedDistribution,
   assertReleaseRetargetSettled,
@@ -16,8 +18,11 @@ import {
   releasePath,
   releaseRelative,
   readReleaseBytes,
+  readUniquePublicationQualification,
+  isPreparedReleaseSourceStatus,
   releaseSourceInputs,
   assertCommittedReleaseAncestry,
+  type CommittedReleaseEvidence,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 export {
   withReleaseAdmission,
@@ -46,23 +51,33 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
 import { sdkCompatibilityManifest } from '../../packages/agent/tooling/pack-sdk.ts';
+import { verifyArchiveCompression } from '../../packages/agent/tooling/bun-pack-metadata.ts';
 import { ownedDirectoryIdentity, removeOwnedDirectory } from '../../packages/agent/tooling/owned-staging.ts';
+import {
+  finishWorkspaceDatabaseClose,
+  withWorkspaceDatabaseClose,
+  withWorkspaceDatabaseCloseAsync,
+} from '../../packages/agent/src/config/workspace-database-raw.js';
 import { checkManifest, readPin } from '../../packages/agent/bin/bun.ts';
 
 import {
   readNativeRetargetCandidate,
+  readCompletedPublicationRetargetBeforeimage,
   verifyCompletedReleaseRetargetHandoff,
 } from '../../packages/agent/bin/repair-release-retarget.ts';
 import { assertNativeDeliveryEvidenceRepairSettled } from '../../packages/agent/bin/repair-native-delivery-evidence.ts';
 import {
   readConfirmedCIDeliveryFormation,
+  verifyRetainedCIDeliveryFormation,
   readNativePairSelection,
   openNativePairCommittedSource,
+  readNativePairCommittedEvidence,
   recheckNativePairSelection,
   validateCIDeliveryRequest,
   type ObservedCISdkPack,
@@ -74,6 +89,7 @@ import {
 import { requireSafeRepositoryAccess } from '../../packages/agent/src/config/safe-repository-access.ts';
 import {
   committedReleaseRecipe,
+  prepareCommittedSourceSuccessor,
   publishCommittedReleasePreparation,
   publishReleasePreparation,
   readCommittedReleaseRecipe,
@@ -82,11 +98,17 @@ import {
 } from '../../packages/agent/bin/release-preparation.ts';
 import type { AgentTarModule } from '../../packages/agent/tooling/release-dependency-types.js';
 
+type NativePairProofSource = {
+  sourceRoot?: string;
+  committedSource?: CommittedReleaseEvidence;
+  recheck?(): void;
+  release(): void;
+};
 type ReleaseFormation = ReturnType<typeof readConfirmedCIDeliveryFormation>;
 type PublishedBaseline = Awaited<ReturnType<typeof import('./release-github-publication.ts').observePublishedRelease>>;
 const readReleaseFormation: (root: string) => ReleaseFormation = readConfirmedCIDeliveryFormation;
 
-const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
+const repositoryRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const childCapabilityEnvironmentKey = 'VIDA_RELEASE_CHILD_CAPABILITY';
 const idPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
 /** @param {unknown} value @returns {string} */
@@ -419,6 +441,7 @@ type RunCommandOptions = {
 type InstalledTreeOptions = {
   distribution?: 'native' | 'npm';
   expectedManifestBytes?: Buffer | undefined;
+  publishedMembers?: ReadonlyMap<string, { size: number; sha256: string }> | undefined;
 };
 type NativeInstallationPaths = { installed_root: string; prefix: string; path_command: string };
 type PriorPublishedAsset = { path: string; bytes: number; sha256: string };
@@ -701,13 +724,6 @@ function releaseEvidenceDigest(
   );
 }
 
-/** @param {unknown} value @returns {value is 'awaiting_assurance' | 'qualified' | 'packing' | 'installing'} */
-function isPreparedReleaseSourceStatus(
-  value: unknown,
-): value is 'awaiting_assurance' | 'qualified' | 'packing' | 'installing' {
-  return value === 'awaiting_assurance' || value === 'qualified' || value === 'packing' || value === 'installing';
-}
-
 /** @param {ReleaseJournalState} state @returns {ReleaseJournalState} */
 function preparedRunningReleaseImage(state: ReleaseJournalState): ReleaseJournalState {
   if (state.status !== 'running') return state;
@@ -744,25 +760,256 @@ function assertInstalledReleaseState(state: ReleaseJournalState): asserts state 
 }
 
 /** @param {string} root @param {ReleaseJournalState} state */
-function verifyInstalledReleaseReceipt(root: string, state: ReleaseJournalState) {
-  assertInstalledReleaseState(state);
-  const metadata = parseReleasePackMetadata(state.pack_metadata);
-  const archive = selectedTarball(metadata, path.join(root, '.tmp/releases', state.operation_id), state.version);
-  const archiveDigest = sha(readFileSync(archive));
-  if (archiveDigest !== state.tarball_sha256)
-    throw new Error('Same-operation archive receipt differs; preserve UNKNOWN.');
-  verifyInstalledTree(root, metadata, state.installed_root);
-  const asset = nativeAsset(root, metadata, state.operation_id);
-  nativePath(state.prefix);
-  const commandInfo = lstatSync(state.path_command);
+function readSelectedArchiveDigest(metadata: unknown, folder: string, version: string) {
+  const archive = readSelectedTarball(metadata, folder, version);
+  return { path: archive.path, sha256: sha(archive.bytes) };
+}
+
+function verifyOrdinaryInstallBinding(root: string, state: ReleaseJournalState) {
+  const basis = state.install_basis;
+  if (!basis || basis.mode !== 'ordinary') throw Error('Ordinary install basis missing.');
   if (
-    !commandInfo.isFile() ||
-    commandInfo.isSymbolicLink() ||
-    commandInfo.nlink !== 1 ||
-    sha(readFileSync(state.path_command)) !== asset.sha256
+    existsSync(
+      releasePath(root, `.agent/work/agent-local-release/${state.operation_id}/publication-qualification`, true),
+    )
   )
-    throw new Error('Same-operation installed command receipt differs; preserve UNKNOWN.');
-  return { archive_digest: archiveDigest, command_digest: asset.sha256 };
+    throw Error('Ordinary install conflicts with publication custody; preserve UNKNOWN.');
+  const bytes = readReleaseBytes(
+    root,
+    `.agent/work/agent-local-release/${state.operation_id}/ordinary-install-admission.json`,
+  );
+  const admission: unknown = parseJson(bytes.toString('utf8'));
+  if (
+    sha(bytes) !== basis.admission_sha256 ||
+    !isRecord(admission) ||
+    !bytes.equals(Buffer.from(releaseJSON(admission))) ||
+    Object.keys(admission).sort().join() !==
+      ['schema', 'operation_id', 'version', 'source_binding', 'candidate_sha256', 'formation'].sort().join() ||
+    admission.schema !== 'VidaOrdinaryInstallAdmission/v1' ||
+    admission.operation_id !== state.operation_id ||
+    admission.version !== state.version ||
+    admission.source_binding !== state.source_binding ||
+    admission.candidate_sha256 !== basis.candidate_sha256 ||
+    state.tarball_sha256 !== basis.candidate_sha256 ||
+    !isRecord(admission.formation)
+  )
+    throw Error('Ordinary install admission differs; preserve UNKNOWN.');
+  const formation = verifyRetainedCIDeliveryFormation(root, admission.formation);
+  if (
+    formation.operation_id !== state.operation_id ||
+    formation.version !== state.version ||
+    formation.source_binding !== state.source_binding
+  )
+    throw Error('Ordinary install formation differs; preserve UNKNOWN.');
+  const metadata = parseReleasePackMetadata(state.pack_metadata);
+  const archive = readSelectedArchiveDigest(
+    metadata,
+    path.join(root, '.tmp/releases', state.operation_id),
+    state.version,
+  );
+  if (
+    archive.sha256 !== basis.candidate_sha256 ||
+    json(releaseState(journalFile(root, state.operation_id)).install_basis) !== json(basis) ||
+    existsSync(
+      releasePath(root, `.agent/work/agent-local-release/${state.operation_id}/publication-qualification`, true),
+    ) ||
+    !readReleaseBytes(
+      root,
+      `.agent/work/agent-local-release/${state.operation_id}/ordinary-install-admission.json`,
+    ).equals(bytes)
+  )
+    throw Error('Ordinary install candidate or admission changed; preserve UNKNOWN.');
+  return { mode: 'ordinary' as const, basis_digest: basis.digest };
+}
+/** Bind paired native installation to retained qualification before any install effect. */
+function readPairedNativeInstallProof(root: string, operation: string, sourceProvider?: () => NativePairProofSource) {
+  const state = releaseState(journalFile(root, operation));
+  const basis = state.install_basis;
+  if (!basis) return null;
+  if (basis.mode === 'ordinary') return { binding: verifyOrdinaryInstallBinding(root, state), candidate: null };
+  const qualificationPath = `.agent/work/agent-local-release/${operation}/publication-qualification`;
+  const retargetPlan = `.agent/work/agent-local-release/${operation}/retarget/plan.json`;
+  const retargetState = `.agent/work/agent-local-release/${operation}/retarget/state.json`;
+  const hasQualification = existsSync(releasePath(root, qualificationPath, true));
+  const hasRetargetPlan = existsSync(releasePath(root, retargetPlan, true));
+  if (!hasRetargetPlan && existsSync(releasePath(root, retargetState, true)))
+    throw Error('Retarget attribution missing; preserve UNKNOWN.');
+  if (!hasQualification) throw Error('Qualified installation custody missing; preserve UNKNOWN.');
+  if (hasRetargetPlan) {
+    const beforePlan = readReleaseBytes(root, retargetPlan);
+    assertReleaseRetargetSettled(root, operation);
+    if (!readReleaseBytes(root, retargetPlan).equals(beforePlan))
+      throw Error('Retarget attribution changed; preserve UNKNOWN.');
+  }
+  const formedPath = '.agent/work/agent-local-release/formed.json';
+  if (!existsSync(releasePath(root, formedPath, true))) throw Error('Qualified paired formation missing.');
+  const raw: unknown = parseJson(readReleaseBytes(root, formedPath).toString('utf8'));
+  if (isRecord(raw) && raw.schema === 'VidaLocalReleaseFormation/v1')
+    throw Error('Qualified paired formation differs.');
+  const formed = verifyRetainedCIDeliveryFormation(root, raw);
+  if (formed.schema !== 'VidaLocalReleaseFormation/v2' || formed.operation_id !== operation)
+    throw Error('Paired formation operation differs.');
+  const qualification = readUniquePublicationQualification(root, operation);
+  if (qualification.intent_sha256 !== basis.intent_sha256 || qualification.formation_digest !== basis.formation_digest)
+    throw Error('Qualified install basis differs; preserve UNKNOWN.');
+  const target = process.platform === 'win32' ? 'bun-windows-x64' : process.platform === 'linux' ? 'bun-linux-x64' : '';
+  const row = qualification.producers.find((item) => item.target === target);
+  if (!row || state.version !== qualification.version || state.source_binding !== qualification.source_binding)
+    throw Error('Qualified native target or Source differs.');
+  const metadata = parseReleasePackMetadata(state.pack_metadata);
+  if (packedDistribution(metadata) !== 'native') throw Error('Qualified native package required.');
+  if (
+    state.tarball_sha256 !== row.archive_sha256 ||
+    readSelectedArchiveDigest(metadata, path.join(root, '.tmp/releases', operation), state.version).sha256 !==
+      row.archive_sha256
+  )
+    throw Error('Qualified native archive differs.');
+  const sealed = sourceProvider ? sourceProvider() : sealedNativePairSource(root, operation);
+  return withWorkspaceDatabaseClose(
+    sealed,
+    () => {
+      if (sourceProvider) {
+        sealed.recheck?.();
+        assertQualifiedInstaller(sealed, qualification);
+      }
+      const candidate = readNativeRetargetCandidate({
+        root,
+        operation,
+        published: true,
+        sourceRoot: sealed.sourceRoot,
+        committedSource: sealed.committedSource,
+      });
+      if (sourceProvider) sealed.recheck?.();
+      if (
+        json({
+          target: candidate.manifest.target,
+          manifest: candidate.manifest_sha256,
+          archive: candidate.archive_sha256,
+          version: candidate.version,
+          source: candidate.source_binding,
+          metadata: candidate.pack_metadata,
+        }) !==
+        json({
+          target,
+          manifest: row.manifest_sha256,
+          archive: row.archive_sha256,
+          version: qualification.version,
+          source: qualification.source_binding,
+          metadata,
+        })
+      )
+        throw Error('Qualified native manifest or target differs.');
+      const binding = {
+        mode: 'publication' as const,
+        basis_digest: basis.digest,
+        qualification_digest: qualification.digest,
+        target,
+        request_id: row.request_id,
+        run_id: row.run_id,
+        run_attempt: row.run_attempt,
+        artifact_id: row.artifact_id,
+        manifest_sha256: row.manifest_sha256,
+        archive_sha256: row.archive_sha256,
+        executable_sha256: candidate.asset.sha256,
+        executable_bytes: candidate.asset.bytes,
+      };
+      return { binding, candidate };
+    },
+    (source) => source.release(),
+    'Native install proof and Source cleanup failed.',
+  );
+}
+function assertQualifiedInstaller(
+  sealed: NativePairProofSource,
+  qualification: ReturnType<typeof readUniquePublicationQualification>,
+): void {
+  const { sourceRoot, committedSource } = sealed;
+  if (!sourceRoot && !committedSource) return;
+  const linux = qualification.producers.find((item) => item.target === 'bun-linux-x64');
+  const digest = sourceRoot
+    ? sha(readReleaseBytes(sourceRoot, 'install/install.sh', 1024 * 1024))
+    : committedSource?.linuxInstallerSha256;
+  if (!linux || digest === undefined || digest !== linux.installer_sha256)
+    throw Error('Committed native installer differs from qualification; preserve UNKNOWN.');
+}
+
+export function verifyPairedNativeInstallBinding(root: string, operation: string) {
+  return readPairedNativeInstallProof(root, operation)?.binding ?? null;
+}
+function requireExactInstallProof(
+  root: string,
+  operation: string,
+  state: ReleaseJournalState,
+  sourceProvider?: () => NativePairProofSource,
+) {
+  const proof = readPairedNativeInstallProof(root, operation, sourceProvider);
+  if (state.operation_id !== operation || !proof || proof.binding.basis_digest !== state.install_basis?.digest)
+    throw new Error('Install basis is unavailable or changed; preserve UNKNOWN.');
+  return proof;
+}
+function requireExactInstallBinding(root: string, operation: string, state: ReleaseJournalState) {
+  return requireExactInstallProof(root, operation, state).binding;
+}
+function publishedPayloadMembers(root: string, candidate: NativeRetargetCandidate | null) {
+  if (!candidate) return undefined;
+  const payload = path.dirname(path.dirname(path.dirname(candidate.asset.path)));
+  const prefix = releaseRelative(path.relative(root, payload).replaceAll('\\', '/')) + '/';
+  const members = new Map<string, { size: number; sha256: string }>();
+  for (const entry of candidate.observations) {
+    if (entry.sourceRoot !== undefined || entry.kind === 'directory' || !entry.path.startsWith(prefix)) continue;
+    if (!entry.identity || typeof entry.sha256 !== 'string') throw Error('Published payload observation differs.');
+    const name = entry.path.slice(prefix.length);
+    const member = { size: entry.identity[2], sha256: entry.sha256 };
+    const previous = members.get(name);
+    if (previous && json(previous) !== json(member)) throw Error('Published payload observations conflict.');
+    members.set(name, member);
+  }
+  const files = nativeArchiveFiles(candidate.pack_metadata);
+  if (members.size !== files.length || files.some((file) => members.get(file.path)?.size !== file.size))
+    throw Error('Published payload inventory differs.');
+  return members;
+}
+export function verifyInstalledReleaseReceipt(root: string, state: ReleaseJournalState) {
+  assertInstalledReleaseState(state);
+  const source = retainedNativePairSource(root, state.operation_id);
+  return withWorkspaceDatabaseClose(
+    source,
+    () => {
+      const proof = requireExactInstallProof(root, state.operation_id, state, source.open);
+      const paired = proof.binding;
+      const metadata = parseReleasePackMetadata(state.pack_metadata);
+      const { sha256: archiveDigest } = readSelectedArchiveDigest(
+        metadata,
+        path.join(root, '.tmp/releases', state.operation_id),
+        state.version,
+      );
+      if (archiveDigest !== state.tarball_sha256)
+        throw new Error('Same-operation archive receipt differs; preserve UNKNOWN.');
+      verifyInstalledTree(root, metadata, state.installed_root, {
+        publishedMembers: publishedPayloadMembers(root, proof.candidate),
+      });
+      const asset = proof.candidate?.asset ?? nativeAsset(root, metadata, state.operation_id);
+      nativePath(state.prefix);
+      const commandInfo = lstatSync(state.path_command);
+      if (
+        !commandInfo.isFile() ||
+        commandInfo.isSymbolicLink() ||
+        commandInfo.nlink !== 1 ||
+        sha(readFileSync(state.path_command)) !== asset.sha256 ||
+        (paired.mode === 'publication' &&
+          (paired.executable_sha256 !== asset.sha256 || paired.executable_bytes !== commandInfo.size))
+      )
+        throw new Error('Same-operation installed command receipt differs; preserve UNKNOWN.');
+      if (
+        paired.mode === 'publication' &&
+        json(readPairedNativeInstallProof(root, state.operation_id, source.open)?.binding ?? null) !== json(paired)
+      )
+        throw new Error('Qualified native binding changed during receipt verification; preserve UNKNOWN.');
+      return { archive_digest: archiveDigest, command_digest: asset.sha256 };
+    },
+    (retained) => retained.release(),
+    'Native install receipt and Source cleanup failed.',
+  );
 }
 
 /** @param {string} root @param {string} operation @param {ReleaseJournalState} state @returns {Promise<ServiceOperationProof>} */
@@ -773,8 +1020,11 @@ async function verifyPackAfterimage(
 ): Promise<ServiceOperationProof> {
   const metadata = parseReleasePackMetadata(state.pack_metadata);
   const archiveSha256 = requireString(state.tarball_sha256, 'Same-operation package afterimage has no archive digest.');
-  const archive = selectedTarball(metadata, path.join(root, '.tmp/releases', operation), state.version);
-  const archiveDigest = sha(readFileSync(archive));
+  const { path: archive, sha256: archiveDigest } = readSelectedArchiveDigest(
+    metadata,
+    path.join(root, '.tmp/releases', operation),
+    state.version,
+  );
   if (archiveDigest !== archiveSha256) throw new Error('Same-operation package afterimage differs.');
   const sdkPackage = sealedSdkPackRoot(root, operation, metadata);
   await verifyPackedSources(root, metadata, archive, undefined, operationSdkManifest(root, sdkPackage), sdkPackage);
@@ -807,8 +1057,7 @@ async function verifyInterruptedPack(
   if (!isSuccessfulPackReceipt(prior, expectedArgs, 'Interrupted package command has no exact successful receipt.'))
     throw new Error('Interrupted package command has no exact successful receipt.');
   const metadata = parsePackOutput(prior.stdout);
-  const archive = selectedTarball(metadata, folder, state.version);
-  const archiveDigest = sha(readFileSync(archive));
+  const { path: archive, sha256: archiveDigest } = readSelectedArchiveDigest(metadata, folder, state.version);
   await verifyPackedSources(root, metadata, archive, undefined, operationSdkManifest(root, sdkPackage), sdkPackage);
   const logDigest = sha(readFileSync(log));
   return {
@@ -874,12 +1123,14 @@ async function verifyReleaseWorkerProof(
   operation: string,
   current: ReleaseJournalState,
   journalBytes: Buffer,
+  sourceProvider?: () => NativePairProofSource,
 ): Promise<ServiceOperationProof> {
-  const successfulPath = path.join(root, '.agent/work/agent-local-release/successful.json');
   if (current.status === 'successful') {
-    if (!readFileSync(successfulPath).equals(journalBytes))
+    const pointer = path.join(root, '.agent/work/agent-local-release/successful.json');
+    if (!readFileSync(pointer).equals(journalBytes))
       throw new Error('Successful release pointer differs from its exact operation journal.');
     const installed = verifyInstalledReleaseReceipt(root, current);
+    readReleaseOperationJournal(root, operation, journalBytes);
     return {
       phase: 'terminal',
       evidence_digest: releaseEvidenceDigest(current, installed.archive_digest, installed.command_digest),
@@ -887,10 +1138,30 @@ async function verifyReleaseWorkerProof(
   }
   if (!current.pack_metadata || !current.tarball_sha256)
     throw new Error('No exact same-operation package receipt resolves the worker.');
-  const archive = selectedTarball(current.pack_metadata, path.join(root, '.tmp/releases', operation), current.version);
-  const archiveDigest = sha(readFileSync(archive));
-  if (archiveDigest !== current.tarball_sha256) throw new Error('Same-operation package receipt differs.');
   const packMetadata = parseReleasePackMetadata(current.pack_metadata);
+  if (current.install_basis?.mode === 'publication' && packedDistribution(packMetadata) === 'native') {
+    if (current.install_started === true) {
+      const installed = verifyInstalledReleaseReceipt(root, current);
+      readReleaseOperationJournal(root, operation, journalBytes);
+      return {
+        phase: 'prepared',
+        evidence_digest: releaseEvidenceDigest(current, installed.archive_digest, installed.command_digest),
+      };
+    }
+    const { binding } = requireExactInstallProof(root, operation, current, sourceProvider);
+    if (binding.mode !== 'publication' || binding.archive_sha256 !== current.tarball_sha256)
+      throw new Error('Same-operation package receipt differs.');
+    readReleaseOperationJournal(root, operation, journalBytes);
+    // The native launch replaces the SDK pack worker's PID.
+    const { pid: _packPid, ...prepared } = current;
+    return { phase: 'prepared', evidence_digest: releaseEvidenceDigest(prepared, binding.archive_sha256) };
+  }
+  const { path: archive, sha256: archiveDigest } = readSelectedArchiveDigest(
+    current.pack_metadata,
+    path.join(root, '.tmp/releases', operation),
+    current.version,
+  );
+  if (archiveDigest !== current.tarball_sha256) throw new Error('Same-operation package receipt differs.');
   const sdkPackage = sealedSdkPackRoot(root, operation, packMetadata);
   const expectedManifest = packMetadata[0].files.some((file) => file.path === 'tooling/pack-sdk.ts')
     ? operationSdkManifest(root, sdkPackage)
@@ -903,9 +1174,13 @@ async function verifyReleaseWorkerProof(
       evidence_digest: releaseEvidenceDigest(current, installed.archive_digest, installed.command_digest),
     };
   }
-  if (current.install_started !== true)
-    return { phase: 'prepared', evidence_digest: releaseEvidenceDigest(current, archiveDigest) };
-  throw new Error('No exact same-operation beforeimage, afterimage, or terminal receipt resolves the worker.');
+  return { phase: 'prepared', evidence_digest: releaseEvidenceDigest(current, archiveDigest) };
+}
+
+function readReleaseOperationJournal(root: string, operation: string, expected?: Buffer): Buffer {
+  const bytes = readReleaseBytes(root, `.agent/work/agent-local-release/${operation}/release.json`);
+  if (expected && !bytes.equals(expected)) throw new Error('Same-operation release journal changed; preserve UNKNOWN.');
+  return bytes;
 }
 
 /** @param {string} root @param {string} operation @param {ReleaseWorkerKind} kind @param {ReleaseEvidenceState} state @returns {Promise<ServiceOperationProof>} */
@@ -914,34 +1189,92 @@ async function verifyReleaseOperationProof(
   operation: string,
   kind: ReleaseWorkerKind,
   state: ReleaseEvidenceState,
+  handoff?: {
+    journal: Buffer;
+    source: () => NativePairProofSource;
+  },
 ): Promise<ServiceOperationProof> {
-  const journalPath = journalFile(root, operation);
-  const journalBytes = readFileSync(journalPath);
-  const current = releaseState(journalPath);
+  const journalBytes = readReleaseOperationJournal(root, operation, handoff?.journal);
+  const current = decodeReleaseStateBytes(journalBytes);
   if (current.operation_id !== operation || current.version !== state.version)
     throw new Error('Same-operation release journal identity differs; preserve UNKNOWN.');
+  if (
+    kind === 'release-worker' &&
+    Array.isArray(state.pack_metadata) &&
+    packedDistribution(state.pack_metadata) === 'native' &&
+    json(current.install_basis) !== json(state.install_basis)
+  )
+    throw new Error('Install basis is unavailable or changed; preserve UNKNOWN.');
   const workerImage = preparedRunningReleaseImage(current);
   if (workerImage.status === 'awaiting_assurance' && !Array.isArray(workerImage.pack_metadata))
     return assertInitialPackImage(root, operation, workerImage);
   return kind === 'release-pack-worker'
     ? verifyPackWorkerProof(root, operation, workerImage)
-    : verifyReleaseWorkerProof(root, operation, workerImage, journalBytes);
+    : verifyReleaseWorkerProof(root, operation, workerImage, journalBytes, handoff?.source);
 }
 
 /** Sealed native-pair operations read retarget Source from the committed selection, never live WIP. */
-function sealedNativePairSource(
-  root: string,
-  operation: string,
-): {
-  sourceRoot?: string;
-  recheck?(): void;
-  release(): void;
-} {
+function sealedNativePairSource(root: string, operation: string): NativePairProofSource {
   const context = readNativePairSelection(root, operation, 'historical');
   if (!context) return { release: () => {} };
   return {
     ...openNativePairCommittedSource(root, context),
     recheck: () => recheckNativePairSelection(root, operation, context, 'historical'),
+  };
+}
+
+/** Reuse an owned committed tree within one installed receipt. */
+function retainedNativePairSource(root: string, operation: string) {
+  let held: ReturnType<typeof sealedNativePairSource> | undefined;
+  let installer: { identity: string; bytes: Buffer } | undefined;
+  const captureInstaller = (sourceRoot: string) => {
+    const file = releasePath(sourceRoot, 'install/install.sh');
+    const identity = (info: Stats) => {
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)
+        throw Error('Committed native installer is unsafe; preserve UNKNOWN.');
+      return json([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, info.nlink]);
+    };
+    const before = identity(lstatSync(file));
+    const bytes = readReleaseBytes(sourceRoot, 'install/install.sh');
+    if (identity(lstatSync(releasePath(sourceRoot, 'install/install.sh'))) !== before)
+      throw Error('Committed native installer changed; preserve UNKNOWN.');
+    return { identity: before, bytes };
+  };
+  return {
+    open: () => {
+      if (!held) {
+        const opened = sealedNativePairSource(root, operation);
+        if (!opened.sourceRoot) return opened;
+        held = opened;
+        installer = captureInstaller(opened.sourceRoot);
+      }
+      const retained = held;
+      const sourceRoot = retained.sourceRoot;
+      if (!sourceRoot) throw Error('Committed native Source is unavailable; preserve UNKNOWN.');
+      return {
+        sourceRoot,
+        recheck() {
+          retained.recheck?.();
+          const current = captureInstaller(sourceRoot);
+          if (!installer || current.identity !== installer.identity || !current.bytes.equals(installer.bytes))
+            throw Error('Committed native installer changed; preserve UNKNOWN.');
+        },
+        release() {},
+      };
+    },
+    release() {
+      held?.release();
+    },
+  };
+}
+
+function readSealedNativePairEvidence(root: string, operation: string): NativePairProofSource {
+  const context = readNativePairSelection(root, operation, 'historical');
+  if (!context) return { release() {} };
+  return {
+    committedSource: readNativePairCommittedEvidence(root, context),
+    recheck: () => recheckNativePairSelection(root, operation, context, 'historical'),
+    release() {},
   };
 }
 
@@ -954,12 +1287,15 @@ function sealedSdkPackRoot(root: string, operation: string, metadata?: ReleasePa
   if (metadata && packedDistribution(metadata) !== 'npm') return undefined;
   const sealed = openSealedSdkPack(root, operation, path.join(root, '.tmp/releases', operation));
   if (!sealed) return undefined;
-  try {
-    verifyRetainedSdkPackage(sealed, sealed.sdkPackage, path.join(root, 'packages/agent/node_modules'));
-    return sealed.sdkPackage;
-  } finally {
-    sealed.release();
-  }
+  return withWorkspaceDatabaseClose(
+    sealed,
+    () => {
+      verifyRetainedSdkPackage(sealed, sealed.sdkPackage, path.join(root, 'packages/agent/node_modules'));
+      return sealed.sdkPackage;
+    },
+    (source) => source.release(),
+    'SDK compatibility proof and Source cleanup failed.',
+  );
 }
 
 /** @param {string} root @param {string|undefined} sdkPackage @returns {Buffer} */
@@ -993,27 +1329,32 @@ function sealedManifestName(root: string, prepared: { operation_id: string; vers
 }
 
 /** @param {string} root @param {string} operation @param {ServiceOperationCustody} prior @returns {Promise<RetargetHandoffProof | null>} */
-async function verifyRetargetHandoffProof(
+export async function verifyRetargetHandoffProof(
   root: string,
   operation: string,
   prior: ServiceOperationCustody,
 ): Promise<RetargetHandoffProof | null> {
-  const sealed = sealedNativePairSource(root, operation);
-  let handoff: Awaited<ReturnType<typeof verifyCompletedReleaseRetargetHandoff>>;
-  try {
-    handoff = await verifyCompletedReleaseRetargetHandoff({ root, operation, sourceRoot: sealed.sourceRoot });
-    sealed.recheck?.();
-  } finally {
-    sealed.release();
-  }
+  rejectStaleTerminalPackProof(root, operation, prior);
+  const sealed = readSealedNativePairEvidence(root, operation);
+  const handoff = await verifyCompletedReleaseRetargetHandoff({
+    root,
+    operation,
+    committedSource: sealed.committedSource,
+  });
+  sealed.recheck?.();
   if (!handoff) return null;
   const custodyPrior = requirePresentValue(prior, 'Retarget custody lineage is unavailable; preserve UNKNOWN.');
   assertRetargetHandoffIdentity(handoff, operation);
-  assertRetargetHandoffLineage(handoff, custodyPrior);
-  const previousDigest = releaseEvidenceDigest(handoff.previous, handoff.previous_archive_sha256);
+  const previousDigest = retargetPreviousEvidenceDigest(root, operation, handoff);
+  assertRetargetHandoffLineage(handoff, custodyPrior, previousDigest);
   assertRetargetPackOwnerEvidence(custodyPrior, previousDigest);
-  const current = await verifyReleaseOperationProof(root, operation, 'release-worker', handoff.current);
+  const journal = Buffer.from(releaseJSON(handoff.current));
+  const current = await verifyReleaseOperationProof(root, operation, 'release-worker', handoff.current, {
+    journal,
+    source: () => sealed,
+  });
   sealed.recheck?.();
+  readReleaseOperationJournal(root, operation, journal);
   if (current.phase !== 'prepared') throw new Error('Retargeted native release is not a prepared install image.');
   return {
     phase: 'prepared',
@@ -1035,13 +1376,101 @@ function assertRetargetHandoffIdentity(handoff: ReleaseRetargetHandoff, operatio
 }
 
 /** @param {ReleaseRetargetHandoff} handoff @param {ServiceOperationCustody} prior */
-function assertRetargetHandoffLineage(handoff: ReleaseRetargetHandoff, prior: ServiceOperationCustody) {
-  const previousDigest = releaseEvidenceDigest(handoff.previous, handoff.previous_archive_sha256);
+function assertRetargetHandoffLineage(
+  handoff: ReleaseRetargetHandoff,
+  prior: ServiceOperationCustody,
+  previousDigest: string,
+) {
   if (
     (prior?.handoff_digest != null && prior.handoff_digest !== handoff.plan_digest) ||
     (prior?.handoff_from_evidence_digest != null && prior.handoff_from_evidence_digest !== previousDigest)
   )
     throw new Error('Same-operation native retarget custody differs; preserve UNKNOWN.');
+}
+
+function retargetPreviousEvidenceDigest(
+  root: string,
+  operation: string,
+  handoff: Pick<ReleaseRetargetHandoff, 'previous' | 'previous_archive_sha256'>,
+): string {
+  const previous = handoff.previous;
+  const basis = previous.install_basis;
+  if (basis?.mode !== 'publication') return releaseEvidenceDigest(previous, handoff.previous_archive_sha256);
+  const qualification = readUniquePublicationQualification(root, operation);
+  const base = `.agent/work/agent-local-release/${operation}/publication-qualification/${qualification.publication.run_id}-${qualification.publication.run_attempt}`;
+  const historicalBytes = readReleaseBytes(root, `${base}/before-journal.json`);
+  const historical = decodeReleaseStateBytes(historicalBytes);
+  const intakeBytes = readReleaseBytes(root, `.agent/work/agent-local-release/${operation}/ci-sdk-intake.json`);
+  const intake: unknown = parseJson(intakeBytes.toString('utf8'));
+  const boundDigest = sha(Buffer.from(releaseJSON(previous)));
+  if (
+    !historicalBytes.equals(Buffer.from(releaseJSON(historical))) ||
+    historical.install_basis !== undefined ||
+    historical.operation_id !== operation ||
+    historical.version !== previous.version ||
+    historical.status !== 'awaiting_assurance' ||
+    historical.install_started ||
+    historical.tarball_sha256 !== handoff.previous_archive_sha256 ||
+    qualification.sdk_archive_sha256 !== handoff.previous_archive_sha256 ||
+    basis.intent_sha256 !== qualification.intent_sha256 ||
+    basis.formation_digest !== qualification.formation_digest ||
+    !Buffer.from(releaseJSON({ ...historical, install_basis: basis })).equals(Buffer.from(releaseJSON(previous))) ||
+    !isRecord(intake) ||
+    !intakeBytes.equals(Buffer.from(releaseJSON(intake))) ||
+    releaseJSON(Object.keys(intake).sort()) !==
+      releaseJSON(
+        [
+          'schema',
+          'operation_id',
+          'version',
+          'source_binding',
+          'run_id',
+          'run_attempt',
+          'sdk_receipt_sha256',
+          'archive_sha256',
+          'pair',
+          'pending_sha256',
+          'packed_journal_sha256',
+          'before_journal_sha256',
+        ].sort(),
+      ) ||
+    intake.schema !== 'VidaCISdkIntake/v1' ||
+    intake.operation_id !== operation ||
+    intake.version !== previous.version ||
+    intake.run_id !== qualification.producers[0]?.run_id ||
+    intake.run_attempt !== qualification.producers[0]?.run_attempt ||
+    intake.source_binding !== qualification.source_binding ||
+    intake.archive_sha256 !== qualification.sdk_archive_sha256 ||
+    intake.sdk_receipt_sha256 !== qualification.sdk_receipt_sha256 ||
+    intake.before_journal_sha256 !== boundDigest ||
+    intake.packed_journal_sha256 !== boundDigest ||
+    intake.pending_sha256 !== sha(readReleaseBytes(root, '.agent/work/agent-local-release/pending.json')) ||
+    releaseJSON(intake.pair) !==
+      releaseJSON(
+        qualification.producers.map((row) => ({
+          request_id: row.request_id,
+          artifact_id: row.artifact_id,
+          transport_sha256: row.transport_sha256,
+        })),
+      )
+  )
+    throw new Error('Retarget historical SDK custody differs; preserve UNKNOWN.');
+  return releaseEvidenceDigest(historical, handoff.previous_archive_sha256);
+}
+
+function rejectStaleTerminalPackProof(root: string, operation: string, prior: ServiceOperationCustody): void {
+  if (
+    prior?.owner_kind !== 'release-pack-worker' ||
+    prior.phase !== 'terminal' ||
+    prior.handoff_digest != null ||
+    prior.handoff_from_evidence_digest != null
+  )
+    return;
+  const beforeimage = readCompletedPublicationRetargetBeforeimage(root, operation);
+  if (!beforeimage) return;
+  // This is an early refusal. The prepared proof still verifies the retained qualification and historical journal.
+  const { install_basis: _basis, ...historical } = beforeimage.previous;
+  assertRetargetPackOwnerEvidence(prior, releaseEvidenceDigest(historical, beforeimage.previous_archive_sha256));
 }
 
 /** @param {ServiceOperationCustody} prior @param {string} previousDigest */
@@ -1055,19 +1484,18 @@ function assertRetargetPackOwnerEvidence(prior: ServiceOperationCustody, previou
 }
 
 /** @param {string} root @param {string} operation @param {ServiceOperationCustodyRow} prior @returns {Promise<ServiceOperationProof|null>} */
-async function verifyRetargetedPackTerminalProof(
+export async function verifyRetargetedPackTerminalProof(
   root: string,
   operation: string,
   prior: ServiceOperationCustodyRow,
 ): Promise<ServiceOperationProof | null> {
-  const sealed = sealedNativePairSource(root, operation);
-  let handoff: Awaited<ReturnType<typeof verifyCompletedReleaseRetargetHandoff>>;
-  try {
-    handoff = await verifyCompletedReleaseRetargetHandoff({ root, operation, sourceRoot: sealed.sourceRoot });
-    sealed.recheck?.();
-  } finally {
-    sealed.release();
-  }
+  const sealed = readSealedNativePairEvidence(root, operation);
+  const handoff = await verifyCompletedReleaseRetargetHandoff({
+    root,
+    operation,
+    committedSource: sealed.committedSource,
+  });
+  sealed.recheck?.();
   if (!handoff) return null;
   if (
     prior.owner_kind !== 'release-pack-worker' ||
@@ -1077,7 +1505,7 @@ async function verifyRetargetedPackTerminalProof(
     handoff.previous.version !== handoff.current.version
   )
     throw new Error('Same-operation retarget does not prove terminal pack custody.');
-  const evidenceDigest = releaseEvidenceDigest(handoff.previous, handoff.previous_archive_sha256);
+  const evidenceDigest = retargetPreviousEvidenceDigest(root, operation, handoff);
   if (prior.phase === 'terminal' && prior.evidence_digest !== evidenceDigest)
     throw new Error('Terminal npm pack custody differs from the retargeted beforeimage.');
   return { phase: 'terminal', evidence_digest: evidenceDigest };
@@ -1121,6 +1549,16 @@ async function verifyPreparedReleaseCustodyProof(
   state: ReleaseJournalState,
   prior: ServiceOperationCustodyRow,
 ): Promise<ServiceOperationProof> {
+  const mayUseHandoff =
+    prior.handoff_digest !== null && state.status === 'awaiting_assurance' && state.install_started !== true;
+  if (
+    kind === 'release-worker' &&
+    Array.isArray(state.pack_metadata) &&
+    packedDistribution(state.pack_metadata) === 'native' &&
+    (state.install_basis?.mode !== 'publication' || mayUseHandoff)
+  ) {
+    requireExactInstallBinding(root, operation, state);
+  }
   if (kind === 'release-pack-worker' && state.status === 'awaiting_assurance')
     return assertInitialPackImage(root, operation, state);
   if (kind === 'release-worker' && state.status === 'awaiting_assurance' && !Array.isArray(state.pack_metadata))
@@ -1682,6 +2120,14 @@ async function preparedReleaseLaunchProof(
   state: ReleaseJournalState,
   prior: ServiceOperationCustody | null,
 ): Promise<ServiceOperationProof> {
+  if (
+    !prior &&
+    kind === 'release-worker' &&
+    Array.isArray(state.pack_metadata) &&
+    packedDistribution(state.pack_metadata) === 'native'
+  ) {
+    requireExactInstallBinding(root, operation, state);
+  }
   const proof = prior
     ? await verifyPreparedReleaseCustodyProof(root, operation, kind, state, prior)
     : await assertFirstReleaseCustodyImage(root, operation, kind, state);
@@ -1796,7 +2242,7 @@ async function runReleaseWorkerEntry(operation: string, workerKind: string) {
   }
   if (initializedReleaseCustody(repositoryRoot) !== null)
     throw new Error('Initialized release workers require a persisted one-shot launch reservation.');
-  return runLegacyReleaseWorker(operation, options);
+  return runLegacyReleaseWorker(operation);
 }
 
 /** @param {string} workerKind */
@@ -1816,9 +2262,8 @@ async function releaseWorkerOptions(workerKind: string): Promise<ReleaseWorkerOp
   };
 }
 
-/** @param {string} operation @param {ReleaseWorkerOptions} options */
-async function runLegacyReleaseWorker(operation: string, options: ReleaseWorkerOptions) {
-  void options;
+/** @param {string} operation */
+async function runLegacyReleaseWorker(operation: string) {
   return claimReleaseWorker(repositoryRoot, operation, process.pid);
 }
 
@@ -2606,12 +3051,11 @@ function pendingDispositionUnlocked(root: string, actualCensus: ReleaseDispositi
       throw new Error('pending operation already has confirmed formation evidence');
     if (packedDistribution(journal.pack_metadata) !== 'npm')
       throw new Error('only the pending SDK archive can use this one-time disposition');
-    const archive = selectedTarball(
+    const { bytes: archiveBytes } = readSelectedTarball(
       journal.pack_metadata,
       path.join(root, '.tmp/releases', pending.operation_id),
       pending.version,
     );
-    const archiveBytes = readFileSync(archive);
     if (!journal.tarball_sha256 || sha(archiveBytes) !== journal.tarball_sha256)
       throw new Error('pending SDK archive differs from its exact recorded bytes');
 
@@ -3306,10 +3750,13 @@ function prepareCandidate(
         let installedMatches = false;
         if (archiveMatches) {
           try {
-            verifyInstalledTree(root, completedMetadata, completed.installed_root, {
-              distribution,
-              expectedManifestBytes: installedManifestBytes,
-            });
+            if (distribution === 'native' && completed.install_basis?.mode === 'publication')
+              verifyInstalledReleaseReceipt(root, completed);
+            else
+              verifyInstalledTree(root, completedMetadata, completed.installed_root, {
+                distribution,
+                expectedManifestBytes: installedManifestBytes,
+              });
             installedMatches = true;
           } catch {
             installedMatches = false;
@@ -3457,31 +3904,30 @@ export async function verifyPackedSources(
   const expected = new Set<string>(metadata[0].files.map((entry) => 'package/' + entry.path));
   const seen = new Set<string>();
   const errors: string[] = [];
+  const archiveBytes = readReleaseBytes(path.dirname(tarball), path.basename(tarball), 512 * 1024 * 1024);
   await tar.t({
-    file: tarball,
+    input: archiveBytes,
     strict: true,
-    onReadEntry(entry) {
+    async onEntry(entry) {
       if (entry.type === 'Directory') return;
       if (entry.type !== 'File' || !expected.has(entry.path) || seen.has(entry.path)) {
         errors.push('Archive entry differs from exact npm file set.');
         return;
       }
       seen.add(entry.path);
-      const chunks: Buffer[] = [];
-      entry.on('data', (chunk) => chunks.push(chunk));
-      entry.on('end', () => {
-        const source = path.join(packageRoot, entry.path.slice('package/'.length));
-        if (
-          !existsSync(source) ||
-          lstatSync(source).isSymbolicLink() ||
-          !Buffer.concat(chunks).equals(
-            entry.path === 'package/package.json' && expectedManifest ? expectedManifest : readFileSync(source),
-          )
+      const bytes = Buffer.from(await entry.bytes());
+      const source = path.join(packageRoot, entry.path.slice('package/'.length));
+      const info = lstatSync(source, { throwIfNoEntry: false });
+      if (
+        !info?.isFile() ||
+        !bytes.equals(
+          entry.path === 'package/package.json' && expectedManifest ? expectedManifest : readFileSync(source),
         )
-          errors.push('Current packaged bytes differ: ' + entry.path);
-      });
+      )
+        errors.push('Current packaged bytes differ: ' + entry.path);
     },
   });
+  await verifyArchiveCompression(archiveBytes);
   if (errors.length || seen.size !== expected.size) throw new Error(errors[0] ?? 'Archive file set incomplete.');
 }
 /** @param {string} file @param {boolean} [create] */
@@ -3594,18 +4040,21 @@ export function publishNativeExecutable(
 /** @param {string} root @param {ReleasePackMetadata} metadata @param {string} operation @returns {NativeRetargetCandidate['asset']} */
 function nativeAsset(root: string, metadata: ReleasePackMetadata, operation: string): NativeRetargetCandidate['asset'] {
   const sealed = sealedNativePairSource(root, operation);
-  try {
-    const candidate = readNativeRetargetCandidate({
-      root,
-      operation,
-      published: true,
-      sourceRoot: sealed.sourceRoot,
-    });
-    if (json(metadata) !== json(candidate.pack_metadata)) throw Error('Native candidate metadata differs.');
-    return candidate.asset;
-  } finally {
-    sealed.release();
-  }
+  return withWorkspaceDatabaseClose(
+    sealed,
+    () => {
+      const candidate = readNativeRetargetCandidate({
+        root,
+        operation,
+        published: true,
+        sourceRoot: sealed.sourceRoot,
+      });
+      if (json(metadata) !== json(candidate.pack_metadata)) throw Error('Native candidate metadata differs.');
+      return candidate.asset;
+    },
+    (source) => source.release(),
+    'Native candidate and Source cleanup failed.',
+  );
 }
 /** @param {string} root @param {ReleasePackMetadata} metadata @param {string} tarball @param {string|undefined} npmCli @param {string} destination @returns {Promise<void>} */
 async function extractNativeTree(
@@ -3614,6 +4063,7 @@ async function extractNativeTree(
   tarball: string,
   npmCli: string | undefined,
   destination: string,
+  publishedMembers?: InstalledTreeOptions['publishedMembers'],
 ): Promise<void> {
   nativePath(path.dirname(destination), true);
   if (existsSync(destination)) throw new Error('Native release tree already exists; inspect uncertain installation.');
@@ -3622,8 +4072,11 @@ async function extractNativeTree(
   if (!isAgentTarModule(tarValue)) throw new Error('Pinned tar archive API is unavailable.');
   const tar = tarValue;
   const expected = new Set<string>(nativeArchiveFiles(metadata).map((file) => 'package/' + file.path));
+  const extracted = new Set<string>();
+  const archiveBytes = readReleaseBytes(path.dirname(tarball), path.basename(tarball), 512 * 1024 * 1024);
+  await verifyArchiveCompression(archiveBytes);
   await tar.x({
-    file: tarball,
+    input: archiveBytes,
     cwd: destination,
     strip: 1,
     strict: true,
@@ -3636,11 +4089,15 @@ async function extractNativeTree(
           throw new Error('Native extraction directory differs.');
         return true;
       }
-      if (tarEntryKind(info) !== 'File' || !expected.has(entry)) throw new Error('Native extraction entry differs.');
+      const key = process.platform === 'win32' ? entry.toLowerCase() : entry;
+      if (tarEntryKind(info) !== 'File' || !expected.has(entry) || extracted.has(key))
+        throw new Error('Native extraction entry differs.');
+      extracted.add(key);
       return true;
     },
   });
-  verifyInstalledTree(root, metadata, destination);
+  if (extracted.size !== expected.size) throw new Error('Native extraction inventory is incomplete.');
+  verifyInstalledTree(root, metadata, destination, { publishedMembers });
 }
 
 /** @param {string} root @param {ReleasePackMetadata} metadata @param {string} destination @param {InstalledTreeOptions} [options] */
@@ -3648,7 +4105,7 @@ function verifyInstalledTree(
   root: string,
   metadata: ReleasePackMetadata,
   destination: string,
-  { distribution = 'native', expectedManifestBytes }: InstalledTreeOptions = {},
+  { distribution = 'native', expectedManifestBytes, publishedMembers }: InstalledTreeOptions = {},
 ): void {
   if (!['native', 'npm'].includes(distribution)) throw new Error('Installed package distribution is invalid.');
   nativePath(destination);
@@ -3668,8 +4125,8 @@ function verifyInstalledTree(
       if (entry.isSymbolicLink()) throw new Error(`Installed ${distribution} tree contains a linked entry.`);
       if (distribution === 'npm' && relative === '' && entry.name === 'node_modules' && entry.isDirectory()) continue;
       if (entry.isDirectory()) {
-        if (distribution === 'npm' && !expectedDirectories.has(name))
-          throw new Error('Installed npm tree contains an unknown directory.');
+        if (!expectedDirectories.has(name))
+          throw new Error(`Installed ${distribution} tree contains an unknown directory.`);
         visit(absolute, name + '/');
       } else if (!entry.isFile() || !expected.has(name))
         throw new Error(`Installed ${distribution} tree contains an unknown entry.`);
@@ -3680,17 +4137,45 @@ function verifyInstalledTree(
     const target = path.join(destination, file.path);
     nativePath(path.dirname(target));
     const info = lstatSync(target);
-    if (
-      !info.isFile() ||
-      info.isSymbolicLink() ||
-      info.nlink !== 1 ||
-      !readFileSync(target).equals(
-        file.path === 'package.json' && expectedManifestBytes !== undefined
-          ? expectedManifestBytes
-          : readFileSync(path.join(root, 'packages/agent', file.path)),
-      )
-    )
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size !== file.size)
       throw new Error(`Installed ${distribution} release tree differs.`);
+    const actual = readFileSync(target);
+    const after = lstatSync(target);
+    if (
+      !after.isFile() ||
+      after.isSymbolicLink() ||
+      after.nlink !== 1 ||
+      after.dev !== info.dev ||
+      after.ino !== info.ino ||
+      after.size !== info.size ||
+      after.mtimeMs !== info.mtimeMs ||
+      after.ctimeMs !== info.ctimeMs
+    )
+      throw new Error(`Installed ${distribution} release tree changed.`);
+    if (publishedMembers) {
+      const expectedMember = publishedMembers.get(file.path);
+      if (!expectedMember || expectedMember.size !== actual.length || expectedMember.sha256 !== sha(actual))
+        throw new Error(`Installed ${distribution} release tree differs.`);
+    } else {
+      const source = path.join(root, 'packages/agent', file.path);
+      nativePath(path.dirname(source));
+      const sourceInfo = lstatSync(source);
+      if (
+        !sourceInfo.isFile() ||
+        sourceInfo.isSymbolicLink() ||
+        sourceInfo.nlink !== 1 ||
+        !actual.equals(
+          file.path === 'package.json' && expectedManifestBytes !== undefined
+            ? expectedManifestBytes
+            : readReleaseBytes(
+                root,
+                releaseRelative(path.relative(root, source).replaceAll('\\', '/')),
+                240 * 1024 * 1024,
+              ),
+        )
+      )
+        throw new Error(`Installed ${distribution} release tree differs.`);
+    }
   }
 }
 
@@ -3699,7 +4184,8 @@ function nativeArchiveFiles(metadata: ReleasePackMetadata): ReleasePackMetadata[
   const files = metadata[0]?.files;
   if (
     !Array.isArray(files) ||
-    new Set(files.map((file) => file.path)).size !== files.length ||
+    new Set(files.map((file) => (process.platform === 'win32' ? file.path.toLowerCase() : file.path))).size !==
+      files.length ||
     files.some(
       (file) =>
         typeof file.path !== 'string' ||
@@ -3747,29 +4233,26 @@ async function priorNativeAsset(
   if (!image) return null;
   const { prior: priorState, metadata } = image;
   const archiveDigest = requireString(priorState.tarball_sha256, 'Prior native archive digest is missing.');
-  const archive = selectedTarball(
+  const archive = readSelectedTarball(
     metadata,
     path.join(root, '.tmp/releases', priorState.operation_id),
     priorState.version,
   );
-  if (sha(readFileSync(archive)) !== archiveDigest) throw new Error('Prior native archive differs.');
+  if (sha(archive.bytes) !== archiveDigest) throw new Error('Prior native archive differs.');
   const capturedAsset: { bytes: Buffer | undefined } = { bytes: undefined };
   const tarValue: unknown = createRequire(npmCli ?? path.join(root, 'packages/agent/package.json'))('tar');
   if (!isAgentTarModule(tarValue)) throw new Error('Pinned tar archive API is unavailable.');
   const tar = tarValue;
   await tar.t({
-    file: archive,
+    input: archive.bytes,
     strict: true,
-    onReadEntry(entry) {
+    async onEntry(entry) {
       if (entry.path !== 'package/' + relative) return;
       if (entry.type !== 'File' || capturedAsset.bytes) throw new Error('Prior native archive asset differs.');
-      const chunks: Buffer[] = [];
-      entry.on('data', (chunk) => chunks.push(chunk));
-      entry.on('end', () => {
-        capturedAsset.bytes = Buffer.concat(chunks);
-      });
+      capturedAsset.bytes = Buffer.from(await entry.bytes());
     },
   });
+  await verifyArchiveCompression(archive.bytes);
   if (!capturedAsset.bytes) throw new Error('Prior native asset is absent from its archive.');
   return { path: destination, bytes: capturedAsset.bytes.length, sha256: sha(capturedAsset.bytes) };
 }
@@ -3817,7 +4300,10 @@ async function installNativeRelease({
   folder: string;
   update: (status: ReleaseJournalState['status'], extra?: Record<string, unknown>) => void;
 }): Promise<NativeInstallationPaths> {
-  const asset = nativeAsset(root, metadata, state.operation_id);
+  const proof = requireExactInstallProof(root, state.operation_id, state);
+  const paired = proof.binding;
+  const asset = proof.candidate?.asset ?? nativeAsset(root, metadata, state.operation_id);
+  const publishedMembers = publishedPayloadMembers(root, proof.candidate);
   const locations = nativeInstallationPaths({
     version: value.version,
     operation: state.operation_id,
@@ -3828,7 +4314,7 @@ async function installNativeRelease({
   if (state.install_started && installationPathKeys.some((key) => state[key] !== locations[key]))
     throw new Error('Recorded native installation targets differ; inspect before retry.');
   if (state.install_started) {
-    verifyInstalledTree(root, metadata, locations.installed_root);
+    verifyInstalledTree(root, metadata, locations.installed_root, { publishedMembers });
     nativePath(locations.prefix);
     const info = lstatSync(locations.path_command);
     if (
@@ -3845,7 +4331,9 @@ async function installNativeRelease({
     const prior = existsSync(successfulFile) ? releaseState(successfulFile) : null;
     const priorAsset = await priorNativeAsset(root, prior, asset.relative, locations.path_command, npmCli);
     update('installing', { ...locations, install_started: true });
-    await extractNativeTree(root, metadata, tarball, npmCli, locations.installed_root);
+    await extractNativeTree(root, metadata, tarball, npmCli, locations.installed_root, publishedMembers);
+    if (json(verifyPairedNativeInstallBinding(root, state.operation_id)) !== json(paired))
+      throw new Error('Qualified native binding changed during installation; preserve UNKNOWN.');
     publishNativeExecutable(
       { ...asset, path: path.join(locations.installed_root, asset.relative) },
       locations.path_command,
@@ -3961,6 +4449,20 @@ async function installNativeRelease({
     if (path.resolve(nativePathCommand(pathValue)) !== locations.path_command)
       throw new Error('An earlier PATH command shadows the native user command.');
   }
+  const finalProof = requireExactInstallProof(root, state.operation_id, state);
+  if (json(finalProof.binding) !== json(paired))
+    throw new Error('Qualified native binding changed after installation; preserve UNKNOWN.');
+  verifyInstalledTree(root, metadata, locations.installed_root, {
+    publishedMembers: publishedPayloadMembers(root, finalProof.candidate),
+  });
+  const installedCommand = lstatSync(locations.path_command);
+  if (
+    !installedCommand.isFile() ||
+    installedCommand.isSymbolicLink() ||
+    installedCommand.nlink !== 1 ||
+    sha(readFileSync(locations.path_command)) !== asset.sha256
+  )
+    throw new Error('Installed native command changed; preserve UNKNOWN.');
   return locations;
 }
 type SealedSdkPack = {
@@ -3996,20 +4498,87 @@ function openSealedSdkPack(root: string, operation: string, folder: string): Sea
       release: () => materialized.release(),
     };
   } catch (error) {
-    materialized.release();
-    throw error;
+    return finishWorkspaceDatabaseClose(
+      materialized,
+      { ok: false, error },
+      (source) => source.release(),
+      'SDK Source validation and cleanup failed.',
+    );
   }
 }
 
+function captureSdkDist(packageRoot: string) {
+  const identity = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, stat.nlink].join(':');
+  const root = lstatSync(packageRoot);
+  if (!root.isDirectory() || root.isSymbolicLink()) throw Error('SDK formation root is unsafe.');
+  const rootIdentity = identity(root);
+  const excluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
+  const nodes: Array<{ relative: string; identity: string; directory: boolean; names?: string[] }> = [];
+  const outputs = new Map<string, { bytes: number; sha256: string }>();
+  let receipt: Buffer | undefined;
+  const scan = (relative: string): void => {
+    const file = releasePath(packageRoot, relative);
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink()) throw Error('SDK formation linked entry.');
+    const captured = identity(stat);
+    if (stat.isDirectory()) {
+      const names = readdirSync(file).sort();
+      nodes.push({ relative, identity: captured, directory: true, names });
+      for (const name of names) {
+        const child = relative + '/' + name;
+        const childStat = lstatSync(path.join(file, name));
+        if (childStat.isSymbolicLink()) throw Error('SDK formation linked entry.');
+        if (childStat.isDirectory() && excluded.has(name)) continue;
+        scan(child);
+      }
+      return;
+    }
+    if (!stat.isFile() || stat.nlink !== 1) throw Error('SDK formation output is unsafe.');
+    const bytes = readReleaseBytes(
+      packageRoot,
+      relative,
+      relative === 'dist/sdk-formation.json' ? 8 * 1024 * 1024 : 64 * 1024 * 1024,
+    );
+    if (identity(lstatSync(releasePath(packageRoot, relative))) !== captured)
+      throw Error('SDK formation output changed during capture.');
+    nodes.push({ relative, identity: captured, directory: false });
+    if (relative === 'dist/sdk-formation.json') receipt = bytes;
+    else outputs.set(relative, { bytes: bytes.length, sha256: sha(bytes) });
+  };
+  scan('dist');
+  if (!receipt) throw Error('SDK formation receipt missing.');
+  const recheckRoot = (): void => {
+    const current = lstatSync(packageRoot);
+    if (!current.isDirectory() || current.isSymbolicLink() || identity(current) !== rootIdentity)
+      throw Error('SDK formation root changed during capture.');
+  };
+  const recheck = (): void => {
+    recheckRoot();
+    for (const node of nodes) {
+      const file = releasePath(packageRoot, node.relative);
+      const stat = lstatSync(file);
+      if (
+        stat.isSymbolicLink() ||
+        identity(stat) !== node.identity ||
+        (node.directory
+          ? !stat.isDirectory() || json(readdirSync(file).sort()) !== json(node.names)
+          : !stat.isFile() || stat.nlink !== 1)
+      )
+        throw Error('SDK formation inventory changed during capture.');
+    }
+    recheckRoot();
+  };
+  return { receipt, outputs, recheck };
+}
+
 /**
- * Validate the qualified SDK formation receipt retained by the pack owner: every
- * declared captured input must equal the sealed committed Source bytes, every
- * declared output must equal the retained dist bytes, and the receipt must be a
- * delivery build (never the development-tests projection).
+ * Validate the qualified delivery receipt against the sealed Source and retained
+ * dist bytes. Recheck the inventory after reading all declared Source inputs.
  */
 function assertSealedSdkFormation(sealed: SealedSdkPack, packageRoot: string): void {
+  const captured = captureSdkDist(packageRoot);
   const receipt = requireJsonRecord(
-    parseJson(readReleaseBytes(packageRoot, 'dist/sdk-formation.json').toString('utf8')),
+    parseJson(captured.receipt.toString('utf8')),
     'SDK formation receipt must be an object.',
   );
   if (
@@ -4055,16 +4624,17 @@ function assertSealedSdkFormation(sealed: SealedSdkPack, packageRoot: string): v
       !isIntegerNumber(entry.bytes)
     )
       throw new Error('SDK formation output identity differs.');
-    const bytes = readReleaseBytes(packageRoot, entry.path, 64 * 1024 * 1024);
-    if (bytes.length !== entry.bytes || sha(bytes) !== entry.sha256)
+    const capturedOutput = captured.outputs.get(entry.path);
+    if (!capturedOutput || capturedOutput.bytes !== entry.bytes || capturedOutput.sha256 !== entry.sha256)
       throw new Error('SDK formation output differs from its qualified receipt.');
     outputs.set(entry.path, entry.sha256);
   }
-  const actualOutputs = releaseSourceInputs(packageRoot, 'dist').filter(
-    (entry) => entry.path !== 'dist/sdk-formation.json',
-  );
-  if (actualOutputs.length !== outputs.size || actualOutputs.some((entry) => outputs.get(entry.path) !== entry.sha256))
+  if (
+    captured.outputs.size !== outputs.size ||
+    [...captured.outputs].some(([name, entry]) => outputs.get(name) !== entry.sha256)
+  )
     throw new Error('SDK formation output inventory differs from its qualified receipt.');
+  captured.recheck();
 }
 
 class SealedSdkCustodyError extends Error {}
@@ -4201,9 +4771,10 @@ async function executeSealedPackRelease(input: {
     const sdkArgs = [path.join(packRoot, 'tooling/pack-sdk.ts'), '--pack', '--root', packRoot, '--destination', folder];
     let tarball: string | undefined;
     if (packedMetadata) {
-      tarball = selectedTarball(packedMetadata, folder, value.version);
+      const selected = readSelectedArchiveDigest(packedMetadata, folder, value.version);
+      tarball = selected.path;
       const archiveDigest = requireString(state.tarball_sha256, 'Pending tarball digest is missing.');
-      if (sha(readFileSync(tarball)) !== archiveDigest) throw new Error('Pending tarball changed.');
+      if (selected.sha256 !== archiveDigest) throw new Error('Pending tarball changed.');
       if (changed) await verifyPackedSources(root, packedMetadata, tarball, undefined, expectedManifest, packRoot);
     } else {
       await formSealedSdkPackage({ root, sealed, command, env });
@@ -4276,11 +4847,12 @@ export async function executeRelease({
   if (packOnly && distribution === 'npm') {
     const sealed = openSealedSdkPack(root, operation, folder);
     if (sealed) {
-      try {
-        return await executeSealedPackRelease({ root, operation, qualify, ci, command, env, sealed });
-      } finally {
-        sealed.release();
-      }
+      return withWorkspaceDatabaseCloseAsync(
+        sealed,
+        () => executeSealedPackRelease({ root, operation, qualify, ci, command, env, sealed }),
+        (source) => source.release(),
+        'SDK packaging and Source cleanup failed.',
+      );
     }
   }
   const { value } = manifest(root);
@@ -4291,6 +4863,9 @@ export async function executeRelease({
     if (distribution === 'npm' || (packedMetadata && packedDistribution(packedMetadata) !== 'native'))
       throw new Error('SDK archives are library-only; public agent installation requires a qualified native asset.');
     if (!packedMetadata) throw new Error('Candidate must be packed after tests and before independent assurance.');
+  }
+  if (!packOnly) {
+    requireExactInstallBinding(root, operation, state);
   }
   const started = Date.now();
   /** @param {ReleaseJournalState['status']} status @param {Record<string,unknown>} [extra] */
@@ -4318,9 +4893,10 @@ export async function executeRelease({
     ];
     let tarball: string | undefined;
     if (packedMetadata) {
-      tarball = selectedTarball(packedMetadata, folder, value.version);
+      const selected = readSelectedArchiveDigest(packedMetadata, folder, value.version);
+      tarball = selected.path;
       const archiveDigest = requireString(state.tarball_sha256, 'Pending tarball digest is missing.');
-      if (sha(readFileSync(tarball)) !== archiveDigest) throw new Error('Pending tarball changed.');
+      if (selected.sha256 !== archiveDigest) throw new Error('Pending tarball changed.');
       if (changed) await verifyPackedSources(root, packedMetadata, tarball, undefined, expectedManifest);
     } else {
       if (!packOnly) throw new Error('Candidate must be packed after tests and before independent assurance.');
@@ -4405,6 +4981,130 @@ export async function executeRelease({
   }
 }
 /** Journal the already verified SDK member before native retarget can consume it. */
+async function verifyTerminalSdkIntake(
+  input: Parameters<typeof recordCISdkBeforeimage>[0],
+  current: ReleaseJournalState,
+  custody: ServiceOperationCustody,
+): Promise<void> {
+  const { root, operation, version, sourceBinding, sdk, pair, expectedPending, runId, runAttempt } = input;
+  const basis = current.install_basis;
+  if (!basis || basis.mode !== 'publication' || basis.operation_id !== operation)
+    throw new Error('Terminal SDK requires a publication basis; preserve UNKNOWN.');
+  const base = `.agent/work/agent-local-release/${operation}/publication-qualification`;
+  const candidates = readdirSync(releasePath(root, base)).filter((entry) => /^[1-9][0-9]*-[1-9][0-9]*$/.test(entry));
+  const matches = candidates.filter(
+    (entry) => sha(readReleaseBytes(root, `${base}/${entry}/intent.json`)) === basis.intent_sha256,
+  );
+  if (matches.length !== 1) throw new Error('Terminal SDK intent is unavailable or ambiguous; preserve UNKNOWN.');
+  const selected = `${base}/${matches[0]}`;
+  const intentBytes = readReleaseBytes(root, `${selected}/intent.json`);
+  const intent: unknown = parseJson(intentBytes.toString('utf8'));
+  if (
+    !isRecord(intent) ||
+    intent.schema !== 'VidaPublicationQualificationIntent/v1' ||
+    !isRecord(intent.binding) ||
+    typeof intent.digest !== 'string' ||
+    !intentBytes.equals(Buffer.from(releaseJSON(intent)))
+  )
+    throw new Error('Terminal SDK intent differs; preserve UNKNOWN.');
+  const { digest, ...intentBody } = intent;
+  const selection = readNativePairSelection(root, operation);
+  const historicalBytes = readReleaseBytes(root, `${selected}/before-journal.json`);
+  const historical = releaseState(releasePath(root, `${selected}/before-journal.json`));
+  const binding = intent.binding;
+  const sdkReceipt: unknown = parseJson(sdk.receipt_bytes.toString('utf8'));
+  if (
+    digest !== sha(releaseJSON(intentBody)) ||
+    !selection ||
+    binding.operation_id !== operation ||
+    binding.version !== version ||
+    binding.source_binding !== sourceBinding ||
+    binding.source_commit !== selection.selection.commit ||
+    binding.selection_sha256 !==
+      sha(readReleaseBytes(root, `.agent/work/agent-local-release/${operation}/native-pair.json`)) ||
+    intent.initial_journal_sha256 !== sha(historicalBytes) ||
+    intent.pending_sha256 !== sha(expectedPending) ||
+    historical.operation_id !== operation ||
+    historical.version !== version ||
+    historical.status !== 'awaiting_assurance' ||
+    historical.install_basis !== undefined ||
+    historical.install_started ||
+    historical.source_binding !== sourceBinding ||
+    !Buffer.from(releaseJSON({ ...historical, install_basis: basis })).equals(Buffer.from(releaseJSON(current))) ||
+    !readReleaseBytes(root, `${selected}/sdk-receipt.json`).equals(sdk.receipt_bytes) ||
+    !readReleaseBytes(root, `${selected}/sdk.tgz`, 240 * 1024 * 1024).equals(sdk.archive_bytes) ||
+    !isRecord(sdkReceipt) ||
+    sdkReceipt.operation_id !== operation ||
+    sdkReceipt.version !== version ||
+    sdkReceipt.source_commit !== selection.selection.commit ||
+    sdkReceipt.source_binding !== sourceBinding ||
+    sdkReceipt.run_id !== runId ||
+    sdkReceipt.run_attempt !== runAttempt ||
+    sdkReceipt.request_id !== selection.linux.request_id ||
+    sdkReceipt.archive_sha256 !== sha(sdk.archive_bytes) ||
+    sdkReceipt.archive_size !== sdk.archive_bytes.length ||
+    historical.tarball_sha256 !== sha(sdk.archive_bytes) ||
+    !Array.isArray(binding.producers) ||
+    pair.length !== 2 ||
+    binding.producers.length !== 2 ||
+    !pair.every((item, index) => {
+      const producer = binding.producers as unknown[];
+      const row = producer[index];
+      const providerBytes = readReleaseBytes(root, `${selected}/${index === 0 ? 'linux' : 'windows'}/provider.json`);
+      const provider: unknown = parseJson(providerBytes.toString('utf8'));
+      return (
+        isRecord(row) &&
+        row.request_id === item.request_id &&
+        row.transport_sha256 === item.transport_sha256 &&
+        row.provider_sha256 === sha(providerBytes) &&
+        isRecord(provider) &&
+        isRecord(provider.artifact) &&
+        String(provider.artifact.id) === item.artifact_id &&
+        provider.artifact.digest === `sha256:${item.transport_sha256}` &&
+        item.request_id === (index === 0 ? selection.linux.request_id : selection.windows.request_id)
+      );
+    })
+  )
+    throw new Error('Terminal SDK qualification beforeimage differs; preserve UNKNOWN.');
+  if (
+    !custody ||
+    custody.owner_kind !== 'release-pack-worker' ||
+    custody.phase !== 'terminal' ||
+    custody.owner_token !== null ||
+    custody.launch_pid !== null ||
+    custody.operation_id !== operation
+  )
+    throw new Error('Terminal SDK pack custody is unavailable; preserve UNKNOWN.');
+  const archive = selectedTarball(
+    parseReleasePackMetadata(historical.pack_metadata),
+    path.join(root, '.tmp/releases', operation),
+    version,
+  );
+  const archiveBytes = readReleaseBytes(
+    root,
+    releaseRelative(path.relative(root, archive).replaceAll('\\', '/')),
+    240 * 1024 * 1024,
+  );
+  if (!archiveBytes.equals(sdk.archive_bytes)) throw new Error('Terminal SDK archive differs; preserve UNKNOWN.');
+  if (releaseEvidenceDigest(historical, sha(archiveBytes)) !== custody.evidence_digest)
+    throw new Error('Terminal SDK pack custody differs; preserve UNKNOWN.');
+  if (
+    !readReleaseBytes(root, `${selected}/before-journal.json`).equals(historicalBytes) ||
+    !readReleaseBytes(root, `${selected}/intent.json`).equals(intentBytes) ||
+    !readReleaseBytes(root, `${selected}/sdk-receipt.json`).equals(sdk.receipt_bytes) ||
+    !readReleaseBytes(root, `${selected}/sdk.tgz`, 240 * 1024 * 1024).equals(sdk.archive_bytes) ||
+    !pair.every((_, index) => {
+      const row = (binding.producers as unknown[])[index];
+      return (
+        isRecord(row) &&
+        row.provider_sha256 ===
+          sha(readReleaseBytes(root, `${selected}/${index === 0 ? 'linux' : 'windows'}/provider.json`))
+      );
+    })
+  )
+    throw new Error('Terminal SDK proof changed; preserve UNKNOWN.');
+}
+
 export async function recordCISdkBeforeimage(input: {
   root: string;
   operation: string;
@@ -4431,7 +5131,7 @@ export async function recordCISdkBeforeimage(input: {
     expectedPending,
     recheck,
   } = input;
-  await withReleaseRepairLocks(root, operation, () => {
+  await withReleaseRepairLocks(root, operation, async () => {
     recheck();
     const base = `.agent/work/agent-local-release/${operation}`;
     const journal = base + '/release.json';
@@ -4449,86 +5149,160 @@ export async function recordCISdkBeforeimage(input: {
       current.install_started
     )
       throw new Error('CI SDK intake state changed; preserve UNKNOWN.');
-    const metadata = parseReleasePackMetadata(sdk.pack_metadata);
-    if (packedDistribution(metadata) !== 'npm') throw new Error('CI SDK beforeimage has the wrong distribution.');
-    const archiveHash = sha(sdk.archive_bytes);
-    const next = { ...current, source_binding: sourceBinding, pack_metadata: metadata, tarball_sha256: archiveHash };
-    const nextHash = sha(Buffer.from(releaseJSON(next)));
-    const evidence = {
-      schema: 'VidaCISdkIntake/v1',
-      operation_id: operation,
-      version,
-      source_binding: sourceBinding,
-      run_id: runId,
-      run_attempt: runAttempt,
-      sdk_receipt_sha256: sha(sdk.receipt_bytes),
-      archive_sha256: archiveHash,
-      pair,
-      pending_sha256: sha(pendingBytes),
-      packed_journal_sha256: nextHash,
-    };
-    const archiveFolder = '.tmp/releases/' + operation;
-    directory(root, archiveFolder);
-    const relativeArchive = archiveFolder + '/' + metadata[0]!.filename;
-    const filename = releasePath(root, relativeArchive, true);
     const receiptPath = releasePath(root, receipt, true);
     const existing = existsSync(receiptPath);
-    if (existing) {
-      const recorded = parseJson(readReleaseBytes(root, receipt).toString('utf8'));
-      if (
-        !isRecord(recorded) ||
-        typeof recorded.before_journal_sha256 !== 'string' ||
-        !readReleaseBytes(root, receipt).equals(
-          Buffer.from(
-            releaseJSON({
-              ...evidence,
-              before_journal_sha256: recorded.before_journal_sha256,
-            }),
-          ),
-        ) ||
-        (sha(currentBytes) !== nextHash && sha(currentBytes) !== recorded.before_journal_sha256)
-      )
-        throw new Error('CI SDK intake receipt or beforeimage differs; preserve UNKNOWN.');
-    } else {
-      if (current.pack_metadata !== undefined || current.tarball_sha256 !== undefined || existsSync(filename))
-        throw new Error('CI SDK intake found foreign pack evidence; preserve UNKNOWN.');
-      save(receiptPath, { ...evidence, before_journal_sha256: sha(currentBytes) });
-    }
-    if (sha(currentBytes) === nextHash && !existsSync(filename))
-      throw new Error('CI SDK journal has no retained archive; preserve UNKNOWN.');
-    if (!existsSync(filename)) {
-      const fd = openSync(filename, 'wx', 0o600);
-      try {
-        writeFileSync(fd, sdk.archive_bytes);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
+    const terminalCandidate =
+      !existing && (current.pack_metadata !== undefined || current.tarball_sha256 !== undefined);
+    const initialized = terminalCandidate ? initializedReleaseCustody(root) : null;
+    if (terminalCandidate && !initialized) throw new Error('Terminal SDK custody is unavailable; preserve UNKNOWN.');
+    const database = initialized?.api.openServiceOperationDatabase(
+      root,
+      initialized.relative,
+      initialized.workspace_id,
+    );
+    try {
+      if (terminalCandidate && initialized && database) {
+        const custody = initialized.api.readServiceOperationCustodyForOperation(
+          database,
+          initialized.workspace_id,
+          operation,
+        );
+        await verifyTerminalSdkIntake(input, current, custody);
+        const after = initialized.api.readServiceOperationCustodyForOperation(
+          database,
+          initialized.workspace_id,
+          operation,
+        );
+        recheck();
+        if (
+          releaseJSON(custody) !== releaseJSON(after) ||
+          !readReleaseBytes(root, journal).equals(currentBytes) ||
+          !readReleaseBytes(root, pending).equals(pendingBytes)
+        )
+          throw new Error('Terminal SDK custody changed; preserve UNKNOWN.');
       }
+      const preserveMetadata =
+        terminalCandidate ||
+        (existing &&
+          current.pack_metadata !== undefined &&
+          current.tarball_sha256 === sha(sdk.archive_bytes) &&
+          packedDistribution(current.pack_metadata) === 'npm');
+      const metadata = parseReleasePackMetadata(preserveMetadata ? current.pack_metadata : sdk.pack_metadata);
+      if (packedDistribution(metadata) !== 'npm') throw new Error('CI SDK beforeimage has the wrong distribution.');
+      const archiveHash = sha(sdk.archive_bytes);
+      const next = { ...current, source_binding: sourceBinding, pack_metadata: metadata, tarball_sha256: archiveHash };
+      const nextHash = sha(Buffer.from(releaseJSON(next)));
+      const evidence = {
+        schema: 'VidaCISdkIntake/v1',
+        operation_id: operation,
+        version,
+        source_binding: sourceBinding,
+        run_id: runId,
+        run_attempt: runAttempt,
+        sdk_receipt_sha256: sha(sdk.receipt_bytes),
+        archive_sha256: archiveHash,
+        pair,
+        pending_sha256: sha(pendingBytes),
+        packed_journal_sha256: nextHash,
+      };
+      const archiveFolder = '.tmp/releases/' + operation;
+      directory(root, archiveFolder);
+      const relativeArchive = archiveFolder + '/' + metadata[0]!.filename;
+      const filename = releasePath(root, relativeArchive, true);
+      if (existing) {
+        const recorded = parseJson(readReleaseBytes(root, receipt).toString('utf8'));
+        if (
+          !isRecord(recorded) ||
+          typeof recorded.before_journal_sha256 !== 'string' ||
+          !readReleaseBytes(root, receipt).equals(
+            Buffer.from(
+              releaseJSON({
+                ...evidence,
+                before_journal_sha256: recorded.before_journal_sha256,
+              }),
+            ),
+          ) ||
+          (sha(currentBytes) !== nextHash && sha(currentBytes) !== recorded.before_journal_sha256)
+        )
+          throw new Error('CI SDK intake receipt or beforeimage differs; preserve UNKNOWN.');
+      } else {
+        if (
+          !terminalCandidate &&
+          (current.pack_metadata !== undefined || current.tarball_sha256 !== undefined || existsSync(filename))
+        )
+          throw new Error('CI SDK intake found foreign pack evidence; preserve UNKNOWN.');
+        save(receiptPath, { ...evidence, before_journal_sha256: sha(currentBytes) });
+      }
+      if (sha(currentBytes) === nextHash && !existsSync(filename))
+        throw new Error('CI SDK journal has no retained archive; preserve UNKNOWN.');
+      if (!existsSync(filename)) {
+        const fd = openSync(filename, 'wx', 0o600);
+        try {
+          writeFileSync(fd, sdk.archive_bytes);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+      }
+      if (
+        selectedTarball(metadata, path.dirname(filename), version) !== filename ||
+        !readReleaseBytes(root, relativeArchive, 240 * 1024 * 1024).equals(sdk.archive_bytes)
+      )
+        throw new Error('Retained CI SDK archive differs; preserve UNKNOWN.');
+      recheck();
+      if (
+        !readReleaseBytes(root, journal).equals(currentBytes) ||
+        !readReleaseBytes(root, pending).equals(pendingBytes)
+      )
+        throw new Error('CI SDK intake lost its journal comparison; preserve UNKNOWN.');
+      if (sha(currentBytes) !== nextHash) save(releasePath(root, journal), next);
+      if (sha(readReleaseBytes(root, journal)) !== nextHash)
+        throw new Error('CI SDK packed journal readback differs; preserve UNKNOWN.');
+    } finally {
+      if (initialized && database) initialized.api.closeServiceOperationDatabase(database);
     }
-    if (
-      selectedTarball(metadata, path.dirname(filename), version) !== filename ||
-      !readReleaseBytes(root, relativeArchive, 240 * 1024 * 1024).equals(sdk.archive_bytes)
-    )
-      throw new Error('Retained CI SDK archive differs; preserve UNKNOWN.');
-    recheck();
-    if (!readReleaseBytes(root, journal).equals(currentBytes) || !readReleaseBytes(root, pending).equals(pendingBytes))
-      throw new Error('CI SDK intake lost its journal comparison; preserve UNKNOWN.');
-    if (sha(currentBytes) !== nextHash) save(releasePath(root, journal), next);
-    if (sha(readReleaseBytes(root, journal)) !== nextHash)
-      throw new Error('CI SDK packed journal readback differs; preserve UNKNOWN.');
   });
 }
 
 /** @param {string[]} args */
+async function qualifyPublishedPairCommand(args: string[], issueRoot: string) {
+  const [, operation, runId, attempt] = args;
+  if (
+    !operation ||
+    !idPattern.test(operation) ||
+    !runId ||
+    !/^[1-9][0-9]*$/.test(runId) ||
+    !attempt ||
+    !/^[1-9][0-9]*$/.test(attempt) ||
+    !Number.isSafeInteger(Number(attempt))
+  )
+    throw Error('Publication qualification arguments are invalid.');
+  const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? '';
+  const { qualifyApprovedGitHubPublication } = await import('./release-assurance.ts');
+  return qualifyApprovedGitHubPublication({
+    root: issueRoot,
+    operation,
+    run_id: runId,
+    run_attempt: Number(attempt),
+    token,
+  });
+}
+function isIssueNativePairCommand(args: string[]): args is [string, string, string] {
+  return args.length === 3 && args[0] === '--issue-native-pair' && Boolean(args[1]) && Boolean(args[2]);
+}
 export async function main(args: string[], issueRoot = path.resolve(repositoryRoot)) {
   const usageMessage =
     'Usage: release:local -- --prepare [--minor | --major | --version X.Y.Z] | ' +
     '--prepare-after-disposition --proposal REL [--minor | --major | --version X.Y.Z] | ' +
     '--prepare-after-publication OP BASE_COMMIT | ' +
-    '--prepare-independent-successor ID | ' +
+    '--prepare-independent-successor ID [VERSIONED_COMMIT] | ' +
     '--prepare-system-update | --pack ID | --pack-npm ID | --operation ID | --status ID | --issue-native-pair ID COMMIT | ' +
-    '--stage-observe-native-pair OP SOURCE RUN ATTEMPT LREQ LART LZIP WREQ WART WZIP ACTOR';
-  if (args.length === 3 && args[0] === '--issue-native-pair' && args[1] && args[2]) {
+    '--stage-observe-native-pair OP SOURCE RUN ATTEMPT LREQ LART LZIP WREQ WART WZIP ACTOR | ' +
+    '--qualify-published-pair OP RUN ATTEMPT';
+  if (args.length === 4 && args[0] === '--qualify-published-pair') {
+    return qualifyPublishedPairCommand(args, issueRoot);
+  }
+  if (isIssueNativePairCommand(args)) {
     const { issueApprovedNativePair } = await import('./release-ci-evidence.ts');
     return issueApprovedNativePair({ root: issueRoot, operation: args[1], commit: args[2] });
   }
@@ -4658,6 +5432,8 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   }
   if (args.length === 2 && args[0] === '--prepare-independent-successor' && args[1])
     return prepareIndependentSuccessor(repositoryRoot, args[1]);
+  if (args.length === 3 && args[0] === '--prepare-independent-successor' && args[1] && args[2])
+    return prepareCommittedSourceSuccessor(issueRoot, args[1], args[2]);
   if (args[0] === '--prepare') return prepareRelease(repositoryRoot, parseVersionSelection(args.slice(1)));
   if (args.length === 1 && args[0] === '--prepare-system-update') return prepareSystemUpdate();
   const commandName = requireString(args[0], usageMessage);

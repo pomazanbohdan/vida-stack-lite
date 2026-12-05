@@ -9,10 +9,12 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
 import path from 'node:path';
 import { open as openAsync } from 'node:fs/promises';
@@ -69,10 +71,10 @@ function hasControlCharacter(value: string) {
   return false;
 }
 
-export function resourceDirectory(directory: string, create = false) {
+function inspectResourceDirectory(directory: string, create = false): Stats {
   assert.equal(path.resolve(directory), directory, 'Resource directory must be canonical and absolute');
   const parent = path.dirname(directory);
-  if (parent !== directory) resourceDirectory(parent, create);
+  if (parent !== directory) inspectResourceDirectory(parent, create);
   let info = lstatSync(directory, { throwIfNoEntry: false });
   if (create && !info) {
     try {
@@ -83,6 +85,11 @@ export function resourceDirectory(directory: string, create = false) {
     info = lstatSync(directory);
   }
   assert.ok(info?.isDirectory() && !info.isSymbolicLink(), 'Resource directory is linked or missing');
+  return info!;
+}
+
+export function resourceDirectory(directory: string, create = false) {
+  inspectResourceDirectory(directory, create);
 }
 
 function hasErrorCode(error: unknown, code: string) {
@@ -90,22 +97,35 @@ function hasErrorCode(error: unknown, code: string) {
 }
 
 function privateDirectory(directory: string) {
-  resourceDirectory(directory);
+  const info = inspectResourceDirectory(directory);
   // Standard POSIX metadata is available only on those runtimes. This is not a Windows ACL or sandbox claim.
-  if (typeof process.getuid === 'function') {
-    const info = lstatSync(directory);
+  if (typeof process.getuid === 'function')
     assert.ok(info.uid === process.getuid() && (info.mode & 0o077) === 0, 'Resource cache permissions are not private');
+}
+
+function readIndexedBytes(descriptor: number, size: number): Buffer {
+  const bytes = Buffer.allocUnsafe(size);
+  let offset = 0;
+  while (offset < size) {
+    const count = readSync(descriptor, bytes, offset, size - offset, null);
+    assert.ok(count > 0, 'Resource changed during read');
+    offset += count;
   }
+  return bytes;
 }
 
 export function readResource(root: string, relative: string) {
-  const file = path.join(root, resourcePath(relative));
+  return readResourceAt(path.join(root, resourcePath(relative)), relative);
+}
+
+function readResourceAt(file: string, relative: string, expectedBytes?: number) {
   resourceDirectory(path.dirname(file));
   const before = lstatSync(file);
   assert.ok(
     before.isFile() && !before.isSymbolicLink() && before.nlink === 1,
     `Resource file must be regular and unlinked: ${relative}`,
   );
+  if (expectedBytes !== undefined) assert.equal(before.size, expectedBytes, 'Resource payload differs');
   const descriptor = openSync(file, 'r');
   let outcome: { readonly ok: true; readonly value: Buffer } | { readonly ok: false; readonly error: unknown };
   let closeFailure: { readonly error: unknown } | undefined;
@@ -115,7 +135,8 @@ export function readResource(root: string, relative: string) {
       opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1,
       'Resource identity changed',
     );
-    const bytes = readFileSync(descriptor),
+    if (expectedBytes !== undefined) assert.equal(opened.size, expectedBytes, 'Resource payload differs');
+    const bytes = expectedBytes === undefined ? readFileSync(descriptor) : readIndexedBytes(descriptor, expectedBytes),
       after = lstatSync(file);
     assert.ok(
       after.dev === opened.dev &&
@@ -200,17 +221,14 @@ function inventory(index: readonly ResourceIndexEntry[]) {
   const typedFiles = new Map<string, ResourceIndexEntry>();
   const typedDirectories = new Set<string>();
   const folded = new Set<string>();
-  for (const entry of index) {
-    const relative = resourcePath(entry.path);
+  for (const { path, sha256, bytes } of index) {
+    const relative = resourcePath(path);
     assert.ok(
-      !folded.has(relative.toLowerCase()) &&
-        /^[a-f0-9]{64}$/.test(entry.sha256) &&
-        Number.isSafeInteger(entry.bytes) &&
-        entry.bytes >= 0,
+      !folded.has(relative.toLowerCase()) && /^[a-f0-9]{64}$/.test(sha256) && Number.isSafeInteger(bytes) && bytes >= 0,
       'Resource inventory is invalid',
     );
     folded.add(relative.toLowerCase());
-    typedFiles.set(relative, entry);
+    typedFiles.set(relative, { path: relative, bytes, sha256 });
     const parts = relative.split('/');
     parts.pop();
     for (let length = 1; length <= parts.length; length++) typedDirectories.add(parts.slice(0, length).join('/'));
@@ -223,8 +241,11 @@ function inventory(index: readonly ResourceIndexEntry[]) {
 }
 
 export function verifyResourceTree(root: string, index: readonly ResourceIndexEntry[]) {
+  return verifyResourceInventory(root, inventory(index));
+}
+
+function verifyResourceInventory(root: string, { files, directories }: ReturnType<typeof inventory>) {
   privateDirectory(root);
-  const { files, directories } = inventory(index);
   const found = new Set<string>();
   function visit(directory: string, prefix = '') {
     for (const currentEntry of readDirectoryEntries(directory)) {
@@ -238,11 +259,8 @@ export function verifyResourceTree(root: string, index: readonly ResourceIndexEn
       } else {
         const expected = files.get(relative);
         assert.ok(currentEntry.isFile() && expected, 'Resource tree contains an unknown file');
-        const bytes = readResource(root, relative);
-        assert.ok(
-          bytes.length === expected.bytes && resourceDigest(bytes) === expected.sha256,
-          'Resource payload differs',
-        );
+        const bytes = readResourceAt(file, relative, expected.bytes);
+        assert.ok(resourceDigest(bytes) === expected.sha256, 'Resource payload differs');
         found.add(relative);
       }
     }
@@ -263,6 +281,8 @@ function assertResourceCacheRoot(cache: string, privateRoot: string) {
   );
 }
 
+export type ResourceStartupPhase = 'prepare-cache' | 'unpack' | 'verify-stage' | 'publish' | 'verify-cache';
+
 export interface MaterializeResourcesOptions {
   cache: string;
   privateRoot?: string;
@@ -271,6 +291,7 @@ export interface MaterializeResourcesOptions {
   index: unknown;
   loadFiles: () => Promise<unknown>;
   waitMs?: number;
+  onPhase?: (phase: ResourceStartupPhase) => void;
 }
 
 export async function materializeResources({
@@ -281,11 +302,12 @@ export async function materializeResources({
   index,
   loadFiles,
   waitMs = 30_000,
+  onPhase,
 }: MaterializeResourcesOptions): Promise<string> {
   assert.ok(isResourceIndex(index) && index.length > 0, 'Resource inventory is empty or invalid');
   assertResourceIdentity(version, payloadId);
   assert.ok(Number.isSafeInteger(waitMs) && waitMs >= 0, 'Resource wait bound is invalid');
-  inventory(index);
+  const expected = inventory(index);
   assertResourceCacheRoot(cache, privateRoot);
   resourceDirectory(cache, true);
   const checkCache = () => {
@@ -301,10 +323,19 @@ export async function materializeResources({
   checkCache();
   const destination = path.join(cache, version + '-' + payloadId),
     lock = destination + '.lock';
+  const verifyCache = () => {
+    onPhase?.('verify-cache');
+    return verifyResourceInventory(destination, expected);
+  };
   const started = performance.now();
   let descriptor;
+  let preparing = false;
   for (;;) {
-    if (resourceEntryExists(destination)) return verifyResourceTree(destination, index);
+    if (resourceEntryExists(destination)) return verifyCache();
+    if (!preparing) {
+      onPhase?.('prepare-cache');
+      preparing = true;
+    }
     try {
       descriptor = openSync(lock, 'wx', 0o600);
       break;
@@ -330,12 +361,13 @@ export async function materializeResources({
   let publicationStarted = false;
   let retainLock = false;
   try {
-    if (resourceEntryExists(destination)) return verifyResourceTree(destination, index);
+    if (resourceEntryExists(destination)) return verifyCache();
     stage = mkdtempSync(path.join(cache, '.pending-' + version + '-'));
     stageIdentity = ownedDirectoryIdentity(stage);
     const ownedStage = stage;
+    onPhase?.('unpack');
     const loadedFiles = await loadFiles();
-    if (!isEmbeddedResourceFiles(loadedFiles) || loadedFiles.size !== index.length)
+    if (!isEmbeddedResourceFiles(loadedFiles) || loadedFiles.size !== expected.files.size)
       throw new Error('Embedded archive inventory differs');
     const files = loadedFiles;
     const writeEntry = async (entry: ResourceIndexEntry): Promise<void> => {
@@ -353,18 +385,21 @@ export async function materializeResources({
         await output.close();
       }
     };
-    for (let offset = 0; offset < index.length; offset += 8) {
-      const outcomes = await Promise.allSettled(index.slice(offset, offset + 8).map(writeEntry));
+    const entries = [...expected.files.values()];
+    for (let offset = 0; offset < entries.length; offset += 8) {
+      const outcomes = await Promise.allSettled(entries.slice(offset, offset + 8).map(writeEntry));
       const failed = outcomes.find((result) => result.status === 'rejected');
       if (failed) throw failed.reason;
     }
-    verifyResourceTree(ownedStage, index);
+    onPhase?.('verify-stage');
+    verifyResourceInventory(ownedStage, expected);
+    onPhase?.('publish');
     checkCache();
     if (resourceEntryExists(destination)) throw Error('Conflicting resource publication; no replacement permitted');
     stagingCleanupAllowed = false;
     publicationStarted = true;
     renameSync(ownedStage, destination);
-    return verifyResourceTree(destination, index);
+    return verifyResourceInventory(destination, expected);
   } catch (error) {
     primaryFailure = { error };
     retainLock = publicationStarted || (stage !== undefined && stageIdentity === undefined);

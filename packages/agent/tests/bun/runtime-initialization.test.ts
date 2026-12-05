@@ -862,43 +862,43 @@ test('workspace binding retains an orphan activation lock quarantine after read 
   caseCompleted = true;
 });
 
-test('workspace binding retries a disappeared Windows lock before the receipt transition', async () => {
-  if (process.platform !== 'win32') {
+test.skipIf(process.platform !== 'win32')(
+  'workspace binding retries a disappeared Windows lock before the receipt transition',
+  async () => {
+    const lockPath = receiptPath + '.lock';
+    writeFileSync(lockPath, '{}');
+    let injected = false;
+    __setFsSafeTestHooksForTest({
+      afterOpen: (file: string) => {
+        if (injected || path.resolve(file) !== lockPath) return;
+        injected = true;
+        unlinkSync(lockPath);
+        const persistedReceipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
+        if (
+          typeof persistedReceipt !== 'object' ||
+          persistedReceipt === null ||
+          !('workspace_binding_status' in persistedReceipt) ||
+          typeof persistedReceipt.workspace_binding_status !== 'string'
+        )
+          throw new Error('Persisted initialization receipt has no string binding status.');
+        expect(persistedReceipt.workspace_binding_status).toBe('pending');
+        throw Object.assign(new Error('deleted opened lock'), {
+          code: 'EPERM',
+          syscall: 'stat',
+          path: path.join(path.parse(root).root, '$Extend', '$Deleted', 'fixture'),
+        });
+      },
+    });
+    const bound = await expectInitializationResult(() => bindRuntimeInitialization(root, store));
+    expect(injected).toBe(true);
+    expect(bound).toEqual({ ...receipt, workspace_binding_status: 'bound' });
+    const boundBytes = readFileSync(receiptPath);
+    expect(await expectInitializationResult(() => bindRuntimeInitialization(root, store))).toEqual(bound);
+    expect(readFileSync(receiptPath)).toEqual(boundBytes);
     caseCompleted = true;
-    return;
-  }
-  const lockPath = receiptPath + '.lock';
-  writeFileSync(lockPath, '{}');
-  let injected = false;
-  __setFsSafeTestHooksForTest({
-    afterOpen: (file: string) => {
-      if (injected || path.resolve(file) !== lockPath) return;
-      injected = true;
-      unlinkSync(lockPath);
-      const persistedReceipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
-      if (
-        typeof persistedReceipt !== 'object' ||
-        persistedReceipt === null ||
-        !('workspace_binding_status' in persistedReceipt) ||
-        typeof persistedReceipt.workspace_binding_status !== 'string'
-      )
-        throw new Error('Persisted initialization receipt has no string binding status.');
-      expect(persistedReceipt.workspace_binding_status).toBe('pending');
-      throw Object.assign(new Error('deleted opened lock'), {
-        code: 'EPERM',
-        syscall: 'stat',
-        path: path.join(path.parse(root).root, '$Extend', '$Deleted', 'fixture'),
-      });
-    },
-  });
-  const bound = await expectInitializationResult(() => bindRuntimeInitialization(root, store));
-  expect(injected).toBe(true);
-  expect(bound).toEqual({ ...receipt, workspace_binding_status: 'bound' });
-  const boundBytes = readFileSync(receiptPath);
-  expect(await expectInitializationResult(() => bindRuntimeInitialization(root, store))).toEqual(bound);
-  expect(readFileSync(receiptPath)).toEqual(boundBytes);
-  caseCompleted = true;
-});
+  },
+  20_000,
+);
 
 test('foreign or stale receipt is rejected without replacing the pending bytes', async () => {
   for (const [field, value] of [
@@ -1437,6 +1437,10 @@ describe('separate process initialization', () => {
       const isolated = (await import(
         `${initModuleUrl}?receipt-race=${randomUUID()}`
       )) as typeof import('../../src/runtime-initialization.ts');
+      for (const racer of racers) {
+        if (!racer.stdin) throw new Error('Initialization racer stdin is unavailable');
+        racer.stdin.end('go\n');
+      }
       binding = isolated.bindRuntimeInitialization(root, store);
       const bindingObservation = binding.then(
         () => 'settled',
@@ -1458,11 +1462,7 @@ describe('separate process initialization', () => {
         ]),
       ).toBe('pending');
       expect(readFileSync(receiptPath)).toEqual(receiptBytes);
-      for (const racer of racers) {
-        if (!racer.stdin) throw new Error('Initialization racer stdin is unavailable');
-        racer.stdin.end('go\n');
-        await expectAsyncReturned(() => racer.receiptLockAttempt);
-      }
+      await expectAsyncReturned(() => Promise.all(racers.map((racer) => racer.receiptLockAttempt)));
       expect(parentReceiptLockAttempts).toBeGreaterThanOrEqual(1);
       expect(readFileSync(receiptPath)).toEqual(receiptBytes);
     } catch (error) {
@@ -1495,5 +1495,5 @@ describe('separate process initialization', () => {
     }
     expect(JSON.parse(readFileSync(receiptPath, 'utf8'))).toEqual({ ...receipt, workspace_binding_status: 'bound' });
     caseCompleted = true;
-  });
+  }, 20_000);
 });

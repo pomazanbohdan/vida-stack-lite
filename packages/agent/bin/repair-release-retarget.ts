@@ -2,15 +2,15 @@ import {
   expectedJavascriptFiles,
   isInventorySourceEntry,
   runtimeExecutableInventory,
+  standaloneBuildInputFiles,
   standaloneBuildInputInventory,
-  standaloneDiscoveryFiles,
 } from '../tooling/maintained-source-inventory.ts';
 import {
   assertReconcileOptionKeys,
   reconcileAllowedOptions,
   reconcileCliContracts,
 } from './reconcile-cli-contracts.ts';
-import { mkdirSync, lstatSync, readdirSync } from 'node:fs';
+import { mkdirSync, lstatSync, readdirSync, realpathSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { root as safeRoot } from '@openclaw/fs-safe/root';
 import { extractArchive } from '@openclaw/fs-safe/archive';
@@ -24,14 +24,19 @@ import {
   releaseIdPattern,
   parseReleaseVersion,
   releaseState,
+  decodeReleaseStateBytes,
+  captureReleaseEntry,
   readReleaseBytes as read,
   parseReleasePackMetadata as packMetadata,
   releaseSourceBinding,
-  selectedTarball,
+  readSelectedTarball,
   packedDistribution,
   assertReleaseRetargetSettled,
   withReleaseRepairLocks,
   retargetStateRelative,
+  type BoundCommittedReleaseSource,
+  type CommittedReleaseEvidence,
+  type InstallBasis,
 } from './local-release-artifacts.ts';
 
 type FileIdentity = readonly [number, number, number, number, number];
@@ -42,6 +47,7 @@ type ReadObservation = {
   kind?: 'directory';
   sourceRoot?: string | undefined;
 };
+type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
 type JsonRecord = Record<string, unknown>;
 type EligibleRelease = {
   operation_id: string;
@@ -50,6 +56,7 @@ type EligibleRelease = {
   source_binding: string;
   tarball_sha256: string;
   pack_metadata: [PackMetadataEntry];
+  install_basis?: InstallBasis;
   install_started?: unknown;
 } & Record<string, unknown>;
 type PackFile = { path: string; size: number } & Record<string, unknown>;
@@ -142,29 +149,120 @@ function unseal(value: unknown, schema: string, expected: readonly string[]): Js
   return value;
 }
 
-function identity(root: string, relative: string, directory: boolean = false): FileIdentity | null {
-  const file = releasePath(root, relative, true),
-    stat = lstatSync(file, { throwIfNoEntry: false });
+const identityOf = (stat: Stats): FileIdentity => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+
+function identityAtPath(file: string, directory: boolean): FileIdentity | null {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return null;
+  require(!stat.isSymbolicLink() &&
+    (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)), 'linked or non-regular path');
   require(directory ? stat.isDirectory() : stat.isFile(), 'repair input must be regular');
-  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+  return identityOf(stat);
 }
 
-function observation(root: string, relative: string, limit: number = textLimit): ReadObservation {
-  const before = identity(root, relative);
+function identity(root: string, relative: string, directory: boolean = false): FileIdentity | null {
+  return identityAtPath(releasePath(root, relative, true), directory);
+}
+
+function observation(
+  root: string,
+  relative: string,
+  limit: number = textLimit,
+  before = identity(root, relative),
+): ReadObservation {
   if (!before) return { path: relative, sha256: null, identity: null };
   const bytes = read(root, relative, limit);
   require(json(before) === json(identity(root, relative)), 'repair input changed during read');
   return { path: relative, sha256: sha(bytes), identity: before };
 }
 
-function sameObservations(root: string, observations: readonly ReadObservation[]) {
-  for (const entry of observations)
-    require(json(identity(entry.sourceRoot ?? root, entry.path, entry.kind === 'directory')) ===
-      json(entry.identity), 'repair input changed: ' + entry.path);
+function observePublishedImage(root: string, relative: string, expected: string): ReadObservation {
+  const image = observation(root, relative);
+  require(image.sha256 === expected, 'repair write readback differs: ' + relative);
+  return image;
 }
 
-function sourceObservations(sourceRoot: string, expected: string): ReadObservation[] {
+function observeMovedArchive(root: string, archive: string, publication: ReadObservation): ReadObservation {
+  const before = publication.identity;
+  const after = identity(root, archive);
+  // The pinned rename retains the file, size and mtime. Record the new ctime for later checks.
+  require(typeof publication.sha256 === 'string' &&
+    before &&
+    after &&
+    before.slice(0, 4).every((value, index) => value === after[index]), 'published archive identity differs');
+  return { path: archive, sha256: publication.sha256, identity: after };
+}
+
+function observeSelectedTarball(root: string, relative: string, metadata: unknown, version: string) {
+  const before = identity(root, relative);
+  require(before, 'path missing');
+  const archive = releasePath(root, relative);
+  const selected = readSelectedTarball(metadata, path.dirname(archive), version);
+  require(selected.path === archive, 'selected archive location differs');
+  const observed = { path: relative, sha256: sha(selected.bytes), identity: before };
+  sameObservations(root, [observed]);
+  return { archive, observed };
+}
+
+function repairObservationParent(root: string, relative: string) {
+  const file = releasePath(root, relative, true);
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isDirectory() || stat.isSymbolicLink() || stat.dev === 0n || stat.ino === 0n) return null;
+  return { root, relative, file, dev: stat.dev, ino: stat.ino };
+}
+
+function sameObservations(root: string, observations: readonly ReadObservation[]) {
+  const parents = new Map<string, ReturnType<typeof repairObservationParent>>();
+  for (const entry of observations) {
+    const sourceRoot = entry.sourceRoot ?? root;
+    const relative = releaseRelative(entry.path);
+    const slash = relative.lastIndexOf('/');
+    const directory = entry.kind === 'directory';
+    let parent;
+    // An absent leaf has no identity to fence a grouped lookup.
+    if (entry.identity !== null && slash !== -1 && observations.length > 1) {
+      const name = relative.slice(0, slash);
+      const key = sourceRoot + '\0' + name;
+      parent = parents.get(key);
+      if (parent === undefined) {
+        parent = repairObservationParent(sourceRoot, name);
+        parents.set(key, parent);
+      }
+    }
+    const current = parent
+      ? identityAtPath(path.join(parent.file, relative.slice(slash + 1)), directory)
+      : identity(sourceRoot, relative, directory);
+    require(json(current) === json(entry.identity), 'repair input changed: ' + relative);
+  }
+  for (const parent of parents.values()) {
+    if (!parent) continue;
+    const current = repairObservationParent(parent.root, parent.relative);
+    require(current &&
+      current.file === parent.file &&
+      current.dev === parent.dev &&
+      current.ino === parent.ino, 'repair input changed: ' + parent.relative);
+  }
+}
+
+function readBoundRetargetSource(sourceRoot: string, boundSource: BoundCommittedReleaseSource) {
+  require(boundSource.sourceRoot === sourceRoot, 'frozen committed Source root differs');
+  return boundSource.readBinding();
+}
+
+function assertBoundRetargetSourceCurrent(boundSource?: BoundCommittedReleaseSource): void {
+  require(!boundSource || boundSource.matchesSource(), 'frozen committed Source changed');
+}
+
+function sourceObservations(
+  sourceRoot: string,
+  expected: string,
+  boundSource?: BoundCommittedReleaseSource,
+): ReadObservation[] {
+  if (boundSource) {
+    // The locked transition rechecks this same committed tree before writing.
+    require(readBoundRetargetSource(sourceRoot, boundSource).source_binding === expected, 'frozen Source differs');
+    return [];
+  }
   const source = releaseSourceBinding(sourceRoot, true);
   require(source.source_binding === expected, 'frozen Source differs');
   require(source.observations, 'source observations missing');
@@ -182,27 +280,87 @@ function reserve(root: string, relative: string) {
   mkdirSync(releasePath(root, relative, true), { mode: 0o700 });
 }
 
-function inventory(root: string, relative: string): ReadObservation[] {
-  /* @type {ReadObservation[]} */
-  const result: ReadObservation[] = [];
+function visitReleaseFiles(
+  root: string,
+  relative: string,
+  visit: (file: string, entry: ReturnType<typeof captureReleaseEntry>) => void,
+): void {
+  for (const name of readdirSync(releasePath(root, relative)).sort()) {
+    const file = relative + '/' + name;
+    const entry = captureReleaseEntry(root, file);
+    if (entry.stat.isDirectory()) visitReleaseFiles(root, file, visit);
+    else visit(file, entry);
+  }
+}
 
-  const walk = (current: string) => {
-    for (const name of readdirSync(releasePath(root, current)).sort()) {
-      const child = current + '/' + name,
-        stat = lstatSync(releasePath(root, child));
-      if (stat.isDirectory()) walk(child);
-      else result.push(observation(root, child, binaryLimit));
+function inventory(
+  root: string,
+  relative: string,
+  {
+    validated,
+    capture,
+  }: {
+    validated?: ReadonlyMap<string, ReadObservation>;
+    capture?: InventoryCapture | undefined;
+  } = {},
+): ReadObservation[] {
+  const result: ReadObservation[] = [];
+  visitReleaseFiles(root, relative, (file, entry) => {
+    const { stat } = entry;
+    if (validated) {
+      const prior = validated.get(file);
+      require(prior &&
+        stat.isFile() &&
+        stat.nlink === 1 &&
+        json(prior.identity) === json(identityOf(stat)), 'candidate staged inventory changed');
+      result.push(prior);
+    } else {
+      require(stat.isFile() && stat.nlink === 1, 'repair input must be regular');
+      const retained = capture?.has(file) ? capture : undefined;
+      const bytes = entry.read(retained ? textLimit : binaryLimit);
+      const sha256 = sha(bytes);
+      retained?.set(file, { bytes, sha256 });
+      result.push({ path: file, sha256, identity: identityOf(stat) });
     }
-  };
-  walk(relative);
+  });
+  require(!validated || result.length === validated.size, 'candidate staged inventory changed');
   return result;
 }
 
-function eligible(root: string, operation: string, sourceRoot?: string): EligibleRelease {
+function captureNativeMetadata(folder: string) {
+  const manifestPath = folder + '/payload/dist/standalone/manifest.json';
+  const pinPath = folder + '/payload/.bun-version';
+  const files: InventoryCapture = new Map([
+    [manifestPath, null],
+    [pinPath, null],
+  ]);
+  return {
+    files,
+    read() {
+      const manifest = files.get(manifestPath);
+      const pin = files.get(pinPath);
+      require(manifest && pin, 'candidate native metadata missing');
+      return { manifest, pin: pin.bytes.toString('utf8').trim() };
+    },
+  };
+}
+
+function retargetSourceManifest(sourceRoot: string, committedSource?: CommittedReleaseEvidence): unknown {
+  return committedSource
+    ? JSON.parse(committedSource.readManifest().toString('utf8'))
+    : object(sourceRoot, 'packages/agent/package.json');
+}
+
+function eligible(
+  root: string,
+  operation: string,
+  sourceRoot?: string,
+  committedSource?: CommittedReleaseEvidence,
+): EligibleRelease {
   require(releaseIdPattern.test(operation), 'operation invalid');
   const state = releaseState(releasePath(root, base(operation) + '/release.json'));
   const pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
-  const manifest = object(sourceRoot ?? root, 'packages/agent/package.json');
+  const manifest = retargetSourceManifest(sourceRoot ?? root, committedSource);
   require(isRecord(manifest), 'package manifest invalid');
   assertEligibleIdentity(state, pending, manifest, operation);
   assertEligibleMetadata(state);
@@ -289,23 +447,29 @@ function candidateSeal(
   root: string,
   operation: string,
   target?: NativeReleaseTarget,
+  capture?: InventoryCapture,
 ): { seal: RetargetSeal; observations: ReadObservation[] } {
   const folder = candidateFolder(operation, target);
+  const sealPath = folder + '/seal.json';
+  const sealBytes = read(root, sealPath);
   const sealValue = unseal(
-    object(root, folder + '/seal.json'),
+    JSON.parse(sealBytes.toString('utf8')),
     target === undefined ? 'VidaNativeRetargetStage/v1' : 'VidaNativeRetargetStage/v2',
     target === undefined ? candidateSealFields : [...candidateSealFields, 'target'],
   );
   if (target !== undefined) require(sealValue.target === target, 'candidate sealed target differs');
   assertCandidateSealFields(sealValue, operation);
-  require(sealValue.operation_id === operation, 'candidate operation differs');
-  const actual = inventory(root, folder).filter((entry) => entry.path !== folder + '/seal.json');
+  const entries = inventory(root, folder, { capture });
+  const sealObservation = entries.find((entry) => entry.path === sealPath);
+  require(sealObservation && sealObservation.sha256 === sha(sealBytes), 'candidate seal changed during inventory');
+  const actual = entries.filter((entry) => entry.path !== sealPath);
   require(json(actual.map(({ path: file, sha256 }) => ({ path: file, sha256 }))) ===
     json(sealValue.entries), 'candidate stage changed');
   const seal = { ...sealValue, pack_metadata: packMetadata(sealValue.pack_metadata) } as RetargetSeal;
+  sameObservations(root, [sealObservation]);
   return {
     seal,
-    observations: actual.concat(observation(root, folder + '/seal.json')),
+    observations: actual.concat(sealObservation),
   };
 }
 
@@ -418,14 +582,7 @@ function committedReleaseBuildInputs(packageRoot: string): string[] {
     ...executable,
     ...expectedJavascriptFiles.map((file) => 'dist/src/' + file),
     ...schemaJson.map((file) => 'dist/schemas/' + file.slice('schemas/'.length)),
-    ...standaloneDiscoveryFiles,
-    'TESTING.md',
-    '.bun-version',
-    'bun.lock',
-    'bunfig.toml',
-    'tooling/build-standalone.ts',
-    'tooling/pack-sdk.ts',
-    'tooling/owned-staging.ts',
+    ...standaloneBuildInputFiles,
   ];
   const budget = { nodes: 0 };
   for (const directory of ['instructions', 'templates', 'schemas'])
@@ -441,12 +598,16 @@ export function readNativeRetargetCandidate({
   published = false,
   target,
   sourceRoot,
+  boundSource,
+  committedSource,
 }: {
   root: string;
   operation: string;
   published?: boolean;
   target?: NativeReleaseTarget;
   sourceRoot?: string | undefined;
+  boundSource?: BoundCommittedReleaseSource | undefined;
+  committedSource?: CommittedReleaseEvidence | undefined;
 }): {
   operation_id: string;
   version: string;
@@ -461,6 +622,10 @@ export function readNativeRetargetCandidate({
 } {
   require(releaseIdPattern.test(operation), 'operation invalid');
   require(target === undefined || !published, 'target-indexed candidate has not acquired published authority');
+  if (committedSource)
+    require(!boundSource &&
+      sourceRoot === undefined &&
+      committedSource.repositoryRoot === realpathSync(root), 'committed retarget Source belongs to another repository');
   const sourceTree = sourceRoot ?? root;
   const eligibilityObservations =
     target === undefined
@@ -471,7 +636,7 @@ export function readNativeRetargetCandidate({
   if (target !== undefined) {
     const state = releaseState(releasePath(root, base(operation) + '/release.json'));
     const pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
-    const manifest = object(sourceTree, 'packages/agent/package.json');
+    const manifest = retargetSourceManifest(sourceTree, committedSource);
     require(isRecord(manifest) &&
       state.operation_id === operation &&
       pending.operation_id === operation &&
@@ -482,21 +647,20 @@ export function readNativeRetargetCandidate({
     sameObservations(root, eligibilityObservations);
   }
   if (published) assertReleaseRetargetSettled(root, operation);
-  const { seal, observations } = candidateSeal(root, operation, target);
+  const folder = candidateFolder(operation, target);
+  const metadata = captureNativeMetadata(folder);
+  const { seal, observations } = candidateSeal(root, operation, target, metadata.files);
   observations.push(...eligibilityObservations);
-  const source = releaseSourceBinding(sourceTree, true);
-  const packageManifest = object(sourceTree, 'packages/agent/package.json');
+  const source = committedSource || boundSource ? null : releaseSourceBinding(sourceTree, true);
+  const sourceBinding = boundSource
+    ? readBoundRetargetSource(sourceTree, boundSource).source_binding
+    : (committedSource?.source_binding ?? source?.source_binding);
+  const packageManifest = retargetSourceManifest(sourceTree, committedSource);
   require(isRecord(packageManifest) &&
     seal.version === packageManifest.version &&
-    seal.source_binding === source.source_binding, 'candidate Source differs');
-  const folder = candidateFolder(operation, target);
-  const manifestPath = folder + '/payload/dist/standalone/manifest.json';
-  const manifestBytes = read(root, manifestPath);
-  /* @type {unknown} */
-  const manifestValue: unknown = JSON.parse(manifestBytes.toString('utf8'));
-  const pin = read(root, folder + '/payload/.bun-version')
-    .toString('utf8')
-    .trim();
+    seal.source_binding === sourceBinding, 'candidate Source differs');
+  const { manifest: observedManifest, pin } = metadata.read();
+  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
   require(parseReleaseVersion(pin) !== null &&
     isRecord(packageManifest.engines) &&
     packageManifest.engines.bun === pin &&
@@ -531,8 +695,10 @@ export function readNativeRetargetCandidate({
       canonicalArchive,
     );
   }
-  require(source.observations, 'Source observations missing');
-  observations.push(...source.observations.map((entry) => ({ ...entry, sourceRoot: sourceTree })));
+  if (source) {
+    require(source.observations, 'Source observations missing');
+    observations.push(...source.observations.map((entry) => ({ ...entry, sourceRoot: sourceTree })));
+  }
   return {
     operation_id: operation,
     version: seal.version,
@@ -541,7 +707,7 @@ export function readNativeRetargetCandidate({
     pack_metadata: seal.pack_metadata,
     archive_sha256: seal.archive_sha256,
     manifest,
-    manifest_sha256: sha(manifestBytes),
+    manifest_sha256: observedManifest.sha256,
     asset: { ...manifest.asset, path: releasePath(root, assetPath), relative, target: manifest.target },
     observations,
   };
@@ -584,12 +750,14 @@ export async function stageNativeRetargetCandidate({
   operation,
   candidateFile,
   sourceRoot,
+  boundSource,
   guard,
 }: {
   root: string;
   operation: string;
   candidateFile: string;
   sourceRoot?: string | undefined;
+  boundSource?: BoundCommittedReleaseSource | undefined;
   guard?: (() => void) | undefined;
 }): Promise<{ status: 'staged'; operation_id: string; version: string }> {
   require(typeof candidateFile === 'string' &&
@@ -597,41 +765,64 @@ export async function stageNativeRetargetCandidate({
   const candidateValue = object(root, releaseRelative(candidateFile));
   const candidate = nativeCandidate(candidateValue, operation);
   const sourceTree = sourceRoot ?? root;
+  require(!boundSource || boundSource.sourceRoot === sourceTree, 'candidate committed Source root differs');
+  const guardStage = () => {
+    guard?.();
+    if (boundSource) require(boundSource.matchesSource(), 'Source changed during staging');
+  };
   const original = eligible(root, operation, sourceTree);
   require(packedDistribution(original.pack_metadata) === 'npm' &&
     candidate.version === original.version &&
     packedDistribution(candidate.pack_metadata) === 'native', 'candidate channel or version differs');
-  require(candidate.source_binding === releaseSourceBinding(sourceTree).source_binding, 'candidate Source differs');
+  const candidateEntries = () => {
+    const source = boundSource?.readBinding() ?? releaseSourceBinding(sourceTree);
+    require(candidate.source_binding === source.source_binding, 'candidate Source differs');
+    return source.entries;
+  };
+  const unboundEntries = boundSource ? undefined : candidateEntries();
   releaseRelative(candidate.archive);
-  const selected = selectedTarball(
-    candidate.pack_metadata,
-    path.dirname(releasePath(root, candidate.archive)),
-    candidate.version,
-  );
-  require(selected === releasePath(root, candidate.archive) &&
-    candidate.pack_metadata[0].filename === original.pack_metadata[0].filename &&
+  require(candidate.pack_metadata[0].filename === original.pack_metadata[0].filename &&
     candidate.archive !==
       archivePath(operation, original.pack_metadata[0].filename), 'candidate archive location differs');
-  const folder = candidateFolder(operation, candidate.target),
-    api = await access(root);
-  guard?.();
-  if (identity(root, folder + '/seal.json')) {
-    const { seal } = candidateSeal(root, operation, candidate.target);
-    require(seal.source_binding === candidate.source_binding &&
-      json(seal.pack_metadata) === json(candidate.pack_metadata) &&
-      seal.archive_sha256 === sha(read(root, candidate.archive, binaryLimit)), 'existing candidate stage differs');
-    return { status: 'staged', operation_id: operation, version: seal.version };
-  }
-  reserve(root, folder); // Existing incomplete staging is UNKNOWN and is never reconstructed.
-  const input = observation(root, candidate.archive, binaryLimit);
-  await api.copyIn(folder + '/archive.tgz', selected);
-  guard?.();
-  releaseDirectory(root, folder + '/payload');
+  const { archive: selected, observed: input } = observeSelectedTarball(
+    root,
+    candidate.archive,
+    candidate.pack_metadata,
+    candidate.version,
+  );
   const files = candidate.pack_metadata[0].files;
   require(files.length <= 16384 &&
     new Set(files.map((file) => file.path.toLowerCase())).size ===
       files.length, 'candidate inventory ambiguous or oversized');
-  for (const file of files) require(Number.isSafeInteger(file.size) && file.size >= 0, 'candidate file size invalid');
+  const fileSizes = new Map(files.map(({ path: name, size }) => ['package/' + name, size]));
+  const directories = new Set(['package']);
+  for (const file of fileSizes.keys()) {
+    let parent = path.posix.dirname(file);
+    while (!directories.has(parent)) {
+      directories.add(parent);
+      parent = path.posix.dirname(parent);
+    }
+  }
+  const folder = candidateFolder(operation, candidate.target),
+    api = await access(root);
+  guard?.();
+  const sourceEntries = unboundEntries ?? candidateEntries();
+  sameObservations(root, [input]);
+  if (identity(root, folder + '/seal.json')) {
+    const { seal } = candidateSeal(root, operation, candidate.target);
+    require(seal.source_binding === candidate.source_binding &&
+      json(seal.pack_metadata) === json(candidate.pack_metadata) &&
+      seal.archive_sha256 === input.sha256, 'existing candidate stage differs');
+    sameObservations(root, [input]);
+    return { status: 'staged', operation_id: operation, version: seal.version };
+  }
+  reserve(root, folder); // Existing incomplete staging is UNKNOWN and is never reconstructed.
+  await api.copyIn(folder + '/archive.tgz', selected);
+  const archive = observation(root, folder + '/archive.tgz', binaryLimit);
+  require(archive.sha256 && archive.sha256 === input.sha256, 'candidate staged archive differs');
+  guardStage();
+  sameObservations(root, [input, archive]);
+  releaseDirectory(root, folder + '/payload');
   await extractArchive({
     archivePath: releasePath(root, folder + '/archive.tgz'),
     destDir: releasePath(root, folder + '/payload'),
@@ -651,35 +842,28 @@ export async function stageNativeRetargetCandidate({
     },
     entryFilter: (entry) => {
       const name = entry.path.replace(/\/$/, '');
-      if (
-        entry.kind === 'directory' &&
-        (name === 'package' || files.some((file) => ('package/' + file.path).startsWith(name + '/')))
-      )
-        return 'extract';
-      return entry.kind === 'file' && files.some((file) => 'package/' + file.path === name && file.size === entry.size)
-        ? 'extract'
-        : 'skip';
+      if (entry.kind === 'directory' && directories.has(name)) return 'extract';
+      return entry.kind === 'file' && fileSizes.get(name) === entry.size ? 'extract' : 'skip';
     },
   });
-  const payload = inventory(root, folder + '/payload');
+  sameObservations(root, [input, archive]);
+  const metadata = captureNativeMetadata(folder);
+  const payload = inventory(root, folder + '/payload', { capture: metadata.files });
   require(payload.length === files.length, 'candidate payload inventory differs');
+  const sourceDigests = new Map(sourceEntries.map(({ path: file, sha256 }) => [file, sha256]));
   for (const entry of payload) {
     const relative = entry.path.slice((folder + '/payload/').length);
-    require(entry.identity &&
-      files.some((file) => file.path === relative && file.size === entry.identity?.[2]), 'candidate payload differs');
-    if (!relative.startsWith('dist/'))
-      require(sha(read(sourceTree, 'packages/agent/' + relative, binaryLimit)) ===
-        entry.sha256, 'candidate packaged Source differs');
+    require(entry.identity && fileSizes.get('package/' + relative) === entry.identity[2], 'candidate payload differs');
+    if (!relative.startsWith('dist/')) {
+      const sourceFile = 'packages/agent/' + relative;
+      const expected = sourceDigests.get(sourceFile) ?? sha(read(sourceTree, sourceFile, binaryLimit));
+      require(expected === entry.sha256, 'candidate packaged Source differs');
+    }
   }
-  const pin = read(root, folder + '/payload/.bun-version')
-    .toString('utf8')
-    .trim();
+  const { manifest: observedManifest, pin } = metadata.read();
   require(parseReleaseVersion(pin) !== null, 'candidate source Bun pin differs');
-  const native = nativeManifest(
-    object(root, folder + '/payload/dist/standalone/manifest.json'),
-    candidate.version,
-    pin,
-  );
+  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
+  const native = nativeManifest(manifestValue, candidate.version, pin);
   if (candidate.target !== undefined) require(native.target === candidate.target, 'candidate manifest target differs');
   const packageRoot = path.join(sourceTree, 'packages/agent');
   assertNativeBuildInputs(
@@ -697,10 +881,13 @@ export async function stageNativeRetargetCandidate({
     asset.sha256 === native.asset.sha256 &&
     asset.identity[2] === native.asset.bytes, 'native asset differs');
   sameObservations(root, [input]);
-  require(candidate.source_binding ===
-    releaseSourceBinding(sourceTree).source_binding, 'Source changed during staging');
-  const entries = inventory(root, folder).map(({ path: file, sha256 }) => ({ path: file, sha256 }));
-  guard?.();
+  if (!boundSource)
+    require(candidate.source_binding ===
+      releaseSourceBinding(sourceTree).source_binding, 'Source changed during staging');
+  guardStage();
+  sameObservations(root, [input, archive]);
+  const validated = new Map([archive, ...payload].map((entry) => [entry.path, entry]));
+  const entries = inventory(root, folder, { validated }).map(({ path: file, sha256 }) => ({ path: file, sha256 }));
   await api.create(
     folder + '/seal.json',
     json(
@@ -711,7 +898,7 @@ export async function stageNativeRetargetCandidate({
         version: candidate.version,
         source_binding: candidate.source_binding,
         pack_metadata: candidate.pack_metadata,
-        archive_sha256: sha(read(root, folder + '/archive.tgz', binaryLimit)),
+        archive_sha256: archive.sha256,
         entries,
       }),
     ),
@@ -727,13 +914,18 @@ function retainedFiles(root: string, operation: string, original: EligibleReleas
     '.agent/work/agent-local-release/pending.json',
     archivePath(operation, archiveName(original.pack_metadata)),
   ]);
+  const retainDirectory = (relative: string) =>
+    visitReleaseFiles(root, relative, (file, { stat }) => {
+      require(stat.isFile() && stat.nlink === 1 && stat.size <= binaryLimit, 'release file unsafe or oversized');
+      files.add(file);
+      require(files.size <= 4096, 'receipt closure oversized');
+    });
   const success = '.agent/work/agent-local-release/successful.json';
   if (identity(root, success)) files.add(success);
   for (const name of readdirSync(releasePath(root, base(operation)))) {
     if (name === 'retarget' || /^worker\.sqlite(?:-wal|-shm|-journal)?$/.test(name)) continue;
     const relative = base(operation) + '/' + name;
-    if (lstatSync(releasePath(root, relative)).isDirectory())
-      inventory(root, relative).forEach((entry) => files.add(entry.path));
+    if (lstatSync(releasePath(root, relative)).isDirectory()) retainDirectory(relative);
     else files.add(relative);
   }
 
@@ -750,7 +942,7 @@ function retainedFiles(root: string, operation: string, original: EligibleReleas
             releaseRelative(input);
             const info = lstatSync(releasePath(root, input));
             if (info.isFile()) files.add(input);
-            else inventory(root, input).forEach((entry) => files.add(entry.path));
+            else retainDirectory(input);
           }
       } else if (key !== 'entries' && key !== 'files') visit(child);
     }
@@ -846,24 +1038,30 @@ function loadPlan(root: string, operation: string): RetargetPlan {
   return plan as RetargetPlan;
 }
 
+function observePlan(root: string, operation: string, plan: RetargetPlan): ReadObservation {
+  const image = observation(root, repair(operation) + '/plan.json');
+  require(loadPlan(root, operation).digest === plan.digest, 'repair plan changed');
+  return image;
+}
+
 async function savePhase(
   api: Awaited<ReturnType<typeof safeRoot>>,
   operation: string,
   plan: RetargetPlan,
   phase: string,
-) {
-  await api.write(
-    retargetStateRelative(operation),
-    json(
-      sealed({
-        schema: 'VidaReleaseRetargetState/v1',
-        operation_id: operation,
-        plan_digest: plan.digest,
-        phase,
-        release_after_sha256: sha(json(plan.release_after)),
-      }),
-    ),
+  assertBeforeMutation: () => void,
+): Promise<string> {
+  const image = json(
+    sealed({
+      schema: 'VidaReleaseRetargetState/v1',
+      operation_id: operation,
+      plan_digest: plan.digest,
+      phase,
+      release_after_sha256: sha(json(plan.release_after)),
+    }),
   );
+  await api.write(retargetStateRelative(operation), image, { assertBeforeMutation });
+  return sha(image);
 }
 
 function pointers(root: string, operation: string): ReadObservation[] {
@@ -911,19 +1109,17 @@ function custodyAbsent(root: string, operation: string): boolean {
   return !lstatSync(releasePath(root, repair(operation) + '/custody', true), { throwIfNoEntry: false });
 }
 
+type RetargetPhaseOptions = {
+  onPhase?: ((phase: string) => unknown) | undefined;
+  guard?: (() => void) | undefined;
+  boundSource?: BoundCommittedReleaseSource | undefined;
+};
+
 async function finishPlanning(
   root: string,
   operation: string,
   plan: RetargetPlan,
-  {
-    onPhase,
-    guard,
-    sourceRoot,
-  }: {
-    onPhase?: ((phase: string) => unknown) | undefined;
-    guard?: (() => void) | undefined;
-    sourceRoot?: string | undefined;
-  } = {},
+  { onPhase, guard, sourceRoot, boundSource }: RetargetPhaseOptions & { sourceRoot?: string | undefined } = {},
   frozenInputs?: ReadObservation[],
   frozenCandidate?: { seal: RetargetSeal; observations: ReadObservation[] },
 ): Promise<Record<string, unknown>> {
@@ -946,46 +1142,57 @@ async function finishPlanning(
         require(observed.sha256 === entry.sha256, 'planning preimage changed');
         return observed;
       })
-      .concat(staged, sourceObservations(sourceRoot ?? root, plan.source_binding));
+      .concat(staged, sourceObservations(sourceRoot ?? root, plan.source_binding, boundSource));
   require(json(retainedFiles(root, operation, original)) ===
     json(plan.custody.map((entry) => entry.path)), 'planning receipt closure changed');
   const before = pointers(root, operation);
   require(json(before.map((entry) => entry.sha256)) ===
     json(plan.before.map((entry) => entry.sha256)), 'planning pointers changed');
-  stable.push(observation(root, repair(operation) + '/plan.json'));
-  const api = await access(root),
-    custody = repair(operation) + '/custody';
-  await withReleaseRepairLocks(root, operation, async () => {
+  stable.push(observePlan(root, operation, plan));
+  const api = await access(root);
+  const custody = repair(operation) + '/custody';
+  const stateFile = retargetStateRelative(operation);
+  const checkInputs = (phaseImage: ReadObservation) => {
     guard?.();
-    sameObservations(root, stable.concat(before));
+    assertBoundRetargetSourceCurrent(boundSource);
     eligible(root, operation, sourceRoot);
-    require(loadPlan(root, operation).digest === plan.digest, 'planning plan changed');
-    const state = planningState(root, operation, plan);
-    require(!state || state.phase === 'planning', 'planning phase differs');
-    if (!state) {
-      await savePhase(api, operation, plan, 'planning');
+    sameObservations(root, stable.concat(before, phaseImage));
+  };
+  await withReleaseRepairLocks(root, operation, async () => {
+    let phaseImage = observation(root, stateFile);
+    const existingPhase = planningState(root, operation, plan);
+    require(!existingPhase || existingPhase.phase === 'planning', 'planning phase differs');
+    if (!existingPhase) {
+      const expected = await savePhase(api, operation, plan, 'planning', () => checkInputs(phaseImage));
+      phaseImage = observePublishedImage(root, stateFile, expected);
       await onPhase?.('planning_recovered');
     }
+    checkInputs(phaseImage);
     require(custodyAbsent(root, operation), 'partial custody UNKNOWN; no reconstruction');
     reserve(root, custody);
   });
   await onPhase?.('custody_reserved');
   for (const entry of plan.custody) await api.copyIn(entry.copy, releasePath(root, entry.path), { mkdir: true });
-  for (const entry of plan.custody)
-    require(sha(read(root, entry.copy, binaryLimit)) === entry.sha256, 'custody copy differs');
-  await api.create(
-    custody + '/seal.json',
-    json(sealed({ schema: 'VidaReleaseRetargetCustody/v1', operation_id: operation, entries: plan.custody })),
+  for (const entry of plan.custody) {
+    const copy = observation(root, entry.copy, binaryLimit);
+    require(copy.sha256 === entry.sha256, 'custody copy differs');
+    stable.push(copy);
+  }
+  const sealPath = custody + '/seal.json';
+  const sealBytes = json(
+    sealed({ schema: 'VidaReleaseRetargetCustody/v1', operation_id: operation, entries: plan.custody }),
   );
+  await api.create(sealPath, sealBytes);
+  stable.push(observePublishedImage(root, sealPath, sha(sealBytes)));
   await api.copyIn(custody + '/publication.tgz', releasePath(root, repair(operation) + '/candidate/archive.tgz'));
-  stable.push(observation(root, custody + '/publication.tgz', binaryLimit));
+  const publication = observation(root, custody + '/publication.tgz', binaryLimit);
+  require(publication.sha256 === plan.archive_after, 'custody publication differs');
+  stable.push(publication);
   await onPhase?.('custody_ready');
-  await withReleaseRepairLocks(root, operation, async () => {
-    guard?.();
-    sameObservations(root, stable.concat(before));
-    eligible(root, operation, sourceRoot);
+  await withReleaseRepairLocks(root, operation, () => {
+    const phaseImage = observation(root, stateFile);
     require(planningState(root, operation, plan)?.phase === 'planning', 'planning reservation changed');
-    await savePhase(api, operation, plan, 'custody');
+    return savePhase(api, operation, plan, 'custody', () => checkInputs(phaseImage));
   });
   return { status: 'planned', operation_id: operation, version: plan.version };
 }
@@ -997,7 +1204,7 @@ export async function planReleaseRetarget(
     actor,
     sourceRoot,
   }: { root: string; operation: string; actor: unknown; sourceRoot?: string | undefined },
-  { onPhase, guard }: { onPhase?: ((phase: string) => unknown) | undefined; guard?: (() => void) | undefined } = {},
+  { onPhase, guard, boundSource }: RetargetPhaseOptions = {},
 ): Promise<Record<string, unknown>> {
   require(typeof actor === 'string' && actor.trim() && actor.length <= 256, 'repair actor missing');
   const existing = repair(operation) + '/plan.json';
@@ -1006,7 +1213,7 @@ export async function planReleaseRetarget(
     require(plan.actor === actor, 'repair attribution differs');
     const state = planningState(root, operation, plan);
     if (!state || state.phase === 'planning')
-      return finishPlanning(root, operation, plan, { onPhase, guard, sourceRoot });
+      return finishPlanning(root, operation, plan, { onPhase, guard, sourceRoot, boundSource });
     return inspectReleaseRetarget({ root, operation, sourceRoot });
   }
   const sourceTree = sourceRoot ?? root,
@@ -1014,13 +1221,13 @@ export async function planReleaseRetarget(
     { seal, observations: staged } = candidateSeal(root, operation);
   require(packedDistribution(original.pack_metadata) === 'npm' &&
     seal.version === original.version, 'original or candidate binding differs');
-  const sources = sourceObservations(sourceTree, seal.source_binding);
+  const sources = sourceObservations(sourceTree, seal.source_binding, boundSource);
   const archive = archivePath(operation, archiveName(original.pack_metadata));
-  selectedTarball(original.pack_metadata, path.dirname(releasePath(root, archive)), original.version);
-  require(sha(read(root, archive, binaryLimit)) === original.tarball_sha256, 'original archive differs');
+  const { observed: archiveBefore } = observeSelectedTarball(root, archive, original.pack_metadata, original.version);
+  require(archiveBefore.sha256 === original.tarball_sha256, 'original archive differs');
   const before = pointers(root, operation),
     retained = retainedFiles(root, operation, original).map((file) =>
-      observation(root, file, file === archive ? binaryLimit : textLimit),
+      file === archive ? archiveBefore : observation(root, file, file.endsWith('.tgz') ? binaryLimit : textLimit),
     );
   const api = await access(root),
     custody = repair(operation) + '/custody';
@@ -1047,15 +1254,23 @@ export async function planReleaseRetarget(
   };
   const plan = sealed(planBody);
   const stable = retained.concat(staged, sources);
-  await withReleaseRepairLocks(root, operation, async () => {
+  const checkInputs = (effects: ReadObservation[]) => {
     guard?.();
-    sameObservations(root, stable.concat(before));
+    assertBoundRetargetSourceCurrent(boundSource);
     eligible(root, operation, sourceTree);
-    await api.create(existing, json(plan));
-    await savePhase(api, operation, plan, 'planning');
+    sameObservations(root, stable.concat(before, effects));
+  };
+  await withReleaseRepairLocks(root, operation, async () => {
+    const stateFile = retargetStateRelative(operation);
+    const absentPhase = observation(root, stateFile);
+    require(absentPhase.identity === null, 'planning reservation differs');
+    const planImage = json(plan);
+    await api.create(existing, planImage, { assertBeforeMutation: () => checkInputs([absentPhase]) });
+    const planReadback = observePublishedImage(root, existing, sha(planImage));
+    await savePhase(api, operation, plan, 'planning', () => checkInputs([planReadback, absentPhase]));
   });
   await onPhase?.('planning');
-  return finishPlanning(root, operation, plan, { onPhase, guard, sourceRoot }, stable, {
+  return finishPlanning(root, operation, plan, { onPhase, guard, sourceRoot, boundSource }, stable, {
     seal,
     observations: staged,
   });
@@ -1065,13 +1280,13 @@ export async function planReleaseRetarget(
 
 export async function applyReleaseRetarget(
   { root, operation, sourceRoot }: { root: string; operation: string; sourceRoot?: string | undefined },
-  { onPhase, guard }: { onPhase?: ((phase: string) => unknown) | undefined; guard?: (() => void) | undefined } = {},
+  { onPhase, guard, boundSource }: RetargetPhaseOptions = {},
 ): Promise<Record<string, unknown>> {
   const sourceTree = sourceRoot ?? root;
   const plan = loadPlan(root, operation);
   const phase = planningState(root, operation, plan);
   if ((!phase || phase.phase === 'planning') && custodyAbsent(root, operation))
-    await finishPlanning(root, operation, plan, { onPhase, guard, sourceRoot });
+    await finishPlanning(root, operation, plan, { onPhase, guard, sourceRoot, boundSource });
   const { seal, observations: staged } = candidateSeal(root, operation);
   require(seal.digest === plan.candidate_digest, 'frozen candidate differs');
   const custodySeal = unseal(object(root, repair(operation) + '/custody/seal.json'), 'VidaReleaseRetargetCustody/v1', [
@@ -1083,7 +1298,7 @@ export async function applyReleaseRetarget(
     json(custodySeal.entries) === json(plan.custody), 'custody seal differs');
   const stable = staged.concat(
     observation(root, repair(operation) + '/custody/seal.json'),
-    sourceObservations(sourceTree, plan.source_binding),
+    sourceObservations(sourceTree, plan.source_binding, boundSource),
   );
   for (const entry of plan.custody) {
     const copy = observation(root, entry.copy, binaryLimit);
@@ -1123,29 +1338,50 @@ export async function applyReleaseRetarget(
   require(publication.sha256 === plan.archive_after ||
     (publication.sha256 === null &&
       observedArchive.sha256 === plan.archive_after), 'publication stage missing or changed');
-  stable.push(observedArchive, publication, observation(root, repair(operation) + '/plan.json'));
+  stable.push(observePlan(root, operation, plan));
   const api = await access(root);
   return withReleaseRepairLocks(root, operation, async () => {
-    guard?.();
-    sameObservations(root, stable);
-    const original = eligible(root, operation, sourceTree),
-      current = pointers(root, operation);
+    const original = eligible(root, operation, sourceTree);
+    const current = pointers(root, operation);
+    const unchangedPointers = current.slice(0, 2);
     for (const pointer of plan.before.slice(0, 2))
-      require(current.find((entry) => entry.path === pointer.path)?.sha256 ===
+      require(unchangedPointers.find((entry) => entry.path === pointer.path)?.sha256 ===
         pointer.sha256, 'original pointer changed');
     const currentRelease = current[2];
     const beforeRelease = plan.before[2];
     require(currentRelease && beforeRelease, 'release pointer observations missing');
-    const releaseHash = currentRelease.sha256,
-      beforeHash = beforeRelease.sha256,
-      afterHash = sha(json(plan.release_after));
+    let releaseImage = currentRelease;
+    const releaseHash = currentRelease.sha256;
+    const beforeHash = beforeRelease.sha256;
+    const afterBytes = json(plan.release_after);
+    const afterHash = sha(afterBytes);
     require(releaseHash === beforeHash || releaseHash === afterHash, 'release UNKNOWN');
     require(original.version === plan.version, 'original version changed');
     const stateFile = retargetStateRelative(operation);
-    const state = identity(root, stateFile)
-      ? unseal(object(root, stateFile), 'VidaReleaseRetargetState/v1', stateFields)
-      : null;
+    const stateIdentity = identity(root, stateFile);
+    const stateBytes = stateIdentity && read(root, stateFile);
+    const state =
+      stateBytes && unseal(JSON.parse(stateBytes.toString('utf8')), 'VidaReleaseRetargetState/v1', stateFields);
     assertRepairPhase(state, operation, plan.digest, afterHash);
+    let stateImage: ReadObservation = {
+      path: stateFile,
+      identity: stateIdentity,
+      sha256: stateBytes && sha(stateBytes),
+    };
+    let archiveImage = observedArchive;
+    let publicationImage = publication;
+    const assertCurrent = () => {
+      guard?.();
+      assertBoundRetargetSourceCurrent(boundSource);
+      sameObservations(
+        root,
+        stable.concat(unchangedPointers, releaseImage, stateImage, archiveImage, publicationImage),
+      );
+    };
+    const acknowledge = async (next: string) => {
+      const expected = await savePhase(api, operation, plan, next, assertCurrent);
+      stateImage = observePublishedImage(root, stateFile, expected);
+    };
     // A missing initial ACK is known only while all frozen preimages still hold.
     require(state ||
       (releaseHash === beforeHash && observedArchive.sha256 === plan.archive_before), 'missing phase after effects');
@@ -1153,6 +1389,7 @@ export async function applyReleaseRetarget(
       (releaseHash === beforeHash && observedArchive.sha256 === plan.archive_before), 'planning phase effects UNKNOWN');
     const phase = state?.phase === 'planning' ? 'custody' : (state?.phase ?? 'custody');
     if (phase === 'complete') {
+      assertCurrent();
       require(releaseHash === afterHash &&
         observedArchive.sha256 === plan.archive_after, 'complete postcondition changed');
       return { status: 'complete', operation_id: operation, version: plan.version, qualified: false };
@@ -1163,18 +1400,25 @@ export async function applyReleaseRetarget(
       !(phase === 'release' && releaseHash !== afterHash), 'mixed repair phase UNKNOWN');
     if (observedArchive.sha256 === plan.archive_before) {
       require(releaseHash === beforeHash && phase === 'custody', 'archive phase differs');
-      await api.move(repair(operation) + '/custody/publication.tgz', archive, { overwrite: true });
+      await api.move(publication.path, archive, { overwrite: true, assertBeforeMutation: assertCurrent });
+      archiveImage = observeMovedArchive(root, archive, publication);
+      publicationImage = { path: publication.path, identity: null, sha256: null };
       await onPhase?.('archive_effect');
     }
-    await savePhase(api, operation, plan, 'archive');
-    await onPhase?.('archive');
+    if (phase === 'custody') {
+      await acknowledge('archive');
+      await onPhase?.('archive');
+    }
     if (releaseHash === beforeHash) {
-      await api.write(base(operation) + '/release.json', json(plan.release_after));
+      await api.write(releaseImage.path, afterBytes, { assertBeforeMutation: assertCurrent });
+      releaseImage = observePublishedImage(root, releaseImage.path, afterHash);
       await onPhase?.('release_effect');
     }
-    await savePhase(api, operation, plan, 'release');
-    await onPhase?.('release');
-    await savePhase(api, operation, plan, 'complete');
+    if (phase !== 'release') {
+      await acknowledge('release');
+      await onPhase?.('release');
+    }
+    await acknowledge('complete');
     return { status: 'complete', operation_id: operation, version: plan.version, qualified: false };
   });
 }
@@ -1204,6 +1448,25 @@ function completedRetargetPlan(
   return { plan, planBefore, stateBefore };
 }
 
+/** Read the historical SDK image for a refusal before opening the native payload. */
+export function readCompletedPublicationRetargetBeforeimage(
+  root: string,
+  operation: string,
+): Pick<CompletedRetargetHandoff, 'previous' | 'previous_archive_sha256'> | null {
+  const phase = retargetStateRelative(operation);
+  if (!identity(root, repair(operation) + '/plan.json') || !identity(root, phase)) return null;
+  const state = object(root, phase);
+  if (!isRecord(state) || state.phase !== 'complete') return null;
+  const completed = completedRetargetPlan(root, operation);
+  const basis = completed?.plan.release_after.install_basis;
+  if (!completed || basis?.mode !== 'publication') return null;
+  const { plan, planBefore, stateBefore } = completed;
+  const previous = completedRetargetPreviousRelease(root, operation, plan, plan.release_after.pack_metadata);
+  if (json(previous.install_basis) !== json(basis)) return null;
+  sameObservations(root, [planBefore, stateBefore]);
+  return { previous, previous_archive_sha256: plan.archive_before };
+}
+
 function assertCompletedCandidate(
   operation: string,
   plan: RetargetPlan,
@@ -1221,11 +1484,10 @@ function completedRetargetCustody(
   operation: string,
   plan: RetargetPlan,
   published: ReturnType<typeof readNativeRetargetCandidate>,
-  sourceRoot?: string,
 ): { previous: ReturnType<typeof completedRetargetPreviousRelease>; observations: ReadObservation[] } {
   return {
-    previous: completedRetargetPreviousRelease(root, operation, plan, published),
-    observations: completedRetargetCustodyObservations(root, operation, plan, published, sourceRoot),
+    previous: completedRetargetPreviousRelease(root, operation, plan, published.pack_metadata),
+    observations: completedRetargetCustodyObservations(root, operation, plan, published),
   };
 }
 
@@ -1234,7 +1496,6 @@ function completedRetargetCustodyObservations(
   operation: string,
   plan: RetargetPlan,
   published: ReturnType<typeof readNativeRetargetCandidate>,
-  sourceRoot?: string,
 ): ReadObservation[] {
   const custodySealPath = repair(operation) + '/custody/seal.json';
   const custodySeal = unseal(object(root, custodySealPath), 'VidaReleaseRetargetCustody/v1', [
@@ -1244,11 +1505,7 @@ function completedRetargetCustodyObservations(
   ]);
   require(custodySeal.operation_id === operation &&
     json(custodySeal.entries) === json(plan.custody), 'completed retarget custody seal differs');
-  const observations = [
-    ...published.observations,
-    observation(root, custodySealPath),
-    ...sourceObservations(sourceRoot ?? root, plan.source_binding),
-  ];
+  const observations = [...published.observations, observation(root, custodySealPath)];
   for (const entry of plan.custody) {
     const copy = observation(root, entry.copy, binaryLimit);
     require(copy.sha256 === entry.sha256, 'completed retarget custody copy differs');
@@ -1266,21 +1523,23 @@ function completedRetargetPreviousRelease(
   root: string,
   operation: string,
   plan: RetargetPlan,
-  published: ReturnType<typeof readNativeRetargetCandidate>,
+  candidateMetadata: unknown,
 ) {
   const previousReleasePath = base(operation) + '/release.json';
   const previousCopy = plan.custody.find((entry) => entry.path === previousReleasePath);
   require(previousCopy &&
     previousCopy.sha256 ===
       plan.before[2]?.sha256, 'completed retarget previous release custody differs from the frozen before pointer');
-  const previousState = releaseState(releasePath(root, previousCopy.copy));
+  const bytes = read(root, previousCopy.copy);
+  require(sha(bytes) === previousCopy.sha256, 'completed retarget custody copy differs');
+  const previousState = decodeReleaseStateBytes(bytes);
   require(previousState.operation_id === operation &&
     previousState.version === plan.version &&
     previousState.status === 'awaiting_assurance' &&
     !previousState.install_started &&
     previousState.tarball_sha256 === plan.archive_before &&
     packedDistribution(previousState.pack_metadata) === 'npm' &&
-    packedDistribution(published.pack_metadata) === 'native', 'completed retarget previous release image differs');
+    packedDistribution(candidateMetadata) === 'native', 'completed retarget previous release image differs');
   const previous = {
     ...previousState,
     status: previousState.status,
@@ -1309,22 +1568,81 @@ function assertCompletedContinuity(
     json(expectedCurrent) === json(plan.release_after), 'completed retarget three-field continuity differs');
 }
 
+function ordinarySuccessorObservations(
+  root: string,
+  current: EligibleRelease,
+  basis: Extract<InstallBasis, { mode: 'ordinary' }>,
+  plan: RetargetPlan,
+): ReadObservation[] {
+  const publicationPath = base(current.operation_id) + '/publication-qualification';
+  require(identity(root, publicationPath, true) ===
+    null, 'completed retarget ordinary install conflicts with publication');
+  const receiptPath = base(current.operation_id) + '/ordinary-install-admission.json';
+  const receipt = observation(root, receiptPath);
+  const admission = object(root, receiptPath);
+  keys(admission, ['schema', 'operation_id', 'version', 'source_binding', 'candidate_sha256', 'formation']);
+  require(receipt.sha256 === basis.admission_sha256 &&
+    sha(json(admission)) === receipt.sha256 &&
+    admission.schema === 'VidaOrdinaryInstallAdmission/v1' &&
+    admission.operation_id === current.operation_id &&
+    admission.version === current.version &&
+    admission.source_binding === current.source_binding &&
+    admission.candidate_sha256 === current.tarball_sha256 &&
+    basis.candidate_sha256 === current.tarball_sha256, 'completed retarget ordinary install admission differs');
+  const formation = unseal(admission.formation, 'VidaLocalReleaseFormation/v2', [
+    'schema',
+    'authority',
+    'operation_id',
+    'version',
+    'source_binding',
+    'targets',
+  ]);
+  require(formation.authority === 'local_consistency_only' &&
+    formation.operation_id === current.operation_id &&
+    formation.version === current.version &&
+    formation.source_binding === current.source_binding &&
+    Array.isArray(formation.targets) &&
+    formation.targets.length === 2, 'completed retarget ordinary install formation differs');
+  const results = formation.targets.map((row, index) => {
+    keys(row, ['target', 'request_id', 'run_id', 'run_attempt', 'artifact_id', 'result_sha256']);
+    require(row.target === (index === 0 ? 'bun-linux-x64' : 'bun-windows-x64') &&
+      typeof row.request_id === 'string' &&
+      /^[0-9a-f]{64}$/.test(row.request_id) &&
+      typeof row.result_sha256 === 'string' &&
+      /^[0-9a-f]{64}$/.test(row.result_sha256), 'completed retarget ordinary install target differs');
+    const target = base(current.operation_id) + '/ci/' + row.request_id;
+    require(plan.custody.some(
+      (entry) => entry.path === target + '/request.json',
+    ), 'completed retarget ordinary install request is outside custody');
+    const result = observation(root, target + '/result.json');
+    require(result.sha256 === row.result_sha256, 'completed retarget ordinary install result differs');
+    return result;
+  });
+  return [receipt, ...results, { path: publicationPath, kind: 'directory', identity: null }];
+}
+
 function completedRetargetAfterimage(
   root: string,
   operation: string,
   plan: RetargetPlan,
   observations: ReadObservation[],
   sourceRoot?: string,
+  committedSource?: CommittedReleaseEvidence,
 ): EligibleRelease {
-  const current = eligible(root, operation, sourceRoot);
-  require(current.version === plan.version &&
-    json(current) === json(plan.release_after), 'completed retarget release afterimage differs');
+  const current = eligible(root, operation, sourceRoot, committedSource);
   const currentPointers = pointers(root, operation);
+  if (json(current) !== json(plan.release_after)) {
+    const { install_basis: basis, ...afterimage } = current;
+    require(basis?.mode === 'ordinary' &&
+      json(afterimage) === json(plan.release_after), 'completed retarget release afterimage differs');
+    observations.push(...ordinarySuccessorObservations(root, current, basis, plan));
+  }
   require(plan.before.length === 3 &&
+    current.version === plan.version &&
     currentPointers.length === 3 &&
     plan.before[0]?.sha256 === currentPointers[0]?.sha256 &&
     plan.before[1]?.sha256 === currentPointers[1]?.sha256 &&
-    currentPointers[2]?.sha256 === sha(json(plan.release_after)), 'completed retarget before/after pointers differ');
+    currentPointers[2]?.sha256 === sha(json(current)), 'completed retarget before/after pointers differ');
   observations.push(...currentPointers);
   const currentArchivePath = archivePath(operation, archiveName(current.pack_metadata));
   const currentArchive = observation(root, currentArchivePath, binaryLimit);
@@ -1342,20 +1660,23 @@ export async function verifyCompletedReleaseRetargetHandoff({
   root,
   operation,
   sourceRoot,
+  committedSource,
 }: {
   root: string;
   operation: string;
   sourceRoot?: string | undefined;
+  committedSource?: CommittedReleaseEvidence | undefined;
 }): Promise<CompletedRetargetHandoff | null> {
   const completed = completedRetargetPlan(root, operation);
   if (!completed) return null;
-  const { plan, planBefore, stateBefore } = completed,
-    published = readNativeRetargetCandidate({ root, operation, published: true, sourceRoot });
-  assertCompletedCandidate(operation, plan, published);
-  const custody = completedRetargetCustody(root, operation, plan, published, sourceRoot),
+  const { plan, planBefore, stateBefore } = completed;
+  // The completed afterimage below owns the canonical archive and journal checks.
+  const candidate = readNativeRetargetCandidate({ root, operation, sourceRoot, committedSource });
+  assertCompletedCandidate(operation, plan, candidate);
+  const custody = completedRetargetCustody(root, operation, plan, candidate),
     observations = custody.observations.concat(planBefore, stateBefore);
-  assertCompletedContinuity(plan, published, custody.previous);
-  const current = completedRetargetAfterimage(root, operation, plan, observations, sourceRoot);
+  assertCompletedContinuity(plan, candidate, custody.previous);
+  const current = completedRetargetAfterimage(root, operation, plan, observations, sourceRoot, committedSource);
   sameObservations(root, observations);
   return Object.freeze({
     operation_id: operation,

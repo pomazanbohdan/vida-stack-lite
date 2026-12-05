@@ -311,6 +311,95 @@ test('readResource preserves primary and close failures after the native descrip
   }
 });
 
+test('indexed reads handle partial reads and refuse the wrong size before opening a resource', async () => {
+  const value = fixture();
+  const [entry] = value.index;
+  const original = 'captured resource bytes';
+  const directory = path.join(value.cache, 'instructions');
+  const file = path.join(directory, 'owned.md');
+  mkdirSync(directory, { mode: 0o700 });
+  writeFileSync(file, original);
+  let opens = 0;
+  let reads = 0;
+  let bytesRead = 0;
+  let returnEof = false;
+  try {
+    await mock.module('node:fs', () => ({
+      ...originalFsExports,
+      openSync(...args: Parameters<typeof fs.openSync>) {
+        if (args[0] === file) opens++;
+        return originalFsExports.openSync(...args);
+      },
+      readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null) {
+        reads++;
+        if (returnEof) return 0;
+        const count = originalFsExports.readSync(fd, buffer, offset, Math.min(length, 4), position);
+        bytesRead += count;
+        return count;
+      },
+    }));
+    const isolated = (await import(
+      '../bin/standalone-resources.ts?indexed-reads-' + randomUUID()
+    )) as typeof import('../bin/standalone-resources.ts');
+    assert.equal(isolated.verifyResourceTree(value.cache, value.index), value.cache);
+    assert.equal(opens, 1);
+    assert.ok(reads > 1);
+    assert.equal(bytesRead, entry.bytes);
+
+    const completedReads = reads;
+    writeFileSync(file, original + ' extra');
+    assert.throws(() => isolated.verifyResourceTree(value.cache, value.index), /Resource payload differs/);
+    assert.deepEqual({ opens, reads }, { opens: 1, reads: completedReads });
+
+    writeFileSync(file, original);
+    returnEof = true;
+    assert.throws(() => isolated.verifyResourceTree(value.cache, value.index), /Resource changed during read/);
+    assert.deepEqual({ opens, reads }, { opens: 2, reads: completedReads + 1 });
+  } finally {
+    try {
+      await mock.module('node:fs', () => originalFsExports);
+    } finally {
+      mock.restore();
+      originalFsExports.rmSync(value.cache, { recursive: true, force: true });
+    }
+  }
+});
+
+test('embedded inventory is prepared once per cold or warm materialization', async () => {
+  const value = fixture();
+  const body = 'captured resource bytes';
+  const entries = [value.index[0], { ...value.index[0], path: 'instructions/second.md' }];
+  let traversals = 0;
+  let loads = 0;
+  const index = new Proxy(entries, {
+    get(target, key, receiver): unknown {
+      if (key === Symbol.iterator) traversals++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const options = {
+    ...value,
+    index,
+    payloadId: resourceDigest(JSON.stringify(entries)),
+    loadFiles: async () => {
+      loads++;
+      return new Map(entries.map((entry) => [entry.path, new Blob([body])]));
+    },
+  };
+  try {
+    const root = await materializeResources(options);
+    assert.equal(traversals, 1, 'cold inventory traversals');
+    assert.equal(await materializeResources(options), root);
+    assert.equal(traversals, 2, 'warm inventory traversals');
+    writeFileSync(path.join(root, value.index[0].path), Buffer.alloc(body.length));
+    await assert.rejects(materializeResources(options), /Resource payload differs/);
+    assert.equal(traversals, 3);
+    assert.equal(loads, 1);
+  } finally {
+    rmSync(value.cache, { recursive: true, force: true });
+  }
+});
+
 test('nested cache revalidates warm resources and rejects altered inventories', async () => {
   const value = fixture();
   const cache = path.join(value.cache, 'nested', 'cache');

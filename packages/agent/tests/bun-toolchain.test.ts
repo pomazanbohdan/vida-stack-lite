@@ -437,6 +437,11 @@ test('embedded runtime markers select one package root and strip loader options 
   const before = { ...env };
   const selected = expectReturned(() => standaloneRuntime(env));
   assert.deepEqual(selected, { root, executable: realpathSync(process.execPath) });
+  const alias = [path.dirname(process.execPath), '.', path.basename(process.execPath)].join(path.sep);
+  assert.deepEqual(
+    expectReturned(() => standaloneRuntime({ ...env, VIDA_STANDALONE_EXECUTABLE: alias })),
+    selected,
+  );
 
   const childCalls: LauncherCall[] = [];
   const exit = expectReturned(() =>

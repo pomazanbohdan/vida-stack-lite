@@ -106,6 +106,7 @@ test('runtime executable inventory excludes lock reclaim metadata while retainin
     write('bun.lock', '{}\n');
     write('bunfig.toml', '[install]\n');
     write('tooling/build-standalone.ts', 'export {};\n');
+    write('tooling/standalone-dependency-capture.ts', 'export {};\n');
     write('tooling/pack-sdk.ts', 'export {};\n');
     write('tooling/owned-staging.ts', 'export {};\n');
     write('tooling/owned-cleanup-completion.ts', 'export {};\n');

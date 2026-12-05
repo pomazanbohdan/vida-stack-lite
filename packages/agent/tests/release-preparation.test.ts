@@ -801,6 +801,60 @@ test('committed publication binds the recipe without touching the canonical mani
   }
 });
 
+test('unissued committed successor resumes only while the superseded receipt is exact', async () => {
+  const root = ownedRoot();
+  try {
+    const published = makePrepared('published-predecessor', '0.1.2');
+    const original = makePrepared('committed-successor', '0.1.3');
+    const revised = makePrepared('corrected-successor', original.version);
+    const publishedBytes = Buffer.from(releaseJSON(published));
+    writeBytes(root, pendingPath, publishedBytes);
+    writeBytes(root, operationJournalPath(published), publishedBytes);
+    const recipe = makeCommittedRecipe(original, published, 'b'.repeat(40));
+    const witness = makeWitness(published, publishedBytes, publishedBytes);
+    await withReleaseAdmission(root, () => publishCommittedReleasePreparation(root, original, recipe, witness));
+
+    const originalPointer = readFileSync(path.join(root, pendingPath));
+    const receiptPath = `.agent/work/agent-local-release/${original.operation_id}/preparation.json`;
+    const receipt = readFileSync(path.join(root, receiptPath));
+    const newRecipe = {
+      ...recipe,
+      operation_id: revised.operation_id,
+      commit: 'c'.repeat(40),
+      manifest_before: recipe.manifest_after,
+      expected_source_binding: '2'.repeat(64),
+    };
+    const superseding = {
+      ...witness,
+      current_source_binding: newRecipe.expected_source_binding,
+      superseded_preparation_digest: createHash('sha256').update(receipt).digest('hex'),
+    };
+    const intent = makeCommittedIntent(revised, originalPointer, superseding, newRecipe);
+    const intentBytes = Buffer.from(releaseJSON(intent));
+    writeBytes(root, intentPath, intentBytes);
+    const alreadyWritten = Buffer.from(releaseJSON(newRecipe));
+    const revisedRecipePath = committedSourcePathFor(revised.operation_id);
+    writeBytes(root, revisedRecipePath, alreadyWritten);
+    writeBytes(root, receiptPath, Buffer.concat([receipt, Buffer.from('\n')]));
+
+    assert.throws(() => resumeReleasePreparation(root), /superseded preparation changed/);
+    assert.deepEqual(readFileSync(path.join(root, intentPath)), intentBytes);
+    assert.deepEqual(readFileSync(path.join(root, pendingPath)), originalPointer);
+    assert.deepEqual(readFileSync(path.join(root, revisedRecipePath)), alreadyWritten);
+    assert.equal(existsSync(path.join(root, operationJournalPath(revised))), false);
+
+    writeBytes(root, receiptPath, receipt);
+    assert.deepEqual(resumeReleasePreparation(root), revised);
+    assert.deepEqual(readCommittedReleaseRecipe(root, revised), newRecipe);
+    assert.deepEqual(readFileSync(path.join(root, receiptPath)), receipt);
+    assert.deepEqual(readFileSync(path.join(root, operationJournalPath(original))), originalPointer);
+    assert.equal(existsSync(path.join(root, intentPath)), false);
+  } finally {
+    assert.ok(path.basename(root).startsWith('vida-release-preparation-v465-'));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('committed preparation rejects a recipe that is not the exact version-only afterimage', () => {
   const root = ownedRoot();
   try {

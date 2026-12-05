@@ -38,6 +38,41 @@ Topology зберігає нуль/один parent і заборону цикл�
 
 Containment діє в межах продукту, міжпродуктові links є окремими зв’язками. Зміна чинних strict schemas потребує належного migration/repair owner до adoption; цей документ не виконує такої зміни.
 
+## Локальні команди WorkItem
+
+Після штатного `init` виберіть корінь репозиторію, його ID та один product ID.
+Runtime бере сховище, enabled types і правила вкладеності з активної конфігурації.
+`inspect` показує стан сховища й операції, які потребують відновлення.
+
+```text
+vida-agent work-item inspect --project-root /workspace/vida-agent --repository vida-agent --project agent
+vida-agent work-item create --project-root /workspace/vida-agent --repository vida-agent --project agent --request request.json
+```
+
+`--request` читає один звичайний JSON-файл у межах репозиторію. Розмір файлу
+обмежено 32 КіБ. Для `inspect` пропустіть цей параметр.
+
+| Операція | Поля JSON |
+| --- | --- |
+| `create` | `operation_id`, `type_code`, `title`. Додатково `description`, `parent_id` і `provider_refs`. |
+| `resolve` | Одне з полів `uuid`, `key` або `alias`. |
+| `reclassify` | `operation_id`, `internal_id`, `expected_revision`, `type_code`. |
+| `reparent` | `operation_id`, `internal_id`, `expected_revision`, `parent_id`. Значення `null` від’єднує роботу від parent. |
+| `resume` | `operation_id` з результату невизначеної операції або з `inspect`. |
+
+Щоб повторити запит, подайте той самий `operation_id` і ті самі поля.
+`already_applied` підтверджує попередній результат. `rejected`, `busy`,
+`needs_reconciliation` і `not_found` повертають код виходу 1 з JSON-результатом.
+Перед новим записом журналу або повтором Runtime звіряє конфігурацію під
+блокуванням сховища.
+
+Якщо похідний індекс змінюється під час його публікації або завершення журналу,
+Runtime повертає `needs_reconciliation`. Точний повтор відновлює індекс
+зі збереженими UUID і номером запису.
+Перед перебудовою індексу Runtime звіряє записи із завершеними журналами
+створення. Якщо запис відсутній, відповідь `needs_reconciliation` містить
+ID операції його створення.
+
 ## Приклади погоджених значень
 
 ```yaml

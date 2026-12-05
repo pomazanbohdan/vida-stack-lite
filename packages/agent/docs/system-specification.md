@@ -399,6 +399,11 @@ state without creating reader sidecars. They grant neither a multi-file snapshot
 nor write authority. The operation lock, maintenance fence and actual writer CAS
 remain required; capture errors preserve the existing failure/UNKNOWN handling.
 The Windows provider retains its declared best-effort capture profile.
+Provider checks require own data descriptors for the module binding getter
+and its pinned native methods. They refuse substituted accessors without
+invoking them. Once the provider records its module cache identities, both
+capture and mutation refuse missing or replaced entries before loading.
+Mutation rechecks the resolved native path and attests current package bytes.
 The optional Windows large-file custody capability observes one regular,
 single-link file up to 64 MiB as its identity, exact size and SHA-256. Its
 no-replace move snapshots and validates the caller's expected tuple before
@@ -615,8 +620,9 @@ verifies all bytes before using them, so an incomplete cache after interruption 
 rejects. This policy does not alter database, source, approval or release-journal
 durability.
 Version and help use the same public CLI formatter with the immutable compiled
-manifest and do not materialize or read unused runtime resources. They grant no
-work, source-write or Runtime authority. Instructions and the exact read-only
+manifest and do not materialize or read unused runtime resources. Unsupported
+commands report the public CLI error before resource selection. Version and help
+grant no work, source-write or Runtime authority. Instructions and the exact read-only
 install --check route materialize one immutable discovery view: all instructions,
 the existing installer-protected inputs, maintained bunfig.toml and public CLI/formatter. They use
 the same lock, exact inventory and byte checks, with a view-specific payload
@@ -947,7 +953,8 @@ outcomes.
 `configure plan --project-root ABS --profile-target REL --operation
 profile-config-ID --actor ACTOR --instruction-ref REF` accepts a unified v1
 target that changes only `model` and `reasoning` on the executor and focused
-correctness and requirements reviewer profiles. The plan writes an operation
+correctness and requirements reviewer profiles, and `reasoning` on the architect
+profile. The plan writes an operation
 record with the exact target and accepted baseline, initialization receipt,
 runtime identity, and quiescent Host snapshot. The returned `plan_digest`
 binds approval. With `--profile-baseline REL` and `--profile-target
@@ -1268,6 +1275,19 @@ identity at the same candidate version, with separately keyed CI cache. The
 predecessor journal, preparation and request evidence remain in custody and its
 UNKNOWN effects are not resolved. Old requests are not replayed. The new
 attempt must meet all ordinary Source, build, publication and assurance gates.
+
+For a committed preparation after publication, an explicitly authorized
+independent successor may select an exact, already-versioned descendant commit
+at the same candidate version. The current pointer and its journal must match
+the exact prepared state. Its operation directory retains only the preparation,
+recipe, baseline witness and journal. Worker, request, archive or other effect
+custody, and local formation or success at the same or a newer version, block
+replacement. The published baseline journal and the superseded preparation
+digest bind the new preparation. Recovery rechecks both before publishing the
+pointer. The successor has a new operation identity and retains the prior
+journal and recipe byte for byte. An exact retry returns the same successor.
+Both native requests still require selection and qualification of the new
+Source through the existing delivery owner.
 
 The pending, per-operation and successful receipts use the strict current
 `VidaLocalReleaseState/v1` contract: package version, operation identity and
@@ -1882,8 +1902,13 @@ directory for Source tools. Scoped source reads and fingerprints use the same
 binding; configuration, intake, artifacts and SQLite remain in the Host root.
 The binding retains its original authorization scope. An accepted writer report
 may advance the journal's current scoped Source bytes without replacing that
-root binding. Later reads verify both identities and retain the original root;
-they do not require current bytes to equal the pre-write scope.
+root binding. The ordinary Source reader compares the bound tree to the
+durable Journal snapshot. A successful report for the exact pending writer
+uses the live file lease and issued action, issue and Host attempt to read
+the postimage from the bound tree. The Host compares the declared changes to
+the actual owned paths, then rechecks the binding and postimage in the same
+transaction that records the report and releases file ownership. Later reads
+compare the same bound tree to the newly recorded snapshot.
 The projection grants no rights and changes no existing persisted v1 contract.
 
 ### Required checks before a Source effect
@@ -2646,6 +2671,28 @@ The separate Mastra workflow store is preserved; no cross-database atomicity is
 claimed. Old ticket capabilities and stale caller versions fail. Overlapping
 active owners and earlier queued overlapping writers block recovery.
 
+
+### Final assurance preparation for an expired terminal attempt
+
+The separate `run --prepare-expired-terminal-assurance true` operation covers an
+ordinary PLAN attempt with complete, matching Host and Mastra outcomes and
+one expired execution-only owner. Inspect returns the exact request digest.
+The trusted local controller records attributable owner consent for
+`assurance.prepare` before supplying the authorization for apply. This
+uses the same cooperative authorization boundary as other local controller
+operations. A file declaration is evidence supplied by that controller.
+
+Apply repeats the evidence checks in one producer-fenced Host transaction.
+Consent binds Work, Ledger, Journal, maintenance generation, the expired
+ticket and claim, engine and the bound task Source fingerprint, and the exact
+preparation files consumed by apply. An open reconciliation gate or an earlier
+overlapping queued ticket denies preparation. Only final assurance preparation
+may change Host state. The expired lease, ticket and claim remain in place, and the
+Journal payload and native observations remain intact. Reviewer dispatch,
+Source writes, delivery execution and Runtime acceptance retain their
+separate checks. On an unobserved result, inspect current Host and assurance
+readback before retry. Stale versions deny reapplication.
+
 `run --recover-failed-prewriter-owner true` restores only the expired original
 owner of a configured-frontier read-only prewriter wave. Its `inspect` and
 `apply` modes use a strict `FailedPrewriterOwnerRecoveryRequest/v1`, current
@@ -3344,6 +3391,13 @@ Source remain distinct. Reject changed Source, config, unknown effects,
 started actions, foreign owners and conflicting contenders. Core causal Source
 patches require a separate supported Source transition.
 
+For a first ordinary terminal adoption, derive the complete original executable
+inventory from the qualified parent manifest. Match it to the admitted intake
+and original Work code. Verify the original Source approval, terminal Engine
+and Journal, completed writer custody, and passing focused reports. Use the
+reported Source root if it differs from the Host root. An ordinary adoption
+does not create a synthetic initial-source or configured-frontier receipt.
+
 One Host transaction appends a strict qualified-code receipt and changes only
 the three runtime-code bindings and Work/lifecycle revisions. It preserves the
 Journal, Ledger, completed results, lease and historical receipts. Readers
@@ -3675,6 +3729,14 @@ failed/suspended. A subset ending at test does not fabricate delivery. Started o
 uncertain Source effects and missing issued outcomes refuse. Source drift invalidates
 affected byte-bound qualification, not a durable accepted completion used only to
 dispose old ownership.
+
+The `ordinary_completed_writer_failed_test` predicate binds a durably completed
+ordinary writer, the passing configured Code observations and a typed tester FAIL
+at the suspended engine frontier. The original and current configuration digests
+must agree. The exact execution-only ticket and claim must have expired. Inspect
+reports the historical and current scoped Source digests and their drift. Apply
+rechecks the inspected Source bytes and Host versions before releasing that owner.
+Work becomes suspended with the original phase and failed Journal preserved.
 
 The observed-terminal legacy readonly predicate joins the original issued
 action/request/configured readonly rights, original dispatch and full frozen

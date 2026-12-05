@@ -45,6 +45,13 @@ recovery window, then removes exact owned previous files after success. It
 preserves project configuration, DB/WAL/SHM and npm shims. Version/byte/PATH
 observations record installation; user Runtime acceptance is separate.
 
+On first use, standalone commands report cache preparation, unpacking,
+verification, and publication on stderr. A cache hit stays quiet after
+successful verification. Set `VIDA_AGENT_STARTUP_DEBUG=1` to include phase
+durations and resource counts, including on a warm start. A startup failure
+identifies the failed phase and a short reason. Command results remain on
+stdout.
+
 ## Source development controller
 
 Source-only development may use the package-owned prepare/inspect/verify and
@@ -83,6 +90,12 @@ EXE/ZIP or direct HTTPS URL. It checks manifest bytes when present and
 replaces the fixed command with a transient previous copy. Observe installed
 version/bytes and effective PATH. Preserve uncertainty before retry. Qualification
 and installation do not grant user Runtime acceptance or consumer initialization.
+
+After a replacement error, the Windows adapter compares the executable and
+receipt with their original and staged hashes. It can restore an original
+that moved to its backup before the error, even if the target is now absent.
+Rollback verifies the restored bytes and keeps the candidate for inspection.
+Conflicting bytes leave the recovery files in place for reconciliation.
 
 The final native delivery manifest must bind the exact qualified asset, target,
 destination, PATH ordering, prior-install preservation, rollback and postchecks.
@@ -164,9 +177,10 @@ consent, receipt, journal/CAS, UNKNOWN and recovery rules below still apply.
 ## Update execution profiles on an initialized Host
 
 Check the [current delivered version](next-actions.md#current-delivery-state) and
-its `configure --help` for support. Author repository-relative target YAML with
-the desired `model` and `reasoning` of the executor, correctness reviewer and
-requirements reviewer. Resolve exact existing owner rights before planning.
+its `configure --help` for support. Author repository-relative target YAML.
+The profile target accepts `model` and `reasoning` changes for the executor and
+the correctness and requirements reviewers, and `reasoning` changes for an
+existing architect profile. Resolve exact existing owner rights before planning.
 
 ```text
 vida-agent configure plan --project-root ABS --profile-target TARGET_YAML --operation profile-config-ID --actor ACTOR --instruction-ref REF
@@ -186,8 +200,9 @@ The terminal-owner extension is delivered in 0.1.20; the [current delivery recor
 separates ownership disposal from successful work and actual Host quiescence.
 
 Prepare the strict `TerminalOwnerReleaseRequest/v1` in the evidence store. It
-contains `kind` (`corrective_source_frontier`, `observed_terminal_readonly` or
-`completed_source_workflow` on a build that supports it),
+contains `kind` (`corrective_source_frontier`, `observed_terminal_readonly`,
+`completed_source_workflow` or `ordinary_completed_writer_failed_test` on a
+build that supports the selected kind),
 exact `identity`, `attempt`, `userRequestPointer` and `requestIntent`. Readonly
 requests also contain five path/SHA256 refs: `originalIssue`, `originalDispatch`,
 `frozenBrief`, `currentTask` and `currentThread`. Use the original baseline cfg;
@@ -195,6 +210,12 @@ corrective disposal requires that cfg to equal the current accepted cfg.
 Completed Source disposal requires a terminal successful workflow and an exact
 expired execution-only lease. Its accepted baseline may differ from the current
 unified config only in the executor model.
+
+Ordinary failed-tester disposal requires a completed writer, passing configured
+Code validation, a typed tester FAIL and the originating suspended engine.
+Use the unchanged accepted configuration and the expired execution-only owner.
+The inspection includes the two scoped Source digests and the observed drift.
+Apply rechecks those bytes and leaves the tester FAIL and Journal intact.
 
 `vida-agent run --release-terminal-owner true --mode inspect --project-root ABS_PROJECT_ROOT --native-session-handle ORIGINAL_HANDLE --baseline-config .agent/work/OWNER/baseline.yaml --request .agent/work/OWNER/request.json`
 
@@ -256,7 +277,7 @@ Neutral configuration uses local integration metadata for the explicit product s
 
 `vida-agent scope --project-root /absolute/consumer --repository example-repository --project plugin --path products/plugin/docs/system-specification.md` derives a typed current source snapshot. Pass returned typed bindings through supported work operations; never calculate or invent integrity values. A snapshot is not a source-write grant or accepted scope.
 
-The pre-Host configuration route above can adopt the executing bundle within its eligibility and template constraints. General copied-bundle repair for an already bound consumer remains a separate capability; the executor-model repair below does not relocate a package or migrate old work.
+The pre-Host configuration route above can adopt the executing bundle within its eligibility and template constraints. General copied-bundle repair for an already bound consumer remains a separate capability.
 
 Research-record repair uses validators, Ajv/YAML dependencies and schemas from
 the executing package root. The explicit consumer root owns artifacts; a copied
@@ -301,32 +322,10 @@ call, grant physical isolation, or establish user Runtime acceptance.
 
 ## Session-driven workflow handoff
 
-Project-owned settings use the bounded `runtime-config` reconciliation route.
-Author proposed YAML from current project values, changing only the approved
-executor model to `gpt-6.1-sol` and reasoning to `medium`. Call
-`bin/reconcile-artifacts.ts --kind runtime-config --mode inspect` with a
-canonical `--project-root`, one `--repair-id`, attributed `--actor`, ISO
-`--timestamp`, `--instruction-ref` and repository-relative `--target-config`.
-Repeat those planning arguments with `--mode plan`. Inspect reads state and
-grants no approval; plan freezes the exact operation without editing YAML or
-the initialization receipt.
-
-Call `--mode apply` with only kind, mode, root and repair ID. Its initial
-`author_config_required` result means maintenance is held. Only then does the
-owner author the exact target root YAML. Call `--mode resume` for that same
-operation to rebind the initialization receipt. All other settings, identity,
-integrations and initialization template provenance remain exact. Prior work
-keeps its old configuration binding and remains stale. No manual integrity
-inputs, YAML template copying or state migration are part of this route.
-
-Without a YAML/receipt effect, `--mode restore` releases only this operation's
-own fence and reports `abandoned_no_effect`, `rollback_performed:false`.
-Edited YAML or applied receipts require forward resume; no snapshot rollback
-is performed. Queued ownership and issued/unknown effects block preparation;
-suspended old graphs with only unissued requests do not imply such effects.
-These local consistency checks do not establish physical filesystem exclusion
-or user testing acceptance. The canonical owner is the
-[lifecycle contract](../instructions/development-lifecycle.md).
+Use [pre-Host configuration](#configure-a-consumer-before-host-use) for an
+eligible consumer. The v0.1.23 CLI rejects `runtime-config` as an artifact
+repair kind. Changes to role profiles after Work exists require a supported
+configuration owner operation. See the [current delivery state](next-actions.md#current-delivery-state).
 
 The public run CLI coordinates a local advisory handoff. Call it first with the bound project, workflow, work, attempt, and scope arguments to prepare a new handoff or resume the same persisted one. The result includes the current `state_version` (`revision` and `digest`) and, while work is ready, the handoff and its next actions. A resumed request must keep the same selection and scope.
 
@@ -436,6 +435,21 @@ Local runtime resource checks use `node bin/bun.ts run test:resources:pinned`.
 Build and installation checks belong to CI/CD. Missing current CI/CD receipts
 remain delivery GAPs; local resource proof does not establish installed acceptance.
 
+### Windows build timing
+
+On 2026-12-03, the local Windows x64 standalone build of `7a47e7d3`
+completed in 200.79 s on Bun 1.4.5. It reused the verified SDK output and
+used private staging without NTFS compression. The executable passed native
+identity verification. A separate cold `init` on that executable completed
+in 66.02 s in an isolated consumer.
+
+Record build time as a performance observation. Continue independent Runtime
+work with current functional evidence and reuse verified artifacts while their
+inputs match. Reopen build performance work for a reproducible error or
+confirmed redundant reads. Follow the existing [test watchdogs](../TESTING.md)
+and record download and verification, installer execution, and readiness
+readback as separate durations.
+
 ## Quick Windows build and system-command reference
 
 Build owner: `.github/workflows/agent-native-delivery.yml` and
@@ -456,6 +470,12 @@ The release owner retains the manifest afterimage as `manifest_after` (base64)
 in the successor's `committed-source.json` beside its preparation receipt.
 Apply those exact bytes to the isolated candidate before committing it.
 
+If a correction lands before a committed preparation has issued requests or
+started work, prepare the already-versioned descendant with
+`bun run release:local -- --prepare-independent-successor PENDING_OPERATION VERSIONED_COMMIT`.
+The new operation keeps the candidate version and leaves the earlier preparation
+in custody. Use the returned operation with the same commit to issue the pair.
+
 Produce the native requests with
 `bun run release:local -- --issue-native-pair OPERATION COMMIT`.
 Use the returned `windows` and `linux` JSON objects for the workflow inputs. Pass
@@ -466,7 +486,7 @@ package version, then records the selected commit, Source digest and both
 request identities in the release operation. Exact retry uses the same commit
 and request bytes. Push and dispatch have their own owners.
 Linux publishes its five formation files; Windows retains its six.
-The run must complete successfully before local observation.
+The ordinary observation requires the selected run to complete successfully.
 
 For formation ZIPs containing `candidate.json`, the local controller can stage
 and observe both targets with
@@ -488,6 +508,31 @@ ZIP paths are repository-relative. The controller uses the fixed profile above,
 the selected committed workflow bytes, and the GitHub observer for each target.
 `GITHUB_TOKEN` may supply API authentication. Successful observation records
 local formation consistency; it does not publish a release or install an agent.
+
+For a published paired release whose producer attempt failed overall, use
+`bun run release:local -- --qualify-published-pair OPERATION RUN_ID PUBLICATION_ATTEMPT`.
+The operation owns the sealed Source and request selection. The controller verifies
+the successful publisher job, receipt and hosted release, then independently checks
+both original producer jobs, Linux assurance and their exact artifacts. It retains
+the verified evidence, rechecks the existing local test receipts against the sealed
+Source, commits the existing paired Formation format and writes the qualification
+marker last. A matching retry rechecks retained bytes; conflicting or
+incomplete custody remains fenced. `GITHUB_TOKEN` or `GH_TOKEN` supplies API access.
+A paired Formation pointer without its qualification marker is not sufficient for
+the qualified native install or runtime-code adoption. Installation and user Runtime
+acceptance remain separate operations.
+
+Before native installation, the operation journal retains an install basis. Ordinary
+admission binds the owner-verified CI Formation and candidate archive; published
+admission binds the qualification intent and expected paired Formation. Installation
+and receipt recovery require the matching retained evidence. An operation without an
+unambiguous basis remains UNKNOWN and requires owner reconciliation.
+For published native installations, the selected qualified archive and its sealed
+candidate payload supply the installed file inventory and bytes, including generated
+native outputs. Recovery rejects missing, extra, linked or changed installed entries.
+For an existing terminal local SDK pack, qualified intake requires the observed CI
+SDK archive to match its retained bytes and terminal custody. Different local and
+CI SDK archives are not joined by source identity alone and remain UNKNOWN.
 
 The build job restores the Bun package cache before installing dependencies.
 Its key binds the runner OS/architecture, Bun version, package manifest and
@@ -529,6 +574,9 @@ Reuse `VidaNativeInstallationResult/v1` for the installer's actual version,
 byte-integrity and cleanup result. Confirm effective PATH once. Do not repeat
 native version/hash reads or project recovery inspection during installation.
 Project readiness is a separate supported work operation.
+When measuring delivery time, record artifact acquisition, installer execution
+and project readiness separately. Use the existing qualified artifact and one
+installer result for both the delivery record and timing review.
 Change file namespaces separately from public command names and `--kind`
 arguments. Keep those command identities as exact supported values.
 

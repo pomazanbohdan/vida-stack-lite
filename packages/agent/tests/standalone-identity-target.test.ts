@@ -1,12 +1,70 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readResource, resourceDigest } from '../bin/standalone-resources.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
-import { verifyStandalone } from '../tooling/build-standalone.ts';
+import { verifyDependencyManifests, verifyStandalone } from '../tooling/build-standalone.ts';
+import { captureStandaloneDependencies } from '../tooling/standalone-dependency-capture.ts';
 import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
+
+test('dependency capture preserves the guarded reader and skips launcher shims', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-dependency-capture-'));
+  const modules = path.join(root, 'node_modules');
+  try {
+    mkdirSync(path.join(modules, '.bin'), { recursive: true });
+    writeFileSync(path.join(modules, '.bin', 'excluded'), 'launcher');
+    for (const name of ['one', 'two', 'three', 'four']) writeFileSync(path.join(modules, name), name);
+    const captures = await captureStandaloneDependencies(root);
+    assert.deepEqual(
+      captures.map(({ path, bytes }) => [path, Buffer.from(bytes).toString('utf8')]),
+      [
+        ['node_modules/four', 'four'],
+        ['node_modules/one', 'one'],
+        ['node_modules/three', 'three'],
+        ['node_modules/two', 'two'],
+      ],
+    );
+    linkSync(path.join(modules, 'one'), path.join(modules, 'linked'));
+    await assert.rejects(captureStandaloneDependencies(root), /Resource file must be regular and unlinked/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('standalone checks the captured dependency manifest against its pin and its staged bytes', () => {
+  const stage = mkdtempSync(path.join(tmpdir(), 'vida-dependency-manifest-'));
+  const name = '@scope/library';
+  const relative = `node_modules/${name}/package.json`;
+  const manifestPath = path.join(stage, relative);
+  const pinned = Buffer.from('{"version":"1.0.0"}');
+  const wrong = Buffer.from('{"version":"2.0.0"}');
+  const dependencies = { [name]: '1.0.0' };
+  const payload = new Map([[relative, pinned]]);
+  try {
+    mkdirSync(path.dirname(manifestPath), { recursive: true });
+    writeFileSync(manifestPath, pinned);
+    verifyDependencyManifests(stage, dependencies, payload);
+    payload.set(relative, wrong);
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    writeFileSync(manifestPath, wrong);
+    assert.throws(
+      () => verifyDependencyManifests(stage, dependencies, payload),
+      /Frozen production dependency differs/,
+    );
+    payload.set(relative, pinned);
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    writeFileSync(manifestPath, Buffer.concat([pinned, Buffer.from('\n')]));
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    payload.clear();
+    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+});
 
 // A harmless shell probe exercises the real verifier; Windows here is a target simulation, not a Windows execution.
 (process.platform === 'linux' && process.arch === 'x64' ? test : test.skip)(
@@ -45,6 +103,7 @@ import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooli
           'bin/main.ts',
           'tooling/maintained-source-inventory.ts',
           'tooling/build-standalone.ts',
+          'tooling/standalone-dependency-capture.ts',
           'tooling/pack-sdk.ts',
           'tooling/owned-staging.ts',
           'schemas/source.json',
@@ -63,7 +122,7 @@ import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooli
         mkdirSync(folder);
         const file = 'vida-agent-bun-' + identityTarget + (platform === 'win32' ? '.exe' : '');
         const payloadId = 'a'.repeat(64);
-        const writeProbe = (target: string) => {
+        const writeProbe = (target: string, addUntrackedOutput = false) => {
           const identity = JSON.stringify({
             schema: 'VidaStandaloneIdentity/v1',
             version: '1.2.3',
@@ -72,7 +131,8 @@ import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooli
             payloadId,
             resourceIndexDigest: payloadId,
           });
-          const body = `#!/bin/sh\nprintf '%s\\n' '${identity}'\n`;
+          const createOutput = addUntrackedOutput ? ': > "${0%/*}/untracked.txt"\n' : '';
+          const body = `#!/bin/sh\n${createOutput}printf '%s\\n' '${identity}'\n`;
           writeFileSync(path.join(folder, file), body);
           chmodSync(path.join(folder, file), 0o700);
           writeFileSync(
@@ -91,6 +151,9 @@ import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooli
         Object.defineProperty(process, 'platform', { value: platform, configurable: true });
         writeProbe(identityTarget);
         await verifyStandalone({ root, folder });
+        writeProbe(identityTarget, true);
+        await assert.rejects(verifyStandalone({ root, folder }), /output inventory changed during identity inspection/);
+        rmSync(path.join(folder, 'untracked.txt'));
         writeProbe(identityTarget === 'linux-x64' ? 'windows-x64' : 'linux-x64');
         await assert.rejects(verifyStandalone({ root, folder }));
         complete = true;
@@ -101,3 +164,72 @@ import { expectedJavascriptFiles, standaloneBuildInputInventory } from '../tooli
     }
   },
 );
+
+test('embedded routes dispatch their packaged WorkItem and Source report commands', () => {
+  const base = realpathSync(tmpdir());
+  const root = realpathSync(mkdtempSync(path.join(base, 'vida-embedded-command-')));
+  assert.equal(path.dirname(root), base);
+  let complete = false;
+  try {
+    writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'vida-agent',
+        version: '0.0.0',
+        packageManager: 'bun@' + Bun.version,
+        engines: { bun: Bun.version },
+      }),
+    );
+    writeFileSync(path.join(root, '.bun-version'), Bun.version + '\n');
+    writeFileSync(path.join(root, 'bunfig.toml'), '');
+    mkdirSync(path.join(root, 'bin'));
+    const projectRoot = ['--project-root', root];
+    const routes = [
+      {
+        command: 'work-item',
+        filename: 'work-item.ts',
+        args: ['inspect', ...projectRoot, '--repository', 'example', '--project', 'agent'],
+      },
+      {
+        command: 'run',
+        filename: 'recover-issued-source-report.ts',
+        args: [
+          '--recover-issued-source-report',
+          'true',
+          '--mode',
+          'inspect',
+          ...projectRoot,
+          '--request',
+          'request.json',
+        ],
+      },
+    ];
+    const entrypoint = fileURLToPath(new URL('../bin/vida-agent.ts', import.meta.url));
+    const executable = realpathSync.native(process.execPath);
+    for (const { command, filename, args } of routes) {
+      writeFileSync(
+        path.join(root, 'bin', filename),
+        'console.log(JSON.stringify({ filename: ' + JSON.stringify(filename) + ', args: process.argv.slice(2) }));\n',
+      );
+      const child = spawnSync(executable, ['--no-env-file', '--no-install', entrypoint, command, ...args], {
+        cwd: root,
+        env: {
+          ...process.env,
+          BUN_BE_BUN: '1',
+          VIDA_STANDALONE_ROOT: root,
+          VIDA_STANDALONE_EXECUTABLE: executable,
+        },
+        encoding: 'utf8',
+        timeout: 2_000,
+        windowsHide: true,
+      });
+      assert.equal(child.error, undefined);
+      assert.equal(child.status, 0, child.stderr);
+      assert.deepEqual(JSON.parse(child.stdout), { filename, args });
+    }
+    complete = true;
+  } finally {
+    if (complete) rmSync(root, { recursive: true, force: true });
+    else console.error('Retained embedded command fixture: ' + root);
+  }
+});

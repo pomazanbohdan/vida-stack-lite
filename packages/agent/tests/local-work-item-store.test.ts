@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { z } from 'zod';
@@ -10,6 +10,7 @@ import {
   reparentLocalWorkItem,
   reclassifyLocalWorkItem,
   resolveLocalWorkItem,
+  resumeLocalWorkItemOperation,
   type LocalWorkItemBinding,
   type LocalWorkItemRequest,
   type CreateLocalWorkItemRequest,
@@ -599,7 +600,8 @@ localWorkItemTest(
       title: 'Reparse target must remain untouched',
     });
     if (noFollow.status !== 'rejected') throw new Error(`no-follow result was ${noFollow.status}`);
-    expect(noFollow.reason).toMatch(/symlink|symbolic link|reparse/i);
+    // The Linux no-follow directory open can refuse a symlink with ENOTDIR.
+    expect(noFollow.reason).toMatch(/symlink|symbolic link|reparse|^ENOTDIR:/i);
     expect((await inspectLocalWorkItemStore(linkedBinding)).status).not.toBe('ready');
     expect(await readdir(targetFixture.root)).toEqual(targetBefore);
   },
@@ -794,6 +796,113 @@ localWorkItemTest(
       exhaustedCounter,
     );
     expect(exhaustedCounter).toContain(String(Number.MAX_SAFE_INTEGER));
+  },
+  { timeout_ms: 45_000 },
+);
+
+localWorkItemTest(
+  'native refuses duplicate allocated numbers across work item types',
+  async () => {
+    const fixture = await createLocalWorkItemFixture({ mode: 'any' });
+    const { binding } = fixture;
+    const task = requireApplied(
+      await createLocalWorkItem(binding, {
+        operation_id: 'number-task',
+        type_code: 'TASK',
+        title: 'Task allocation',
+      }),
+    );
+    const bug = requireApplied(
+      await createLocalWorkItem(binding, {
+        operation_id: 'number-bug',
+        type_code: 'BUG',
+        title: 'Bug allocation',
+      }),
+    );
+    expect(bug.number).toBe(task.number + 1);
+    const recordPath = path.join(fixture.root, 'work', 'items', `${bug.internal_id}.md`);
+    const parsed = markdownRecord(await readFile(recordPath, 'utf8'));
+    const conflictingKey = formatWorkItemKey({
+      repository_prefix: binding.repository.prefix,
+      project_prefix: binding.product.prefix,
+      type_code: bug.type_code,
+      number: task.number,
+    });
+    Object.assign(parsed.frontmatter, { number: task.number, key: conflictingKey });
+    await writeFile(recordPath, `---\n${stringifyYaml(parsed.frontmatter).trimEnd()}\n---\n${parsed.body}`, 'utf8');
+    const rows = binding.access.listFiles('work/items', 'duplicate number fixture').map((name) => {
+      const item = name === `${task.internal_id}.md` ? task : { ...bug, key: conflictingKey };
+      return `- [${item.key}](items/${name}) — ${item.title}`;
+    });
+    await writeFile(path.join(fixture.root, 'work', 'index.md'), `# Local work items\n\n${rows.join('\n')}\n`, 'utf8');
+
+    const ids = [task.internal_id, bug.internal_id];
+    const operations = ['number-task', 'number-bug', 'number-next'];
+    const before = storeSnapshot(binding, ids, operations);
+    const reason = `work item number already allocated: ${task.number}`;
+    expect(await inspectLocalWorkItemStore(binding)).toEqual({ status: 'needs_reconciliation', reason });
+    const lookupError = await resolveLocalWorkItem(binding, { key: conflictingKey }).catch((error: unknown) => error);
+    expect(lookupError).toBeInstanceOf(TypeError);
+    expect(lookupError).toHaveProperty('message', reason);
+    requireRejected(
+      await createLocalWorkItem(binding, {
+        operation_id: 'number-next',
+        type_code: 'PBI',
+        title: 'Refused allocation',
+      }),
+      reason,
+    );
+    expect(await resumeLocalWorkItemOperation(binding, 'number-task')).toMatchObject({
+      status: 'needs_reconciliation',
+      reason,
+    });
+    expect(storeSnapshot(binding, ids, operations)).toEqual(before);
+    expect(binding.access.listFiles('work/items', 'unchanged item inventory')).toHaveLength(2);
+  },
+  { timeout_ms: 45_000 },
+);
+
+localWorkItemTest(
+  'native preserves a completed allocation when its record is missing and the counter is rewound',
+  async () => {
+    const fixture = await createLocalWorkItemFixture({ mode: 'any' });
+    const { binding } = fixture;
+    const firstOperation = 'history-first';
+    const nextOperation = 'history-next';
+    const first = requireApplied(
+      await createLocalWorkItem(binding, { operation_id: firstOperation, type_code: 'TASK', title: 'Original' }),
+    );
+    const original = storeSnapshot(binding, [first.internal_id], [firstOperation, nextOperation]);
+    const store = path.join(fixture.root, 'work');
+    const counterPath = path.join(store, '.local-work-item-counter.v1.json');
+    const indexPath = path.join(store, 'index.md');
+    const recordPath = path.join(store, 'items', `${first.internal_id}.md`);
+    const retainedPath = path.join(fixture.root, 'retained-work-item.md');
+    const counterText = await readFile(counterPath, 'utf8');
+    const indexText = await readFile(indexPath, 'utf8');
+    const counter = counterSchema.parse(JSON.parse(counterText));
+    await rename(recordPath, retainedPath);
+    await writeFile(counterPath, `${JSON.stringify({ ...counter, next_number: first.number })}\n`, 'utf8');
+    await writeFile(indexPath, '# Local work items\n\n_No work items._\n', 'utf8');
+
+    const before = storeSnapshot(binding, [first.internal_id], [firstOperation, nextOperation]);
+    const refused = {
+      status: 'needs_reconciliation',
+      operation_id: firstOperation,
+      reason: 'completed work item record is missing',
+    } as const;
+    const request = { operation_id: nextOperation, type_code: 'BUG', title: 'Next allocation' };
+    expect(await inspectLocalWorkItemStore(binding)).toEqual(refused);
+    expect(await createLocalWorkItem(binding, request)).toEqual(refused);
+    expect(storeSnapshot(binding, [first.internal_id], [firstOperation, nextOperation])).toEqual(before);
+    expect(binding.access.listFiles('work/items', 'unchanged record inventory')).toEqual([]);
+
+    await rename(retainedPath, recordPath);
+    await writeFile(counterPath, counterText, 'utf8');
+    await writeFile(indexPath, indexText, 'utf8');
+    expect(storeSnapshot(binding, [first.internal_id], [firstOperation, nextOperation])).toEqual(original);
+    expect(await inspectLocalWorkItemStore(binding)).toMatchObject({ status: 'ready' });
+    expect(requireApplied(await createLocalWorkItem(binding, request)).number).toBe(first.number + 1);
   },
   { timeout_ms: 45_000 },
 );
