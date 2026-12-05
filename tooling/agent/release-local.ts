@@ -4799,7 +4799,9 @@ async function executeSealedPackRelease(input: {
       if (current.source_binding !== qualification.source_binding)
         throw new Error('Source changed during npm prepack.');
       sealed.recheck();
-      update('packed', { pack_metadata: metadata, tarball_sha256: sha(readFileSync(tarball)) });
+      const selected = readSelectedArchiveDigest(metadata, folder, value.version);
+      tarball = selected.path;
+      update('packed', { pack_metadata: metadata, tarball_sha256: selected.sha256 });
     }
     const releaseMetadata = requirePresentValue(packedMetadata, 'Qualified release package image is unavailable.');
     const releaseTarball = requirePresentValue(tarball, 'Qualified release package image is unavailable.');
@@ -4933,7 +4935,9 @@ export async function executeRelease({
       assertQualifiedSourceBinding(current);
       if (current.source_binding !== qualification.source_binding)
         throw new Error('Source changed during npm prepack.');
-      update('packed', { pack_metadata: metadata, tarball_sha256: sha(readFileSync(tarball)) });
+      const selected = readSelectedArchiveDigest(metadata, folder, value.version);
+      tarball = selected.path;
+      update('packed', { pack_metadata: metadata, tarball_sha256: selected.sha256 });
     }
     update('qualified', { source_binding: qualification.source_binding, error: undefined });
     const releaseMetadata = requirePresentValue(packedMetadata, 'Qualified release package image is unavailable.');
@@ -5010,9 +5014,10 @@ async function verifyTerminalSdkIntake(
   const { digest, ...intentBody } = intent;
   const selection = readNativePairSelection(root, operation);
   const historicalBytes = readReleaseBytes(root, `${selected}/before-journal.json`);
-  const historical = releaseState(releasePath(root, `${selected}/before-journal.json`));
+  const historical = decodeReleaseStateBytes(historicalBytes);
   const binding = intent.binding;
   const sdkReceipt: unknown = parseJson(sdk.receipt_bytes.toString('utf8'));
+  const archiveHash = sha(sdk.archive_bytes);
   if (
     digest !== sha(releaseJSON(intentBody)) ||
     !selection ||
@@ -5041,9 +5046,9 @@ async function verifyTerminalSdkIntake(
     sdkReceipt.run_id !== runId ||
     sdkReceipt.run_attempt !== runAttempt ||
     sdkReceipt.request_id !== selection.linux.request_id ||
-    sdkReceipt.archive_sha256 !== sha(sdk.archive_bytes) ||
+    sdkReceipt.archive_sha256 !== archiveHash ||
     sdkReceipt.archive_size !== sdk.archive_bytes.length ||
-    historical.tarball_sha256 !== sha(sdk.archive_bytes) ||
+    historical.tarball_sha256 !== archiveHash ||
     !Array.isArray(binding.producers) ||
     pair.length !== 2 ||
     binding.producers.length !== 2 ||
@@ -5086,7 +5091,7 @@ async function verifyTerminalSdkIntake(
     240 * 1024 * 1024,
   );
   if (!archiveBytes.equals(sdk.archive_bytes)) throw new Error('Terminal SDK archive differs; preserve UNKNOWN.');
-  if (releaseEvidenceDigest(historical, sha(archiveBytes)) !== custody.evidence_digest)
+  if (releaseEvidenceDigest(historical, archiveHash) !== custody.evidence_digest)
     throw new Error('Terminal SDK pack custody differs; preserve UNKNOWN.');
   if (
     !readReleaseBytes(root, `${selected}/before-journal.json`).equals(historicalBytes) ||
@@ -5137,8 +5142,8 @@ export async function recordCISdkBeforeimage(input: {
     const journal = base + '/release.json';
     const pending = '.agent/work/agent-local-release/pending.json';
     const receipt = base + '/ci-sdk-intake.json';
-    const current = releaseState(releasePath(root, journal));
     const currentBytes = readReleaseBytes(root, journal);
+    const current = decodeReleaseStateBytes(currentBytes);
     const pendingBytes = readReleaseBytes(root, pending);
     if (
       !currentBytes.equals(expectedJournal) ||
@@ -5181,15 +5186,16 @@ export async function recordCISdkBeforeimage(input: {
         )
           throw new Error('Terminal SDK custody changed; preserve UNKNOWN.');
       }
+      const currentHash = sha(currentBytes);
+      const archiveHash = sha(sdk.archive_bytes);
       const preserveMetadata =
         terminalCandidate ||
         (existing &&
           current.pack_metadata !== undefined &&
-          current.tarball_sha256 === sha(sdk.archive_bytes) &&
+          current.tarball_sha256 === archiveHash &&
           packedDistribution(current.pack_metadata) === 'npm');
       const metadata = parseReleasePackMetadata(preserveMetadata ? current.pack_metadata : sdk.pack_metadata);
       if (packedDistribution(metadata) !== 'npm') throw new Error('CI SDK beforeimage has the wrong distribution.');
-      const archiveHash = sha(sdk.archive_bytes);
       const next = { ...current, source_binding: sourceBinding, pack_metadata: metadata, tarball_sha256: archiveHash };
       const nextHash = sha(Buffer.from(releaseJSON(next)));
       const evidence = {
@@ -5210,11 +5216,12 @@ export async function recordCISdkBeforeimage(input: {
       const relativeArchive = archiveFolder + '/' + metadata[0]!.filename;
       const filename = releasePath(root, relativeArchive, true);
       if (existing) {
-        const recorded = parseJson(readReleaseBytes(root, receipt).toString('utf8'));
+        const receiptBytes = readReleaseBytes(root, receipt);
+        const recorded = parseJson(receiptBytes.toString('utf8'));
         if (
           !isRecord(recorded) ||
           typeof recorded.before_journal_sha256 !== 'string' ||
-          !readReleaseBytes(root, receipt).equals(
+          !receiptBytes.equals(
             Buffer.from(
               releaseJSON({
                 ...evidence,
@@ -5222,7 +5229,7 @@ export async function recordCISdkBeforeimage(input: {
               }),
             ),
           ) ||
-          (sha(currentBytes) !== nextHash && sha(currentBytes) !== recorded.before_journal_sha256)
+          (currentHash !== nextHash && currentHash !== recorded.before_journal_sha256)
         )
           throw new Error('CI SDK intake receipt or beforeimage differs; preserve UNKNOWN.');
       } else {
@@ -5231,9 +5238,9 @@ export async function recordCISdkBeforeimage(input: {
           (current.pack_metadata !== undefined || current.tarball_sha256 !== undefined || existsSync(filename))
         )
           throw new Error('CI SDK intake found foreign pack evidence; preserve UNKNOWN.');
-        save(receiptPath, { ...evidence, before_journal_sha256: sha(currentBytes) });
+        save(receiptPath, { ...evidence, before_journal_sha256: currentHash });
       }
-      if (sha(currentBytes) === nextHash && !existsSync(filename))
+      if (currentHash === nextHash && !existsSync(filename))
         throw new Error('CI SDK journal has no retained archive; preserve UNKNOWN.');
       if (!existsSync(filename)) {
         const fd = openSync(filename, 'wx', 0o600);
@@ -5255,7 +5262,7 @@ export async function recordCISdkBeforeimage(input: {
         !readReleaseBytes(root, pending).equals(pendingBytes)
       )
         throw new Error('CI SDK intake lost its journal comparison; preserve UNKNOWN.');
-      if (sha(currentBytes) !== nextHash) save(releasePath(root, journal), next);
+      if (currentHash !== nextHash) save(releasePath(root, journal), next);
       if (sha(readReleaseBytes(root, journal)) !== nextHash)
         throw new Error('CI SDK packed journal readback differs; preserve UNKNOWN.');
     } finally {

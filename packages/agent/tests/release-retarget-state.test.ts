@@ -8087,6 +8087,68 @@ const sdkPackManifestExtra = {
   dependencies: {},
 };
 
+test('SDK pack refuses archive corruption during requalification before recording packed bytes', async () => {
+  const { root, input } = await fixture();
+  const packageRoot = path.join(root, 'packages/agent');
+  const original: unknown = JSON.parse(read(root, 'packages/agent/package.json').toString('utf8'));
+  assert.ok(isFixtureRecord(original));
+  write(root, 'packages/agent/package.json', {
+    ...original,
+    ...sdkPackManifestExtra,
+    packageManager: `bun@${Bun.version}`,
+  });
+  write(root, 'packages/agent/.bun-version', Bun.version + '\n');
+  mkdirSync(path.join(packageRoot, 'node_modules'));
+  symlinkSync(
+    path.resolve(import.meta.dir, '../node_modules/tar'),
+    path.join(packageRoot, 'node_modules/tar'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const pendingBefore = read(root, pending);
+  write(root, folder + '/release.json', pendingBefore);
+  const inputs = ['packages/agent/lib.js'];
+  const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
+    const file = `.tmp/${lane}-pack-proof.json`;
+    write(root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+    return { lane, path: file, inputs, sha256: sha(read(root, file)), input_binding: testInputBinding(root, inputs) };
+  });
+  write(root, folder + '/tests.json', { operation_id: operation, version, tests });
+  const contents = {
+    'package/package.json': sdkCompatibilityManifest({ root: packageRoot }).bytes,
+    'package/lib.js': read(root, 'packages/agent/lib.js'),
+  };
+  const packed = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+  const files = Object.entries(contents).map(([name, bytes]) => ({
+    path: name.slice('package/'.length),
+    size: bytes.length,
+  }));
+  let qualificationCount = 0;
+  await assert.rejects(
+    executeRelease({
+      ...input,
+      packOnly: true,
+      distribution: 'npm',
+      command: async (_command, args) => {
+        assert.ok(args.includes('--pack'));
+        write(root, archive, packed);
+        return json(metadata(packed, files));
+      },
+      qualify: async (request) => {
+        const qualification = await verifyLocalPackTests(request);
+        if (++qualificationCount === 2) write(root, archive, packed.subarray(0, packed.length - 8));
+        return qualification;
+      },
+    }),
+  );
+  assert.equal(qualificationCount, 2);
+  const journal = releaseState(path.join(root, folder, 'release.json'));
+  assert.equal(journal.status, 'failed');
+  assert.equal(journal.tarball_sha256, undefined);
+  assert.equal(journal.pack_metadata, undefined);
+  assert.match(String(journal.error), /archive integrity differs/);
+  assert.deepEqual(read(root, pending), pendingBefore);
+});
+
 test('sealed committed successor publishes the SDK package and refuses reuse on custody drift', async () => {
   const value = await preparedNativePairFixture(sdkPackManifestExtra);
   let complete = false;
