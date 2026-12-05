@@ -4294,3 +4294,10 @@ Root's full-review Minor disposition adds the following finite controls in `test
 | native preserves a foreign root index without adoption | 1/1/1/0        | 15000ms              |
 
 The schema/catalog consistency case remains at5000ms. Each new fixture has at most2records, at most16explicit authoritative paths per snapshot and at most4observation groups. The missing-directory control moves only its NEW owned items tree to a retained sibling after resolved containment checks; it removes nothing. Foreign/counter/index preparation is explicit controlled input, not natural history. All roots remain retained. New native ceiling sum120000ms plus pure5000ms; a whole30case ordinary selection is775000ms plus30000ms reserve, and still does not admit a numeric selection.
+
+The `native fences an owned store after the last operation journal disappears`
+control uses a 15000ms fixture/test ceiling and 2/1/1/0 M/R/W/F maxima. It
+retains the sole completed journal outside the active operation directory and
+checks that inspection and new creation require reconciliation. It verifies
+the owner, counter, index, record, retained journal and directory inventories.
+The 300000ms numeric wall stays fixed.

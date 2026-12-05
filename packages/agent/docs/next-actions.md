@@ -119,7 +119,9 @@ fresh admission and current configuration bindings; old ownership disposal
 grants no successor rights. Do not repeat completed implementation or init.
 
 LocalWorkItem creation refuses a missing owned items directory before
-reserving a journal. Recovery requires the persisted store owner to match.
+reserving a journal. An owned store with no operation journals requires
+reconciliation before inspection reports readiness or a new operation reserves
+a journal. Recovery requires the persisted store owner to match.
 Only a pending create in the reserved phase can advance an exact counter
 reservation. A completed or publishing create refuses an equal or lower
 counter before writing it. Before advancing a pending reservation, recovery

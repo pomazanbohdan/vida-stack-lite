@@ -171,6 +171,7 @@ const join = (...parts: string[]): string =>
     .join('/')
     .replace(/\/+/g, '/') || '.';
 const json = (value: unknown): string => JSON.stringify(value);
+const emptyOperationHistory = 'owned store has no work item operation journals';
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value !== null && typeof value === 'object') {
@@ -966,8 +967,10 @@ function readCompletedCreateHistory(
 ):
   | { readonly status: 'verified'; readonly completedCreates: readonly Pick<Journal, 'operation_id' | 'item_id'>[] }
   | Reconciliation {
+  const names = binding.access.listFiles(p.operations, 'local work item store');
+  if (names.length === 0) return reconcileJournal(request, emptyOperationHistory);
   const completedCreates: Pick<Journal, 'operation_id' | 'item_id'>[] = [];
-  for (const name of binding.access.listFiles(p.operations, 'local work item store')) {
+  for (const name of names) {
     if (recoveringJournal !== undefined && join(p.operations, name) === recoveringJournal) continue;
     let prior: Journal;
     try {
@@ -1245,8 +1248,10 @@ function inspectWorkItemOperations(
   ownerHash: string,
   byId: WorkItemInventory['byId'],
 ): { readonly status: 'verified'; readonly pending: string[] } | Reconciliation {
+  const names = binding.access.listFiles(p.operations, 'local work item inspection');
+  if (names.length === 0) throw new TypeError(emptyOperationHistory);
   const pending: string[] = [];
-  for (const name of binding.access.listFiles(p.operations, 'local work item inspection')) {
+  for (const name of names) {
     const op = readListedJournal(binding.access, p, name);
     if (op.owner_digest !== ownerHash) return reconcileJournal(op, 'operation owner drifted');
     if (op.status === 'pending') pending.push(op.operation_id);
