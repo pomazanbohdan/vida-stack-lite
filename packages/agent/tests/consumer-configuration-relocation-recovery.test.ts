@@ -75,7 +75,7 @@ test('read-only recovery admits only the original object and qualified directory
           progress: 'complete',
           relocation: { ...relocation, policy: { ...relocation.policy, state: 'completed' } },
         }),
-      ).rejects.toThrow(/precedes relocation/),
+      ).rejects.toThrow('Relocation policy precedes file completion'),
     );
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), original.before[2]!);
     await writeFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), original.before[3]!);

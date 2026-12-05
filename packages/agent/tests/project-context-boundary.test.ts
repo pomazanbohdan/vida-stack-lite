@@ -22,7 +22,7 @@ import {
   type PathProfileResolutionOptions,
 } from '../src/config/project-context.ts';
 import { configuredTestContext } from './configured-context.ts';
-import { expectAsyncReturned, expectReturned } from './helpers/expect-rejection.ts';
+import { expectReturned } from './helpers/expect-rejection.ts';
 import {
   runtimeConfigDigest,
   resolveAgentRoleProfile,
@@ -42,17 +42,8 @@ import {
   type PathProfileKey,
   type PathProfileOverride,
 } from '../src/config/runtime-config.ts';
-import { initializeProject } from '../bin/init.ts';
-import {
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { initializationObservationContext } from '../bin/init-core.ts';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -67,7 +58,6 @@ let runtimeConfigPath: string;
 let initialRuntimeConfig: string;
 const temporaryRoots: string[] = [];
 let boundaryFixtureReady = false;
-const failedBoundaryRoots: string[] = [];
 
 function binding(context: ProjectContext, selectedProjectId: string): ProjectContextProjectBinding {
   const result = projectBindingFor(context, selectedProjectId);
@@ -79,31 +69,41 @@ function required<T>(value: T | undefined, label: string): T {
   return value;
 }
 
-async function ensureBoundaryFixture(): Promise<void> {
+function ensureBoundaryFixture(): void {
   if (boundaryFixtureReady) return;
-  repositoryRoot = mkdtempSync(path.join(tmpdir(), 'project-context-boundary-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'project-context-boundary-'));
   try {
-    mkdirSync(path.join(repositoryRoot, 'products', projectId), { recursive: true });
-    mkdirSync(path.join(repositoryRoot, 'products', secondProjectId), { recursive: true });
-    await expectAsyncReturned(() =>
-      initializeProject({
-        projectRoot: repositoryRoot,
+    mkdirSync(path.join(root, 'products', projectId), { recursive: true });
+    mkdirSync(path.join(root, 'products', secondProjectId), { recursive: true });
+    const initialization = expectReturned(() =>
+      initializationObservationContext({
+        projectRoot: root,
         repository: 'project-context-fixture',
         projectMappings: [`${projectId}=products/${projectId}`, `${secondProjectId}=products/${secondProjectId}`],
       }),
     );
-    runtimeConfigPath = path.join(repositoryRoot, 'agent-runtime.config.v1.yaml');
-    initialRuntimeConfig = readFileSync(runtimeConfigPath, 'utf8');
-    mkdirSync(path.join(repositoryRoot, '.agent', 'work'), { recursive: true });
-    config = legacyFixture(expectReturned(() => loadRuntimeConfig(repositoryRoot)));
-    project = expectReturned(() =>
-      loadProjectContext(repositoryRoot, config, config.repository.repository_id, projectId),
-    );
+    const generated = expectReturned(initialization.defaultConfig);
+    runtimeConfigPath = path.join(root, 'agent-runtime.config.v1.yaml');
+    initialRuntimeConfig = JSON.stringify(generated) + '\n';
+    writeFileSync(path.join(root, generated.repository.policy), '# Fixture instructions\n');
+    writeFileSync(path.join(root, generated.repository.sidecar), '# Fixture source map\n');
+    writeFileSync(runtimeConfigPath, initialRuntimeConfig);
+    const policyPath = path.join(root, generated.paths.defaults.documentation_policy_path);
+    const policy = initialization
+      .readPackageBytes('templates/documentation-policy.template.v1.json')
+      .toString('utf8')
+      .replaceAll('{{REPOSITORY}}', generated.repository.repository_id)
+      .replace('{{CREATED_AT}}', '1970-01-01T00:00:00.000Z');
+    mkdirSync(path.dirname(policyPath), { recursive: true });
+    writeFileSync(policyPath, policy);
+    mkdirSync(path.join(root, '.agent', 'work'), { recursive: true });
+    config = legacyFixture(expectReturned(() => loadRuntimeConfig(root)));
+    project = expectReturned(() => loadProjectContext(root, config, config.repository.repository_id, projectId));
     scopeId = expectReturned(() => binding(project, projectId).path_profile.scope_id);
+    repositoryRoot = root;
     boundaryFixtureReady = true;
   } catch (error) {
-    failedBoundaryRoots.push(repositoryRoot);
-    process.stderr.write(`Retained failed boundary fixture: ${repositoryRoot}\n`);
+    process.stderr.write(`Retained failed boundary fixture: ${root}\n`);
     throw error;
   }
 }
@@ -182,8 +182,6 @@ afterEach(() => {
 
 afterAll(() => {
   if (boundaryFixtureReady) rmSync(repositoryRoot, { recursive: true, force: true });
-  if (failedBoundaryRoots.length)
-    process.stderr.write(`Retained failed boundary fixtures: ${failedBoundaryRoots.join(', ')}\n`);
 });
 
 describe('project context path boundary', () => {
@@ -354,8 +352,8 @@ describe('project context path boundary', () => {
     assert.ok(reads > 7, 'the caller-owned identity must actually drift after configured-ID admission');
   });
 
-  test('binds an exact multi-project context without a primary project', async () => {
-    await ensureBoundaryFixture();
+  test('binds an exact multi-project context without a primary project', () => {
+    ensureBoundaryFixture();
     expect(projectBindingFor(project, 'missing-project')).toBeNull();
     const first = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [
       secondProjectId,
@@ -395,8 +393,8 @@ describe('project context path boundary', () => {
     ).toThrow(/exactly the selected project set/);
   });
 
-  test('rejects unsafe repository-relative path forms', async () => {
-    await ensureBoundaryFixture();
+  test('rejects unsafe repository-relative path forms', () => {
+    ensureBoundaryFixture();
     expect(() => resolve({ work_root: '' })).toThrow(/work_root must be a non-empty relative path/);
     expect(() =>
       resolveUntrustedOptions({
@@ -448,8 +446,8 @@ describe('project context path boundary', () => {
     expect(resolve({ work_root: 'a/conx' }).paths.work_root).toBe('a/conx');
     expect(resolve({ work_root: 'a/xcon' }).paths.work_root).toBe('a/xcon');
   });
-  test('rejects unissued caller path overrides', async () => {
-    await ensureBoundaryFixture();
+  test('rejects unissued caller path overrides', () => {
+    ensureBoundaryFixture();
     const forged: unknown = {
       schema: 'TrustedPathProfileOverride/v1',
       scope_id: binding(project, projectId).path_profile.scope_id,
@@ -466,8 +464,8 @@ describe('project context path boundary', () => {
       ]);
     }).toThrow(/capability/);
   });
-  test('rejects selector and snapshot violations', async () => {
-    await ensureBoundaryFixture();
+  test('rejects selector and snapshot violations', () => {
+    ensureBoundaryFixture();
     expect(() =>
       resolveUntrustedOptions({
         processing_scope: 'selected_project',
@@ -560,8 +558,8 @@ describe('project context path boundary', () => {
     ]);
   });
 
-  test('rejects wrong target types, hard links, blocked ancestors, and reparses', async () => {
-    await ensureBoundaryFixture();
+  test('rejects wrong target types, hard links, blocked ancestors, and reparses', () => {
+    ensureBoundaryFixture();
     const root = tempRoot();
     const directory = path.join(root, 'directory');
     const file = path.join(root, 'file.txt');
@@ -599,8 +597,8 @@ describe('project context path boundary', () => {
     );
   });
 
-  test('path profile identities preserve large stat values exactly', async () => {
-    await ensureBoundaryFixture();
+  test('path profile identities preserve large stat values exactly', () => {
+    ensureBoundaryFixture();
     const expectedDev = 9_007_199_254_740_992n;
     const expectedIno = 9_007_199_254_740_993n;
     const originalStat = fs.lstatSync;
@@ -628,8 +626,8 @@ describe('project context path boundary', () => {
     }
   });
 
-  test('issues canonical profiles and validates bindings, identities, and path kinds', async () => {
-    await ensureBoundaryFixture();
+  test('issues canonical profiles and validates bindings, identities, and path kinds', () => {
+    ensureBoundaryFixture();
     const whole = resolvePathProfile(repositoryRoot, config, { processing_scope: 'whole_repository' });
     expect(whole.schema).toBe('ResolvedPathProfile/v1');
     expect(whole.scope_id).toBe('repository:' + config.config_id);
@@ -727,8 +725,8 @@ describe('project context path boundary', () => {
     });
   });
 
-  test('validates each selected project path profile with one filesystem scan', async () => {
-    await ensureBoundaryFixture();
+  test('validates each selected project path profile with one filesystem scan', () => {
+    ensureBoundaryFixture();
     const trusted_overrides = Object.fromEntries(
       [projectId, secondProjectId].map((id) => {
         const base = loadProjectContext(repositoryRoot, config, config.repository.repository_id, id);
@@ -779,8 +777,8 @@ describe('project context path boundary', () => {
     }
   });
 
-  test('rejects unissued and foreign-root profiles before reading runtime configuration', async () => {
-    await ensureBoundaryFixture();
+  test('rejects unissued and foreign-root profiles before reading runtime configuration', () => {
+    ensureBoundaryFixture();
     writeFileSync(runtimeConfigPath, 'not a runtime config');
     expect(() => validateResolvedPathProfile({}, repositoryRoot)).toThrow(
       'resolved path profile must be issued by resolvePathProfile',
@@ -790,8 +788,8 @@ describe('project context path boundary', () => {
     ).toThrow('resolved path profile identity is invalid');
   });
 
-  test('rejects a runtime config change during project path validation', async () => {
-    await ensureBoundaryFixture();
+  test('rejects a runtime config change during project path validation', () => {
+    ensureBoundaryFixture();
     const target = binding(project, projectId).path_profile.resolved_paths.project_root;
     const originalStat = fs.lstatSync;
     let changed = false;
@@ -816,8 +814,8 @@ describe('project context path boundary', () => {
     }
   });
 
-  test('rejects a runtime config change during the final selected project profile scan', async () => {
-    await ensureBoundaryFixture();
+  test('rejects a runtime config change during the final selected project profile scan', () => {
+    ensureBoundaryFixture();
     const selected = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [
       secondProjectId,
       projectId,
@@ -872,8 +870,8 @@ describe('project context path boundary', () => {
     expect(observedTargetStats).toBe(expectedTargetStats);
   });
 
-  test('binds current-v1 repository and project contours', async () => {
-    await ensureBoundaryFixture();
+  test('binds current-v1 repository and project contours', () => {
+    ensureBoundaryFixture();
     expect.assertions(13);
     const repositoryConfig = loadConfigFixture({
       ...structuredClone(config),
@@ -1002,8 +1000,7 @@ describe('project context path boundary', () => {
     );
   });
 });
-test('configuration and project selectors cover valid and invalid interfaces', async () => {
-  await ensureBoundaryFixture();
+test('configuration and project selectors cover valid and invalid interfaces', () => {
   const { repositoryRoot, config, context: project } = configuredTestContext();
   const projectBinding = required(project.project_bindings[0], 'a configured project binding');
   expect(runtimeConfigDigest(validateRuntimeConfig(config, repositoryRoot))).toBe(runtimeConfigDigest(config));

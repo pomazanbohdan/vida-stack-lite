@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isSeq, parseDocument } from 'yaml';
 import {
   loadRuntimeConfig,
   readRuntimePackageResourceBytes,
@@ -25,6 +26,12 @@ import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 
 const sourceRoot =
   process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT ?? path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
+const fixtureConfig = parseDocument(readFileSync(path.join(sourceRoot, 'agent-runtime.config.v1.yaml'), 'utf8'));
+const sources = fixtureConfig.getIn(['knowledge', 'sources'], true);
+const bundle = fixtureConfig.getIn(['runtime', 'bundle']);
+if (fixtureConfig.errors.length !== 0 || !isSeq(sources) || typeof bundle !== 'string')
+  throw Error('configured context fixture requires a runtime bundle and a knowledge source list');
+
 const root = mkdtempSync(path.join(tmpdir(), 'vida-configured-context-'));
 const packageRoot = runtimePackageAccess().repository_root;
 mkdirSync(path.join(packageRoot, '.tmp'), { recursive: true });
@@ -33,23 +40,20 @@ const packageResourcePath = path.join(packageResourceDirectory, 'context.txt');
 const packageResourceContents = Buffer.from('Package owned context bytes.\nУкраїна.\n');
 writeFileSync(packageResourcePath, packageResourceContents);
 const packageResourceRelative = path.relative(packageRoot, packageResourcePath).split(path.sep).join('/');
-const packageResourceLocation = `packages/agent/${packageResourceRelative}`;
-const yaml = readFileSync(path.join(sourceRoot, 'agent-runtime.config.v1.yaml'), 'utf8');
-if (
-  !yaml.includes('id: runtime-development-lifecycle') ||
-  !yaml.includes('location: packages/agent/instructions/development-lifecycle.md')
-)
-  throw Error('configured context fixture source registration is missing');
-writeFileSync(
-  path.join(root, 'agent-runtime.config.v1.yaml'),
-  yaml
-    .replaceAll('runtime-development-lifecycle', 'candidate-testing')
-    .replace('location: packages/agent/instructions/development-lifecycle.md', 'location: docs/context.md')
-    .replace(
-      '      title: Current portable development lifecycle\n',
-      `      title: Current portable development lifecycle\n    - id: package-fixture\n      kind: local\n      location: ${packageResourceLocation}\n      title: Package owned test resource\n`,
-    ),
-);
+const packageResourceLocation = `${bundle}/${packageResourceRelative}`;
+sources.add({
+  id: 'candidate-testing',
+  kind: 'local',
+  location: 'docs/context.md',
+  title: 'Repository owned test resource',
+});
+sources.add({
+  id: 'package-fixture',
+  kind: 'local',
+  location: packageResourceLocation,
+  title: 'Package owned test resource',
+});
+writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), fixtureConfig.toString());
 mkdirSync(path.join(root, 'docs'), { recursive: true });
 mkdirSync(path.join(root, '.codex/skills/clio'), { recursive: true });
 writeFileSync(path.join(root, 'docs/context.md'), '# Fixture source\nCurrent test context.\n');

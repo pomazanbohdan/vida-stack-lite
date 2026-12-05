@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
+import * as initializationCore from '../bin/init-core.ts';
 import { captureConsumerConfiguration } from '../bin/init-configuration.ts';
 import {
   applyConsumerConfiguration,
@@ -47,7 +48,31 @@ async function scenario(move: boolean): Promise<void> {
       expect(await readFile(dataPath)).toEqual(data);
       expect(await Bun.file(slot).exists()).toBe(false);
     };
-    expect(await resumeConsumerConfiguration(request, plan.operation_id)).toEqual(first);
+    const captureContext = initializationCore.initializationObservationContext;
+    const reads = new Map<string, number>();
+    const observeContext = spyOn(initializationCore, 'initializationObservationContext').mockImplementation((input) => {
+      const context = captureContext(input);
+      return {
+        ...context,
+        observation: {
+          ...context.observation,
+          readBytes(target, label) {
+            reads.set(target, (reads.get(target) ?? 0) + 1);
+            return context.observation.readBytes(target, label);
+          },
+        },
+      };
+    });
+    try {
+      expect(await resumeConsumerConfiguration(request, plan.operation_id)).toEqual(first);
+    } finally {
+      observeContext.mockRestore();
+    }
+    const recoveryChecks = reads.get('AGENTS.md') ?? 0;
+    expect(recoveryChecks).toBeGreaterThanOrEqual(2);
+    expect(reads.get('agent-runtime.config.v1.yaml')).toBe(recoveryChecks);
+    expect(reads.get('docs/agent-instructions/documentation-policy.v1.json')).toBe(recoveryChecks);
+    expect(reads.get('.agent/runtime-initialization.v1.json')).toBe(recoveryChecks);
     await unchanged();
     await Promise.resolve(
       expect(resumeConsumerConfiguration({ ...request, repository: 'foreign' }, plan.operation_id)).rejects.toThrow(),
