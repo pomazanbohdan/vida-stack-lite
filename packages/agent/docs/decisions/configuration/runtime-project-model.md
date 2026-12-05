@@ -149,12 +149,15 @@ Root resolves the Task4/5 implementation seam under the approved Task4 schema-de
 
 ## Task 6 Host-present adoption contract
 
-The approved full-model transition for a legacy Host with a pending initialization
-receipt uses strict configure v3 through the existing apply/resume owner. It joins
-the native recorded-token Host maintenance fence to typed exclusive admission;
-current cfg/receipt/output/runtime/storage bindings, exact effects/progress CAS
-and UNKNOWN/restart/release/archive retain their existing owners. Preserve original
-receipt/output/template provenance and emit honest adopted_existing evidence.
+The historical full-model transition for a legacy Host with a pending initialization
+receipt used strict configure v3 through the apply/resume owner. The approved
+single-version decision retired that route. [Runtime configuration decision](runtime-config-single-version.md)
+
+The transition joined the native recorded-token Host maintenance fence to typed
+exclusive admission. Its owners verified config, receipt, output, runtime and
+storage bindings and governed CAS, UNKNOWN, restart, release and archival.
+It preserved original receipt, output and template provenance and recorded
+`adopted_existing` evidence.
 Explicit plugin-to-codex mapping preserves integration metadata and old WorkIdentity,
 work/history and DB layout; it grants no old-work continuation. Bound/foreign/
 unsupported/relocative/grant-bearing state refuses. The existing-storage upgrade
@@ -167,11 +170,8 @@ and a fresh delivered Host consumer before separately fresh-consented actual
 repository adoption/init. Source review and focused proof do not establish delivery,
 full qualification or user Runtime acceptance.
 
-Host-present v3 public-plan transport reuses the existing 8 MiB operation
-envelope. Setup input and legacy v1/v2 public plans keep 32 KiB. Safe captured
-reads, strict validation and re-plan-before-effect remain with the existing CLI
-owner; see the canonical system contract. This repairs transport for the full
-frozen runtime binding without changing operation schema or adoption authority.
+Current input capture, limits, validation and re-planning follow the configure
+input contract. [Configure input contract](../../system-specification.md#configure-plan-input)
 
 Terminal ownership has two additional explicit current predicates in the same
 run/suspension owner: consumed corrective Source frontiers ending at test, and

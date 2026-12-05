@@ -351,11 +351,9 @@ function readPlan(file: string): unknown {
   const bytes = requireSafeRepositoryAccess(path.dirname(absolute)).readCapturedBytes(
     path.basename(absolute),
     'configuration plan',
-    8 * 1024 * 1024,
+    32 * 1024,
   );
-  const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  if (bytes.length > 32768) throw Error('Configuration plan exceeds 32 KiB');
-  return value;
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
 async function requestForParsed(

@@ -3673,6 +3673,12 @@ and synthesis normalization path. Undeclared `research_mode`, `answer_only`,
 fields. Strict schema validation rejects these fields; the ordinary typed normalization
 path remains the single supported contract.
 
+## Configure plan input
+
+Public `configure apply` captures plan files with a 32 KiB limit before UTF-8
+and JSON decoding. It validates the supported plan schema and re-plans from
+current state before target effects. Setup input is also capped at 32 KiB.
+
 ## Executor model configuration
 
 For an existing `AgentRuntimeConfig/v1` project, `configure plan --project-root ROOT --executor-model MODEL`
@@ -3692,9 +3698,11 @@ model used by that action require observed launch evidence.
 
 ## Host-present pending-receipt configuration adoption
 
-The existing configure owner exposes explicit strict Request/Plan/Operation v3 for
-`host_present_pending_receipt` adoption. It accepts the complete approved model
-and explicit local identity map for a legacy Host with a valid pending receipt.
+The `host_present_pending_receipt` route used strict Request, Plan and Operation
+v3 artifacts to adopt an approved model and explicit local identity map for a
+legacy Host with a valid pending receipt. The approved single-version decision
+retired this route. [Runtime configuration decision](decisions/configuration/runtime-config-single-version.md)
+
 Strict v1/v2 meanings and replay remain unchanged. A bound/foreign/missing receipt,
 unsupported storage, relocation, grants or ambiguous attribution refuses. The
 project-upgrade existing-storage refusal and legacy DB layout remain intact.
@@ -3767,8 +3775,3 @@ through the existing atomic owner. Preserve journal, phase, results, history and
 old IDs. Exact original apply bytes return the same recorded suspended result
 without mutation/reacquisition/new rights; changed bindings or a third state refuse.
 Global native maintenance quiescence and fresh adoption consent/CAS remain separate.
-
-Public configure v3 plans use the governed 8 MiB serialized-operation envelope
-for captured transport; setup input and legacy v1/v2 plans retain their 32 KiB
-caps. Fatal UTF-8/JSON, closed version/schema validation and fresh canonical
-re-planning precede target effects; a larger transport grants no authority.
