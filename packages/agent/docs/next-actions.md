@@ -763,11 +763,13 @@ project configuration still cause refusal. Delivery remains open.
 [Recovery proof](../../../.agent/work/t6-ordinary-init-recovery-r75/WORK.md) ·
 [Prior refusal](../../../.agent/work/t6-init-executor-resume-r74/linux-ordinary-baseline.stderr)
 
-The installed Windows v0.1.29 ordinary pilot retained its requirements PASS
-at Journal revision 20. The execution lease expired with the correctness
-observation pending. The native inspection requires recovery and grants
-no rights. Pilot acceptance remains open.
-[Pilot readback](../../../.agent/work/t6-ordinary-pilot-r68/inspect-c1-post-lease.stdout)
+The installed Windows v0.1.29 ordinary pilot recorded both corrective
+validator PASS results at Journal revision 21. The correctness validator
+completed before the lease expired. The native readback reports no pending
+actions and an expired lease. The same-owner lease recovery refused this
+corrective wave. A second inspection reproduced the Work, Ledger, Journal and
+ticket bindings. The pilot test, delivery and user Runtime acceptance remain
+open. [Pilot evidence](../../../.agent/work/t6-pilot-terminal-result-r86/WORK.md)
 
 The installed `clean-init --help resume` returned `GAP-VIDA-CLI-001`.
 Source commit `e94862b2` shares the five mode declarations across parsing and

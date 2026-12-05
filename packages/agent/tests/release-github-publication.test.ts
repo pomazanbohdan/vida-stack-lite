@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
+import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import {
   getReleaseSourceRoots,
   releaseDigest,
@@ -504,7 +505,8 @@ describe('published version baseline', () => {
         formAssets: async () => ({ producers: issued, assets: managedAssets }),
       });
       const beforeRemote = [...api.mutations];
-      const predecessorJournal = path.join(root, custody, predecessor.operation_id, 'release.json');
+      const predecessorRelative = `${custody}/${predecessor.operation_id}/release.json`;
+      const predecessorJournal = path.join(root, predecessorRelative);
       const oldJournal = readFileSync(predecessorJournal);
       write('packages/agent/patch.txt', 'reviewed patch\n');
       git('add', '--', 'packages/agent/patch.txt');
@@ -515,7 +517,11 @@ describe('published version baseline', () => {
       write(manifestFile, wip);
       await assert.rejects(releaseMain(['--prepare-after-publication', predecessor.operation_id], root), /Usage:/);
       await assert.rejects(releaseMain(['--issue-native-pair', predecessor.operation_id], root), /Usage:/);
+      let observedRequests = 0;
+      let changeJournalDuringRead: (() => void) | undefined;
       const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+        observedRequests++;
+        changeJournalDuringRead?.();
         const url = new URL(input instanceof Request ? input.url : input);
         const prefix = '/repos/pomazanbohdan/vida-stack-lite';
         assert.equal(url.origin, 'https://api.github.com');
@@ -531,6 +537,44 @@ describe('published version baseline', () => {
       };
       fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(fetcher, { preconnect: () => undefined }));
       process.env.GH_TOKEN = 'fixture-read-token';
+      const originalRead = releaseArtifacts.readReleaseBytes;
+      const pendingPath = path.join(root, custody, 'pending.json');
+      const beforePending = readFileSync(pendingPath);
+      let captured = false;
+      const journalCapture = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+        const bytes = originalRead(...args);
+        if (captured || args[0] !== root || args[1] !== predecessorRelative) return bytes;
+        captured = true;
+        return Buffer.from(releaseJSON({ ...predecessor, status: 'failed' }));
+      });
+      try {
+        await assert.rejects(
+          releaseMain(['--prepare-after-publication', predecessor.operation_id, base], root),
+          /not the current uninstalled pending candidate/,
+        );
+      } finally {
+        journalCapture.mockRestore();
+      }
+      assert.ok(captured);
+      assert.equal(observedRequests, 0);
+      assert.deepEqual(readFileSync(pendingPath), beforePending);
+      assert.deepEqual(readFileSync(predecessorJournal), oldJournal);
+      const changedJournal = Buffer.concat([oldJournal, Buffer.from('\n')]);
+      changeJournalDuringRead = () => {
+        changeJournalDuringRead = undefined;
+        writeFileSync(predecessorJournal, changedJournal);
+      };
+      try {
+        await assert.rejects(
+          releaseMain(['--prepare-after-publication', predecessor.operation_id, base], root),
+          /Published predecessor changed during observation/,
+        );
+        assert.deepEqual(readFileSync(pendingPath), beforePending);
+        assert.deepEqual(readFileSync(predecessorJournal), changedJournal);
+      } finally {
+        changeJournalDuringRead = undefined;
+        writeFileSync(predecessorJournal, oldJournal);
+      }
       await assert.rejects(
         releaseMain(['--prepare-after-publication', predecessor.operation_id, unrelated], root),
         /does not descend/,

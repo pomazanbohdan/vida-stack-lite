@@ -3360,26 +3360,31 @@ export async function prepareReleaseAfterDisposition(
   return withReleaseAdmission(root, () => prepareCandidate(root, false, selection, proposal), true);
 }
 
-function publishedPreparationSnapshot(root: string, operation: string) {
+function publishedPreparationSnapshot(root: string, operation: string, capturedPending?: Buffer) {
   if (!idPattern.test(operation)) throw new Error('Published predecessor identity is invalid.');
   const base = '.agent/work/agent-local-release';
+  const pendingPath = `${base}/pending.json`;
+  const journalPath = `${base}/${operation}/release.json`;
+  const receiptPath = `${base}/${operation}/preparation.json`;
   const paths = [
-    `${base}/pending.json`,
-    `${base}/${operation}/release.json`,
-    `${base}/${operation}/preparation.json`,
+    journalPath,
+    receiptPath,
     `${base}/preparation.json`,
     `${base}/successful.json`,
     `${base}/formed.json`,
   ];
-  const images = new Map<string, Buffer | null>();
+  const pendingBytes = capturedPending ?? readReleaseBytes(root, pendingPath);
+  const images = new Map<string, Buffer | null>([[pendingPath, pendingBytes]]);
   for (const relative of paths) {
     const file = releasePath(root, relative, true);
     images.set(relative, existsSync(file) ? readReleaseBytes(root, relative) : null);
   }
-  if (paths.slice(0, 3).some((relative) => !images.get(relative)))
+  const journalBytes = images.get(journalPath);
+  const receiptBytes = images.get(receiptPath);
+  if (!journalBytes || !receiptBytes)
     throw new Error('Published predecessor state or preparation receipt is missing; preserve UNKNOWN.');
-  const pending = releaseState(releasePath(root, `${base}/pending.json`));
-  const journal = releaseState(journalFile(root, operation));
+  const pending = decodeReleaseStateBytes(pendingBytes);
+  const journal = decodeReleaseStateBytes(journalBytes);
   if (
     pending.operation_id !== operation ||
     journal.operation_id !== operation ||
@@ -3388,7 +3393,7 @@ function publishedPreparationSnapshot(root: string, operation: string) {
     journal.status !== 'awaiting_assurance' ||
     pending.install_started ||
     journal.install_started ||
-    !readReleasePreparation(root, pending, true)
+    !readReleasePreparation(root, pending, false, receiptBytes)
   )
     throw new Error('Published predecessor is not the current uninstalled pending candidate.');
   const identity = readRuntimeConfigIdentityForObservation(root);
@@ -3468,7 +3473,7 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
       }
       resumeReleasePreparation(root);
       const pendingBytes = readReleaseBytes(root, `${base}/pending.json`);
-      const pending = releaseState(releasePath(root, `${base}/pending.json`));
+      const pending = decodeReleaseStateBytes(pendingBytes);
       if (pending.operation_id !== operation) {
         const receipt = readReleasePreparation(root, pending, true);
         const witness = receipt?.disposition;
@@ -3494,7 +3499,7 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
           throw new Error('Published preparation retry differs; preserve UNKNOWN.');
         return { prepared: pending } as const;
       }
-      return { snapshot: publishedPreparationSnapshot(root, operation) } as const;
+      return { snapshot: publishedPreparationSnapshot(root, operation, pendingBytes) } as const;
     },
     true,
   );
@@ -3652,7 +3657,10 @@ function prepareCandidate(
   const pendingFile = path.join(releases, 'pending.json');
   const successFile = path.join(releases, 'successful.json');
   let successful = existsSync(successFile) ? releaseState(successFile) : null;
-  const pending = existsSync(pendingFile) ? releaseState(pendingFile) : null;
+  const pendingBytes = existsSync(pendingFile)
+    ? readReleaseBytes(root, '.agent/work/agent-local-release/pending.json')
+    : null;
+  const pending = pendingBytes ? decodeReleaseStateBytes(pendingBytes) : null;
   if (publishedBaseline) {
     const claim = publishedBaseline.claim;
     const commit = typeof committedCommit === 'string' ? committedCommit : '';
@@ -3661,6 +3669,7 @@ function prepareCandidate(
       dispositionProposal ||
       selection.mode !== 'patch' ||
       publishedBaseline.kind !== 'published_version_baseline' ||
+      !pendingBytes ||
       !pending ||
       pending.operation_id !== claim.operation_id ||
       pending.version !== claim.version ||
@@ -3681,10 +3690,8 @@ function prepareCandidate(
       throw new Error('Published baseline precedes a confirmed version.');
     assertReleaseRetargetSettled(root, pending.operation_id);
     assertNativeDeliveryEvidenceRepairSettled(root, pending.operation_id);
-    const pendingBytes = readFileSync(pendingFile);
-    const journal = journalFile(root, pending.operation_id);
-    const journalBytes = readFileSync(journal);
-    const current = releaseState(journal);
+    const journalBytes = readReleaseBytes(root, `.agent/work/agent-local-release/${pending.operation_id}/release.json`);
+    const current = decodeReleaseStateBytes(journalBytes);
     if (
       current.operation_id !== pending.operation_id ||
       current.version !== pending.version ||

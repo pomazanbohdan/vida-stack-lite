@@ -412,11 +412,16 @@ function validateIntent(value: unknown): PreparationIntent {
   return { schema: 'VidaReleasePreparation/v1', prepared, targets };
 }
 
+function decodeIntent(bytes: Buffer): PreparationIntent {
+  requireRelease(bytes.length <= byteLimit, 'preparation intent exceeds its byte bound');
+  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+  return validateIntent(parsed);
+}
+
 function readIntent(root: string, file: string): { bytes: Buffer; intent: PreparationIntent } {
   const relative = path.relative(root, file).split(path.sep).join('/');
   const bytes = readReleaseBytes(root, relative, byteLimit);
-  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
-  return { bytes, intent: validateIntent(parsed) };
+  return { bytes, intent: decodeIntent(bytes) };
 }
 
 function receiptPath(root: string, prepared: PreparationIdentity): string {
@@ -427,20 +432,28 @@ function receiptPath(root: string, prepared: PreparationIdentity): string {
 export function readReleasePreparation(
   root: string,
   prepared: PreparationIdentity,
+  includePreviousPending?: false,
+  capturedReceipt?: Buffer,
 ): { priorVersion: unknown; disposition: unknown } | null;
 export function readReleasePreparation(
   root: string,
   prepared: PreparationIdentity,
   includePreviousPending: true,
+  capturedReceipt?: Buffer,
 ): { priorVersion: unknown; disposition: unknown; previousPending: Buffer | null } | null;
 export function readReleasePreparation(
   root: string,
   prepared: PreparationIdentity,
   includePreviousPending = false,
+  capturedReceipt?: Buffer,
 ): { priorVersion: unknown; disposition: unknown; previousPending?: Buffer | null } | null {
-  const file = receiptPath(root, prepared);
-  if (!existsSync(file)) return null;
-  const { intent } = readIntent(root, file);
+  let intent: PreparationIntent;
+  if (capturedReceipt) intent = decodeIntent(capturedReceipt);
+  else {
+    const file = receiptPath(root, prepared);
+    if (!existsSync(file)) return null;
+    intent = readIntent(root, file).intent;
+  }
   requireRelease(
     intent.prepared.operation_id === prepared.operation_id && intent.prepared.version === prepared.version,
     'preparation receipt differs from pending release',
