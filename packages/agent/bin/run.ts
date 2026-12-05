@@ -3797,6 +3797,12 @@ function publicFailure(error: unknown) {
       'Preserve the current reports and use a supported same-attempt wave disposition; do not repeat lease recovery.',
     ],
     [
+      /expired corrective recovery/i,
+      'corrective lease recovery evidence differs or remains incomplete',
+      'recovery eligibility',
+      'Inspect the validation wave, execution owner and retained writer reports before retrying recovery.',
+    ],
+    [
       /lease.*expired|expired.*lease/i,
       'ownership lease expired',
       'lease recovery',
@@ -7740,8 +7746,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
         expectedLedger: host.ledgerVersion,
         expectedJournal: { revision: expectedRevision, digest: expectedDigest },
         expectedMaintenanceGeneration: host.maintenanceGeneration,
+        ...(journal.state.corrective_execution
+          ? { correctiveEngine: { config, selection: { ...selectionBase, project: pathProject.project_id } } }
+          : {}),
         verifyCurrent: (work, state, sourceRoot) => {
           const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
+          const corrective = state.corrective_execution;
           const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
             work,
             state,
@@ -7789,7 +7799,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               const assignment = stage?.assignments[item.request.assignment_index];
               const profile = assignment && currentConfig.agents.profiles[assignment.profile];
               const recoveredSource = initialLineage?.completedSourceReportRecovery;
-              const retainedSourceResult = Boolean(
+              const retainedInitialResult = Boolean(
                 recoveredSource &&
                 item.request.action_id === recoveredSource.action_id &&
                 item.issue_id === recoveredSource.issue_id &&
@@ -7799,11 +7809,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
               if (
                 !assignment ||
                 !profile ||
-                (profile.mutation_scope === 'repository_source' && !retainedSourceResult) ||
+                (profile.mutation_scope === 'repository_source' &&
+                  !retainedInitialResult &&
+                  !(corrective && item.host_reservation)) ||
                 item.request.role !== assignment.role ||
                 item.request.config_digest !== work.binding.config_digest ||
                 (item.request.scope_digest !== sourceScope.digest &&
-                  item.request.scope_digest !== retainedRequestScope) ||
+                  item.request.scope_digest !== retainedRequestScope &&
+                  !(corrective && item.request.scope_digest === work.binding.work_source_revision)) ||
                 !item.observation ||
                 item.observation.status !== 'reported_complete' ||
                 item.observation.output_digest !== canonicalJsonDigest(item.observation.summary)
@@ -7867,18 +7880,25 @@ export async function run(args: string[] = process.argv.slice(2)) {
             runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
             work.binding.repository_id !== values.repository ||
             JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
-            (sourceScope.digest !== values.scope_digest &&
-              !(
-                initialLineage?.completedSourceReportRecovery &&
-                work.binding.work_source_revision === values.scope_digest
-              ))
+            (corrective
+              ? work.binding.work_source_revision !== values.scope_digest
+              : sourceScope.digest !== values.scope_digest &&
+                !(
+                  initialLineage?.completedSourceReportRecovery &&
+                  work.binding.work_source_revision === values.scope_digest
+                ))
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
           const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
-          const source = snapshotDeclaredSources(
-            requireSafeRepositoryAccess(verifiedSourceRoot),
-            sourceScope.entries.map((entry) => entry.path),
-          );
+          const sourcePaths = sourceScope.entries.map((entry) => entry.path);
+          if (corrective) {
+            if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
+            for (const contract of [work.contracts.scope, work.contracts.acceptance])
+              if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
+          }
+          const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
           if (source.digest !== sourceScope.digest)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
           const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');

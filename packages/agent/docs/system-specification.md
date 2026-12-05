@@ -2664,6 +2664,21 @@ outcome or writer assignment history, unchanged source/configuration/schema/
 scope/acceptance, and verified retained source authorization and research
 lineage. Expiry alone never proves quiescence or absence of effects.
 
+An unsealed corrective EXECUTE attempt may recover its expired same-owner
+execution-only lease after the current configured validation wave has all
+issued PASS observations. The suspended corrective engine must hold the same
+requests and completed observation prefix. Host matches the consumed corrective
+authority and every accepted writer result against the current Journal or the
+generation-bound recovery archives. The original admitted scope and acceptance
+remain bound, and the current Source must match the Journal's post-write
+fingerprint. Recovery grants execution only. A subsequent ordinary resume
+consumes the accepted validation wave and advances the configured workflow.
+Historical planning keeps its original package binding. Packet construction
+checks the protected Work and contracts against that archive while admitted
+execution checks the current package binding. The lease transaction records a
+runtime binding change in the retained Work history so completed assignments
+still validate against the package that issued them after restart.
+
 One shared HostState/coordination/journal SQLite transaction checks exact current
 versions, active claims and FIFO waiters, terminalizes the expired claim, makes
 the old ticket read-only with no rights, and allocates a fresh ticket and claim
@@ -2676,7 +2691,8 @@ research outputs require their bound normalization and artifact provenance;
 task-only synthesis is checked as a task-packet prerequisite rather than
 requiring an unrelated research result.
 The separate Mastra workflow store is preserved; no cross-database atomicity is
-claimed. Old ticket capabilities and stale caller versions fail. Overlapping
+claimed. Recovery advances the Journal revision and preserves its digest and
+payload. Old ticket capabilities and stale caller versions fail. Overlapping
 active owners and earlier queued overlapping writers block recovery.
 
 

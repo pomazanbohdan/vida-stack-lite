@@ -38,6 +38,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 Продовження після доставки читає квитанцію закритого переходу Source через уже відкритий Host. На Bun 1.4.5 у WSL пройшли 29 перевірок конфігурації та 42 сценарії продовження. Ізольована фікстура підтвердила читання історичної квитанції після зміни CAS. Виправлення очікує нативної поставки. [Локальні докази](../../../.agent/work/t6-closed-transition-r81/WORK.md)
 
+Відновлення простроченої оренди після повної коригувальної валідації перевірено у WSL на Bun 1.4.5. Сценарій охопив зміну Source і пакета, відкат при помилці запису, збереження PASS-звітів і завершення тестувальника. Пілот чекає на поставку виправлення й продовження у встановленому Runtime. [Перевірка](../../../.agent/work/t6-corrective-expired-lease-r87/create-sealed.stderr)
+
 #### Host maintenance — Work-read і recovery guards
 
 **P1 · повторні читання прибрано в Source.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)

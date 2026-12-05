@@ -140,7 +140,11 @@ work instead uses `--recover-expired-lease true --rebind-current-bundle true`
 only under the exact unchanged source/scope/config/schema and verified original
 attributable authority. Recovery replaces the old ticket/claim at the existing
 delivery generation through shared HostState/coordination/journal CAS, preserves
-accepted evidence, and permits no unknown pending outcome or writer assignment.
+accepted evidence, and permits no unknown pending outcome. A corrective EXECUTE
+attempt with an execution-only owner can recover an entirely reported passing
+validation wave when the suspended engine, consumed corrective authority and
+all archived and current writer results match. The Journal revision advances
+with the same payload. Ordinary resume advances the workflow using those reports.
 The executing package is explicitly rebound; no prior approval or observation is
 rewritten as new evidence. The system specification owns the detailed contract.
 

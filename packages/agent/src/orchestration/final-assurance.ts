@@ -12,6 +12,7 @@ import { parseObservedValidatorVerdict } from './observed-validation.js';
 import { parseObservedTesterVerdict } from './observed-testing.js';
 import { verifyDocumentationClearReference } from '../documentation/clear.js';
 import { validateObservedEvidenceReferences } from './observed-receipt-evidence.js';
+import { runtimeCodeContinuationProtectedWorkDigest } from './qualified-runtime-code-continuation.js';
 
 const text = z.string().min(1).max(512);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -341,11 +342,17 @@ export function readCorrectivePlanningJournal(
     };
     if (recovery.generation !== 1) continue;
     const original = recovery.original_journal;
+    // The archive owns historical planning. Admitted execution verifies the executing package separately.
+    const sameBinding =
+      canonicalJsonDigest(recovery.original_work.binding) === canonicalJsonDigest(work.binding) ||
+      runtimeCodeContinuationProtectedWorkDigest(recovery.original_work) ===
+        runtimeCodeContinuationProtectedWorkDigest(work);
     requireAssurance(
       recovery.schema === 'CorrectiveExecutionRecovery/v1' &&
         recovery.work_id === work.binding.lifecycle_work_id &&
         recovery.attempt === journal.state.attempt &&
-        canonicalJsonDigest(recovery.original_work.binding) === canonicalJsonDigest(work.binding) &&
+        recovery.original_work.workspace_id === work.workspace_id &&
+        sameBinding &&
         original.state.work_id === journal.state.work_id &&
         original.state.attempt === journal.state.attempt &&
         original.state.run_id === work.execution.run_id &&

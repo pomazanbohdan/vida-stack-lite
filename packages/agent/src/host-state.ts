@@ -1,6 +1,7 @@
 import { sameCoordinationStrings } from './contracts/envelopes.js';
 import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents } from './contracts/canonical-json-core.js';
+import { validateWorkState } from './contracts/work-state-schema.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
 import { parseRuntimeCodeRebindRequest } from './orchestration/runtime-code-rebind-contract.js';
 import {
@@ -99,12 +100,15 @@ import {
   correctiveAssignmentAuthorizationSchema,
   correctiveExecutionSchema,
   type CorrectiveExecution,
+  validateWorkSessionRunBinding,
   validateWorkSessionBinding,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
+  configuredReadonlyAssignment,
   selectCorrectiveEvidence,
   type FinalAssuranceState,
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
+import { parseObservedValidatorVerdict } from './orchestration/observed-validation.js';
 import {
   captureTerminalAssurancePreparation,
   requireTerminalAssuranceAuthorization,
@@ -1152,6 +1156,16 @@ interface RuntimeCodeRebindReceipt extends RuntimeCodeRebindAuthorization {
   readonly journal_version: StateVersion;
   readonly request: RuntimeCodeRebindRequest;
   readonly binding_history?: RuntimeCodeRebindHistory;
+}
+interface ExpiredLeaseRuntimeBindingHistory {
+  readonly schema: 'ExpiredLeaseRuntimeBindingHistory/v1';
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly action_id: string;
+  readonly prior_work_version: StateVersion;
+  readonly prior_work: WorkState;
+  readonly work_version: StateVersion;
+  readonly new_runtime_code_digest: string;
 }
 export interface InitialSourceBindingCheckpoint {
   readonly schema: 'InitialSourceBindingCheckpoint/v1';
@@ -2903,6 +2917,7 @@ interface ContinuationAdmissionHistory {
 type StoredWorkHistoryRecord =
   | { readonly kind: 'task-source-resource'; readonly receipt: TaskSourceResourceTransitionReceipt }
   | { readonly kind: 'runtime'; readonly receipt: RuntimeCodeRebindReceipt }
+  | { readonly kind: 'expired-lease-runtime'; readonly receipt: ExpiredLeaseRuntimeBindingHistory }
   | { readonly kind: 'failed-prewriter'; readonly receipt: FailedPrewriterRecoveryReceipt }
   | { readonly kind: 'continuation'; readonly receipt: DeliveredWorkContinuationReceipt }
   | { readonly kind: 'initial-source'; readonly receipt: InitialSourceContinuationReceipt }
@@ -3213,14 +3228,14 @@ function runtimeBindingHistoryRecords(
       )
       .all(workspaceId, workId) as { payload: string; digest: string; action_id: string; attempt: number }[];
     for (const row of rows) {
-      const receipt = JSON.parse(row.payload) as RuntimeCodeRebindReceipt;
+      const receipt = JSON.parse(row.payload) as RuntimeCodeRebindReceipt | ExpiredLeaseRuntimeBindingHistory;
       requireState(canonicalJsonDigest(receipt) === row.digest, 'runtime binding history receipt checksum differs');
-      if (receipt.binding_history) {
+      if (receipt.schema === 'ExpiredLeaseRuntimeBindingHistory/v1' || receipt.binding_history) {
         requireState(
           receipt.action_id === row.action_id && receipt.attempt === row.attempt,
           'runtime binding history row identity differs',
         );
-        records.push({ kind: 'runtime', receipt });
+        records.push(pendingWorkHistoryRecord(receipt));
       }
     }
   }
@@ -3542,6 +3557,7 @@ function writeTaskSourceResourceHistory(
 }
 type PendingWorkHistoryReceipt =
   | RuntimeCodeRebindReceipt
+  | ExpiredLeaseRuntimeBindingHistory
   | DeliveredWorkContinuationReceipt
   | FailedPrewriterRecoveryReceipt
   | TaskSourceResourceTransitionReceipt;
@@ -3551,6 +3567,8 @@ function pendingWorkHistoryRecord(receipt: PendingWorkHistoryReceipt): StoredWor
       return { kind: 'failed-prewriter', receipt };
     case 'VidaRuntimeCodeRebindAuthorization/v1':
       return { kind: 'runtime', receipt };
+    case 'ExpiredLeaseRuntimeBindingHistory/v1':
+      return { kind: 'expired-lease-runtime', receipt };
     case 'TaskSourceResourceTransitionReceipt/v1':
     case 'TaskSourceResourceTransitionReceipt/v2':
       return { kind: 'task-source-resource', receipt };
@@ -3569,6 +3587,7 @@ function storedWorkHistoryRevision(record: StoredWorkHistoryRecord): number {
     case 'failed-prewriter':
     case 'initial-source':
     case 'runtime':
+    case 'expired-lease-runtime':
     case 'task-source-resource':
       return record.receipt.prior_work_version.revision;
   }
@@ -3785,6 +3804,47 @@ function rewindTaskSourceWorkHistory(
   return priorBinding;
 }
 
+function rewindExpiredLeaseRuntimeBinding(
+  candidate: WorkState,
+  expected: WorkState['binding'],
+  receipt: ExpiredLeaseRuntimeBindingHistory,
+  bindings: Map<string, WorkState['binding']>,
+): WorkState['binding'] {
+  const { prior_work: prior, prior_work_version: before, work_version: after, new_runtime_code_digest: code } = receipt;
+  requireState(
+    validateWorkState(prior) &&
+      prior.lease &&
+      receipt.action_id === 'expired-lease:' + prior.lease.ticket_id &&
+      Number.isSafeInteger(receipt.attempt) &&
+      receipt.attempt > 0 &&
+      sameJson(receipt.identity, workIdentity(candidate)) &&
+      sameJson(receipt.identity, workIdentity(prior)) &&
+      prior.workspace_id === candidate.workspace_id &&
+      sameJson(before, version(prior)) &&
+      after.revision === before.revision + 1 &&
+      after.revision <= candidate.revision &&
+      hashPattern.test(after.digest) &&
+      (candidate.revision !== after.revision || sameJson(after, version(candidate))),
+    'expired lease runtime binding history identity differs',
+  );
+  const attempts = prior.execution.assignment_attempts;
+  requireState(
+    hashPattern.test(code) &&
+      sameJson(expected, { ...prior.binding, runtime_code_digest: code, runtime_source_revision: code }) &&
+      prior.lifecycle.phase === 'EXECUTE' &&
+      prior.lifecycle.assurance.correction_count > 0 &&
+      prior.execution.status === 'active' &&
+      prior.execution.run_id === candidate.execution.run_id &&
+      prior.execution.input_digest === candidate.execution.input_digest &&
+      attempts.length > 0 &&
+      attempts.every((attempt) => attempt.status === 'completed') &&
+      sameJson(candidate.execution.assignment_attempts.slice(0, attempts.length), attempts),
+    'expired lease runtime binding history terminal custody differs',
+  );
+  for (const attempt of attempts) bindings.set(attempt.attempt_id, prior.binding);
+  return prior.binding;
+}
+
 function checkedStoredWork(
   database: Database,
   workspaceId: string,
@@ -3816,6 +3876,10 @@ function checkedStoredWork(
   records.sort((a, b) => storedWorkHistoryRevision(b) - storedWorkHistoryRevision(a));
   let expected = candidate.binding;
   for (const record of records) {
+    if (record.kind === 'expired-lease-runtime') {
+      expected = rewindExpiredLeaseRuntimeBinding(candidate, expected, record.receipt, bindings);
+      continue;
+    }
     if (record.kind === 'task-source-resource') {
       expected = rewindTaskSourceWorkHistory(candidate, expected, record.receipt, bindings);
       continue;
@@ -8624,6 +8688,26 @@ export class HostStateStore {
       this.#storedWorkHistoryReadCache = previous;
     }
   }
+  #writeRuntimeBindingHistoryReceipt(receipt: RuntimeCodeRebindReceipt | ExpiredLeaseRuntimeBindingHistory): void {
+    this.#database.exec(
+      'CREATE TABLE IF NOT EXISTS agent_host_runtime_code_rebind (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt,action_id))',
+    );
+    const payload = canonicalJson(receipt);
+    const changed = this.#database
+      .query('INSERT INTO agent_host_runtime_code_rebind VALUES(?,?,?,?,?,?)')
+      .run(
+        this.#workspaceId,
+        receipt.identity.work_id,
+        receipt.attempt,
+        receipt.action_id,
+        payload,
+        createHash('sha256').update(payload).digest('hex'),
+      );
+    requireState(changed.changes === 1, 'runtime binding history insertion differs');
+    const cache = this.#storedWorkHistoryReadCache;
+    cache?.delete(canonicalJson([this.#workspaceId, receipt.identity.work_id]));
+    if (cache) delete cache.availableTables;
+  }
   #transactionWithProducerFenceAndStoredWorkHistoryCache<T>(operation: () => T) {
     return this.#transactionWithProducerFence(() => this.#withStoredWorkHistoryReadCache(operation));
   }
@@ -12662,9 +12746,6 @@ export class HostStateStore {
           input.expectedWork.digest,
         );
       requireState(updated.changes === 1, 'runtime-code rebind work CAS conflict');
-      this.#database.exec(
-        'CREATE TABLE IF NOT EXISTS agent_host_runtime_code_rebind (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt,action_id))',
-      );
       const receipt = {
         ...pendingReceipt,
         identity: input.identity,
@@ -12681,16 +12762,7 @@ export class HostStateStore {
           )
           .map((reference) => reference.record_id),
       };
-      this.#database
-        .query('INSERT INTO agent_host_runtime_code_rebind VALUES(?,?,?,?,?,?)')
-        .run(
-          this.#workspaceId,
-          input.identity.work_id,
-          input.attempt,
-          input.actionId,
-          canonicalJson(receipt),
-          canonicalJsonDigest(receipt),
-        );
+      this.#writeRuntimeBindingHistoryReceipt(receipt);
       this.#onReconciledWorkWrite(input.identity, current.workVersion, version(next)!);
       return this.#read(input.identity);
     }).immediate();
@@ -17711,6 +17783,187 @@ export class HostStateStore {
     }).immediate();
   }
 
+  #assertArchivedCorrectiveWriterResults(
+    work: WorkState,
+    journal: MastraSessionLedgerState,
+    authority: ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse>,
+    access: ReturnType<typeof requireSafeRepositoryAccess>,
+  ): void {
+    const { work_id: workId, attempt } = journal;
+    const rows = this.#database
+      .query<{ generation: number; payload: string; digest: string }, [string, string, number]>(
+        'SELECT generation,payload,digest FROM agent_host_corrective_recovery WHERE workspace_id=? AND work_id=? AND attempt=? ORDER BY generation',
+      )
+      .all(this.#workspaceId, workId, attempt);
+    const archives = new Map(
+      work.lifecycle.references
+        .filter((ref) => ref.kind === 'recovery' && ref.artifact_schema === 'CorrectiveExecutionRecovery/v1')
+        .map((ref) => [ref.record_id, ref]),
+    );
+    requireState(
+      rows.length === authority.correction_generation && archives.size === rows.length,
+      'expired corrective recovery archive inventory differs',
+    );
+    const predecessorIds = new Set(authority.predecessor_attempt_ids);
+    const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
+    requireState(
+      predecessorIds.size === authority.predecessor_attempt_ids.length,
+      'duplicate corrective writer authority',
+    );
+    for (const [index, row] of rows.entries()) {
+      const ref = archives.get('recovery-' + (index + 1));
+      requireState(
+        row.generation === index + 1 &&
+          ref?.source_revision === work.binding.work_source_revision &&
+          ref.scope_id === work.binding.scope_id &&
+          sameJson(ref.ac_ids, work.binding.ac_ids) &&
+          createHash('sha256').update(row.payload).digest('hex') === row.digest,
+        'expired corrective recovery archive binding differs',
+      );
+      const bytes = access.readBytes(ref.path, 'expired corrective recovery archive');
+      requireState(
+        bytes.equals(Buffer.from(row.payload + '\n')) &&
+          createHash('sha256').update(bytes).digest('hex') === ref.sha256,
+        'expired corrective recovery archive bytes differ',
+      );
+      const archive = JSON.parse(row.payload) as {
+        schema: string;
+        work_id: string;
+        attempt: number;
+        generation: number;
+        original_work: WorkState;
+        original_journal: { version: StateVersion; state: unknown };
+      };
+      const archivedWork = archive.original_work;
+      requireState(validateWorkState(archivedWork), 'expired corrective recovery archived work is invalid');
+      const archivedJournal = parseMastraSessionLedgerState(archive.original_journal.state);
+      validateWorkSessionRunBinding(archivedWork, archivedJournal);
+      requireState(
+        archive.schema === 'CorrectiveExecutionRecovery/v1' &&
+          archive.work_id === workId &&
+          archive.attempt === attempt &&
+          archive.generation === row.generation &&
+          archivedJournal.workspace_id === this.#workspaceId &&
+          archivedJournal.work_id === workId &&
+          archivedJournal.attempt === attempt &&
+          archivedWork.execution.run_id === work.execution.run_id &&
+          runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest &&
+          archivedWork.lifecycle.assurance.correction_count === index &&
+          canonicalJsonDigest(archivedJournal) === archive.original_journal.version.digest &&
+          (row.generation < authority.correction_generation ||
+            (sameJson(archive.original_journal.version, authority.journal_version) &&
+              sameJson(version(archivedWork), authority.work_version))),
+        'expired corrective recovery archived work or Journal differs',
+      );
+      const archivedItems = [...archivedJournal.completed.flatMap((wave) => wave.items), ...archivedJournal.items];
+      for (const item of archivedItems) {
+        const writer = item.host_reservation?.receipt.attempt;
+        if (!writer) continue;
+        requireState(
+          writer.correction_generation === index &&
+            predecessorIds.delete(writer.attempt_id) &&
+            item.observation?.action_id === item.request.action_id &&
+            completedSourceJournalObservationMatches(archivedWork, item) &&
+            completedSourceJournalObservationMatches(work, item),
+          'expired corrective recovery archived writer result differs',
+        );
+      }
+    }
+    requireState(predecessorIds.size === 0, 'expired corrective recovery is missing archived writer results');
+  }
+
+  #assertExpiredCorrectiveValidation(
+    work: WorkState,
+    journal: MastraSessionLedgerState,
+    completedItems: MastraSessionLedgerState['items'],
+    proof: Pick<SessionEngineBinding, 'config' | 'selection'> | undefined,
+  ): void {
+    const execution = journal.corrective_execution,
+      root = this.#repositoryRoot;
+    requireState(
+      proof &&
+        root &&
+        execution &&
+        journal.step_id !== null &&
+        journal.items.length > 0 &&
+        proof.selection.team === work.binding.team_id &&
+        work.binding.project_ids.includes(proof.selection.project) &&
+        runtimeConfigDigest(proof.config) === work.binding.config_digest,
+      'expired corrective recovery validation proof unavailable',
+    );
+    const authority = this.#assertCorrectiveExecutionForWork(work, journal.attempt, execution);
+    const stages = proof.config.workflows[work.binding.workflow_id]?.stages;
+    const actions = new Set<string>();
+    const issues = new Set<string>();
+    for (const item of journal.items) {
+      const { request, issue_id: issue, observation } = item;
+      const stage = stages?.find((entry) => entry.id === request.stage_id);
+      requireState(
+        stage?.kind === 'validate' &&
+          stage.produces.includes('ValidationReceipt/v1') &&
+          configuredReadonlyAssignment(proof.config, request, 'settled-validation') &&
+          issue &&
+          observation?.status === 'reported_complete' &&
+          observation.issue_id === issue &&
+          observation.action_id === request.action_id &&
+          observation.output_digest === canonicalJsonDigest(observation.summary) &&
+          !item.host_reservation &&
+          !item.research_activation &&
+          !item.research_normalization &&
+          !actions.has(request.action_id) &&
+          !issues.has(issue) &&
+          parseObservedValidatorVerdict(observation).verdict === 'pass',
+        'expired corrective recovery requires a complete passing validation wave',
+      );
+      actions.add(request.action_id);
+      issues.add(issue);
+    }
+    const writers = new Set(authority.predecessor_attempt_ids);
+    for (const item of completedItems) {
+      const writer = item.host_reservation?.receipt.attempt;
+      if (!writer) continue;
+      requireState(
+        writer.correction_generation === authority.correction_generation &&
+          !writers.has(writer.attempt_id) &&
+          item.observation?.action_id === item.request.action_id,
+        'expired corrective recovery current writer result differs',
+      );
+      writers.add(writer.attempt_id);
+    }
+    requireState(
+      writers.size > authority.predecessor_attempt_ids.length &&
+        writers.size === work.execution.assignment_attempts.length &&
+        work.execution.assignment_attempts.every((attempt) => writers.has(attempt.attempt_id)) &&
+        !journal.research_wave_exposure,
+      'expired corrective recovery requires every writer result durably accepted',
+    );
+    const engine = readSessionEngineSnapshot({
+      repositoryRoot: root,
+      config: proof.config,
+      selection: proof.selection,
+      context: { work_id: journal.work_id, attempt: journal.attempt, scope_digest: work.binding.work_source_revision },
+      workflowId: work.binding.workflow_id,
+      runId: execution.engine_run_id,
+      lifecycleRisk: work.lifecycle.risk,
+      correctiveExecution: execution,
+    });
+    requireState(
+      engine?.status === 'suspended' &&
+        engine.run_id === journal.run_id &&
+        engine.step_id === journal.step_id &&
+        sameJson(
+          engine.requests,
+          journal.items.map((item) => item.request),
+        ) &&
+        sameJson(
+          engine.observations,
+          completedItems.map((item) => item.observation),
+        ),
+      'expired corrective recovery engine frontier differs',
+    );
+    this.#assertArchivedCorrectiveWriterResults(work, journal, authority, requireSafeRepositoryAccess(root));
+  }
+
   /** Forward one quiescent expired owner onto a fresh ticket without replaying accepted evidence. */
   recoverExpiredLocalLease(input: {
     identity: WorkIdentity;
@@ -17721,6 +17974,7 @@ export class HostStateStore {
     expectedLedger: StateVersion;
     expectedJournal: StateVersion;
     expectedMaintenanceGeneration: number;
+    correctiveEngine?: Pick<SessionEngineBinding, 'config' | 'selection'>;
     verifyCurrent: (
       work: WorkState,
       journal: MastraSessionLedgerState,
@@ -17736,7 +17990,7 @@ export class HostStateStore {
       'expired lease recovery input invalid',
     );
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
-    return this.#transactionWithProducerFence(() => {
+    return this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
       const before = this.#read(input.identity);
       this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
       matchesExpected(before.workVersion, input.expectedWork);
@@ -17768,16 +18022,34 @@ export class HostStateStore {
         'expired lease recovery owner, fencing identity or live expiry differs',
       );
       const completedSourceRecovery = this.#readCompletedSourceReportRecoveryReceiptRow(input.identity, input.attempt);
+      const correctiveValidation = work.lifecycle.phase === 'EXECUTE' && work.lifecycle.assurance.correction_count > 0;
       requireState(
         (work.lifecycle.phase === 'INTAKE' ||
-          (completedSourceRecovery !== null && work.lifecycle.phase !== 'COMPLETE')) &&
+          (completedSourceRecovery !== null && work.lifecycle.phase !== 'COMPLETE') ||
+          correctiveValidation) &&
           work.lifecycle.seal === null &&
-          work.lifecycle.assurance.review_generation === 0 &&
+          (work.lifecycle.assurance.review_generation === 0 || correctiveValidation) &&
           work.lifecycle.assurance.delivery_cycle_id === null &&
           work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed') &&
           ticket.exclusive_resources.every((resource) => resource === 'execution:' + input.identity.work_id),
         'issued writer outcome must settle before expired lease recovery',
       );
+      if (correctiveValidation) {
+        const resources = ['execution:' + input.identity.work_id];
+        const claim = claims[0]!;
+        requireState(
+          !completedSourceRecovery &&
+            ticket.work_id === input.identity.work_id &&
+            claim.work_id === ticket.work_id &&
+            sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
+            ticket.expires_at === claim.lease_expires_at &&
+            sameCoordinationStrings(ticket.exclusive_resources, resources) &&
+            sameCoordinationStrings(ticket.active_resources, resources) &&
+            sameCoordinationStrings(claim.resources, resources) &&
+            ticket.blocked_resources.length === 0,
+          'expired corrective recovery requires the exact execution-only owner',
+        );
+      }
       requireState(
         !ledger.claims.some(
           (entry) =>
@@ -17808,7 +18080,8 @@ export class HostStateStore {
           journal.workspace_id === this.#workspaceId &&
           journal.work_id === input.identity.work_id &&
           journal.attempt === input.attempt &&
-          journal.run_id === work.execution.run_id,
+          journal.run_id ===
+            (correctiveValidation ? journal.corrective_execution?.engine_run_id : work.execution.run_id),
         'expired lease recovery journal identity changed',
       );
       if (completedSourceRecovery) {
@@ -17850,23 +18123,27 @@ export class HostStateStore {
         ...(acceptedCurrentSourceWave ? currentItems : []),
       ];
       requireState(
-        work.execution.assignment_attempts.every((attempt) =>
-          acceptedItems.some(
-            (item) =>
-              item.host_reservation?.receipt.attempt.attempt_id === attempt.attempt_id &&
-              completedSourceJournalObservationMatches(work, item),
+        correctiveValidation ||
+          work.execution.assignment_attempts.every((attempt) =>
+            acceptedItems.some(
+              (item) =>
+                item.host_reservation?.receipt.attempt.attempt_id === attempt.attempt_id &&
+                completedSourceJournalObservationMatches(work, item),
+            ),
           ),
-        ),
         'expired execution recovery requires every writer result durably accepted',
       );
       requireState(
-        acceptedCurrentSourceWave ||
+        correctiveValidation ||
+          acceptedCurrentSourceWave ||
           (currentItems.length > 0 &&
             currentItems.every(
               (item) => item.issue_id === null && item.observation === null && item.host_reservation === undefined,
             )),
         'expired recovery requires an entirely unissued wave or the exact accepted Source report wave',
       );
+      if (correctiveValidation)
+        this.#assertExpiredCorrectiveValidation(work, journal, acceptedItems, input.correctiveEngine);
       const verified = synchronousProof(
         input.verifyCurrent(
           snapshot(work),
@@ -17909,7 +18186,7 @@ export class HostStateStore {
         created_at: timestampNow,
         renewed_at: timestampNow,
       };
-      const nextWork = this.#checkedWork({
+      const successor: WorkState = {
         ...work,
         revision: work.revision + 1,
         lease: { ticket_id: ticketId, thread_id: input.nativeSessionHandle, generation: ledger.open_generation },
@@ -17923,7 +18200,21 @@ export class HostStateStore {
           revision: work.revision + 1,
           config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: newRuntimeDigest },
         },
-      });
+      };
+      const bindingHistory: ExpiredLeaseRuntimeBindingHistory | undefined =
+        correctiveValidation && !sameJson(successor.binding, work.binding)
+          ? {
+              schema: 'ExpiredLeaseRuntimeBindingHistory/v1',
+              identity: input.identity,
+              attempt: input.attempt,
+              action_id: 'expired-lease:' + ticket.ticket_id,
+              prior_work_version: before.workVersion!,
+              prior_work: work,
+              work_version: version(successor)!,
+              new_runtime_code_digest: newRuntimeDigest,
+            }
+          : undefined;
+      const nextWork = this.#checkedWork(successor, bindingHistory);
       const nextLedger = checkedLedger({
         ...ledger,
         revision: ledger.revision + 1,
@@ -18043,6 +18334,7 @@ export class HostStateStore {
         )
         .run(row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest);
       requireState(bumped.changes === 1, 'expired lease recovery journal CAS conflict');
+      if (bindingHistory) this.#writeRuntimeBindingHistoryReceipt(bindingHistory);
       this.#onReconciledWorkWrite(input.identity, before.workVersion, version(nextWork)!);
       return this.#read(input.identity);
     }).immediate();
