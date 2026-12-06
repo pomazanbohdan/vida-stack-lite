@@ -621,6 +621,43 @@ export async function handoffServiceOperationCustody(
   return result;
 }
 
+function writeReconciledServiceCustody(
+  database: Database,
+  before: ServiceOperationCustody,
+  expected: ServiceOperationCustody,
+): ServiceOperationCustody {
+  return runShortTransaction(database, () => {
+    const updated = database
+      .query(
+        'UPDATE ' +
+          serviceOperationCustodyTable() +
+          ' SET owner_token=NULL,revision=?,phase=?,evidence_digest=?,launch_pid=NULL WHERE workspace_id=? AND owner_kind=? AND operation_id=? AND request_digest=? AND revision=? AND phase=?',
+      )
+      .run(
+        expected.revision,
+        expected.phase,
+        expected.evidence_digest,
+        before.workspace_id,
+        before.owner_kind,
+        before.operation_id,
+        before.request_digest,
+        before.revision,
+        before.phase,
+      );
+    requireCustody(
+      updated.changes === 1,
+      expected.phase === 'unknown'
+        ? 'UNKNOWN reconciliation compare-and-swap failed'
+        : 'same-operation reconciliation compare-and-swap failed',
+    );
+    // An AFTER UPDATE trigger can change the row without changing the reported update count.
+    const afterimage = readRow(database, before.workspace_id, before.operation_id);
+    requireCustody(afterimage !== null, 'reconciled owner row disappeared');
+    requireCustody(isDeepStrictEqual(afterimage, expected), 'reconciled owner row differs from the expected image');
+    return afterimage;
+  });
+}
+
 /**
  * Reconcile one exact same-operation journal under the existing gate's real EXCLUSIVE
  * lock. A verifier must return a digest-bound existing before/after/terminal receipt.
@@ -645,11 +682,10 @@ export async function reconcileServiceOperationCustody(
     workspaceId,
     (sourceOwner) => {
       const database = openUnadmittedWorkspaceDatabase(root, relative, true, true, sourceOwner.captureSource);
-      let prior: ServiceOperationCustody | null = null;
       return withCleanup(
         () => {
           assertServiceOperationCustodyReady(database);
-          prior = readRow(database, workspaceId, operationId);
+          const prior = readRow(database, workspaceId, operationId);
           requireCustody(
             prior !== null &&
               prior.owner_kind === kind &&
@@ -666,7 +702,14 @@ export async function reconcileServiceOperationCustody(
     async (exclusive) => {
       exclusive.assertActive();
       const row = exclusive.owner as ServiceOperationCustody;
-      const revision = nextRevision(row.revision);
+      const unresolved: ServiceOperationCustody = {
+        ...row,
+        revision: nextRevision(row.revision),
+        phase: 'unknown',
+        owner_token: null,
+        evidence_digest: null,
+        launch_pid: null,
+      };
       let proof: ServiceOperationProof;
       try {
         proof = await verifyReceipt(row);
@@ -682,18 +725,8 @@ export async function reconcileServiceOperationCustody(
         let database: Database | undefined;
         try {
           exclusive.assertActive();
-          const opened = openUnadmittedWorkspaceDatabase(root, relative, false, true, exclusive.captureSource);
-          database = opened;
-          runShortTransaction(opened, () => {
-            const unknown = opened
-              .query(
-                'UPDATE ' +
-                  serviceOperationCustodyTable() +
-                  " SET owner_token=NULL,revision=?,phase='unknown',evidence_digest=NULL,launch_pid=NULL WHERE workspace_id=? AND owner_kind=? AND operation_id=? AND request_digest=? AND revision=? AND phase=?",
-              )
-              .run(revision, workspaceId, kind, operationId, requestDigest, row.revision, row.phase);
-            requireCustody(unknown.changes === 1, 'UNKNOWN reconciliation compare-and-swap failed');
-          });
+          database = openUnadmittedWorkspaceDatabase(root, relative, false, true, exclusive.captureSource);
+          writeReconciledServiceCustody(database, row, unresolved);
         } catch (cleanupError) {
           cleanupErrors.push(cleanupError);
         }
@@ -713,30 +746,17 @@ export async function reconcileServiceOperationCustody(
       }
       exclusive.assertActive();
       const database = openUnadmittedWorkspaceDatabase(root, relative, false, true, exclusive.captureSource);
-      withCleanup(
+      result = withCleanup(
         () => {
-          runShortTransaction(database, () => {
-            const reconciled = database
-              .query(
-                'UPDATE ' +
-                  serviceOperationCustodyTable() +
-                  ' SET owner_token=NULL,revision=?,phase=?,evidence_digest=?,launch_pid=NULL WHERE workspace_id=? AND owner_kind=? AND operation_id=? AND request_digest=? AND revision=? AND phase=?',
-              )
-              .run(
-                revision,
-                proof.phase,
-                proof.evidence_digest,
-                workspaceId,
-                kind,
-                operationId,
-                requestDigest,
-                row.revision,
-                row.phase,
-              );
-            requireCustody(reconciled.changes === 1, 'same-operation reconciliation compare-and-swap failed');
+          const staged = writeReconciledServiceCustody(database, row, {
+            ...unresolved,
+            phase: proof.phase,
+            evidence_digest: proof.evidence_digest,
           });
-          result = readRow(database, workspaceId, operationId) ?? undefined;
-          requireCustody(result !== undefined, 'reconciled owner row disappeared');
+          const committed = readRow(database, workspaceId, operationId);
+          requireCustody(committed !== null, 'reconciled owner row disappeared');
+          requireCustody(isDeepStrictEqual(committed, staged), 'reconciled owner row changed after commit');
+          return committed;
         },
         () => exclusive.closeSource(database),
         'reconciliation CAS and close failed',

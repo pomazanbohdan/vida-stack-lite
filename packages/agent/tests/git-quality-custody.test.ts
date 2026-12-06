@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stableInputs, verifyStagedObjects } from '../tooling/git-quality-hooks.js';
 import { prependEnvironmentPath } from '../tooling/environment-path.js';
+import { captureRuntimeInputClosure } from '../tooling/bun-coverage-evidence.ts';
+import { releaseSourceProfileFiles } from '../tooling/windows-push-profile.ts';
 import { readPin } from '../bin/bun.ts';
 import packageMetadata from '../package.json' with { type: 'json' };
 
@@ -51,7 +53,7 @@ function git(root: string, ...args: string[]): string {
   return result.stdout;
 }
 
-function fixture(): string {
+function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
   const root = mkdtempSync(path.join(tmpdir(), 'vida hook Україна '));
   const pkg = path.join(root, 'packages/agent');
   mkdirSync(path.join(pkg, 'src'), { recursive: true });
@@ -63,8 +65,15 @@ function fixture(): string {
     'focused-test-guard.ts',
     'environment-path.ts',
     'babel-syntax.ts',
-  ])
-    copyFileSync(path.join(packageRoot, 'tooling', file), path.join(pkg, 'tooling', file));
+  ]) {
+    const relative = `tooling/${file}`;
+    if (!profileInputs.has(relative)) copyFileSync(path.join(packageRoot, relative), path.join(pkg, relative));
+  }
+  for (const [relative, bytes] of profileInputs) {
+    const target = path.join(pkg, relative);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+  }
   for (const file of ['pre-commit', 'pre-push'])
     copyFileSync(path.join(repositoryRoot, '.githooks', file), path.join(root, '.githooks', file));
   symlinkSync(
@@ -84,13 +93,13 @@ function fixture(): string {
       engines: { bun: pin },
       dependencies: packageMetadata.dependencies,
       devDependencies: packageMetadata.devDependencies,
-      scripts: { 'test:coverage:pinned': 'bun tooling/collection-fixture.ts' },
+      scripts: { 'quality:static:pinned': 'bun tooling/static-fixture.ts' },
     }),
   );
-  // A denial-only orchestration fixture; it never runs or claims product coverage.
+  // Fail the selected static producer after it starts, before profile test collection.
   writeFileSync(
-    path.join(pkg, 'tooling/collection-fixture.ts'),
-    "import { appendFileSync, mkdirSync } from 'node:fs'; mkdirSync('.tmp', { recursive: true }); appendFileSync('.tmp/collected', 'collection\\n'); process.exit(1);\n",
+    path.join(pkg, 'tooling/static-fixture.ts'),
+    "import { appendFileSync } from 'node:fs'; appendFileSync('.tmp/static-started', 'started\\n'); process.exit(1);\n",
   );
   for (const file of maintained)
     writeFileSync(
@@ -109,8 +118,8 @@ function fixture(): string {
   return root;
 }
 
-function withFixture(check: (root: string) => void): void {
-  const root = fixture();
+function withFixture(check: (root: string) => void, profileInputs: ReadonlyMap<string, Buffer> = new Map()): void {
+  const root = fixture(profileInputs);
   // Cleanup only follows all observations; failed or uncertain fixtures are retained.
   try {
     check(root);
@@ -222,7 +231,7 @@ test('checked-in pre-push accepts deletion and rejects alternate OID before coll
     const alternate = push(root, `local ${'a'.repeat(40)} remote ${head}\n`);
     expect(alternate.status).toBe(1);
     expect(alternate.stderr).toMatch(/current HEAD/u);
-    expect(existsSync(path.join(root, 'packages/agent/.tmp/collected'))).toBe(false);
+    expect(existsSync(path.join(root, 'packages/agent/.tmp/static-started'))).toBe(false);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
   }));
 
@@ -235,23 +244,30 @@ test('pre-push retains another run lock and does not collect', () =>
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/EEXIST/u);
     expect(existsSync(lock)).toBe(true);
-    expect(existsSync(path.join(root, 'packages/agent/.tmp/collected'))).toBe(false);
+    expect(existsSync(path.join(root, 'packages/agent/.tmp/static-started'))).toBe(false);
   }));
 
-test('one failed fresh collection denies push and removes stale CRAP without making an allowance', () =>
+test('a failed static profile denies push, releases its lock and preserves existing quality reports', async () => {
+  const entrypoint = 'tooling/windows-push-profile.ts';
+  const profileInputs = new Map([[entrypoint, readFileSync(path.join(packageRoot, entrypoint))]]);
+  await captureRuntimeInputClosure(packageRoot, [entrypoint], [], [], profileInputs);
+  for (const file of releaseSourceProfileFiles('linux-x64'))
+    profileInputs.set(file, Buffer.from("throw new Error('Report test must not start');\n"));
   withFixture((root) => {
     const pkg = path.join(root, 'packages/agent');
     mkdirSync(path.join(pkg, 'coverage/bun-unified'), { recursive: true });
     const report = path.join(pkg, 'coverage/bun-unified/crap-budget-report.json');
-    writeFileSync(report, '{"stale":true}');
+    const priorReport = '{"stale":true}';
+    writeFileSync(report, priorReport);
     const index = readFileSync(path.join(root, '.git/index'));
     const head = git(root, 'rev-parse', 'HEAD').trim();
     const result = push(root, `local ${head} remote ${'0'.repeat(40)}\n`);
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/Fresh coverage test collection failed/u);
-    expect(readFileSync(path.join(pkg, '.tmp/collected'), 'utf8')).toBe('collection\n');
-    expect(existsSync(report)).toBe(false);
+    expect(result.stderr).toMatch(/static failed or lacks complete owned-process completion evidence/u);
+    expect(readFileSync(path.join(pkg, '.tmp/static-started'), 'utf8')).toBe('started\n');
+    expect(readFileSync(report, 'utf8')).toBe(priorReport);
     expect(existsSync(path.join(root, '.git/vida-quality-run.lock'))).toBe(false);
     expect(existsSync(path.join(root, '.git/vida-quality-allowance'))).toBe(false);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
-  }));
+  }, profileInputs);
+});

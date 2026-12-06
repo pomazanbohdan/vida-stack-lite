@@ -716,7 +716,7 @@ describe('final quality input projections', () => {
     ]);
   });
 
-  test('projects the exact existing fingerprints and tool bytes from one shared guard capture', async () => {
+  test('projects disjoint measured Source and tool inputs from one shared guard capture', async () => {
     const root = fixtureRoot();
     const projections = await qualityInputProjections(root, {
       coverage: ['tooling/coverage-gate.ts'],
@@ -734,10 +734,13 @@ describe('final quality input projections', () => {
       ].sort(),
     };
     for (const name of ['coverage', 'mutation', 'guard'] as const) {
+      const numericSources = new Set(projections[name].sources.map(({ path: file }) => file));
       expect(qualityFingerprint(projections[name])).toMatch(/^[0-9a-f]{64}$/u);
       expect(projections[name].source_fingerprint).toMatch(/^[0-9a-f]{64}$/u);
       expect(projections[name].test_fingerprint).toMatch(/^[0-9a-f]{64}$/u);
-      expect(projections[name].tool_inputs.map(({ path: file }) => file)).toEqual(expectedPaths[name]);
+      expect(projections[name].tool_inputs.map(({ path: file }) => file)).toEqual(
+        expectedPaths[name].filter((file) => !numericSources.has(file)),
+      );
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain('tooling/bun-coverage-evidence.ts');
       expect(projections[name].module_inputs.some(({ path: file }) => /\.d\.(?:ts|mts|cts)$/u.test(file))).toBe(false);
       expect(new Set(projections[name].tool_inputs.map(({ path: file }) => file)).size).toBe(

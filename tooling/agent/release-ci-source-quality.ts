@@ -7,7 +7,7 @@ import {
   releaseJSON,
   releasePath,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
-import { runReleaseSourceAssurance } from '../../packages/agent/tooling/git-quality-hooks.ts';
+import { runReleaseSourceAssurance } from '../../packages/agent/tooling/windows-push-profile.ts';
 import { sourceQualityContext, exclusive } from './native-ci-delivery.ts';
 
 /** Source development assurance precedes formation and has no candidate/archive receipt. */

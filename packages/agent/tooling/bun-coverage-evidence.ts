@@ -1358,6 +1358,7 @@ async function captureQualityInputBase(
     selectionMode,
   );
   const runtimeEntrypoints = [...testSelection.tests, ...runtimeToolEntrypoints];
+  if (!focused && selectionMode === 'current') runtimeEntrypoints.push('tooling/crap-gate.ts');
   for (const testPath of selectionMode === 'current' ? testSelection.tests : [])
     runtimeEntrypoints.push(...(computedModuleEntryPointsByTest[testPath] ?? []));
   const sdkArtifactPaths = ['dist/sdk-formation.json', ...expectedJavascriptFiles.map((file) => `dist/src/${file}`)];
@@ -1501,12 +1502,10 @@ async function projectQualityInputCapture(
       ...capture.runtimeToolPaths,
       ...(capture.executionImageToolPaths ?? []),
       ...sdkFormationToolInputPaths(selectionMode, capture.testSelection),
-      ...(capture.sdkFormationSourcePaths ?? []).filter(
-        (file) => !capture.sources.some((entry) => entry.path === file),
-      ),
+      ...(capture.sdkFormationSourcePaths ?? []),
     ]),
   ]
-    .filter((file) => capture.executionImageToolPaths === undefined || !numericSources.has(file))
+    .filter((file) => !numericSources.has(file))
     .sort();
   const sources = capture.sources;
   const sourceJson = canonicalJson(sources);

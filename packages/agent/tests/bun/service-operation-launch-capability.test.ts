@@ -3114,52 +3114,69 @@ test('reservation retains the original failure and rollback failure without comm
   }
 });
 
-test('reconciliation rolls back when an AFTER UPDATE trigger deletes its CAS row', async () => {
-  const fixture = openCustodyFixture();
-  try {
-    const prior = expectReturned(() =>
-      reserveServiceOperationLaunch(
-        fixture.database,
-        fixture.workspaceId,
-        'release-pack-worker',
-        operationId,
-        requestDigest,
-        'c'.repeat(64),
-      ),
-    );
-    fixture.database.exec(
-      'CREATE TRIGGER remove_reconciled_custody AFTER UPDATE OF phase ON agent_host_service_operation_custody ' +
-        "WHEN NEW.phase='prepared' BEGIN DELETE FROM agent_host_service_operation_custody " +
-        'WHERE workspace_id=NEW.workspace_id AND operation_id=NEW.operation_id; END',
-    );
-    await expectRejection(
-      reconcileServiceOperationCustody(
-        fixture.database,
-        fixture.root,
-        fixture.relative,
-        fixture.workspaceId,
-        'release-pack-worker',
-        operationId,
-        requestDigest,
-        () => ({ phase: 'prepared', evidence_digest: 'c'.repeat(64) }),
-      ),
-      'same-operation reconciliation compare-and-swap failed',
-    );
-    const reopened = expectReturned(() =>
-      openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
-    );
+test.each([
+  { phase: 'prepared', effect: 'delete', error: 'reconciled owner row disappeared' },
+  { phase: 'prepared', effect: 'change', error: 'reconciled owner row differs from the expected image' },
+  {
+    phase: 'unknown',
+    effect: 'delete',
+    error: 'reconciliation receipt failed and UNKNOWN custody cleanup is unresolved',
+  },
+])(
+  'reconciliation rolls back the $phase CAS when an AFTER UPDATE trigger applies $effect',
+  async ({ phase, effect, error }) => {
+    const fixture = openCustodyFixture();
     try {
+      const prior = expectReturned(() =>
+        reserveServiceOperationLaunch(
+          fixture.database,
+          fixture.workspaceId,
+          'release-pack-worker',
+          operationId,
+          requestDigest,
+          'c'.repeat(64),
+        ),
+      );
+      const target = 'agent_host_service_operation_custody';
+      const update =
+        effect === 'delete' ? `DELETE FROM ${target}` : `UPDATE ${target} SET evidence_digest='${'d'.repeat(64)}'`;
+      fixture.database.exec(
+        `CREATE TRIGGER change_reconciled_custody AFTER UPDATE OF phase ON ${target} ` +
+          `WHEN NEW.phase='${phase}' BEGIN ${update} ` +
+          'WHERE workspace_id=NEW.workspace_id AND operation_id=NEW.operation_id; END',
+      );
+      await expectRejection(
+        reconcileServiceOperationCustody(
+          fixture.database,
+          fixture.root,
+          fixture.relative,
+          fixture.workspaceId,
+          'release-pack-worker',
+          operationId,
+          requestDigest,
+          () => {
+            if (phase === 'unknown') throw new Error('Receipt remains unresolved');
+            return { phase: 'prepared', evidence_digest: 'c'.repeat(64) };
+          },
+        ),
+        error,
+      );
+      const reopened = expectReturned(() =>
+        openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
+      );
       const { child_capability: _childCapability, ...before } = prior;
-      expect(
-        expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
-      ).toEqual(before);
+      try {
+        expect(
+          expectReturned(() => readServiceOperationCustodyForOperation(reopened, fixture.workspaceId, operationId)),
+        ).toEqual(before);
+      } finally {
+        closeServiceOperationDatabase(reopened);
+      }
     } finally {
-      closeServiceOperationDatabase(reopened);
+      retainExpectedUnknownFixture(fixture.root, 'failed launch reconciliation retains its original reservation');
     }
-  } finally {
-    retainExpectedUnknownFixture(fixture.root, 'failed launch reconciliation retains its original reservation');
-  }
-});
+  },
+);
 
 test('legacy reserve and direct claim reject before launch and preserve the operation journal', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'service-custody-legacy-held-'));

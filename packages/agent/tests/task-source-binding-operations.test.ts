@@ -3069,7 +3069,7 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
     const workspaceRead = spyOn(reportHost, 'readWorkspaceSnapshot').mockImplementation(() => {
       const captured = originalReadWorkspaceSnapshot();
       workspaceReads += 1;
-      if (workspaceReads === 2) {
+      if (workspaceReads === 1) {
         const beforeRace = fixture.store.readHostStateSnapshot(fixture.workIdentity),
           raceWork = hostWork(beforeRace),
           raceLedger = beforeRace.ledger;
@@ -3097,7 +3097,7 @@ test('rejects a changed Host owner after the TRACE snapshot and before source-pl
       workspaceRead.mockRestore();
     }
 
-    expect(workspaceReads).toBe(2);
+    expect(workspaceReads).toBe(1);
     assert.ok(racedHost);
     expect(hostWork(racedHost).revision).toBe(traceSnapshot.work!.revision + 1);
     expect(hostWork(racedHost).lifecycle.phase).toBe('TRACE');
