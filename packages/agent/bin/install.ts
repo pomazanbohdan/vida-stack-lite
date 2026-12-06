@@ -38,11 +38,20 @@ export function readPortableLock(root: string = bundleRoot): Buffer {
 }
 
 /** @param {string} directory */
+function requireDirectory(directory: string): void {
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Installer requires non-link directories.');
+}
+
+/** @param {string} directory */
 function directoryChain(directory: string): void {
-  for (let current = path.resolve(directory); ; current = path.dirname(current)) {
-    const stat = lstatSync(current);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Installer requires non-link directories.');
-    if (current === path.dirname(current)) return;
+  const absolute = path.resolve(directory);
+  const suffix = absolute.slice(path.parse(absolute).root.length);
+  let current = absolute;
+  requireDirectory(current);
+  for (const _segment of suffix.split(path.sep).filter(Boolean)) {
+    current = path.dirname(current);
+    requireDirectory(current);
   }
 }
 
@@ -141,10 +150,6 @@ interface InstallIdentity {
 }
 type InstallOption = (typeof cliCommandContracts.install.options)[number];
 
-const installOptionsByName = new Map<string, InstallOption>(
-  cliCommandContracts.install.options.map((option) => [option.name, option]),
-);
-
 function invalidInstallArguments(): Error {
   return new Error(`Usage: ${cliCommandContracts.install.syntax}`);
 }
@@ -168,16 +173,15 @@ function recordInstallOption(
 function collectInstallArguments(args: readonly string[]): { values: InstallValues; check: boolean } {
   const values = { projects: [] };
   let check = false;
-  for (let index = 0; index < args.length; index++) {
-    const key = args[index] ?? '';
-    const option = installOptionsByName.get(key);
+  const argumentsToRead = args.values();
+  for (const key of argumentsToRead) {
+    const option = cliCommandContracts.install.options.find(({ name }) => name === key);
     if (option?.arity === 0) {
       if (check) throw invalidInstallArguments();
       check = true;
       continue;
     }
-    recordInstallOption(values, args[index + 1], option);
-    index += 1;
+    recordInstallOption(values, argumentsToRead.next().value, option);
   }
   return { values, check };
 }

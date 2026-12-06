@@ -184,6 +184,20 @@ test('installer refuses linked package roots before accepting their regular file
   assert.throws(() => install(['--check'], { root: alias }), /Installer requires non-link directories/);
 });
 
+test('installer refuses a linked ancestor of a regular package root', () => {
+  const { root: parent } = fixture();
+  const root = path.join(parent, 'nested');
+  mkdirSync(root);
+  writeFileSync(path.join(root, 'bun.lock'), 'nested lock\n');
+  assert.equal(expectInstallerResult(() => readPortableLock(root)).toString('utf8'), 'nested lock\n');
+
+  const alias = path.join(fixture().root, 'linked-parent');
+  symlinkSync(parent, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => readPortableLock(path.join(alias, 'nested')), {
+    message: 'Installer requires non-link directories.',
+  });
+});
+
 test('embedded installer binds the root, delegates initialization and rechecks input bytes', () => {
   const { root, pin } = fixture();
   const argv = ['--project-root', root, '--repository', 'fixture', '--project', 'app=.'];
