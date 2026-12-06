@@ -1666,13 +1666,36 @@ function linuxReadVerifiedCaptureBytes(
 function readBytesUnlocked(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
   const parent = openParent(root, safeRelative(root, target, label), label);
   try {
-    return readBytesAtParent(parent.fd, parent.name, label, limit);
+    return readBytesAtParent(parent.fd, parent.name, label, { limit });
   } finally {
     closeQuietly(parent.fd);
   }
 }
-function readBytesAtParent(parentFd: number, name: string, label: string, limit = maxRepositoryReadBytes): Buffer {
-  const fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+function readBytesAtParent(
+  parentFd: number,
+  name: string,
+  label: string,
+  options?: { limit?: number; allowMissing?: false },
+): Buffer;
+function readBytesAtParent(
+  parentFd: number,
+  name: string,
+  label: string,
+  options: { limit?: number; allowMissing: true },
+): Buffer | null;
+function readBytesAtParent(
+  parentFd: number,
+  name: string,
+  label: string,
+  { limit = maxRepositoryReadBytes, allowMissing = false }: { limit?: number; allowMissing?: boolean } = {},
+): Buffer | null {
+  let fd: number;
+  try {
+    fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+  } catch (error) {
+    if (allowMissing && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
   try {
     const stats = fstatSync(fd, { bigint: true });
     regularFile(stats, label);
@@ -1814,13 +1837,13 @@ function linuxReadStableBytes(root: string, target: string, label: string): Buff
     return withLinuxCasLocks(root, [{ target, label }], (locks) => {
       acquired = true;
       const lock = locks[0]!;
-      if (!linuxFileExistsAtParent(lock.parentFd, lock.name)) {
+      const first = readBytesAtParent(lock.parentFd, lock.name, label, { allowMissing: true });
+      if (first === null) {
         reject(linuxFileExistsAtParent(lock.parentFd, lock.name), 'scoped source appeared during snapshot');
         return null;
       }
-      const first = readBytesAtParent(lock.parentFd, lock.name, label);
-      reject(!linuxFileExistsAtParent(lock.parentFd, lock.name), 'scoped source disappeared during snapshot');
-      const second = readBytesAtParent(lock.parentFd, lock.name, label);
+      const second = readBytesAtParent(lock.parentFd, lock.name, label, { allowMissing: true });
+      if (second === null) fail('scoped source disappeared during snapshot');
       reject(!first.equals(second), 'scoped source changed during snapshot');
       return first;
     });

@@ -2061,17 +2061,20 @@ A root pathname replacement after lock acquisition must not move observations
 to a different namespace. Text decoding retains the existing UTF-8 replacement
 behavior; strict text-image validation stays with its existing reader.
 
-Stable capture retains its two existence probes and two byte reads in order.
-Twice-observed absence returns null; appearance, disappearance, byte drift and
-read failure reject while closing owned descriptors and releasing the exact
-lock. The missing-parent pre-lock fallback still probes the safe pathname twice.
+Stable capture makes two ordered observations under the same CAS lock. Each
+successful open also supplies the descriptor for its byte read. Only ENOENT
+from the open counts as absence. Twice-observed absence returns null;
+appearance, disappearance, byte drift and read failure reject while closing
+owned descriptors and releasing the exact lock. The missing-parent pre-lock
+fallback still probes the safe pathname twice.
 Regular single-link/no-follow/nonblocking/bounded EOF checks, orphan backups,
 lock/reclaim flushes and the advisory canonical root .git probe remain in force.
 
 Regression fixtures replace the root only after an actual CAS descriptor open.
 They assert original bytes or absence through the moved parent, unchanged
 replacement bytes, one root traversal and cleanup in the original namespace.
-Same-parent faults assert appearance/disappearance/byte drift and original EIO.
+The fixtures count target opens. Same-parent faults assert appearance,
+disappearance, byte drift and propagation of EIO or ENOENT from the byte read.
 Failed fixture roots retain custody and are not reused as later test inputs.
 
 ### Release consent and no-effect recovery custody
