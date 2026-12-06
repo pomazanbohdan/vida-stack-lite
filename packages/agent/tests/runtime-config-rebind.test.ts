@@ -982,6 +982,37 @@ testProfile('profile configure refuses baseline YAML that cannot be stored byte-
   expect(databaseState(f)).toEqual(before);
 });
 
+testProfile('profile configure refuses byte drift after publishing the approved YAML', async () => {
+  const f = fixture();
+  const activePath = 'agent-runtime.config.v1.yaml';
+  const prefix = f.target + '\n# approved comment ';
+  const target = prefix + '\uFFFD\n';
+  const drift = Buffer.concat([Buffer.from(prefix), Buffer.from([0xff, 0x0a])]);
+  f.put('proposed.yaml', target);
+  const approval = await approveProfilePlan(f.root);
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receipt = readFileSync(receiptPath);
+
+  await expectRejection(
+    runConfigureProfileRebind(
+      { mode: 'apply', projectRoot: f.root, operationId: profileOperation, approval },
+      {
+        onPhase(phase) {
+          if (phase === 'yaml_published') f.put(activePath, drift);
+        },
+      },
+    ),
+    /authored YAML bytes differ/,
+  );
+  expect(fence(f)?.status).toBe('held');
+  expect(readFileSync(path.join(f.root, activePath))).toEqual(drift);
+  expect(readFileSync(receiptPath)).toEqual(receipt);
+
+  f.put(activePath, target);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toMatchObject({ status: 'applied' });
+  expect(fence(f)?.status).toBe('released');
+});
+
 testProfile('profile configure rebinds Source without a selector and preserves work state', async () => {
   const f = fixture({ sourceMode: true });
   const before = databaseState(f);

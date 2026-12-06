@@ -12,6 +12,7 @@ import { openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
 import { canonicalJsonDigest, isPlainRecord, MAX_CANONICAL_BYTES } from '../src/contracts/public-ingress.ts';
 import { validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
 import {
+  activeRuntimeConfigurationSource,
   capturedRuntimeConfigurationBinding,
   loadRuntimeConfig,
   parseRuntimeConfigYaml,
@@ -33,6 +34,7 @@ import {
   runtimeConfigurationSourceFor,
   assertConsumerCleanInitializationInactive,
   RUNTIME_INITIALIZATION_PENDING_PATH,
+  type RuntimeConfigurationSource,
 } from '../src/config/project-paths.ts';
 import { inspectHistoricalOwnerWork } from '../src/orchestration/suspend-local-work.ts';
 import { readAdmittedSessionIntake } from '../src/orchestration/admitted-session-execution.ts';
@@ -1342,11 +1344,8 @@ function boundedProfileYaml(access: RebindSafeRepositoryAccess, activeSourceDige
   };
 }
 
-function assertProfileConfigurationAvailable(access: RebindSafeRepositoryAccess, config: RebindAgentRuntimeConfig) {
-  requireRebind(
-    runtimeConfigurationSourceFor(config) === configPath,
-    'profile rebind requires the active unified v1 configuration',
-  );
+function assertProfileConfigurationAvailable(access: RebindSafeRepositoryAccess, source: RuntimeConfigurationSource) {
+  requireRebind(source === configPath, 'profile rebind requires the active unified v1 configuration');
   const view = repositoryReadOnlyObservation(access);
   assertConsumerCleanInitializationInactive(view);
   requireRebind(
@@ -4054,7 +4053,6 @@ function fenceBinding(
 function exactContext(
   access: RebindSafeRepositoryAccess,
   root: string,
-  config: RebindAgentRuntimeConfig,
   operation: RebindOperationView,
   db: RebindDatabase,
   hostStore: RebindHostStateStore,
@@ -4062,9 +4060,11 @@ function exactContext(
   releasedProfileFence = false,
 ) {
   const plan = operation.plan;
-  assertProfileConfigurationAvailable(access, config);
-  const old = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root);
-  const target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, old, configPath, true).config;
+  assertProfileConfigurationAvailable(access, activeRuntimeConfigurationSource(access));
+  const baselineYaml = Buffer.from(plan.baseline_yaml);
+  const targetYaml = Buffer.from(plan.target_yaml);
+  const old = validateRuntimeConfigRepairTargetBytes(baselineYaml, root);
+  const target = targetConfig({ readBytes: () => targetYaml }, root, old, configPath, true).config;
   const receipt = readReceipt(access);
   const baselineReceipt = parseInitializationReceipt(plan.baseline_receipt, receipt.schema).value;
   sameIdentity(root, old, baselineReceipt);
@@ -4094,11 +4094,11 @@ function exactContext(
     binding.bundle_digest === plan.bundle_digest,
     'current runtime bundle differs from the approved profile plan',
   );
-  const currentYaml = access.readBytes(configPath, 'current authored YAML').toString('utf8');
+  assertProfileConfigurationAvailable(access, activeRuntimeConfigurationSource(access));
+  const currentYaml = access.readBytes(configPath, 'current authored YAML');
+  const baseline = currentYaml.equals(baselineYaml);
   requireRebind(
-    operation.schema === 'SourceDeliveryConfigRebindOperation/v1'
-      ? currentYaml === plan.target_yaml
-      : currentYaml === plan.baseline_yaml || currentYaml === plan.target_yaml,
+    (baseline && operation.schema !== 'SourceDeliveryConfigRebindOperation/v1') || currentYaml.equals(targetYaml),
     'authored YAML bytes differ from frozen target/baseline',
   );
   const nextReceipt = json({
@@ -4107,7 +4107,6 @@ function exactContext(
   });
   const receiptText = receipt.bytes.toString('utf8');
   const oldReceipt = receiptText === plan.baseline_receipt;
-  const baseline = currentYaml === plan.baseline_yaml;
   requireRebind(oldReceipt || receiptText === nextReceipt, 'initialization receipt changed outside rebind');
   requireRebind(!baseline || oldReceipt, 'profile rebind receipt cannot precede target YAML');
   return { baseline, oldReceipt, nextReceipt, receiptBytes: receipt.bytes };
@@ -4160,7 +4159,7 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
   const { projectRoot: root, mode, operationId: id } = request;
   const access = requireSafeRepositoryAccess(root),
     config = loadRuntimeConfig(root);
-  assertProfileConfigurationAvailable(access, config);
+  assertProfileConfigurationAvailable(access, runtimeConfigurationSourceFor(config));
   const operationDirectory = `${config.control.work_root}/${id}`;
   const delivery = profileOperationIsDelivery(
     access,
@@ -4206,16 +4205,7 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
           : undefined;
 
       const context = (fence: import('../src/host-state.ts').MaintenanceFence | null, releasedProfileFence = false) =>
-        exactContext(
-          access,
-          root,
-          loadRuntimeConfig(root),
-          operation,
-          db,
-          store,
-          receiptFor(fence),
-          releasedProfileFence,
-        );
+        exactContext(access, root, operation, db, store, receiptFor(fence), releasedProfileFence);
       const verifier: import('../src/host-state.ts').MaintenanceReleaseVerifier = {
         principal: 'vida-agent-project-config-rebind',
         projectIds: plan.project_ids,
