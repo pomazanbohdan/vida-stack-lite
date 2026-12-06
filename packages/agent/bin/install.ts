@@ -87,7 +87,7 @@ interface InstallEngines {
   npm: string | undefined;
 }
 interface InstallManifest {
-  engines: InstallEngines;
+  engines: InstallEngines | undefined;
   dependencyNames: string[];
 }
 
@@ -101,10 +101,10 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
 }
 
-/** @param {Record<string, unknown>} value @returns {InstallEngines} */
-function readManifestEngines(value: Record<string, unknown>): InstallEngines {
+/** @param {Record<string, unknown>} value @returns {InstallEngines|undefined} */
+function readManifestEngines(value: Record<string, unknown>): InstallEngines | undefined {
   const rawEngines = value.engines;
-  if (rawEngines === undefined) return { node: undefined, npm: undefined };
+  if (rawEngines === undefined) return;
   if (!isRecord(rawEngines)) throw new Error('package.json engines must contain an object.');
   const { node, npm } = rawEngines;
   if ((node !== undefined && typeof node !== 'string') || (npm !== undefined && typeof npm !== 'string')) {
@@ -411,7 +411,8 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
     return installBunProtocol(root, before, manifest, check, init, options);
   }
   const nodeVersion = options.nodeVersion ?? process.versions.node;
-  const { node: requiredNode, npm: requiredNpm } = manifest.engines;
+  const requiredNode = manifest.engines?.node;
+  const requiredNpm = manifest.engines?.npm;
   if (nodeVersion !== requiredNode || !stableVersion.test(nodeVersion)) {
     throw new Error('Node version must equal package.json engines.node: ' + requiredNode);
   }

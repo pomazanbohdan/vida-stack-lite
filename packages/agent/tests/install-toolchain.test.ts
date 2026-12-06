@@ -298,14 +298,14 @@ test('installer fingerprints each file boundary even when the concatenated paylo
   const left = path.join(root, 'bin/bun.ts');
   const right = path.join(root, 'bin/init.ts');
   writeFileSync(left, 'a');
-  writeFileSync(right, 'bc');
+  writeFileSync(right, '\u0000bc');
   assert.throws(
     () =>
       install([], {
         root,
         runBun: () => {
-          writeFileSync(left, 'ab');
-          writeFileSync(right, 'c');
+          writeFileSync(left, 'a\u0000');
+          writeFileSync(right, 'bc');
           return 0;
         },
       }),
@@ -351,6 +351,8 @@ test('embedded installer binds the root, delegates initialization and rechecks i
       },
     );
     assert.deepEqual(run.mock.calls, [[init, options]]);
+    run.mockReturnValueOnce(17);
+    assert.throws(() => install(argv), { message: 'Project initialization failed.', exitCode: 17 });
     run.mockImplementationOnce(() => {
       writeFileSync(path.join(root, 'bun.lock'), 'changed during initialization\n');
       return 0;
@@ -463,6 +465,7 @@ console.log('10.9.2');
     });
     const originalManifest = readFileSync(file);
     const changedManifest = Buffer.concat([originalManifest, Buffer.from('\n')]);
+    let driftedInitializationCalls = 0;
     assert.throws(
       () =>
         install(argv, {
@@ -471,10 +474,11 @@ console.log('10.9.2');
             writeFileSync(file, changedManifest);
             return process.execPath;
           },
-          runBun: () => assert.fail('input drift must prevent initialization'),
+          runBun: () => ++driftedInitializationCalls,
         }),
       { message: 'Installer inputs changed; stop and reconcile before retrying.' },
     );
+    assert.equal(driftedInitializationCalls, 0);
     writeFileSync(file, originalManifest);
     assert.throws(
       () =>
