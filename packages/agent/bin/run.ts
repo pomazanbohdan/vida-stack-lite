@@ -6346,13 +6346,22 @@ async function completedSourceOwnerEvidence(
     runtime = digest(Buffer.from(canonicalJson(native)));
   } else {
     const { runtimePackageAccess } = await import('../src/config/runtime-config.ts');
+    const { repositoryReadOnlyObservation, SafeRepositoryLockContentionError } =
+      await import('../src/config/safe-repository-access.ts');
     const { runtimeExecutableInventory } = await import('../tooling/maintained-source-inventory.ts');
     const { snapshotDeclaredSources } = await import('../src/orchestration/scoped-source-snapshot.ts');
     const source = runtimePackageAccess();
-    const snapshot = snapshotDeclaredSources(
-      source,
-      runtimeExecutableInventory(source.repository_root, 'source', source),
-    );
+    const capture = (reader: Pick<typeof source, 'fileExists' | 'listFiles' | 'readBytes' | 'readStableBytes'>) =>
+      snapshotDeclaredSources(reader, runtimeExecutableInventory(source.repository_root, 'source', reader));
+    const observation = repositoryReadOnlyObservation(source);
+    let snapshot: ReturnType<typeof capture>;
+    try {
+      snapshot = capture({ ...observation, readStableBytes: observation.readBytes });
+    } catch (error) {
+      // Leave abandoned-lock recovery and contention refusal to the ordinary CAS owner.
+      if (!(error instanceof SafeRepositoryLockContentionError)) throw error;
+      snapshot = capture(source);
+    }
     if (snapshot.entries.some((entry) => !entry.exists))
       throw Error('Terminal owner executing Source inventory changed');
     runtime = snapshot.digest;
