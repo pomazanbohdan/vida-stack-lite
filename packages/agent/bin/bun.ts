@@ -281,7 +281,7 @@ export function findNpmCli(node: string = process.execPath): string {
   return found;
 }
 
-function positiveExitStatus(status: number | null): number {
+export function positiveExitStatus(status: number | null): number {
   return typeof status === 'number' && Number.isInteger(status) && status > 0 ? status : 1;
 }
 

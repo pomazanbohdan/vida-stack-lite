@@ -3,16 +3,21 @@ import { cliCommandContracts } from './cli-command-contracts.ts';
 import { installerProtectedFiles } from './cli-metadata.ts';
 export { installerProtectedFiles } from './cli-metadata.ts';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkManifest, findNpmCli, readPin, runPinnedBun, standaloneRuntime } from './bun.ts';
+import { checkManifest, findNpmCli, positiveExitStatus, readPin, runPinnedBun, standaloneRuntime } from './bun.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const nodeProbeOptions = { encoding: 'utf8', timeout: 30_000, windowsHide: true } as const;
 const dependencyResolutionProgram =
   "import { statSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; for (const dependency of JSON.parse(process.argv[1])) { if (!statSync(fileURLToPath(import.meta.resolve(dependency))).isFile()) throw new Error('Dependency entrypoint must be a file.'); }";
+
+function isSingleLinkFile(info: Stats | undefined): boolean {
+  return info?.isFile() === true && info.nlink === 1;
+}
 
 /** @param {string} root */
 function packedLockfilePath(root: string): string {
@@ -22,7 +27,7 @@ function packedLockfilePath(root: string): string {
   const embedded = path.join(root, 'dist', 'portable', 'bun.lock');
   directoryChain(path.dirname(embedded));
   const stat = lstatSync(embedded, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+  if (!isSingleLinkFile(stat)) {
     throw new Error('Portable bundle is missing its lockfile.');
   }
   return 'dist/portable/bun.lock';
@@ -32,15 +37,14 @@ function packedLockfilePath(root: string): string {
 export function readPortableLock(root: string = bundleRoot): Buffer {
   const file = path.join(root, packedLockfilePath(root));
   const info = lstatSync(file);
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)
-    throw new Error('Installer lockfile must be a regular unlinked file.');
+  if (!isSingleLinkFile(info)) throw new Error('Installer lockfile must be a regular unlinked file.');
   return readFileSync(file);
 }
 
 /** @param {string} directory */
 function requireDirectory(directory: string): void {
   const stat = lstatSync(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Installer requires non-link directories.');
+  if (!stat.isDirectory()) throw new Error('Installer requires non-link directories.');
 }
 
 /** @param {string} directory */
@@ -49,7 +53,8 @@ function directoryChain(directory: string): void {
   const suffix = absolute.slice(path.parse(absolute).root.length);
   let current = absolute;
   requireDirectory(current);
-  for (const _segment of suffix.split(path.sep).filter(Boolean)) {
+  if (suffix.length === 0) return;
+  for (const _segment of suffix.split(path.sep)) {
     current = path.dirname(current);
     requireDirectory(current);
   }
@@ -57,34 +62,33 @@ function directoryChain(directory: string): void {
 
 /** @param {string} root */
 function snapshot(root: string): { fingerprint: string; manifest: Buffer } {
-  directoryChain(root);
   const read = (relative: string): Buffer => {
     const file = path.join(root, relative === 'bun.lock' ? packedLockfilePath(root) : relative);
     directoryChain(path.dirname(file));
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+    if (!isSingleLinkFile(stat)) {
       throw new Error('Installer input must be a regular unlinked file: ' + relative);
     }
     return readFileSync(file);
   };
   const manifest = read('package.json');
-  return {
-    fingerprint: installerProtectedFiles
-      .map((relative) =>
-        new Bun.CryptoHasher('sha256').update(relative === 'package.json' ? manifest : read(relative)).digest('hex'),
-      )
-      .join(':'),
-    manifest,
-  };
+  const hasher = new Bun.CryptoHasher('sha256');
+  const length = Buffer.alloc(8);
+  for (const relative of installerProtectedFiles) {
+    const bytes = relative === 'package.json' ? manifest : read(relative);
+    length.writeBigUInt64BE(BigInt(bytes.length));
+    hasher.update(length).update(bytes);
+  }
+  return { fingerprint: hasher.digest('hex'), manifest };
 }
 
 interface InstallEngines {
-  node?: string;
-  npm?: string;
+  node: string | undefined;
+  npm: string | undefined;
 }
 interface InstallManifest {
-  engines?: InstallEngines;
-  dependencies?: Record<string, string>;
+  engines: InstallEngines;
+  dependencyNames: string[];
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -97,41 +101,34 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
 }
 
-/** @param {Record<string, unknown>} value @returns {InstallEngines|undefined} */
-function readManifestEngines(value: Record<string, unknown>): InstallEngines | undefined {
+/** @param {Record<string, unknown>} value @returns {InstallEngines} */
+function readManifestEngines(value: Record<string, unknown>): InstallEngines {
   const rawEngines = value.engines;
-  if (rawEngines === undefined) return undefined;
+  if (rawEngines === undefined) return { node: undefined, npm: undefined };
   if (!isRecord(rawEngines)) throw new Error('package.json engines must contain an object.');
-  if (
-    (rawEngines.node !== undefined && typeof rawEngines.node !== 'string') ||
-    (rawEngines.npm !== undefined && typeof rawEngines.npm !== 'string')
-  ) {
+  const { node, npm } = rawEngines;
+  if ((node !== undefined && typeof node !== 'string') || (npm !== undefined && typeof npm !== 'string')) {
     throw new Error('package.json engines.node and engines.npm must be strings.');
   }
-  return {
-    ...(typeof rawEngines.node === 'string' ? { node: rawEngines.node } : {}),
-    ...(typeof rawEngines.npm === 'string' ? { npm: rawEngines.npm } : {}),
-  };
+  return { node, npm };
 }
 
-/** @param {Record<string, unknown>} value @returns {Record<string, string>|undefined} */
-function readManifestDependencies(value: Record<string, unknown>): Record<string, string> | undefined {
+/** @param {Record<string, unknown>} value @returns {string[]} */
+function readManifestDependencies(value: Record<string, unknown>): string[] {
   const dependencies = value.dependencies;
-  if (dependencies === undefined) return undefined;
+  if (dependencies === undefined) return [];
   if (!isStringRecord(dependencies))
     throw new Error('package.json dependencies must map package names to version strings.');
-  return dependencies;
+  return Object.keys(dependencies);
 }
 
 /** @param {Buffer} bytes @returns {InstallManifest} */
 function readInstallManifest(bytes: Buffer): InstallManifest {
   const value: unknown = JSON.parse(bytes.toString('utf8'));
   if (!isRecord(value)) throw new Error('package.json must contain an object.');
-  const engines = readManifestEngines(value);
-  const dependencies = readManifestDependencies(value);
   return {
-    ...(engines ? { engines } : {}),
-    ...(dependencies ? { dependencies } : {}),
+    engines: readManifestEngines(value),
+    dependencyNames: readManifestDependencies(value),
   };
 }
 
@@ -233,11 +230,6 @@ function argumentsFor(args: readonly string[]): InstallArguments {
   return { check, init: initializationArgv(identity, values.projects) };
 }
 
-/** @param {number | null} status @returns {number} */
-function failedProcessExitCode(status: number | null): number {
-  return typeof status === 'number' && Number.isInteger(status) && status > 0 ? status : 1;
-}
-
 /** @param {{error?: Error|null, signal?: NodeJS.Signals|null, status: number|null}} result @param {string} label */
 function requireSuccess(
   result: { error?: Error | null; signal?: NodeJS.Signals | null; status: number | null },
@@ -245,7 +237,7 @@ function requireSuccess(
 ): void {
   if (result.error || result.signal || result.status !== 0) {
     throw Object.assign(new Error(label + ' failed.'), {
-      exitCode: failedProcessExitCode(result.status),
+      exitCode: positiveExitStatus(result.status),
     });
   }
 }
@@ -335,7 +327,7 @@ function installBunProtocol(
       `--config=${path.join(root, 'bunfig.toml')}`,
       '--eval',
       dependencyResolutionProgram,
-      JSON.stringify(Object.keys(manifest.dependencies ?? {})),
+      JSON.stringify(manifest.dependencyNames),
     ],
     bunOptions,
   );
@@ -361,13 +353,8 @@ function installBunProtocol(
 function checkNodeDependencyEntries(root: string, node: string, manifest: InstallManifest): void {
   const dependencyCheck = spawnSync(
     node,
-    [
-      '--input-type=module',
-      '--eval',
-      dependencyResolutionProgram,
-      JSON.stringify(Object.keys(manifest.dependencies ?? {})),
-    ],
-    { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true },
+    ['--input-type=module', '--eval', dependencyResolutionProgram, JSON.stringify(manifest.dependencyNames)],
+    { cwd: root, ...nodeProbeOptions },
   );
   if (dependencyCheck.error || dependencyCheck.signal || dependencyCheck.status !== 0)
     throw new Error(
@@ -424,10 +411,11 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
     return installBunProtocol(root, before, manifest, check, init, options);
   }
   const nodeVersion = options.nodeVersion ?? process.versions.node;
-  if (!stableVersion.test(manifest.engines?.node ?? '') || nodeVersion !== manifest.engines?.node) {
-    throw new Error('Node version must equal package.json engines.node: ' + manifest.engines?.node);
+  const { node: requiredNode, npm: requiredNpm } = manifest.engines;
+  if (nodeVersion !== requiredNode || !stableVersion.test(nodeVersion)) {
+    throw new Error('Node version must equal package.json engines.node: ' + requiredNode);
   }
-  const npmMajor = /^(0|[1-9]\d*)\.x$/.exec(manifest.engines?.npm ?? '');
+  const npmMajor = /^(0|[1-9]\d*)\.x$/.exec(String(requiredNpm));
   if (!npmMajor) throw new Error('package.json engines.npm must declare one major as N.x.');
   const pin = readPin(root);
   checkManifest(root, pin);
@@ -435,14 +423,12 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
   const npmCli = findNpmCli(node);
   const probe = (options.spawn ?? spawnSync)(node, [npmCli, '--version'], {
     cwd: root,
-    encoding: 'utf8',
-    timeout: 30_000,
-    windowsHide: true,
+    ...nodeProbeOptions,
   });
   requireSuccess(probe, 'Node-adjacent npm prerequisite check');
   const npmVersion = String(probe.stdout).trim();
   if (!stableVersion.test(npmVersion) || npmVersion.split('.')[0] !== npmMajor[1]) {
-    throw new Error('npm version must satisfy package.json engines.npm: ' + manifest.engines?.npm);
+    throw new Error('npm version must satisfy package.json engines.npm: ' + requiredNpm);
   }
   const unchanged = () => {
     if (snapshot(root).fingerprint !== before)
@@ -498,8 +484,8 @@ export async function main({
     console.log(JSON.stringify(install(args, options)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    exit.exitCode =
-      error instanceof Error && 'exitCode' in error && typeof error.exitCode === 'number' ? error.exitCode : 1;
+    const exitCode = error instanceof Error && 'exitCode' in error ? error.exitCode : undefined;
+    exit.exitCode = typeof exitCode === 'number' ? exitCode : 1;
   }
 }
 

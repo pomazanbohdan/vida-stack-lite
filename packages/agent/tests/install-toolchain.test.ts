@@ -10,6 +10,8 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -64,6 +66,7 @@ test.each([
   ['', SyntaxError],
   ['null', /package\.json must contain an object/],
   ['[]', /package\.json must contain an object/],
+  ['42', /package\.json must contain an object/],
   ['{"engines":null}', /engines must contain an object/],
   ['{"engines":{"node":22}}', /engines\.node and engines\.npm must be strings/],
   ['{"engines":{"npm":10}}', /engines\.node and engines\.npm must be strings/],
@@ -115,6 +118,12 @@ test('installer rejects invalid repository and relative Bun executable before di
     /canonical absolute project root/,
   );
   assert.throws(() => install(args, { root, runBun }), /Repository must be a lowercase slug/);
+  for (const repository of ['fixture_suffix', 'a'.repeat(65)]) {
+    assert.throws(
+      () => install(['--project-root', root, '--repository', repository, '--project', 'app=.'], { root, runBun }),
+      /Repository must be a lowercase slug/,
+    );
+  }
   assert.throws(() => install([], { root, runBun, bunExecutable: 'bun' }), /Bun executable must be an absolute path/);
 });
 
@@ -182,6 +191,49 @@ test('installer inputs reject nonregular manifests and linked lockfiles', () => 
   assert.throws(() => install(['--check'], { root }), /Installer input must be a regular unlinked file: package\.json/);
 });
 
+test('installer validates file kinds and every archive fallback directory', () => {
+  const { root } = fixture();
+  const lock = path.join(root, 'bun.lock');
+  unlinkSync(lock);
+  mkdirSync(lock);
+  assert.throws(() => readPortableLock(root), { message: 'Installer lockfile must be a regular unlinked file.' });
+  rmdirSync(lock);
+
+  const dist = path.join(root, 'dist');
+  const portable = path.join(dist, 'portable', 'bun.lock');
+  mkdirSync(path.dirname(portable), { recursive: true });
+  writeFileSync(portable, 'packed lock\n');
+  const hardlink = path.join(dist, 'hardlink');
+  linkSync(portable, hardlink);
+  assert.throws(() => readPortableLock(root), { message: 'Portable bundle is missing its lockfile.' });
+  unlinkSync(hardlink);
+
+  const actual = path.join(root, 'actual-dist');
+  renameSync(dist, actual);
+  symlinkSync(actual, dist, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => readPortableLock(root), { message: 'Installer requires non-link directories.' });
+});
+
+test('installer rejects a directory link in a file slot and a link above a protected file', () => {
+  const { root } = fixture();
+  const { root: target } = fixture();
+  const linkKind = process.platform === 'win32' ? 'junction' : 'dir';
+  const manifest = path.join(root, 'package.json');
+  const bytes = readFileSync(manifest);
+  unlinkSync(manifest);
+  symlinkSync(target, manifest, linkKind);
+  assert.throws(() => install(['--check'], { root }), {
+    message: 'Installer input must be a regular unlinked file: package.json',
+  });
+  renameSync(manifest, path.join(root, 'linked-manifest'));
+  writeFileSync(manifest, bytes);
+
+  const bin = path.join(root, 'bin');
+  renameSync(bin, path.join(root, 'original-bin'));
+  symlinkSync(path.join(target, 'bin'), bin, linkKind);
+  assert.throws(() => install(['--check'], { root }), { message: 'Installer requires non-link directories.' });
+});
+
 test('installer refuses linked package roots before accepting their regular files', () => {
   const { root } = fixture();
   const alias = path.join(fixture().root, 'linked-package');
@@ -205,6 +257,60 @@ test('installer refuses a linked ancestor of a regular package root', () => {
   assert.throws(() => readPortableLock(path.join(alias, 'nested')), {
     message: 'Installer requires non-link directories.',
   });
+});
+
+test('installer checks each ancestor once per path observation, including the filesystem root', () => {
+  const { root } = fixture();
+  const lock = path.join(root, 'bun.lock');
+  const filesystemRoot = path.parse(root).root;
+  const ancestors = [root];
+  for (let current = root; current !== filesystemRoot;) {
+    current = path.dirname(current);
+    ancestors.push(current);
+  }
+  const stats = spyOn(nodeFs, 'lstatSync');
+  try {
+    assert.deepEqual(
+      expectInstallerResult(() => readPortableLock(root)),
+      Buffer.from('{}\n'),
+    );
+    assert.deepEqual(
+      stats.mock.calls.map(([file]) => file).filter((file) => file !== lock),
+      ancestors,
+    );
+    stats.mockClear();
+    const argv = ['--project-root', filesystemRoot, '--repository', 'fixture', '--project', 'app=.'];
+    assert.equal(
+      expectInstallerResult(() => install(argv, { root, runBun: () => 0 })).initialization,
+      'delegated_successfully',
+    );
+    assert.deepEqual(
+      stats.mock.calls.slice(0, 2).map(([file]) => file),
+      [filesystemRoot, root],
+    );
+  } finally {
+    stats.mockRestore();
+  }
+});
+
+test('installer fingerprints each file boundary even when the concatenated payload matches', () => {
+  const { root } = fixture();
+  const left = path.join(root, 'bin/bun.ts');
+  const right = path.join(root, 'bin/init.ts');
+  writeFileSync(left, 'a');
+  writeFileSync(right, 'bc');
+  assert.throws(
+    () =>
+      install([], {
+        root,
+        runBun: () => {
+          writeFileSync(left, 'ab');
+          writeFileSync(right, 'c');
+          return 0;
+        },
+      }),
+    { message: 'Installer inputs changed; stop and reconcile before retrying.' },
+  );
 });
 
 test('embedded installer binds the root, delegates initialization and rechecks input bytes', () => {
@@ -235,7 +341,15 @@ test('embedded installer binds the root, delegates initialization and rechecks i
     assert.equal(run.mock.calls.length, 0);
     const init = [path.join(root, 'bin/init.ts'), ...argv];
     const options = { root, cwd: root, executable: process.execPath };
-    assert.equal(expectInstallerResult(() => install(argv)).initialization, 'delegated_successfully');
+    assert.deepEqual(
+      expectInstallerResult(() => install(argv)),
+      {
+        status: 'embedded_runtime_valid',
+        bun_pin: pin,
+        initialization: 'delegated_successfully',
+        runtime_activation: 'not_performed',
+      },
+    );
     assert.deepEqual(run.mock.calls, [[init, options]]);
     run.mockImplementationOnce(() => {
       writeFileSync(path.join(root, 'bun.lock'), 'changed during initialization\n');
@@ -244,6 +358,28 @@ test('embedded installer binds the root, delegates initialization and rechecks i
     assert.throws(() => install(argv), /Installer inputs changed/);
   } finally {
     run.mockRestore();
+    embedded.mockRestore();
+  }
+});
+
+test('embedded prerequisites refuse a manifest change between snapshots', () => {
+  const { root } = fixture();
+  const manifest = path.join(root, 'package.json');
+  let reads = 0;
+  const originalRead = nodeFs.readFileSync;
+  const embedded = spyOn(toolchain, 'standaloneRuntime').mockReturnValue({ root, executable: process.execPath });
+  const files = spyOn(nodeFs, 'readFileSync').mockImplementation(((...args: Parameters<typeof originalRead>) => {
+    const result = originalRead(...args);
+    if (args[0] === manifest && ++reads === 1) writeFileSync(manifest, String(result) + '\n');
+    return result;
+  }) as typeof originalRead);
+  try {
+    assert.throws(() => install(['--check']), {
+      message: 'Installer inputs changed; stop and reconcile before retrying.',
+    });
+    assert.equal(reads, 2);
+  } finally {
+    files.mockRestore();
     embedded.mockRestore();
   }
 });
@@ -306,6 +442,20 @@ console.log('10.9.2');
         initialization: 'delegated_successfully',
         runtime_activation: 'not_performed',
       },
+    );
+    assert.equal(
+      expectInstallerResult(() =>
+        install(argv, {
+          root,
+          node: process.execPath,
+          nodeVersion: manifest.engines.node,
+          runBun: (_args, invocation) => {
+            assert.deepEqual(invocation, { root, cwd: root, npmCli: npm, node: process.execPath, timeoutMs: 300_000 });
+            return 0;
+          },
+        }),
+      ).initialization,
+      'delegated_successfully',
     );
     assert.throws(() => install(argv, { ...options, runBun: () => 17 }), {
       message: 'Project initialization failed.',
@@ -393,9 +543,17 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
       exitCode: 1,
     });
     writeFileSync(npm, 'console.log("10.9.2");\n');
-    assert.equal(
-      expectInstallerResult(() => install(['--check'], { root, nodeVersion: manifest.engines.node })).status,
-      'prerequisites_valid',
+    assert.deepEqual(
+      expectInstallerResult(() => install(['--check'], { root, nodeVersion: manifest.engines.node })),
+      {
+        status: 'prerequisites_valid',
+        node: process.versions.node,
+        npm: '10.9.2',
+        bun_pin: pin,
+        bun_resolution: 'not_checked',
+        dependencies: 'not_checked',
+        initialization: 'not_requested',
+      },
     );
     writeFileSync(npm, `require('node:fs').appendFileSync(${JSON.stringify(file)}, '\\n'); console.log('10.9.2');\n`);
     assert.throws(() => install(['--check'], { root, node }), /Installer inputs changed/);
@@ -420,6 +578,8 @@ test('Node-compatible installer checks declared engines and accepts two-digit st
   assert.throws(() => install(['--check'], options), {
     message: 'package.json engines.npm must declare one major as N.x.',
   });
+  writeFileSync(file, JSON.stringify({ ...metadata, engines: { bun: '0.0.0', node: nodeVersion, npm: '10.x' } }));
+  assert.throws(() => install(['--check'], { root, node, nodeVersion }), /Bun manifest mirrors differ/);
 
   writeFileSync(file, JSON.stringify({ ...metadata, engines: { bun: pin, node: nodeVersion, npm: '10.x' } }));
   const npm = path.join(root, 'npm-cli.js');
@@ -483,23 +643,51 @@ test('Node-compatible installer reports the captured dependency failure with bou
     encoding: 'utf8',
   });
   assert.equal(noisy.status, 23);
-  const options = { root, node, nodeVersion, spawn: spawnSync };
+  const good = spawnSync(node, [npm, '--version'], { cwd: root, encoding: 'utf8' });
+  assert.equal(good.status, 0);
+  const options = { root, node, nodeVersion };
   const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
-  const dependencyProbe = spyOn(childProcess, 'spawnSync');
+  const probe = spyOn(childProcess, 'spawnSync');
   try {
-    for (const [result, expected] of [
+    const dependencyFailures = [
       [missing, missing.error.message],
       [silent, 'dependency resolution failed'],
       [noisy, detail.slice(0, 1024)],
-    ] as const) {
-      dependencyProbe.mockReturnValueOnce(result);
+      [{ ...good, error: new Error('resolver spawn refused') }, 'resolver spawn refused'],
+      [{ ...good, signal: 'SIGTERM' }, 'dependency resolution failed'],
+    ] as const;
+    for (const [result, expected] of dependencyFailures) {
+      probe.mockReturnValueOnce(good).mockReturnValueOnce(result);
       assert.throws(() => install([], options), {
         message: 'Cannot find module for a declared npm dependency: ' + expected,
       });
     }
-    assert.equal(dependencyProbe.mock.calls.length, 3);
+    assert.equal(probe.mock.calls.length, dependencyFailures.length * 2);
+    for (const [index, [executable, argv, launch]] of probe.mock.calls.entries()) {
+      assert.equal(executable, node);
+      assert.deepEqual(launch, { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+      if (index % 2 === 0) {
+        assert.deepEqual(argv, [npm, '--version']);
+      } else {
+        assert.deepEqual(argv?.slice(0, 2), ['--input-type=module', '--eval']);
+        assert.equal(argv?.at(-1), '[]');
+      }
+    }
+    probe.mockClear();
+    for (const result of [
+      { ...good, error: new Error('npm spawn refused') },
+      { ...good, signal: 'SIGTERM' as const },
+      { ...good, status: -8 },
+      { ...good, status: 1.5 },
+    ]) {
+      probe.mockReturnValueOnce(result);
+      assert.throws(() => install(['--check'], options), {
+        message: 'Node-adjacent npm prerequisite check failed.',
+        exitCode: 1,
+      });
+    }
   } finally {
-    dependencyProbe.mockRestore();
+    probe.mockRestore();
     npmCli.mockRestore();
   }
 });
@@ -601,6 +789,54 @@ test('the installer CLI preserves dependency exit status and formats thrown valu
     );
     assert.equal(exit.exitCode, 1);
     assert.deepEqual(stderr.mock.calls, [['dependency runner failed']]);
+    stderr.mockClear();
+    const hiddenExitCode = new Proxy(Object.assign(new Error('runner omitted exit code'), { exitCode: 17 }), {
+      has(target, key) {
+        return key !== 'exitCode' && Reflect.has(target, key);
+      },
+    });
+    await assert.doesNotReject(() =>
+      main({
+        args: [],
+        options: {
+          root,
+          runBun: () => {
+            throw hiddenExitCode;
+          },
+        },
+        exit,
+      }),
+    );
+    assert.equal(exit.exitCode, 1);
+    assert.deepEqual(stderr.mock.calls, [['runner omitted exit code']]);
+  } finally {
+    stderr.mockRestore();
+  }
+});
+
+test('the installer reads a runner exit-code getter once', async () => {
+  const { root } = fixture();
+  let reads = 0;
+  const failure = Object.defineProperty(new Error('runner failed'), 'exitCode', {
+    get: () => (++reads === 1 ? 17 : 19),
+  });
+  const stderr = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const exit = { exitCode: 0, exit: () => assert.fail('failure records the status on the exit target') };
+    await assert.doesNotReject(() =>
+      main({
+        args: [],
+        options: {
+          root,
+          runBun: () => {
+            throw failure;
+          },
+        },
+        exit,
+      }),
+    );
+    assert.equal(exit.exitCode, 17);
+    assert.equal(reads, 1);
   } finally {
     stderr.mockRestore();
   }
