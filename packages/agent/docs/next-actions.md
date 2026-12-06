@@ -1081,13 +1081,13 @@ case. [CLI fixture controls](../tests/scope-help-parity.test.ts)
 The prepared WSL recovery run passed all 46 read-only dispatch, terminal owner
 and completed Source cases.
 [Recovery fixture qualification](../../../.agent/work/t6-recovery-fixtures-r79/WORK.md)
-The configuration rebind suite passes 125 of 157 cases in WSL. All 33 profile
-checks passed, including active YAML drift, lossless UTF-8, concurrent Host
-changes and interruption through receipt publication and fence release.
-The same 32 cases fail on the starting Source and the candidate. Twenty-five
-call retired artifact repair routes, six fail historical repair argument
-validation and one fixture emits YAML anchors.
-[Profile qualification](../../../.agent/work/task6-config-qualification-r104/WORK.md)
+The configuration rebind suite passes 146 of 157 cases in WSL. Twenty-one
+historical synthesis and released UNKNOWN checks now use public profile
+planning, exact approval, apply and resume. They check retained Host and
+Journal records and refuse changed proof before recording effects. Of the 11
+remaining failures, four call retired artifact repair routes, six fail
+historical repair argument validation and one fixture emits YAML anchors.
+[Profile recovery checks](../../../.agent/work/task6-config-routes-r105/WORK.md)
 
 Qualify outstanding Windows filesystem physical races, adversarial scheduling
 and native failure/close injection. Establish isolated producer evidence before

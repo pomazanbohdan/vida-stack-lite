@@ -522,7 +522,7 @@ export type ReconcileOptions = NonNullable<Parameters<typeof reconcileEntrypoint
 
 export const profileOperation = 'profile-config-fixture';
 
-export function profilePlanArgs(root: string, target: string): string[] {
+export function profilePlanArgs(root: string, target: string, operation = profileOperation): string[] {
   return [
     'plan',
     '--project-root',
@@ -530,7 +530,7 @@ export function profilePlanArgs(root: string, target: string): string[] {
     '--profile-target',
     target,
     '--operation',
-    profileOperation,
+    operation,
     '--actor',
     'fixture-operator',
     '--instruction-ref',
@@ -538,8 +538,13 @@ export function profilePlanArgs(root: string, target: string): string[] {
   ];
 }
 
-export function profileEffectArgs(root: string, mode: 'apply' | 'resume', approval: string): string[] {
-  return [mode, '--project-root', root, '--profile-operation', profileOperation, '--approve-plan', approval];
+export function profileEffectArgs(
+  root: string,
+  mode: 'apply' | 'resume',
+  approval: string,
+  operation = profileOperation,
+): string[] {
+  return [mode, '--project-root', root, '--profile-operation', operation, '--approve-plan', approval];
 }
 
 export async function fixtureCall<TResult>(

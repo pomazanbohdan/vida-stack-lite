@@ -254,10 +254,18 @@ function testProfile(name: string, body: () => Promise<void>): void {
   test(name, () => withRuntimeConfigFixtureCase(body, profileIntegrationTimeout), profileIntegrationTimeout);
 }
 
-async function approveProfilePlan(root: string): Promise<string> {
-  const plan = checkedCliObject(await configureProfile(profilePlanArgs(root, 'proposed.yaml')), 'profile plan');
+async function approveProfilePlan(root: string, operation = profileOperation): Promise<string> {
+  const plan = checkedCliObject(
+    await configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)),
+    'profile plan',
+  );
   expect(plan.status).toBe('planned');
   return requiredCliString(plan, 'plan_digest', 'approved profile plan');
+}
+
+async function expectProfilePlanRefusal(root: string, diagnostic: string | RegExp, operation = profileOperation) {
+  await expectRejection(configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)), diagnostic);
+  expect(existsSync(path.join(root, '.agent/work', operation))).toBe(false);
 }
 
 function interruptProfileEffect(
@@ -2198,7 +2206,7 @@ test('historical owner release rejects maintenance drift between predicate and w
   expect(databaseState(f)).toEqual(before);
 });
 
-test('known terminal synthesis custody is accepted by read-only config rebind with the original Journal still pending', async () => {
+test('profile planning accepts known terminal synthesis custody with the original Journal still pending', async () => {
   const { f, request, state } = historicalFixture('terminal_synthesis_unaccepted'),
     completedResearch = state.completed.flatMap((wave) => wave.items),
     pendingSynthesisIndex = completedResearch.length;
@@ -2216,11 +2224,12 @@ test('known terminal synthesis custody is accepted by read-only config rebind wi
   const captured = databaseState(f);
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
-  const inspected = await runReconcileArtifacts(f.args('inspect'));
-  expect(inspected.status).toBe('inspect_ready_unauthorized');
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receiptBefore = readFileSync(receiptPath);
+  await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(captured);
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  expect(planned.status).toBe('planned');
+  expect(readFileSync(receiptPath)).toEqual(receiptBefore);
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
   const journal = parseSessionJournalPayload(
     checkedString(
       requiredElement(captured.agent_host_mastra_session_ledger, 0, 'captured session ledger').payload,
@@ -2260,21 +2269,21 @@ test('terminal synthesis custody survives unrelated ledger progress and subseque
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
   const before = databaseState(f);
-  await runReconcileArtifacts(f.args('plan'));
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const approval = await approveProfilePlan(f.root);
+  const first = checkedCliObject(await configureProfile(profileEffectArgs(f.root, 'apply', approval)), 'first rebind');
+  expect(first.status).toBe('applied');
+  expect(databaseState(f).agent_host_historical_terminal_synthesis_capture).toEqual(
+    before.agent_host_historical_terminal_synthesis_capture,
+  );
   const next = withAgentProfileChange(parseRuntimeConfigYaml(f.target), 'executor', { reasoning: 'high' });
   f.put('proposed.yaml', json(next));
-  const nextArgs = (mode: string) => {
-    const values = f.args(mode);
-    values[values.indexOf('--repair-id') + 1] = 'fixture-terminal-next';
-    return values;
-  };
-  expect((await runReconcileArtifacts(nextArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(nextArgs('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(next));
-  expect((await runReconcileArtifacts(nextArgs('resume'))).status).toBe('applied');
+  const nextOperation = 'profile-config-terminal-next';
+  const nextApproval = await approveProfilePlan(f.root, nextOperation);
+  const second = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval, nextOperation)),
+    'second rebind',
+  );
+  expect(second.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -2684,9 +2693,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
     f.put('agent-runtime.config.v1.yaml', f.oldYaml);
     f.put('proposed.yaml', f.target);
     const beforeInspect = databaseState(f);
-    await Promise.resolve(
-      expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/pending\/unknown|custody|denial|UTF-8|digest/i),
-    );
+    await expectProfilePlanRefusal(f.root, /pending\/unknown|custody|denial|UTF-8|digest/i);
     expect(databaseState(f)).toEqual(beforeInspect);
   },
   30000,
@@ -3053,16 +3060,14 @@ test('released readonly bookkeeping UNKNOWN remains frozen through config rebind
 
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
-  const inspected = await runReconcileArtifacts(f.args('inspect'));
-  expect(inspected.status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(releasedState.agent_host_mastra_session_ledger);
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  expect(planned.status).toBe('planned');
-  expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(releasedState.agent_host_mastra_session_ledger);
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const approval = await approveProfilePlan(f.root);
+  expect(databaseState(f)).toEqual(releasedState);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'first rebind',
+  );
+  expect(applied.status).toBe('applied');
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
   const after = databaseState(f),
     afterJournal = parseSessionJournalPayload(
       checkedString(
@@ -3087,19 +3092,14 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   await run(args('apply'));
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
-  await runReconcileArtifacts(f.args('plan'));
-  await runReconcileArtifacts(f.args('apply'));
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  await runReconcileArtifacts(f.args('resume'));
+  const approval = await approveProfilePlan(f.root);
+  const first = checkedCliObject(await configureProfile(profileEffectArgs(f.root, 'apply', approval)), 'first rebind');
+  expect(first.status).toBe('applied');
   const before = databaseState(f);
   const target = withAgentProfileChange(parseRuntimeConfigYaml(f.target), 'executor', { reasoning: 'high' });
   f.put('proposed.yaml', json(target));
-  const nextArgs = (mode: string) => {
-    const values = f.args(mode);
-    values[values.indexOf('--repair-id') + 1] = 'fixture-rebind-next';
-    return values;
-  };
-  const priorPath = '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json';
+  const nextOperation = 'profile-config-fixture-next';
+  const priorPath = `.agent/work/${profileOperation}/runtime-config-rebind-operation.v1.json`;
   const priorBytes = readFileSync(path.join(f.root, priorPath));
   const unclosed = checkedRecord(
     parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(priorBytes)),
@@ -3108,9 +3108,7 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   unclosed.phase = 'planned';
   unclosed.maintenance_released = false;
   f.put(priorPath, json(unclosed));
-  await Promise.resolve(
-    expect(runReconcileArtifacts(nextArgs('inspect'))).rejects.toThrow(/original configuration is unavailable/),
-  );
+  await expectProfilePlanRefusal(f.root, /original configuration is unavailable/, nextOperation);
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
   const tampered = checkedRecord(
@@ -3127,16 +3125,15 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   tampered.plan = tamperedPlan;
   tampered.plan_digest = canonicalJsonDigest(tamperedPlan);
   f.put(priorPath, json(tampered));
-  await Promise.resolve(
-    expect(runReconcileArtifacts(nextArgs('inspect'))).rejects.toThrow(/historical config bytes differ/),
-  );
+  await expectProfilePlanRefusal(f.root, /historical config bytes differ/, nextOperation);
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
-  expect((await runReconcileArtifacts(nextArgs('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect((await runReconcileArtifacts(nextArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(nextArgs('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(target));
-  expect((await runReconcileArtifacts(nextArgs('resume'))).status).toBe('applied');
+  const nextApproval = await approveProfilePlan(f.root, nextOperation);
+  const second = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval, nextOperation)),
+    'second rebind',
+  );
+  expect(second.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -3178,7 +3175,7 @@ test('readonly bookkeeping config rebind rejects a changed retained release oper
     );
   });
   const before = databaseState(f);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/pending\/unknown/));
+  await expectProfilePlanRefusal(f.root, /pending\/unknown/);
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
@@ -3196,9 +3193,17 @@ test('readonly bookkeeping config rebind rejects retained release source revisio
         'fixture ledger',
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload)),
-      release = ledger.operations.find((operation) => operation.work_id === request.identity.work_id);
+      release = ledger.operations.find(
+        (operation) => operation.kind === 'release' && operation.work_id === request.identity.work_id,
+      );
     if (!release) throw Error('Fixture release operation is missing');
-    release.source_revision = 'fixture:foreign-source-revision';
+    const ticket = ledger.tickets.find((entry) => entry.ticket_id === release.ticket_id);
+    if (!ticket) throw Error('Fixture released ticket is missing');
+    // Keep the ledger internally consistent so planning reaches the original Source binding check.
+    const foreignSourceRevision = 'fixture:foreign-source-revision';
+    release.source_revision = foreignSourceRevision;
+    ticket.source_revision = foreignSourceRevision;
+    expect(validateCoordinationLedgerV1(ledger).ok).toBe(true);
     const payload = json(ledger);
     db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(
       payload,
@@ -3208,7 +3213,7 @@ test('readonly bookkeeping config rebind rejects retained release source revisio
     expect(canonicalJsonDigest(parseFixtureJson(payload))).toBe(canonicalJsonDigest(ledger));
   });
   const before = databaseState(f);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/pending\/unknown/));
+  await expectProfilePlanRefusal(f.root, /pending\/unknown/);
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
@@ -3517,18 +3522,25 @@ test('readonly bookkeeping proof drift after config plan denies apply without ch
   f.put('release.json', json(inspection.request));
   await run(args('apply'));
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  expect(planned.status).toBe('planned');
+  const approval = await approveProfilePlan(f.root);
   const activation = pending.research_activation;
   if (!activation) throw Error('Fixture pending item has no activation');
   const activationPath = activation.plan.history_path,
     activationBytes = readFileSync(path.join(f.root, activationPath), 'utf8');
+  const operationPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const operationBefore = readFileSync(operationPath);
+  const receiptBefore = readFileSync(receiptPath);
   f.put(activationPath, activationBytes + '{}\n');
   const beforeDeniedApply = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(/pending\/unknown|activation|history/i),
+  await expectRejection(
+    configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    /pending\/unknown|activation|history/i,
   );
   expect(databaseState(f)).toEqual(beforeDeniedApply);
+  expect(readFileSync(operationPath)).toEqual(operationBefore);
+  expect(readFileSync(receiptPath)).toEqual(receiptBefore);
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
   expect(readFileSync(path.join(f.root, activationPath), 'utf8')).toBe(activationBytes + '{}\n');
 }, 30000);
 
@@ -4470,12 +4482,13 @@ test('three original readonly unknowns remain unchanged across config rebind wit
   seedReadonlyUnknown(f);
   const before = databaseState(f),
     nativeBefore = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
+  const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(before);
-  await runReconcileArtifacts(f.args('plan'));
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile rebind',
+  );
+  expect(applied.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -4506,11 +4519,7 @@ test('readonly unknown denies a genuine owner project integration binding mismat
     );
   });
   const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(
-      'readonly owner project integration binding differs',
-    ),
-  );
+  await expectProfilePlanRefusal(f.root, 'readonly owner project integration binding differs');
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
@@ -4519,9 +4528,7 @@ for (const [name, mutation] of readonlySnapshotMutations) {
     const f = fixture();
     seedReadonlyUnknown(f, mutation);
     const before = databaseState(f);
-    await Promise.resolve(
-      expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow('issued native outcome is pending/unknown'),
-    );
+    await expectProfilePlanRefusal(f.root, 'issued native outcome is pending/unknown');
     expect(databaseState(f)).toEqual(before);
   }, 30000);
 }
@@ -4531,7 +4538,7 @@ for (const [name, mutation, validateFixture, hostReservation, expectedError] of 
     const f = fixture();
     seedReadonlyUnknown(f, mutation, { validateFixture, hostReservation });
     const before = databaseState(f);
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(expectedError));
+    await expectProfilePlanRefusal(f.root, expectedError);
     expect(databaseState(f)).toEqual(before);
   }, 5000);
 }
@@ -4540,9 +4547,7 @@ test('readonly unknown denies original configured source writer despite lease-nu
   const f = fixture();
   seedReadonlyUnknown(f, null, { writer: true });
   const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow('capability is not cooperative readonly'),
-  );
+  await expectProfilePlanRefusal(f.root, 'capability is not cooperative readonly');
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
