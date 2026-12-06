@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -57,9 +58,10 @@ function writeFixture(root: string, relative: string, value: unknown): void {
   writeFileSync(file, Buffer.isBuffer(value) ? value : json(value));
 }
 
-test('native delivery cache isolates fenced entries while allowing later reuse and retaining receipts', () => {
+test('native delivery isolates tracked Source and binds reuse to the exact package dependency cache', () => {
+  const sourceRoot = path.resolve(here, '../../..');
   const workflow = Bun.YAML.parse(
-    readFileSync(path.resolve(here, '../../../.github/workflows/agent-native-delivery.yml'), 'utf8'),
+    readFileSync(path.join(sourceRoot, '.github/workflows/agent-native-delivery.yml'), 'utf8'),
   ) as {
     env: Record<string, string>;
     jobs: Record<
@@ -77,6 +79,10 @@ test('native delivery cache isolates fenced entries while allowing later reuse a
       }
     >;
   };
+  for (const stem of ['tooling/agent/release-assurance', 'tooling/agent/controllers/forward-review-proof']) {
+    assert.ok(lstatSync(path.join(sourceRoot, stem + '.ts')).isFile());
+    assert.ok(!existsSync(path.join(sourceRoot, stem + '.mjs')));
+  }
   for (const [key, input] of [
     ['CI_REQUEST', 'request'],
     ['CI_REQUEST_LINUX', 'request_linux'],
@@ -118,7 +124,21 @@ test('native delivery cache isolates fenced entries while allowing later reuse a
     assert.equal(install.env!.CACHE_MATCHED_KEY, '${{ steps.bun-dependency-cache.outputs.cache-matched-key }}');
     assert.equal(install.env!.CACHE_HIT, '${{ steps.bun-dependency-cache.outputs.cache-hit }}');
     const guard = install.run!.indexOf("throw 'Restored dependency cache key is invalid'");
-    assert.ok(guard >= 0 && guard < install.run!.indexOf('bun install --frozen-lockfile'));
+    const lockInstall = install.run!.indexOf('bun install --frozen-lockfile');
+    const trackedSource = install.run!.indexOf('git -C $env:GITHUB_WORKSPACE ls-files -z');
+    assert.ok(guard >= 0 && guard < lockInstall && lockInstall < trackedSource);
+    const copy = install.run!.slice(trackedSource);
+    assert.match(copy, /foreach \(\$file in \$tracked\.Split\(\[char\[\]\]@\(\[char\]0\)/u);
+    const copyFile = copy.indexOf('[IO.File]::Copy($source, $target, $false)');
+    for (const refusal of [
+      'Tracked Source inventory unavailable',
+      'Unsafe tracked Source path',
+      'Non-regular declared Source',
+    ]) {
+      const refusalIndex = copy.indexOf(`throw '${refusal}'`);
+      assert.ok(refusalIndex >= 0 && refusalIndex < copyFile);
+    }
+    assert.doesNotMatch(install.run!, /(?:release-assurance|forward-review-proof)\.mjs/u);
     assert.match(install.run!, /\$env:CACHE_PRIMARY_KEY -cnotmatch \$cacheKeyPattern/);
     assert.match(install.run!, /\$env:CACHE_MATCHED_KEY -cnotmatch \$cacheKeyPattern/);
     assert.ok(
