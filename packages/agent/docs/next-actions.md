@@ -765,6 +765,15 @@ and zero pending operations. All eight CLI process groups terminated.
 [Recovery evidence](../../../.agent/work/t6-installed-work-item-recovery-r67/summary.json) ·
 [Interrupted journal](../../../.agent/work/t6-installed-work-item-recovery-r67/interrupted-state.json)
 
+The installed Linux v0.1.29 executable passed all six WorkItem commands in an
+isolated WSL consumer with an empty PATH and no network. The 22 native calls
+covered configuration, identity, parent changes, exact retries and expected
+refusals. After an index publication failure, `resume` restored the index for
+the same UUID and number. Exact retry preserved the store hashes. Final
+inspection found three items and zero pending operations. All CLI process
+groups terminated. [Verification](../../../.agent/work/task6-installed-work-item-wsl-r102/summary.json) ·
+[Interrupted journal](../../../.agent/work/task6-installed-work-item-wsl-r102/interrupted-state.json)
+
 An isolated Windows v0.1.29 consumer recovered `clean-init` after a file-sharing
 violation blocked the legacy YAML archive move. The journal recorded an issued
 move. A stale `resume` was refused, and resume with the current hash completed
