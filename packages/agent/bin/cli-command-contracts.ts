@@ -176,7 +176,7 @@ export const cliCommandContracts = freezeCliDeclaration({
       { name: '--project-root', arity: 1, type: 'canonical-absolute-path', requiredIn: 'initialize' },
       { name: '--repository', arity: 1, type: 'lowercase-slug', requiredIn: 'initialize' },
       { name: '--project', arity: 1, type: 'project-mapping', requiredIn: 'initialize', repeatable: true },
-    ],
+    ] as const,
     conflicts: ['--check excludes all initialization options'],
     example: 'vida-agent install --check',
   },

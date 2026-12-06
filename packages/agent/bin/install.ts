@@ -11,6 +11,8 @@ import { checkManifest, findNpmCli, readPin, runPinnedBun, standaloneRuntime } f
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const dependencyResolutionProgram =
+  "import { statSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; for (const dependency of JSON.parse(process.argv[1])) { if (!statSync(fileURLToPath(import.meta.resolve(dependency))).isFile()) throw new Error('Dependency entrypoint must be a file.'); }";
 
 /** @param {string} root */
 function packedLockfilePath(root: string): string {
@@ -133,6 +135,10 @@ interface InstallArguments {
   check: boolean;
   init: string[];
 }
+interface InstallIdentity {
+  projectRoot: string;
+  repository: string;
+}
 type InstallOption = (typeof cliCommandContracts.install.options)[number];
 
 const installOptionsByName = new Map<string, InstallOption>(
@@ -143,18 +149,19 @@ function invalidInstallArguments(): Error {
   return new Error(`Usage: ${cliCommandContracts.install.syntax}`);
 }
 
-/** @param {InstallValues} values @param {string} key @param {string|undefined} value @param {InstallOption|undefined} option */
+/** @param {InstallValues} values @param {string|undefined} value @param {InstallOption|undefined} option */
 function recordInstallOption(
   values: InstallValues,
-  key: string,
   value: string | undefined,
   option: InstallOption | undefined,
 ): void {
-  if (option?.arity !== 1 || (!option.repeatable && Object.hasOwn(values, key)) || !value)
-    throw invalidInstallArguments();
-  if (option.repeatable) values.projects.push(value);
-  else if (key === '--project-root' || key === '--repository') values[key] = value;
-  else throw invalidInstallArguments();
+  if (option?.arity !== 1 || !value) throw invalidInstallArguments();
+  if ('repeatable' in option) {
+    values.projects.push(value);
+  } else {
+    if (Object.hasOwn(values, option.name)) throw invalidInstallArguments();
+    values[option.name] = value;
+  }
 }
 
 /** @param {readonly string[]} args */
@@ -169,66 +176,57 @@ function collectInstallArguments(args: readonly string[]): { values: InstallValu
       check = true;
       continue;
     }
-    recordInstallOption(values, key, args[index + 1], option);
+    recordInstallOption(values, args[index + 1], option);
     index += 1;
   }
   return { values, check };
 }
 
 /** @param {InstallValues} values @param {boolean} check */
-function validateInstallCombination(values: InstallValues, check: boolean): number {
-  const count = Object.keys(values).length - 1;
-  const hasInitialization = count > 0 || values.projects.length > 0;
-  if ((check && hasInitialization) || (hasInitialization && (count !== 2 || values.projects.length === 0))) {
+function validateInstallCombination(values: InstallValues, check: boolean): InstallIdentity | undefined {
+  if (Object.keys(values).length === 1 && values.projects.length === 0) return;
+  const projectRoot = values['--project-root'];
+  const repository = values['--repository'];
+  if (check || !projectRoot || !repository || values.projects.length === 0) {
     throw new Error('Initialization arguments must be all present, without --check.');
   }
-  return count;
+  return { projectRoot, repository };
 }
 
-/** @param {InstallValues} values */
-function requireInstallProjectRoot(values: InstallValues): string {
-  const projectRoot = values['--project-root'];
-  if (!projectRoot || !path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
+/** @param {string} projectRoot */
+function requireInstallProjectRoot(projectRoot: string): void {
+  if (!path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
     throw new Error('Initialization requires a canonical absolute project root.');
-  return projectRoot;
 }
 
-/** @param {InstallValues} values */
-function validateInstallIdentity(values: InstallValues): void {
-  requireInstallProjectRoot(values);
-  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(values['--repository'] ?? ''))
+/** @param {InstallIdentity} identity */
+function validateInstallIdentity({ projectRoot, repository }: InstallIdentity): void {
+  requireInstallProjectRoot(projectRoot);
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(repository))
     throw new Error('Repository must be a lowercase slug of 1–64 characters.');
 }
 
-/** @param {InstallValues} values @param {number} count */
-function validateInstallInitialization(values: InstallValues, count: number): void {
-  if (!count) return;
-  validateInstallIdentity(values);
-  projectMappings(values.projects);
-  directoryChain(requireInstallProjectRoot(values));
-}
-
-/** @param {InstallValues} values @param {number} count */
-function initializationArgv(values: InstallValues, count: number): string[] {
-  if (!count) return [];
-  const projectRoot = values['--project-root'];
-  const repository = values['--repository'];
-  if (!projectRoot || !repository) throw new Error('Initialization arguments must be all present, without --check.');
+/** @param {InstallIdentity|undefined} identity @param {readonly string[]} projects */
+function initializationArgv(identity: InstallIdentity | undefined, projects: readonly string[]): string[] {
+  if (!identity) return [];
+  const { projectRoot, repository } = identity;
+  validateInstallIdentity(identity);
+  projectMappings(projects);
+  directoryChain(projectRoot);
   return [
     '--project-root',
     projectRoot,
     '--repository',
     repository,
-    ...values.projects.flatMap((entry) => ['--project', entry]),
+    ...projects.flatMap((entry) => ['--project', entry]),
   ];
 }
 
 /** @param {readonly string[]} args @returns {InstallArguments} */
 function argumentsFor(args: readonly string[]): InstallArguments {
   const { values, check } = collectInstallArguments(args);
-  const count = validateInstallCombination(values, check);
-  validateInstallInitialization(values, count);
-  return { check, init: initializationArgv(values, count) };
+  const identity = validateInstallCombination(values, check);
+  return { check, init: initializationArgv(identity, values.projects) };
 }
 
 /** @param {number | null} status @returns {number} */
@@ -326,15 +324,13 @@ function installBunProtocol(
     };
   const run = options.runBun ?? runPinnedBun;
   const bunOptions = bunInstallOptions(root, executable, options);
-  const resolutionProgram =
-    "import { statSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; for (const dependency of JSON.parse(process.argv[1])) { if (!statSync(fileURLToPath(import.meta.resolve(dependency))).isFile()) throw new Error('Dependency entrypoint must be a file.'); }";
   const dependencyCheck = run(
     [
       '--no-env-file',
       '--no-install',
       `--config=${path.join(root, 'bunfig.toml')}`,
       '--eval',
-      resolutionProgram,
+      dependencyResolutionProgram,
       JSON.stringify(Object.keys(manifest.dependencies ?? {})),
     ],
     bunOptions,
@@ -364,7 +360,7 @@ function checkNodeDependencyEntries(root: string, node: string, manifest: Instal
     [
       '--input-type=module',
       '--eval',
-      "import { statSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; for (const dependency of JSON.parse(process.argv[1])) { if (!statSync(fileURLToPath(import.meta.resolve(dependency))).isFile()) throw new Error('Dependency entrypoint must be a file.'); }",
+      dependencyResolutionProgram,
       JSON.stringify(Object.keys(manifest.dependencies ?? {})),
     ],
     { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true },
@@ -440,7 +436,7 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
     windowsHide: true,
   });
   requireSuccess(probe, 'Node-adjacent npm prerequisite check');
-  const npmVersion = String(probe.stdout ?? '').trim();
+  const npmVersion = String(probe.stdout).trim();
   if (!stableVersion.test(npmVersion) || npmVersion.split('.')[0] !== npmMajor[1]) {
     throw new Error('npm version must satisfy package.json engines.npm: ' + manifest.engines?.npm);
   }
@@ -480,17 +476,27 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
   };
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+export async function main({
+  args = process.argv.slice(2),
+  options,
+  exit = process,
+}: {
+  args?: readonly string[];
+  options?: InstallOptions;
+  exit?: Pick<NodeJS.Process, 'exit' | 'exitCode'>;
+} = {}): Promise<void> {
   try {
-    if (process.argv[2] === '--help') {
+    if (args[0] === '--help') {
       const { cliMetadataResult } = await import('./cli-metadata.ts');
       console.log(JSON.stringify(cliMetadataResult(['install', '--help'], {})));
-      process.exit(0);
+      exit.exit(0);
     }
-    console.log(JSON.stringify(install(process.argv.slice(2))));
+    console.log(JSON.stringify(install(args, options)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode =
+    exit.exitCode =
       error instanceof Error && 'exitCode' in error && typeof error.exitCode === 'number' ? error.exitCode : 1;
   }
 }
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) await main();
