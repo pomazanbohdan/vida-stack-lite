@@ -154,9 +154,15 @@ test('portable lock reader prefers the primary file and accepts the packed fallb
   const portable = path.join(root, 'dist', 'portable', 'bun.lock');
   mkdirSync(path.dirname(portable), { recursive: true });
   writeFileSync(portable, 'packed lock\n');
-  assert.equal(expectInstallerResult(() => readPortableLock(root)).toString('utf8'), '{}\n');
+  assert.deepEqual(
+    expectInstallerResult(() => readPortableLock(root)),
+    Buffer.from('{}\n'),
+  );
   unlinkSync(primary);
-  assert.equal(expectInstallerResult(() => readPortableLock(root)).toString('utf8'), 'packed lock\n');
+  assert.deepEqual(
+    expectInstallerResult(() => readPortableLock(root)),
+    Buffer.from('packed lock\n'),
+  );
   assert.equal(expectInstallerResult(() => install(['--check'], { root })).status, 'prerequisites_valid');
   unlinkSync(portable);
   assert.throws(() => readPortableLock(root), /Portable bundle is missing its lockfile/);
@@ -189,7 +195,10 @@ test('installer refuses a linked ancestor of a regular package root', () => {
   const root = path.join(parent, 'nested');
   mkdirSync(root);
   writeFileSync(path.join(root, 'bun.lock'), 'nested lock\n');
-  assert.equal(expectInstallerResult(() => readPortableLock(root)).toString('utf8'), 'nested lock\n');
+  assert.deepEqual(
+    expectInstallerResult(() => readPortableLock(root)),
+    Buffer.from('nested lock\n'),
+  );
 
   const alias = path.join(fixture().root, 'linked-parent');
   symlinkSync(parent, alias, process.platform === 'win32' ? 'junction' : 'dir');
@@ -289,7 +298,46 @@ console.log('10.9.2');
   try {
     assert.equal(expectInstallerResult(() => install(['--check'], options)).status, 'prerequisites_valid');
     assert.equal(expectInstallerResult(() => install([], options)).initialization, 'not_requested');
-    assert.equal(expectInstallerResult(() => install(argv, options)).initialization, 'delegated_successfully');
+    assert.deepEqual(
+      expectInstallerResult(() => install(argv, options)),
+      {
+        status: 'npm_dependencies_valid',
+        bun_pin: pin,
+        initialization: 'delegated_successfully',
+        runtime_activation: 'not_performed',
+      },
+    );
+    assert.throws(() => install(argv, { ...options, runBun: () => 17 }), {
+      message: 'Project initialization failed.',
+      exitCode: 17,
+    });
+    const originalManifest = readFileSync(file);
+    const changedManifest = Buffer.concat([originalManifest, Buffer.from('\n')]);
+    assert.throws(
+      () =>
+        install(argv, {
+          ...options,
+          get bunExecutable() {
+            writeFileSync(file, changedManifest);
+            return process.execPath;
+          },
+          runBun: () => assert.fail('input drift must prevent initialization'),
+        }),
+      { message: 'Installer inputs changed; stop and reconcile before retrying.' },
+    );
+    writeFileSync(file, originalManifest);
+    assert.throws(
+      () =>
+        install(argv, {
+          ...options,
+          runBun: () => {
+            writeFileSync(file, changedManifest);
+            return 17;
+          },
+        }),
+      { message: 'Installer inputs changed; stop and reconcile before retrying.' },
+    );
+    writeFileSync(file, originalManifest);
     unlinkSync(entry);
     assert.equal(expectInstallerResult(() => install(['--check'], options)).status, 'prerequisites_valid');
     assert.throws(() => install(argv, options), /Cannot find module for a declared npm dependency/);
@@ -466,11 +514,16 @@ test('default Bun installer check qualifies the absolute pinned host without Nod
     }),
   );
   assert.equal(process.versions.bun, pin);
-  assert.equal(result.bun, pin);
-  assert.equal(result.bun_pin, pin);
-  assert.equal(result.runtime, 'bun');
-  assert.equal(result.dependencies, 'not_checked');
-  assert.equal(result.bun_executable, process.execPath);
+  assert.deepEqual(result, {
+    status: 'prerequisites_valid',
+    bun: pin,
+    bun_executable: process.execPath,
+    bun_pin: pin,
+    runtime: 'bun',
+    bun_resolution: 'not_checked',
+    dependencies: 'not_checked',
+    initialization: 'not_requested',
+  });
   assert.equal(path.isAbsolute(String(result.bun_executable)), true);
 });
 
@@ -532,6 +585,22 @@ test('the installer CLI preserves dependency exit status and formats thrown valu
     await assert.doesNotReject(() => main({ args: [], options: { root, runBun }, exit }));
     assert.equal(exit.exitCode, 1);
     assert.deepEqual(stderr.mock.calls, [['dependency runner refused the request']]);
+    stderr.mockClear();
+    const badExitCode = Object.assign(new Error('dependency runner failed'), { exitCode: '17' });
+    await assert.doesNotReject(() =>
+      main({
+        args: [],
+        options: {
+          root,
+          runBun: () => {
+            throw badExitCode;
+          },
+        },
+        exit,
+      }),
+    );
+    assert.equal(exit.exitCode, 1);
+    assert.deepEqual(stderr.mock.calls, [['dependency runner failed']]);
   } finally {
     stderr.mockRestore();
   }
