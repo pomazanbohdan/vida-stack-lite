@@ -49,8 +49,7 @@ import {
 import { loadProjectSetContext } from '../config/project-context.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './final-assurance.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
-import { readRuntimeInitializationAuthority } from '../runtime-initialization.js';
-import { PROJECT_INITIALIZATION_PATH, RUNTIME_INITIALIZATION_PATH } from '../config/project-paths.js';
+import { captureRuntimeInitializationAuthority } from '../runtime-initialization.js';
 import {
   advanceSessionWorkflowHandoffFromConfig,
   prepareSessionWorkflowHandoffFromConfig,
@@ -713,11 +712,7 @@ function taskSourceMutationPolicyResolver(
 /** Bind exact selected source and initialization receipt before entering Host admission. */
 export function configuredHostPreOpenValidator(repositoryRoot: string, config: AgentRuntimeConfig): () => undefined {
   const binding = capturedRuntimeConfigurationBinding(config);
-  const authority = readRuntimeInitializationAuthority(repositoryRoot, config);
-  const access = requireSafeRepositoryAccess(repositoryRoot);
-  const receiptPath =
-    authority.format === 'RuntimeInitialization/v1' ? RUNTIME_INITIALIZATION_PATH : PROJECT_INITIALIZATION_PATH;
-  const receiptBytes = access.readBytes(receiptPath, 'runtime initialization receipt');
+  const { authority, bytes: receiptBytes } = captureRuntimeInitializationAuthority(repositoryRoot, config);
   requireState(
     authority.binding.repository_id === config.repository.repository_id &&
       authority.binding.workspace_id === deriveWorkspaceId(config.repository.repository_id, repositoryRoot) &&
@@ -734,9 +729,7 @@ export function configuredHostPreOpenValidator(repositoryRoot: string, config: A
       'runtime configuration source changed before Host open',
     );
     requireState(
-      canonicalJsonDigest(readRuntimeInitializationAuthority(repositoryRoot, current)) ===
-        canonicalJsonDigest(authority) &&
-        access.readBytes(receiptPath, 'runtime initialization receipt').equals(receiptBytes),
+      captureRuntimeInitializationAuthority(repositoryRoot, current).bytes.equals(receiptBytes),
       'runtime initialization receipt changed before Host open',
     );
     return undefined;

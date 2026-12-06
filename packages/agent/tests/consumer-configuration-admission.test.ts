@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   copyFileSync,
@@ -24,7 +24,8 @@ import {
   readRuntimeConfigurationForObservation,
   runtimeConfigDigest,
 } from '../src/config/runtime-config.js';
-import { PROJECT_CONFIGURATION_PATHS } from '../src/config/project-paths.js';
+import { PROJECT_CONFIGURATION_PATHS, RUNTIME_INITIALIZATION_PATH } from '../src/config/project-paths.js';
+import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.js';
 import { deriveWorkspaceId } from '../src/workspace-identity.js';
 import { openHostStateDatabase } from '../src/host-state.js';
@@ -127,6 +128,35 @@ test('consumer pending and stale configuration fence Host creation and release a
     expect(readRuntimeConfigurationForObservation(root).source_digest).toBe(digest(comment));
     const current = loadRuntimeConfig(root);
     expect(capturedRuntimeConfigurationBinding(current).source_digest).toBe(digest(comment));
+    const getAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
+    let receiptReads = 0;
+    const observeReceipt = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation(
+      (targetRoot) => {
+        const access = getAccess(targetRoot);
+        if (targetRoot !== root) return access;
+        return {
+          ...access,
+          readBytes(slot, label) {
+            const bytes = access.readBytes(slot, label);
+            if (slot === RUNTIME_INITIALIZATION_PATH && ++receiptReads === 1)
+              writeFileSync(receiptPath, Buffer.concat([bytes, Buffer.from('\n')]));
+            return bytes;
+          },
+        };
+      },
+    );
+    try {
+      const validateCaptured = configuredHostPreOpenValidator(root, current);
+      expect(() => {
+        const opened = openHostStateDatabase(root, relative, workspace, validateCaptured);
+        closeWorkspaceDatabaseWithAdmission(opened);
+      }).toThrow('runtime initialization receipt changed before Host open');
+      expect(receiptReads).toBe(2);
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      observeReceipt.mockRestore();
+      writeFileSync(receiptPath, JSON.stringify(receipt));
+    }
     const valid = configuredHostPreOpenValidator(root, current);
     const database = openHostStateDatabase(root, relative, workspace, valid);
     closeWorkspaceDatabaseWithAdmission(database);

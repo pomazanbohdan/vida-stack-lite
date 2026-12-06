@@ -56,6 +56,14 @@ export function readRuntimeInitializationAuthority(
   repositoryRoot: string,
   config: AgentRuntimeConfig,
 ): RuntimeInitializationAuthority {
+  return captureRuntimeInitializationAuthority(repositoryRoot, config).authority;
+}
+
+/** Retain the exact receipt bytes used to validate initialization authority. */
+export function captureRuntimeInitializationAuthority(
+  repositoryRoot: string,
+  config: AgentRuntimeConfig,
+): { readonly authority: RuntimeInitializationAuthority; readonly bytes: Buffer } {
   const root = canonicalRepositoryRoot(repositoryRoot);
   const access = requireSafeRepositoryAccess(root);
   assertLoadedRuntimeConfig(config, root);
@@ -63,28 +71,34 @@ export function readRuntimeInitializationAuthority(
   const loaded = runtimeConfigurationSourceFor(config);
   if (selected !== loaded) fail('runtime configuration selection changed');
   if (selected === LEGACY_RUNTIME_CONFIGURATION_PATH) {
-    const receipt = readRuntimeInitializationReceipt(access).receipt;
+    const { receipt, bytes } = readRuntimeInitializationReceipt(access);
     return {
-      format: 'RuntimeInitialization/v1',
+      bytes,
+      authority: {
+        format: 'RuntimeInitialization/v1',
+        receipt,
+        binding: {
+          repository_id: receipt.repository_id,
+          project_ids: receipt.project_ids,
+          workspace_id: receipt.workspace_id,
+          config_digest: receipt.config_digest,
+          integrations_digest: receipt.integrations_digest,
+        },
+      },
+    };
+  }
+  const { receipt, bytes } = readProjectInitializationReceipt(access);
+  return {
+    bytes,
+    authority: {
+      format: 'RuntimeInitialization/v2',
       receipt,
       binding: {
         repository_id: receipt.repository_id,
         project_ids: receipt.project_ids,
         workspace_id: receipt.workspace_id,
-        config_digest: receipt.config_digest,
-        integrations_digest: receipt.integrations_digest,
+        config_digest: receipt.current_config_digest,
       },
-    };
-  }
-  const receipt = readProjectInitializationReceipt(access).receipt;
-  return {
-    format: 'RuntimeInitialization/v2',
-    receipt,
-    binding: {
-      repository_id: receipt.repository_id,
-      project_ids: receipt.project_ids,
-      workspace_id: receipt.workspace_id,
-      config_digest: receipt.current_config_digest,
     },
   };
 }
