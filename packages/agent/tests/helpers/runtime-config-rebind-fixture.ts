@@ -36,7 +36,10 @@ import { MastraSessionLedger, mastraLedgerStatus } from '../../src/orchestration
 import { parseMastraSessionLedgerState } from '../../src/orchestration/mastra-session-ledger-codec.ts';
 import { sessionActionsForWave } from '../../src/orchestration/session-handoff.ts';
 import { configuredContextForStage, type ConfiguredContext } from '../../src/orchestration/configured-context.ts';
-import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
+import {
+  compareRuntimeEndpointSnapshots,
+  snapshotDeclaredSources,
+} from '../../src/orchestration/scoped-source-snapshot.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { compileDevelopmentWorkflow } from '../../src/orchestration/workflow-plan.ts';
 import { runtimeExecutableInventory } from '../../tooling/maintained-source-inventory.ts';
@@ -72,7 +75,11 @@ import type { ScopedSourceSnapshot } from '../../src/orchestration/scoped-source
 import { validateHostOperationReservation, type OperationReservation } from '../../src/governance/edictum-boundary.ts';
 import { hasUnresolvedFixtureOperations } from './unresolved-governance-fixture.ts';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { closeNativeWorkspaceDatabase, withWorkspaceDatabaseClose } from '../../src/config/workspace-database-raw.js';
+import {
+  closeNativeWorkspaceDatabase,
+  withWorkspaceDatabaseClose,
+  withWorkspaceDatabaseCloseAsync,
+} from '../../src/config/workspace-database-raw.js';
 import {
   parseWorkflowSessionReservationData,
   workflowWorkItemSchema,
@@ -160,7 +167,6 @@ export const source = process.env.VIDA_CONFIG_REBIND_TEST_BUNDLE ?? path.resolve
 type RuntimeFixture = {
   root: string;
   put: (relative: string, bytes: string | Uint8Array) => void;
-  args: (mode: string) => string[];
   target: string;
   oldYaml: string;
   receipt: MutableFixture<RuntimeInitializationReceipt>;
@@ -228,39 +234,24 @@ type SourceCorrectionReportRequest = {
   repository_id: string;
   source_project_ids: readonly string[];
   original_operation: { sha256: string; plan_digest: string };
-  new_source: { digest: string; entries: readonly { path: string; bytes: number; sha256: string }[] };
+  new_source: ScopedSourceSnapshot;
   new_source_manifest: { version: string };
   prior_system_update: { installed_bytes: number };
 };
 
-type SourceCorrectionFixtureResult = {
-  f: RuntimeFixture;
-  request: HistoricalReleaseRequest;
-  state: FixtureJournal;
-  configuredContexts: MutableConfiguredContext[];
-  deliveryArgs: (mode: string) => string[];
-  repairArgs: (mode: string) => string[];
-  sourceBeforeimagesPath: string;
-  priorSystemUpdatePath: string;
-  changedPath: string;
-  sourceManifestPath: string;
-  authorizedPaths: string[];
-  targetVersion: string;
-  publicationOperationId?: string;
-};
-
-type SourceCorrectionFixtureContext = SourceCorrectionFixtureResult & { publicationOperationId?: string };
-
-type SourceCorrectionRebindRunner = {
-  runRuntimeConfigRebind: (args: string[], options?: ReconcileOptions) => Promise<unknown>;
-};
+type SourceCorrectionRebindRunner = Pick<
+  typeof import('../../bin/runtime-config-rebind.ts'),
+  'readClosedSourceConfigTransition' | 'currentNativeSelfAttestation'
+>;
 
 function isSourceCorrectionRebindRunner(value: unknown): value is SourceCorrectionRebindRunner {
   return (
     typeof value === 'object' &&
     value !== null &&
-    'runRuntimeConfigRebind' in value &&
-    typeof value.runRuntimeConfigRebind === 'function'
+    'readClosedSourceConfigTransition' in value &&
+    typeof value.readClosedSourceConfigTransition === 'function' &&
+    'currentNativeSelfAttestation' in value &&
+    typeof value.currentNativeSelfAttestation === 'function'
   );
 }
 
@@ -505,26 +496,21 @@ export const sourceCorrectionNativeRuntime: {
   previousPath: string | null | undefined;
 } = { value: null, mocked: false, previousPath: undefined };
 
-export const sourceCorrectionPriorVersion = '0.1.2';
-
-const sourceCorrectionNextVersion = (version: string): string => {
-  const [major, minor, patch] = version.split('.').map(Number);
-  if (
-    major === undefined ||
-    minor === undefined ||
-    patch === undefined ||
-    ![major, minor, patch].every(Number.isSafeInteger)
-  )
-    throw Error('Fixture source version must have three safe integer components');
-  return `${major}.${minor}.${patch + 1}`;
-};
-
 export type ReconcileOptions = NonNullable<Parameters<typeof reconcileEntrypoint>[1]>;
 
 export const profileOperation = 'profile-config-fixture';
 
 export function configureProfile(args: string[]): Promise<unknown> {
   return fixtureCall((input) => configure(input), args);
+}
+
+export async function approveProfilePlan(root: string, operation = profileOperation): Promise<string> {
+  const plan = checkedCliObject(
+    await configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)),
+    'profile plan',
+  );
+  expect(plan.status).toBe('planned');
+  return requiredCliString(plan, 'plan_digest', 'approved profile plan');
 }
 
 export function profilePlanArgs(root: string, target: string, operation = profileOperation): string[] {
@@ -836,47 +822,6 @@ export function parseFixtureJson(text: string): unknown {
 export function checkedFixtureInitializationReceipt(f: RuntimeFixture, text: string): RuntimeInitializationReceipt {
   const schema = readFileSync(path.join(f.root, `${f.bundle}/schemas/runtime-initialization.v1.schema.json`), 'utf8');
   return validateRuntimeInitializationReceipt(parseFixtureJson(text), schema);
-}
-
-export function checkedSourceCorrectionReportRequest(value: unknown): SourceCorrectionReportRequest {
-  const request = checkedRecord(value, 'Source correction request');
-  const originalOperation = checkedRecord(request.original_operation, 'Source correction original operation');
-  const newSource = checkedRecord(request.new_source, 'Source correction source snapshot');
-  const manifest = checkedRecord(request.new_source_manifest, 'Source correction package manifest');
-  const priorUpdate = checkedRecord(request.prior_system_update, 'Source correction prior update');
-  if (!Array.isArray(newSource.entries)) throw Error('Source correction snapshot entries are missing');
-  const entries = newSource.entries.map((entry: unknown) => {
-    const checked = checkedRecord(entry, 'Source correction snapshot entry');
-    if (
-      typeof checked.path !== 'string' ||
-      typeof checked.bytes !== 'number' ||
-      !Number.isSafeInteger(checked.bytes) ||
-      checked.bytes < 0 ||
-      typeof checked.sha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(checked.sha256)
-    )
-      throw Error('Source correction snapshot entry is malformed');
-    return { path: checked.path, bytes: checked.bytes, sha256: checked.sha256 };
-  });
-  if (typeof priorUpdate.installed_bytes !== 'number' || !Number.isSafeInteger(priorUpdate.installed_bytes))
-    throw Error('Source correction prior update byte count is malformed');
-  return {
-    request_id: checkedString(request.request_id, 'Source correction request id'),
-    operation_id: checkedString(request.operation_id, 'Source correction operation id'),
-    publish_operation_id: checkedString(request.publish_operation_id, 'Source correction publication id'),
-    repository_id: checkedString(request.repository_id, 'Source correction repository id'),
-    source_project_ids: checkedStringArray(request.source_project_ids, 'Source correction project ids'),
-    original_operation: {
-      sha256: checkedString(originalOperation.sha256, 'Source correction original operation digest'),
-      plan_digest: checkedString(originalOperation.plan_digest, 'Source correction original plan digest'),
-    },
-    new_source: {
-      digest: checkedString(newSource.digest, 'Source correction source digest'),
-      entries,
-    },
-    new_source_manifest: { version: checkedString(manifest.version, 'Source correction package version') },
-    prior_system_update: { installed_bytes: priorUpdate.installed_bytes },
-  };
 }
 
 function checkedWorkItemKind(value: unknown): WorkItemSelection['kind'] {
@@ -1563,29 +1508,7 @@ export function fixture({
     closeWorkspaceDatabaseWithAdmission,
     'Runtime config fixture setup and cleanup failed',
   );
-  const args = (mode: string): string[] => [
-    '--kind',
-    'runtime-config',
-    '--mode',
-    mode,
-    '--project-root',
-    root,
-    '--repair-id',
-    'fixture-rebind',
-    ...(['inspect', 'plan'].includes(mode)
-      ? [
-          '--actor',
-          'actual-test-operator',
-          '--timestamp',
-          '2026-09-30T00:00:00.000Z',
-          '--instruction-ref',
-          'TEST SETUP: requested executor profile',
-          '--target-config',
-          'proposed.yaml',
-        ]
-      : []),
-  ];
-  return { root, put, args, target, oldYaml, receipt, workspace, bundle };
+  return { root, put, target, oldYaml, receipt, workspace, bundle };
 }
 
 export function deliveryFixture() {
@@ -1712,81 +1635,6 @@ export function withWorkflowStageAssignments(
   };
 }
 
-export function sourceCorrectionFixture(): SourceCorrectionFixtureResult {
-  const { f, request, state, configuredContexts } = historicalFixture('terminal_synthesis_unaccepted'),
-    completedResearch = state.completed.flatMap((wave) => wave.items),
-    pendingSynthesisIndex = completedResearch.length;
-  seedHistoricalResearchLineage(f, request, state, {
-    includeCompleted: true,
-    pendingIndex: pendingSynthesisIndex,
-    activationOnlyIndex: pendingSynthesisIndex,
-  });
-  seedKnownTerminalSynthesisCustody(f, request, state);
-  f.put('accepted-baseline.yaml', f.oldYaml);
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  const deliveryArgs = (mode: string): string[] => {
-      const args = f.args(mode);
-      args[args.indexOf('--kind') + 1] = 'runtime-config-delivery';
-      if (['inspect', 'plan'].includes(mode)) {
-        args[args.indexOf('--target-config') + 1] = 'agent-runtime.config.v1.yaml';
-        args.push('--baseline-config', 'accepted-baseline.yaml');
-      }
-      return args;
-    },
-    sourceBeforeimagesPath = path.join(f.root, '.tmp/original-source-beforeimages.json'),
-    priorSystemUpdatePath = path.join(f.root, '.tmp/prior-system-update.json'),
-    changedPath = 'packages/agent/bin/runtime-config-rebind.ts';
-  const sourceManifestPath = 'packages/agent/package.json',
-    authorizedPaths = [changedPath, sourceManifestPath].sort();
-  const repairArgs = (mode: string): string[] => [
-    '--kind',
-    'runtime-config-delivery',
-    '--mode',
-    mode,
-    '--project-root',
-    f.root,
-    '--repair-id',
-    'fixture-rebind',
-    ...(mode === 'repair-inspect' || mode === 'repair-plan'
-      ? [
-          '--source-beforeimages',
-          sourceBeforeimagesPath,
-          '--authorized-paths',
-          JSON.stringify(authorizedPaths),
-          '--prior-system-update',
-          priorSystemUpdatePath,
-        ]
-      : []),
-  ];
-  return {
-    f,
-    request,
-    state,
-    configuredContexts,
-    deliveryArgs,
-    repairArgs,
-    sourceBeforeimagesPath,
-    priorSystemUpdatePath,
-    changedPath,
-    sourceManifestPath,
-    authorizedPaths,
-    targetVersion: sourceCorrectionNextVersion(sourceCorrectionPriorVersion),
-  };
-}
-
-export function applySourceCorrectionBatch(
-  f: RuntimeFixture,
-  changedPath: string,
-  sourceManifestPath: string,
-  targetVersion: string,
-): void {
-  const manifestPath = path.join(f.root, sourceManifestPath),
-    manifest = checkedRecord(parseFixtureJson(readFileSync(manifestPath, 'utf8')), 'source package manifest');
-  manifest.version = targetVersion;
-  f.put(sourceManifestPath, json(manifest));
-  f.put(changedPath, readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// scoped source repair fixture\n');
-}
-
 export async function sourceCorrectionRebindWithNative(
   runtime: StandaloneRuntime,
 ): Promise<SourceCorrectionRebindRunner> {
@@ -1826,7 +1674,7 @@ export async function sourceCorrectionRebindWithNative(
 export function sourceCorrectionNativeFixture(
   f: RuntimeFixture,
   version: string,
-  executableBytes = Buffer.from('synthetic native executable for consistency test'),
+  executableBytes: Buffer = Buffer.from('synthetic native executable for consistency test'),
 ) {
   const pin = readPin(),
     payloadId = sha(Buffer.from(randomUUID())),
@@ -1854,8 +1702,7 @@ export function sourceCorrectionNativeFixture(
   };
 }
 
-export function sourceCorrectionExternalReport(
-  f: RuntimeFixture,
+function sourceCorrectionExternalReport(
   request: SourceCorrectionReportRequest,
   native: ReturnType<typeof sourceCorrectionNativeFixture>,
 ) {
@@ -1870,13 +1717,14 @@ export function sourceCorrectionExternalReport(
       version: request.new_source_manifest.version,
       pin: native.pin,
       target,
-      inputs: request.new_source.entries
-        .map((entry) => ({
+      inputs: request.new_source.entries.map((entry) => {
+        if (entry.bytes === null || entry.sha256 === null) throw Error('Fixture manifest input is absent');
+        return {
           path: entry.path.slice('packages/agent/'.length),
           bytes: entry.bytes,
           sha256: entry.sha256,
-        }))
-        .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)),
+        };
+      }),
       payloadId: native.payloadId,
       asset,
     },
@@ -1953,75 +1801,302 @@ export function sourceCorrectionExternalReport(
   return report;
 }
 
-export async function prepareSourceCorrectionRepair(
-  rebind: SourceCorrectionRebindRunner,
-  fixtureContext: SourceCorrectionFixtureContext = sourceCorrectionFixture(),
-) {
-  const runRebind = async (args: string[]): Promise<CliObject> =>
-    checkedCliObject(
-      await fixtureCall((fixtureArgs) => rebind.runRuntimeConfigRebind(fixtureArgs), args),
-      'runtime config rebind fixture',
-    );
-  const { f, deliveryArgs, repairArgs, changedPath } = fixtureContext,
-    originalPlan = await runRebind(deliveryArgs('plan')),
-    packageRoot = path.join(f.root, 'packages/agent'),
-    inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot)),
-    access = requireSafeRepositoryAccess(f.root),
-    capturedSource = captureSourceBeforeimages(
-      access,
-      inventory.map((file) => `packages/agent/${file}`),
-    ),
-    priorUpdate = {
+/** Seed a retired operation's afterimages for the current retained-record reader. */
+export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
+  const f = fixture({ sourceMode: true });
+  const rootConfig = 'agent-runtime.config.v1.yaml';
+  const receiptPath = '.agent/runtime-initialization.v1.json';
+  const operationId = 'retained-source-transition';
+  const operationPath = '.agent/work/retained-source-transition/runtime-config-delivery-operation.v1.json';
+  const sidecarPath = '.agent/work/retained-source-transition/runtime-config-source-correction-repair.v1.json';
+  const custodyPath = '.tmp/custody/source-beforeimages.json';
+  const assetPath = '.tmp/retained-native-asset';
+  const changedPath = 'packages/agent/bin/run.ts';
+  const manifestPath = 'packages/agent/package.json';
+  const manifest = checkedRecord(parseFixtureJson(readFileSync(path.join(f.root, manifestPath), 'utf8')), 'manifest');
+  const version = checkedString(manifest.version, 'package version');
+  const databasePath = sessionHandoffDatabaseRelativePath(loadRuntimeConfig(f.root));
+  const access = requireSafeRepositoryAccess(f.root);
+  const inventory = runtimeExecutableInventory(path.join(f.root, f.bundle), 'source').map(
+    (file) => f.bundle + '/' + file,
+  );
+  const old = captureSourceBeforeimages(access, inventory);
+  const selector = snapshotDeclaredSources(access, ['.agent/active-runtime-selector.v1.json', 'package.json']);
+  f.put(rootConfig, f.target);
+  const config = loadRuntimeConfig(f.root);
+  const plan = {
+    operation_id: operationId,
+    actor: 'fixture operator',
+    instruction_ref: 'retained Source transition fixture',
+    created_at: f.receipt.created_at,
+    repository_root: f.root,
+    repository_id: f.receipt.repository_id,
+    project_ids: f.receipt.project_ids,
+    workspace_id: f.workspace,
+    baseline_yaml: f.oldYaml,
+    target_yaml: f.target,
+    baseline_receipt: json(f.receipt),
+    old_config_digest: f.receipt.config_digest,
+    target_config_digest: runtimeConfigDigest(config),
+    initialization_schema_digest: f.receipt.schema_sha256,
+    selector_digest: selector.digest,
+    bundle_digest: old.source.digest,
+    state_digest: canonicalJsonDigest(databaseState(f)),
+    token: randomUUID(),
+  };
+  const schema = 'SourceDeliveryConfigRebindOperation/v1';
+  const planDigest = canonicalJsonDigest({ schema, plan });
+  const original = Buffer.from(
+    json({
+      schema,
+      plan,
+      plan_digest: planDigest,
+      revision: 2,
+      phase: 'fenced',
+      maintenance_released: false,
+    }),
+  );
+  const completed = Buffer.from(
+    json({
+      schema,
+      plan,
+      plan_digest: planDigest,
+      revision: 4,
+      phase: 'applied',
+      maintenance_released: true,
+    }),
+  );
+  const archived = {
+    purpose: 'inactive custody only; not an active repair artifact or admission',
+    operation_id: operationId,
+    operation_ref: operationPath,
+    operation_bytes_base64: original.toString('base64'),
+    ...old,
+    recorded_at: plan.created_at,
+    effects_issued: false,
+  };
+  const archivedBytes = Buffer.from(json(archived));
+  const completedReceipt = Buffer.from(json({ ...f.receipt, config_digest: plan.target_config_digest }));
+  f.put(custodyPath, archivedBytes);
+  f.put(operationPath, completed);
+  f.put(receiptPath, completedReceipt);
+  f.put(changedPath, readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// retained Source correction\n');
+  const after = snapshotDeclaredSources(access, inventory);
+  const manifestEntry = after.entries.find((entry) => entry.path === manifestPath);
+  if (!manifestEntry?.exists) throw Error('Retained Source fixture manifest is absent');
+  const native = sourceCorrectionNativeFixture(f, version, assetBytes);
+  f.put(assetPath, native.executableBytes);
+  const runner = await sourceCorrectionRebindWithNative(native.runtime);
+  const attestation = runner.currentNativeSelfAttestation();
+  if (!attestation) throw Error('Retained Source fixture attestation is absent');
+  const db = openHostStateDatabase(f.root, databasePath, f.workspace);
+  const { held, released } = await withWorkspaceDatabaseCloseAsync(
+    db,
+    async () => {
+      const principal = 'retained-source-fixture';
+      const store = new HostStateStore(
+        db,
+        f.workspace,
+        undefined,
+        undefined,
+        undefined,
+        {
+          principal,
+          projectIds: plan.project_ids,
+          verify: async (fence) => ({
+            schema: 'MaintenanceReleaseAuthorization/v1',
+            principal,
+            fence_digest: canonicalJsonDigest(fence),
+            closure_digest: fence.binding.closure_digest,
+            bundle_digest: fence.binding.bundle_digest,
+          }),
+        },
+        f.root,
+      );
+      const grant = store.acquireMaintenanceFenceWithRecordedToken(
+        {
+          schema: 'MaintenanceFenceBinding/v1',
+          operation_id: operationId,
+          project_ids: plan.project_ids,
+          manifest_digest: planDigest,
+          request_digest: planDigest,
+          bindings_digest: canonicalJsonDigest({ selector: selector.digest, state: plan.state_digest }),
+          closure_digest: canonicalJsonDigest({
+            old_receipt: plan.baseline_receipt,
+            target: plan.target_config_digest,
+          }),
+          bundle_digest: old.source.digest,
+        },
+        plan.token,
+      );
+      return { held: grant.fence, released: await store.releaseMaintenanceFence(grant) };
+    },
+    closeWorkspaceDatabaseWithAdmission,
+    'Retained Source fixture fence and database close failed',
+  );
+  const priorReceipt = 'retained prior installation observation';
+  const request = {
+    schema: 'RuntimeConfigSourceCorrectionRequest/v1',
+    request_id: randomUUID(),
+    operation_id: operationId,
+    publish_operation_id: 'fixture-publication',
+    original_operation: {
+      path: operationPath,
+      sha256: sha(original),
+      plan_digest: planDigest,
+      revision: 2,
+      phase: 'fenced',
+      maintenance_released: false,
+    },
+    repository_root: f.root,
+    repository_id: plan.repository_id,
+    project_ids: plan.project_ids,
+    source_project_ids: plan.project_ids,
+    workspace_id: f.workspace,
+    state_digest: plan.state_digest,
+    config: {
+      schema: 'RuntimeConfigSourceCorrectionConfig/v1',
+      baseline_config_digest: plan.old_config_digest,
+      target_config_digest: plan.target_config_digest,
+      current_yaml_sha256: sha(f.target),
+      yaml_state: 'target',
+      receipt_sha256: sha(plan.baseline_receipt),
+      baseline_receipt_sha256: sha(plan.baseline_receipt),
+      initialization_schema_digest: plan.initialization_schema_digest,
+    },
+    fence: held,
+    custody: [
+      {
+        schema: 'KnownTerminalCustodyBinding/v1',
+        work_id: 'historical-fixture-work',
+        attempt: 1,
+        action_id: sha('action'),
+        issue_id: 'synthetic-issue',
+        receipt_digest: sha('custody'),
+        journal_revision: 1,
+        journal_digest: sha('journal'),
+        expected_maintenance_generation: released.generation - 1,
+      },
+    ],
+    old_source: old.source,
+    source_beforeimages: {
+      schema: 'SourceBeforeimageBinding/v1',
+      path: custodyPath,
+      bytes: archivedBytes.length,
+      sha256: sha(archivedBytes),
+      snapshot_digest: old.source.digest,
+    },
+    prior_system_update: {
+      schema: 'PriorSystemUpdateBinding/v1',
+      path: '.tmp/prior-update',
+      bytes: Buffer.byteLength(priorReceipt),
+      sha256: sha(priorReceipt),
       status: 'CURRENT_SYSTEM_BOOKKEEPING_UNKNOWN_UPDATED',
-      operation_id: 'local-46c2f01d-8541-46ce-8e31-30e467799538',
-      version: sourceCorrectionPriorVersion,
-      entry: path.join(tmpdir(), 'vida-agent.exe'),
-      run_id: '37579199535',
-      artifact_id: '11463399267',
-      installed_bytes: 133342720,
-      prior_bytes: 133338624,
-      delta_bytes: 4096,
+      operation_id: 'prior-publication',
+      version,
+      entry: native.runtime.executable,
+      run_id: '1',
+      artifact_id: '1',
+      installed_bytes: 7,
+      prior_bytes: 6,
+      delta_bytes: 1,
       configuration_inspection: 'inspect_ready_unauthorized',
       tests_invoked: false,
       reinstallation: false,
       runtime_accepted: false,
       developer_unblocked: false,
+    },
+    new_source: after,
+    new_source_manifest: {
+      schema: 'RuntimeConfigSourcePackageBinding/v1',
+      path: manifestPath,
+      bytes: manifestEntry.bytes,
+      sha256: manifestEntry.sha256,
+      package_name: 'vida-agent',
+      version,
+    },
+    source_changes: compareRuntimeEndpointSnapshots(old.source, after),
+    authorized_changed_paths: [changedPath],
+  };
+  f.put(request.prior_system_update.path, priorReceipt);
+  const external = sourceCorrectionExternalReport(request, native);
+  external.installation_receipt.source_path = assetPath;
+  const report = { ...external, native_self_attestation: attestation };
+  const writeSidecar = () => {
+    const completion = {
+      schema: 'RuntimeConfigDeliveryTransition/v1',
+      operation_path: operationPath,
+      operation_sha256: sha(completed),
+      operation_plan_digest: planDigest,
+      request_id: request.request_id,
+      request_digest: canonicalJsonDigest(request),
+      report_digest: canonicalJsonDigest(report),
+      source_snapshot_digest: after.digest,
+      target_config_digest: plan.target_config_digest,
+      target_yaml_sha256: sha(f.target),
+      receipt_path: receiptPath,
+      receipt_sha256: sha(completedReceipt),
+      fence: released,
+      native_self_attestation_digest: canonicalJsonDigest(attestation),
+      runtime_accepted: false,
     };
-  f.put('.tmp/prior-system-update.json', json(priorUpdate));
-  expect((await runRebind(deliveryArgs('apply'))).status).toBe('receipt_rebind_ready');
-  const operationPath = requiredCliString(originalPlan, 'operation_path', 'planned operation path');
-  const operationBytes = readFileSync(path.join(f.root, operationPath)),
-    beforeimage = {
-      purpose: 'inactive custody only; not an active repair artifact or admission',
-      operation_id: 'fixture-rebind',
-      operation_ref: operationPath,
-      operation_bytes_base64: operationBytes.toString('base64'),
-      source: capturedSource.source,
-      beforeimages: capturedSource.beforeimages,
-      recorded_at: '2026-10-07T00:00:00.000Z',
-      effects_issued: false,
+    const sidecar = {
+      schema: 'RuntimeConfigSourceCorrectionRepair/v1',
+      status: 'applied',
+      revision: 3,
+      operation_id: operationId,
+      request,
+      report,
+      completion,
     };
-  f.put('.tmp/original-source-beforeimages.json', json(beforeimage));
-  applySourceCorrectionBatch(f, changedPath, fixtureContext.sourceManifestPath, fixtureContext.targetVersion);
-  expect(
-    (
-      await runRebind([
-        ...repairArgs('repair-plan'),
-        ...(fixtureContext.publicationOperationId
-          ? ['--publish-operation', fixtureContext.publicationOperationId]
-          : []),
-      ])
-    ).status,
-  ).toBe('planned');
+    f.put(sidecarPath, json({ ...sidecar, digest: canonicalJsonDigest(sidecar) }));
+    return completion;
+  };
+  const completion = writeSidecar();
+  async function read(reader = runner) {
+    const db = new Database(path.join(f.root, databasePath), { readonly: true, strict: true });
+    return await withWorkspaceDatabaseCloseAsync(
+      db,
+      () =>
+        reader.readClosedSourceConfigTransition(
+          f.root,
+          config,
+          operationId,
+          new HostStateStore(
+            db,
+            f.workspace,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          ),
+        ),
+      closeNativeWorkspaceDatabase,
+      'Retained Source fixture read and database close failed',
+    );
+  }
   return {
     f,
-    deliveryArgs,
-    repairArgs,
+    native,
+    read,
+    completedReceipt,
+    archived,
+    archivedBytes,
+    assetPath,
     changedPath,
-    sourceManifestPath: fixtureContext.sourceManifestPath,
-    authorizedPaths: fixtureContext.authorizedPaths,
-    targetVersion: fixtureContext.targetVersion,
-    sidecarPath: path.join(f.root, '.agent/work/fixture-rebind/runtime-config-source-correction-repair.v1.json'),
+    custodyPath,
+    operationPath,
+    sidecarPath,
+    request,
+    report,
+    receiptPath,
+    writeSidecar,
+    completion,
   };
 }
 

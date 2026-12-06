@@ -2310,47 +2310,28 @@ atomic CAS after checking the frozen target and dependencies again. Resume
 continues that exact operation from its observed phase. Pending acceptance and
 historical FAIL/UNKNOWN remain retained.
 
-The historical `reconcile-artifacts` runtime-config-delivery flow recorded a
-Source correction in a `RuntimeConfigSourceCorrectionRepair/v1` sidecar.
-Its repair inspect and plan freeze
-the original operation and fence, Source beforeimages and exact authorized
-changed paths. Repair apply accepts a bounded report of the new whole package's
-formation, native integrity and actual installed observations. The trusted
-session owns those observations; report JSON supplies consistency and CAS only.
-Planning may use `--publish-operation` to bind an existing qualified publication.
-This is correlation only; its CI, Source and installed-native proof still must
-match during apply. A frozen request retains that ID, and a different explicit
-ID denies retry. Do not form or install another package solely to align IDs.
-An engineering checkpoint may keep the current semantic version and pending
-publication operation. Version rollback denies. Apply still requires a fresh
-CI run and artifact, exact Source/native inputs and the actual prior installation
-bytes. The original fenced configuration operation stays distinct.
-The installer performs one version/byte postcheck and returns its structured
-result. The caller reuses it and confirms PATH once. Project recovery and
-admission are separate from installation; their failure does not repeat it.
-The formation owner may advance that operation's current pointer only for a
-different Source request, Source binding, run and artifact at the same version.
-It retains the prior validated pointer with its immutable request/result before
-atomic advancement. A conflicting result for the same request still denies.
-Native installation evidence uses a separate root-confined, descriptor-pinned
-streaming checksum bounded by the manifest asset size. It rejects links and
-identity, size or timestamp drift. Ordinary Source-read limits stay unchanged.
+Historical Source correction is retained as a
+`RuntimeConfigSourceCorrectionRepair/v1` sidecar and its exact companion records.
+The configured continuation owner reads a finite closed transition. It checks
+the original fenced operation bytes, each retained Source beforeimage, the
+request and report digests, exact changed-path scope and the recorded released
+fence. The current YAML, initialization receipt and Source must match the
+retained delivery. Runtime admission applies fresh owner CAS independently.
 
-`repair-withdraw --expected-request` may withdraw only the exact revision-1
-requested sidecar with no report or completion. It validates the original
-fenced operation, fence, state CAS and immutable custody, then archives exact
-sidecar bytes before removing that sidecar under the existing owner locks.
-An exact absent retry confirms the archive; a different active request denies.
-This permits corrected Source to be planned again under the original operation.
-It changes no Host, YAML, initialization, original operation, fence or UNKNOWN
-outcome and grants no execution or acceptance rights.
-The repair writes only its sidecar. It neither rewrites the original plan nor
-releases maintenance, changes historical work or grants execution rights.
+The retained publication operation binds its Source, CI run/result, manifest
+and effective installed native executable. A retained same-version report may
+prove the transition if the Source, run and artifact differ from the original
+installation. Version rollback, foreign fences, changed custody and stale
+native evidence deny. The source asset checksum streams through a root-confined
+descriptor with the manifest's byte bound and fresh link and identity checks.
 
-The applied bridge is checked again during normal resume and its supported
-postconditions. Lost acknowledgements continue the exact operation. Foreign
-fences, intervening maintenance generations, changed custody or stale package
-proof deny. A historical terminal capture may cross its own maintenance
+The ordinary `reconcile-artifacts` CLI rejects the retired configuration repair
+kinds. Preserve historical requests, sidecars and archives, including incomplete
+or uncertain outcomes. Closed-transition inspection returns proof while the
+original writer effects stay in custody. The current `configure` route creates
+profile-only operations and denies recovery through a historical operation.
+
+A historical terminal capture may cross its own maintenance
 acquisition only when the verified held receipt binds capture generation plus
 one to the held and current generation. Unfenced checks retain exact equality.
 

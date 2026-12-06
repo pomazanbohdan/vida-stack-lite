@@ -1527,6 +1527,15 @@ executing-package capture. Refuse schema drift at apply before taking the fence.
 Verify exact two-file ownership retirement and deny partial or unrelated
 omissions. Keep parent proof and the current changelog path valid.
 
+Exercise the historical Source transition through the active retained-record
+reader. Seed exact beforeimages, a released fixture fence and a bound installed
+report. Check the byte and descriptor failures through this reader, including
+combined read and close failures. Verify the exact proof after later Host
+progress and refuse changed current Source or receipt bytes. The archived
+member hashes must be checked once per read. Current Source still requires its
+own observed snapshot. Retired configuration repair commands refuse before
+recording effects.
+
 Correction-generation repair must use an actual isolated admitted Source attempt with an issued action, started Host state, `commit_unknown` approval and null observation. Remove only the coupled correction fields from the Host and mirrored receipts. Check inspect/plan/apply/resume/restore. All other semantic fields must stay unchanged. Deny partial fields, conflicting history, foreign receipts, competing ownership and dependency drift. Inject a transaction failure. Strict readers reject the unrepaired shape. Repair grants no replay, outcome or ownership transition.
 
 For queued-intent FIFO controls around that original writer, validate the complete

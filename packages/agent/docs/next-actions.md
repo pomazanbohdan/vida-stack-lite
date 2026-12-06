@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-05.
+Owner: repository maintainers. Updated: 2026-12-06.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -1081,14 +1081,15 @@ case. [CLI fixture controls](../tests/scope-help-parity.test.ts)
 The prepared WSL recovery run passed all 46 read-only dispatch, terminal owner
 and completed Source cases.
 [Recovery fixture qualification](../../../.agent/work/t6-recovery-fixtures-r79/WORK.md)
-The configuration rebind suites pass 158 of 166 cases in WSL, including all
-nine receipt-adoption cases. Public profile planning, exact approval, apply
-and resume exercise retained Host and Journal records, each interrupted phase
-and refusal of changed proof before effects. Each plan binds the initialization
-schema digest to the bytes that validated the receipt. Apply checks the current
-schema again. Eight historical Source-correction cases remain open. Two call
-retired artifact repair routes and six fail historical repair argument checks.
-[Profile recovery checks](../../../.agent/work/task6-config-delivery-r106/WORK.md)
+The configuration, recovery and repair suites passed 290 cases in WSL.
+Public profile planning, approval, apply and resume exercise retained Host
+and Journal records, interrupted phases and refusal of changed proof before
+effects. Each plan binds the initialization schema digest to its verified
+receipt validation. Apply checks the current schema again. Tests of the
+retired Source correction writer now exercise the retained transition reader
+and public refusal. The reader checks each archived member hash once and
+captures current Source independently.
+[Profile and retained Source checks](../../../.agent/work/task6-retained-source-r107/WORK.md)
 
 Qualify outstanding Windows filesystem physical races, adversarial scheduling
 and native failure/close injection. Establish isolated producer evidence before

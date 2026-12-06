@@ -818,7 +818,6 @@ for (const cutoffPresent of [false, true]) {
 }
 
 for (const [kind, diagnostic, extra] of [
-  ['project-upgrade', 'project upgrade options differ from declaration', []],
   ['native-delivery-evidence', 'native evidence repair arguments differ from declaration', []],
   [
     'delivered-work-continuation',
@@ -842,7 +841,6 @@ for (const [kind, diagnostic, extra] of [
       'project-test',
     ],
   ],
-  ['runtime-config', 'vida runtime-config rebind: mode, root, identity or argument set invalid', []],
   ['runtime-code', 'vida runtime-code rebind: kind, mode, root or repair ID invalid', []],
 ] as const) {
   test(`artifact dispatcher routes ${kind} invalid mode to its owner before project effects`, async () => {

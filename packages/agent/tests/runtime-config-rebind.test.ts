@@ -1,19 +1,16 @@
 import { test, expect, mock, spyOn } from 'bun:test';
-import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
   mkdtempSync,
   readFileSync,
-  writeFileSync,
   existsSync,
   rmSync,
   renameSync,
   symlinkSync,
   linkSync,
   unlinkSync,
-  statSync,
   truncateSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -55,16 +52,15 @@ import {
   configuredContextForStage,
 } from '../src/orchestration/mastra-session-bridge.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import * as scopedSourceSnapshots from '../src/orchestration/scoped-source-snapshot.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
-import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
 import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { SessionBridgeRequest } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   advanceFixtureHostSnapshot,
-  applySourceCorrectionBatch,
-  checkedBoolean,
+  approveProfilePlan,
   checkedCliObject,
   checkedFixtureInitializationReceipt,
   checkedFixtureLedger,
@@ -72,10 +68,8 @@ import {
   checkedMutableFixtureLedger,
   checkedRecord,
   checkedResearchChangelogEvent,
-  checkedSourceCorrectionReportRequest,
   checkedSqliteInteger,
   checkedString,
-  checkedStringArray,
   cliChildDiagnostic,
   configureProfile,
   databaseState,
@@ -96,7 +90,6 @@ import {
   parseFixtureJson,
   parseSessionJournalPayload,
   persistedEffectDenialCases,
-  prepareSourceCorrectionRepair,
   profileEffectArgs,
   profileOperation,
   profilePlanArgs,
@@ -107,6 +100,7 @@ import {
   withRuntimeConfigFixtureCase,
   readonlySnapshotMutations,
   recoveryFixture,
+  retainedSourceCorrectionFixture,
   requiredCliObject,
   requiredCliString,
   requiredElement,
@@ -132,11 +126,7 @@ import {
   seedState,
   sha,
   source,
-  sourceCorrectionExternalReport,
-  sourceCorrectionFixture,
-  sourceCorrectionNativeFixture,
   sourceCorrectionNativeRuntime,
-  sourceCorrectionPriorVersion,
   sourceCorrectionRebindWithNative,
   withAgentProfileChange,
   withDatabase,
@@ -148,7 +138,6 @@ import {
 } from './helpers/runtime-config-rebind-fixture.ts';
 import { registerRuntimeConfigFixtureCleanup } from './helpers/runtime-config-rebind-fixture.ts';
 import type {
-  CliObject,
   FixtureDatabaseState,
   FixtureJournal,
   FixtureOriginalContext,
@@ -157,7 +146,6 @@ import type {
   HostStateRowIdPayload,
   MaintenanceFenceAcquisition,
   MutableFixture,
-  ReconcileOptions,
   RuntimeWorkflowAssignments,
   SessionLedgerPayloadRow,
 } from './helpers/runtime-config-rebind-fixture.ts';
@@ -249,14 +237,28 @@ function testProfile(name: string, body: () => Promise<void>): void {
   test(name, () => withRuntimeConfigFixtureCase(body, profileIntegrationTimeout), profileIntegrationTimeout);
 }
 
-async function approveProfilePlan(root: string, operation = profileOperation): Promise<string> {
-  const plan = checkedCliObject(
-    await configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)),
-    'profile plan',
-  );
-  expect(plan.status).toBe('planned');
-  return requiredCliString(plan, 'plan_digest', 'approved profile plan');
-}
+testProfile('closed Source transition verifies retained beforeimages without repeating the snapshot', async () => {
+  const fixture = await retainedSourceCorrectionFixture();
+  const before = databaseState(fixture.f);
+  const readSnapshot = spyOn(scopedSourceSnapshots, 'snapshotDeclaredSources');
+  try {
+    expect(await fixture.read()).toMatchObject({
+      status: 'closed_config_transition_proven',
+      caller_owner_cas_required: true,
+      writes_host_state: false,
+      runtime_accepted: false,
+      transition: fixture.completion,
+      transition_digest: canonicalJsonDigest(fixture.completion),
+    });
+    expect(readSnapshot.mock.calls.map(([, paths]) => paths)).toEqual([
+      fixture.request.new_source.entries.map((entry) => entry.path),
+      ['.agent/active-runtime-selector.v1.json', 'package.json'],
+    ]);
+  } finally {
+    readSnapshot.mockRestore();
+  }
+  expect(databaseState(fixture.f)).toEqual(before);
+});
 
 async function expectProfilePlanRefusal(root: string, diagnostic: string | RegExp, operation = profileOperation) {
   await expectRejection(configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)), diagnostic);
@@ -488,8 +490,7 @@ type CloseRegressionOutcome =
   | { readonly kind: 'threw'; readonly error: unknown };
 
 async function runWithReadAndCloseErrors(
-  args: string[],
-  nativeRuntime: ReturnType<typeof sourceCorrectionNativeFixture>['runtime'],
+  fixture: Awaited<ReturnType<typeof retainedSourceCorrectionFixture>>,
   targetPath: string,
   bodyError: unknown,
 ): Promise<{
@@ -533,12 +534,12 @@ async function runWithReadAndCloseErrors(
         }) as typeof fs.closeSync,
       };
       await mock.module('node:fs', () => replacement);
-      const runner = await sourceCorrectionRebindWithNative(nativeRuntime);
+      const runner = await sourceCorrectionRebindWithNative(fixture.native.runtime);
       setup = { kind: 'succeeded' };
       try {
         operation = {
           kind: 'returned',
-          value: await fixtureCall((fixtureArgs) => runner.runRuntimeConfigRebind(fixtureArgs), args),
+          value: await fixture.read(runner),
         };
       } catch (error) {
         operation = { kind: 'threw', error };
@@ -704,680 +705,185 @@ test('source correction native mock falls back to the original runtime declarati
   }
 });
 
-const sourceRepairCaseTimeoutMs = 30_000;
-const sourceRepairExtendedTimeoutMs = 60_000;
+testProfile('retired artifact configuration commands refuse before recording effects', async () => {
+  const f = fixture();
+  const before = databaseState(f);
+  for (const [kind, mode] of [
+    ['project-upgrade', 'plan'],
+    ['runtime-config', 'plan'],
+    ['runtime-config-delivery', 'repair-plan'],
+    ['runtime-config-delivery', 'repair-withdraw'],
+  ] as const) {
+    await expectRejection(
+      runReconcileArtifacts(['--kind', kind, '--mode', mode, '--project-root', f.root]),
+      /unsupported artifact repair kind/,
+    );
+  }
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8')).toBe(json(f.receipt));
+});
+
+const retainedAssetTimeout = 60_000;
 test(
-  'public source repair freezes original beforeimages, prior update and held-fence scope without Host writes',
+  'retained native asset streams above the generic read cap and denies changed bytes, size and links',
   () =>
     withRuntimeConfigFixtureCase(async () => {
-      const { f, deliveryArgs, repairArgs, changedPath, sourceManifestPath, authorizedPaths } =
-        sourceCorrectionFixture();
-      const originalPlan = await runReconcileArtifacts(deliveryArgs('plan')),
-        packageRoot = path.join(f.root, 'packages/agent'),
-        inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot)),
-        access = requireSafeRepositoryAccess(f.root),
-        capturedSource = captureSourceBeforeimages(
-          access,
-          inventory.map((file) => `packages/agent/${file}`),
-        ),
-        priorUpdate = {
-          status: 'CURRENT_SYSTEM_BOOKKEEPING_UNKNOWN_UPDATED',
-          operation_id: 'local-46c2f01d-8541-46ce-8e31-30e467799538',
-          version: sourceCorrectionPriorVersion,
-          entry: path.join(tmpdir(), 'vida-agent.exe'),
-          run_id: '37579199535',
-          artifact_id: '11463399267',
-          installed_bytes: 133342720,
-          prior_bytes: 133338624,
-          delta_bytes: 4096,
-          configuration_inspection: 'inspect_ready_unauthorized',
-          tests_invoked: false,
-          reinstallation: false,
-          runtime_accepted: false,
-          developer_unblocked: false,
-        };
-      f.put('.tmp/prior-system-update.json', json(priorUpdate));
-      expect((await runReconcileArtifacts(deliveryArgs('apply'))).status).toBe('receipt_rebind_ready');
-      const operationPath = requiredCliString(originalPlan, 'operation_path', 'planned operation path'),
-        operationBytes = readFileSync(path.join(f.root, operationPath)),
-        beforeimage = {
-          purpose: 'inactive custody only; not an active repair artifact or admission',
-          operation_id: 'fixture-rebind',
-          operation_ref: operationPath,
-          operation_bytes_base64: operationBytes.toString('base64'),
-          source: capturedSource.source,
-          beforeimages: capturedSource.beforeimages,
-          recorded_at: '2026-10-07T00:00:00.000Z',
-          effects_issued: false,
-        };
-      f.put('.tmp/original-source-beforeimages.json', json(beforeimage));
-      applySourceCorrectionBatch(f, changedPath, sourceManifestPath, priorUpdate.version);
+      const assetBytes = Buffer.alloc(64 * 1024 * 1024 + 1, 0x5a);
+      const retained = await retainedSourceCorrectionFixture(assetBytes);
+      const { f, assetPath, custodyPath, archivedBytes, read, completion } = retained;
+      const before = databaseState(f);
+      const absoluteAsset = path.join(f.root, assetPath);
+      const linkedAsset = absoluteAsset + '.link';
+      expect(readFileSync(path.join(f.root, custodyPath))).toEqual(archivedBytes);
+      expect((await read()).transition).toEqual(completion);
 
-      const sourceManifest = checkedRecord(
-        parseFixtureJson(readFileSync(path.join(f.root, sourceManifestPath), 'utf8')),
-        'source package manifest',
-      );
-      f.put(sourceManifestPath, json({ ...sourceManifest, version: '0.0.0' }));
-      const beforeStaleVersionInspect = databaseState(f);
-      await Promise.resolve(
-        expect(runReconcileArtifacts(repairArgs('repair-inspect'))).rejects.toThrow(
-          /at or after the prior installed version/,
-        ),
-      );
-      expect(databaseState(f)).toEqual(beforeStaleVersionInspect);
-      f.put(sourceManifestPath, json(sourceManifest));
-
-      const custodyParent = path.join(f.root, '.tmp');
-      const outside = mkdtempSync(path.join(tmpdir(), 'vida-source-admission-outside-'));
-      const relocated = path.join(outside, 'retained');
-      const beforeAdmission = databaseState(f);
-      const custodyBytes = readFileSync(path.join(custodyParent, 'original-source-beforeimages.json'));
-      renameSync(custodyParent, relocated);
+      linkSync(absoluteAsset, linkedAsset);
       try {
-        symlinkSync(relocated, custodyParent, process.platform === 'win32' ? 'junction' : 'dir');
-        await expectRejection(
-          runReconcileArtifacts(repairArgs('repair-inspect')),
-          /ENOTDIR|ELOOP|unsafe|link|reparse/i,
-        );
-        expect(databaseState(f)).toEqual(beforeAdmission);
-        expect(readFileSync(path.join(relocated, 'original-source-beforeimages.json'))).toEqual(custodyBytes);
-        expect(
-          existsSync(path.join(f.root, '.agent/work/fixture-rebind/runtime-config-source-correction-repair.v1.json')),
-        ).toBe(false);
+        await expectRejection(read(), /asset.*(unsafe|regular file|hardlink)|hard link/i);
       } finally {
-        if (existsSync(custodyParent)) unlinkSync(custodyParent);
-        renameSync(relocated, custodyParent);
-        rmSync(outside, { recursive: true });
+        unlinkSync(linkedAsset);
       }
+      f.put(assetPath, Buffer.from([1, 2, 3]));
+      await expectRejection(read(), /source asset.*(unsafe|changed)/);
+      truncateSync(absoluteAsset, assetBytes.length);
+      await expectRejection(read(), /installed receipt, command PATH or native executable differs/);
+      f.put(assetPath, assetBytes);
 
-      const beforeRepair = databaseState(f),
-        inspected = await runReconcileArtifacts(repairArgs('repair-inspect'));
-      expect(inspected.status).toBe('inspect_ready_unauthorized');
-      expect(inspected.authorized_changed_paths).toEqual(authorizedPaths);
-      expect(databaseState(f)).toEqual(beforeRepair);
-
-      const publishedOperation = priorUpdate.operation_id;
-      const planned = await runReconcileArtifacts([
-          ...repairArgs('repair-plan'),
-          '--publish-operation',
-          publishedOperation,
-        ]),
-        sidecar = checkedCliObject(
-          parseFixtureJson(
-            readFileSync(path.join(f.root, requiredCliString(planned, 'sidecar_path', 'planned sidecar path')), 'utf8'),
-          ),
-          'source correction sidecar',
-        ),
-        repairRequest = requiredCliObject(sidecar, 'request', 'source correction request');
-      expect(planned.status).toBe('planned');
-      expect(sidecar.status).toBe('requested');
-      expect(requiredCliObject(repairRequest, 'source_beforeimages', 'source beforeimages').path).toBe(
-        '.tmp/original-source-beforeimages.json',
-      );
-      expect(requiredCliObject(repairRequest, 'source_beforeimages', 'source beforeimages').sha256).toBe(
-        sha(Buffer.from(json(beforeimage))),
-      );
-      expect(requiredCliObject(repairRequest, 'source_beforeimages', 'source beforeimages').snapshot_digest).toBe(
-        requiredCliObject(repairRequest, 'old_source', 'old source').digest,
-      );
-      expect(requiredCliObject(repairRequest, 'prior_system_update', 'prior system update').run_id).toBe(
-        priorUpdate.run_id,
-      );
-      expect(requiredCliObject(repairRequest, 'prior_system_update', 'prior system update').artifact_id).toBe(
-        priorUpdate.artifact_id,
-      );
-      expect(repairRequest.authorized_changed_paths).toEqual(authorizedPaths);
-      const sourceChanges = repairRequest.source_changes;
-      if (!Array.isArray(sourceChanges)) throw Error('source correction changes are malformed');
-      expect(
-        sourceChanges.map((change: unknown) =>
-          checkedString(checkedRecord(change, 'source change').path, 'source change path'),
-        ),
-      ).toEqual(authorizedPaths);
-      expect(requiredCliObject(repairRequest, 'new_source_manifest', 'new source manifest').version).toBe(
-        priorUpdate.version,
-      );
-      const publicationOperationId = requiredCliString(
-        repairRequest,
-        'publish_operation_id',
-        'publication operation id',
-      );
-      expect(publicationOperationId).not.toBe(repairRequest.operation_id);
-      expect(publicationOperationId).toBe(
-        requiredCliString(
-          requiredCliObject(repairRequest, 'prior_system_update', 'prior system update'),
-          'operation_id',
-          'prior system update operation id',
-        ),
-      );
-      expect(publicationOperationId).toBe(publishedOperation);
-      const plannedRequestId = requiredCliString(planned, 'request_id', 'planned request id'),
-        plannedSidecarPath = requiredCliString(planned, 'sidecar_path', 'planned sidecar path'),
-        frozenSidecarBytes = readFileSync(path.join(f.root, plannedSidecarPath));
-      expect(
-        requiredCliString(await runReconcileArtifacts(repairArgs('repair-plan')), 'request_id', 'replayed request id'),
-      ).toBe(plannedRequestId);
-      expect(
-        requiredCliString(
-          await runReconcileArtifacts([...repairArgs('repair-plan'), '--publish-operation', publishedOperation]),
-          'request_id',
-          'published request id',
-        ),
-      ).toBe(plannedRequestId);
-      await Promise.resolve(
-        expect(
-          runReconcileArtifacts([...repairArgs('repair-plan'), '--publish-operation', 'local-different-publication']),
-        ).rejects.toThrow(/repair inputs differ/),
-      );
-      await Promise.resolve(
-        expect(
-          runReconcileArtifacts([...repairArgs('repair-inspect'), '--publish-operation', '../invalid-operation']),
-        ).rejects.toThrow(/published operation identity is invalid/),
-      );
-      expect(readFileSync(path.join(f.root, plannedSidecarPath))).toEqual(frozenSidecarBytes);
-      const newSource = requiredCliObject(repairRequest, 'new_source', 'new source snapshot');
-      const oldSource = requiredCliObject(repairRequest, 'old_source', 'old source snapshot');
-      expect(requiredCliString(newSource, 'digest', 'new source digest')).not.toBe(
-        requiredCliString(oldSource, 'digest', 'old source digest'),
-      );
-      expect(databaseState(f)).toEqual(beforeRepair);
-
-      expect((await runReconcileArtifacts(repairArgs('repair-resume'))).status).toBe('repair_apply_required');
-      await Promise.resolve(
-        expect(runReconcileArtifacts(deliveryArgs('resume'))).rejects.toThrow('source correction is not applied'),
-      );
-      expect(databaseState(f)).toEqual(beforeRepair);
-    }, sourceRepairCaseTimeoutMs),
-  sourceRepairCaseTimeoutMs,
-);
-
-test(
-  'source correction withdrawal archives the exact request, accepts Source drift and confirms exact retry',
-  () =>
-    withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture(),
-        prepared = await prepareSourceCorrectionRepair(
-          { runRuntimeConfigRebind: runReconcileArtifacts },
-          fixtureContext,
-        ),
-        { f, repairArgs, changedPath, sidecarPath } = prepared,
-        sidecarBytes = readFileSync(sidecarPath),
-        request = requiredCliObject(
-          checkedRecord(
-            parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(sidecarBytes)),
-            'source correction sidecar',
-          ),
-          'request',
-          'source correction request',
-        ),
-        requestId = requiredCliString(request, 'request_id', 'source correction request id'),
-        operationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-        historyPath = path.join(
-          f.root,
-          `.agent/work/fixture-rebind/source-correction-request-history/${requestId}.json`,
-        ),
-        baseline = {
-          host: databaseState(f),
-          operation: readFileSync(operationPath),
-          receipt: readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')),
-          yaml: readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')),
-          beforeimages: readFileSync(fixtureContext.sourceBeforeimagesPath),
-          priorUpdate: readFileSync(fixtureContext.priorSystemUpdatePath),
-          fence: fence(f),
-        },
-        withdrawArgs = (expectedRequest: string) => [
-          ...repairArgs('repair-withdraw'),
-          '--expected-request',
-          expectedRequest,
-        ];
-      await Promise.resolve(
-        expect(runReconcileArtifacts(withdrawArgs(randomUUID()))).rejects.toThrow(
-          'source correction request does not bind the original fenced delivery operation',
-        ),
-      );
-      expect(readFileSync(sidecarPath)).toEqual(sidecarBytes);
-      expect(databaseState(f)).toEqual(baseline.host);
-      expect(existsSync(historyPath)).toBe(false);
-
-      f.put(
-        changedPath,
-        readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// Source changed after the request was frozen.\n',
-      );
-      const driftedSource = readFileSync(path.join(f.root, changedPath)),
-        withdrawn = await runReconcileArtifacts(withdrawArgs(requestId));
-      expect(withdrawn).toMatchObject({
-        status: 'withdrawn',
-        operation_id: 'fixture-rebind',
-        request_id: requestId,
-        history_path: `.agent/work/fixture-rebind/source-correction-request-history/${requestId}.json`,
-        writes_host_state: false,
-      });
-      expect(existsSync(sidecarPath)).toBe(false);
-      expect(readFileSync(historyPath)).toEqual(sidecarBytes);
-      expect(databaseState(f)).toEqual(baseline.host);
-      expect(readFileSync(operationPath)).toEqual(baseline.operation);
-      expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(baseline.receipt);
-      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'))).toEqual(baseline.yaml);
-      expect(readFileSync(fixtureContext.sourceBeforeimagesPath)).toEqual(baseline.beforeimages);
-      expect(readFileSync(fixtureContext.priorSystemUpdatePath)).toEqual(baseline.priorUpdate);
-      expect(fence(f)).toEqual(baseline.fence);
-      expect(readFileSync(path.join(f.root, changedPath))).toEqual(driftedSource);
-
-      expect(await runReconcileArtifacts(withdrawArgs(requestId))).toEqual(withdrawn);
-      expect(readFileSync(historyPath)).toEqual(sidecarBytes);
-      expect(databaseState(f)).toEqual(baseline.host);
-      expect(readFileSync(operationPath)).toEqual(baseline.operation);
-      expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(baseline.receipt);
-      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'))).toEqual(baseline.yaml);
-      expect(readFileSync(path.join(f.root, changedPath))).toEqual(driftedSource);
-    }, sourceRepairCaseTimeoutMs),
-  sourceRepairCaseTimeoutMs,
-);
-
-test(
-  'source correction streams inert native assets above the generic read cap and rejects size, digest and hardlink changes',
-  () =>
-    withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture();
-      const changedSourceAbsolute = path.join(fixtureContext.f.root, fixtureContext.changedPath);
-      fixtureContext.f.put(
-        fixtureContext.changedPath,
-        Buffer.concat([
-          readFileSync(changedSourceAbsolute),
-          Buffer.from('\n// retained source-beforeimage fixture ' + 'x'.repeat(1024 * 1024) + '\n'),
-        ]),
-      );
-      const largeAsset = Buffer.alloc(64 * 1024 * 1024 + 1, 0x5a),
-        native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion, largeAsset),
-        rebind = await sourceCorrectionRebindWithNative(native.runtime),
-        prepared = await prepareSourceCorrectionRepair(rebind, fixtureContext),
-        { f, repairArgs, sidecarPath } = prepared,
-        sidecar = checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'Source correction sidecar'),
-        report = sourceCorrectionExternalReport(
-          f,
-          checkedSourceCorrectionReportRequest(requiredCliObject(sidecar, 'request', 'source correction request')),
-          native,
-        ),
-        sourcePath = checkedString(report.installation_receipt.source_path, 'native source path'),
-        sourceAbsolute = path.join(f.root, sourcePath),
-        sourceDirectory = path.dirname(sourceAbsolute),
-        mismatchedPath = path
-          .relative(f.root, path.join(sourceDirectory, 'asset-mismatch.exe'))
-          .split(path.sep)
-          .join('/'),
-        linkedPath = path.relative(f.root, path.join(sourceDirectory, 'asset-hardlink.exe')).split(path.sep).join('/'),
-        mismatchedAbsolute = path.join(f.root, mismatchedPath),
-        linkedAbsolute = path.join(f.root, linkedPath),
-        shortPath = path.relative(f.root, path.join(sourceDirectory, 'asset-short.exe')).split(path.sep).join('/'),
-        reportPath = path.join(f.root, '.tmp/source-correction-report.json'),
-        applyArgs = [...repairArgs('repair-apply'), '--report', reportPath];
-      const firstLargeAssetByte = largeAsset.at(0);
-      if (firstLargeAssetByte === undefined) throw Error('Large native asset fixture is empty');
-      writeFileSync(mismatchedAbsolute, Buffer.from([firstLargeAssetByte ^ 0xff]));
-      truncateSync(mismatchedAbsolute, largeAsset.length);
-      const mismatchedStat = statSync(mismatchedAbsolute);
-      expect(mismatchedStat.isFile()).toBe(true);
-      expect(mismatchedStat.nlink).toBe(1);
-      expect(mismatchedStat.size).toBe(largeAsset.length);
-      linkSync(sourceAbsolute, linkedAbsolute);
-      f.put(shortPath, Buffer.from([1, 2, 3]));
-      const before = databaseState(f),
-        denyAssetPath = async (pathValue: string) => {
-          const candidate = structuredClone(report);
-          candidate.installation_receipt.source_path = pathValue;
-          f.put('.tmp/source-correction-report.json', json(candidate));
-          await Promise.resolve(expect(runReconcileArtifacts(applyArgs)).rejects.toThrow());
-          expect(databaseState(f)).toEqual(before);
-          expect(
-            checkedString(
-              checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-              'sidecar status',
-            ),
-          ).toBe('requested');
-        };
-      await denyAssetPath(linkedPath);
-      unlinkSync(linkedAbsolute);
-      await denyAssetPath(shortPath);
-      await denyAssetPath(mismatchedPath);
-      const custodyParent = path.dirname(fixtureContext.sourceBeforeimagesPath);
       const outside = mkdtempSync(path.join(tmpdir(), 'vida-source-custody-outside-'));
+      const localParent = path.dirname(path.join(f.root, custodyPath));
       const relocated = path.join(outside, 'retained');
-      const custodyBytes = readFileSync(fixtureContext.sourceBeforeimagesPath);
-      expect(custodyBytes.length).toBeGreaterThan(8 * 1024 * 1024);
-      f.put('.tmp/source-correction-report.json', json(report));
-      renameSync(custodyParent, relocated);
+      renameSync(localParent, relocated);
       try {
-        symlinkSync(relocated, custodyParent, process.platform === 'win32' ? 'junction' : 'dir');
-        await expectRejection(runReconcileArtifacts(applyArgs), /ENOTDIR|unsafe|link|symlink/i);
-        expect(databaseState(f)).toEqual(before);
-        expect(readFileSync(path.join(relocated, path.basename(fixtureContext.sourceBeforeimagesPath)))).toEqual(
-          custodyBytes,
-        );
+        symlinkSync(relocated, localParent, process.platform === 'win32' ? 'junction' : 'dir');
+        await expectRejection(read(), /ENOTDIR|unsafe|link|symlink/i);
+        expect(readFileSync(path.join(relocated, path.basename(custodyPath)))).toEqual(archivedBytes);
       } finally {
-        if (existsSync(custodyParent)) unlinkSync(custodyParent);
-        renameSync(relocated, custodyParent);
+        if (existsSync(localParent)) unlinkSync(localParent);
+        renameSync(relocated, localParent);
         rmSync(outside, { recursive: true });
       }
-      f.put('.tmp/source-correction-report.json', json(report));
-      expect((await runReconcileArtifacts(applyArgs)).status).toBe('applied');
+      expect((await read()).transition).toEqual(completion);
       expect(databaseState(f)).toEqual(before);
-    }, sourceRepairExtendedTimeoutMs),
-  sourceRepairExtendedTimeoutMs,
+    }, retainedAssetTimeout),
+  retainedAssetTimeout,
 );
 
 test.each([
-  ['Error', Error('injected retained source read failure')],
+  ['Error', Error('injected read failure')],
   ['undefined', undefined],
 ] as const)(
-  'source correction retained custody read preserves body and close failures (%s)',
+  'retained Source custody preserves read and close failures (%s)',
   async (_label, bodyError) => {
     await withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture();
-      const native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion);
-      const runner = await sourceCorrectionRebindWithNative(native.runtime);
-      const prepared = await prepareSourceCorrectionRepair(runner, fixtureContext);
-      const result = await runWithReadAndCloseErrors(
-        prepared.repairArgs('repair-plan'),
-        native.runtime,
-        fixtureContext.sourceBeforeimagesPath,
-        bodyError,
-      );
-      expectCloseRegression(result, bodyError);
-      const restoredRunner = await sourceCorrectionRebindWithNative(native.runtime);
-      expect(
-        checkedRecord(
-          await fixtureCall((args) => restoredRunner.runRuntimeConfigRebind(args), prepared.repairArgs('repair-plan')),
-          'Source repair plan retry',
-        ).status,
-      ).toBe('planned');
-    }, sourceRepairCaseTimeoutMs);
+      const retained = await retainedSourceCorrectionFixture();
+      const before = databaseState(retained.f);
+      const target = path.join(retained.f.root, retained.custodyPath);
+      expectCloseRegression(await runWithReadAndCloseErrors(retained, target, bodyError), bodyError);
+      expect((await retained.read()).transition).toEqual(retained.completion);
+      expect(databaseState(retained.f)).toEqual(before);
+    });
   },
-  sourceRepairCaseTimeoutMs,
+  profileIntegrationTimeout,
 );
 
 test.each([
-  ['Error', Error('injected native asset read failure')],
+  ['Error', Error('injected read failure')],
   ['undefined', undefined],
 ] as const)(
-  'source correction native asset digest preserves body and close failures (%s)',
+  'retained native asset preserves read and close failures (%s)',
   async (_label, bodyError) => {
     await withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture();
-      const native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion);
-      const runner = await sourceCorrectionRebindWithNative(native.runtime);
-      const prepared = await prepareSourceCorrectionRepair(runner, fixtureContext);
-      const sidecar = checkedRecord(
-        parseFixtureJson(readFileSync(prepared.sidecarPath, 'utf8')),
-        'Source correction sidecar',
-      );
-      const request = checkedSourceCorrectionReportRequest(
-        requiredCliObject(sidecar, 'request', 'source correction request'),
-      );
-      const report = sourceCorrectionExternalReport(prepared.f, request, native);
-      const reportPath = path.join(prepared.f.root, '.tmp/source-correction-report.json');
-      prepared.f.put('.tmp/source-correction-report.json', json(report));
-      const targetPath = path.join(
-        prepared.f.root,
-        checkedString(report.installation_receipt.source_path, 'native installation source path'),
-      );
-      const args = [...prepared.repairArgs('repair-apply'), '--report', reportPath];
-      const result = await runWithReadAndCloseErrors(args, native.runtime, targetPath, bodyError);
-      expectCloseRegression(result, bodyError);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(prepared.sidecarPath, 'utf8')), 'Source correction sidecar')
-            .status,
-          'Source correction sidecar status',
-        ),
-      ).toBe('requested');
-      const restoredRunner = await sourceCorrectionRebindWithNative(native.runtime);
-      expect(
-        checkedRecord(
-          await fixtureCall((fixtureArgs) => restoredRunner.runRuntimeConfigRebind(fixtureArgs), args),
-          'Source repair apply retry',
-        ).status,
-      ).toBe('applied');
-    }, sourceRepairCaseTimeoutMs);
+      const retained = await retainedSourceCorrectionFixture();
+      const before = databaseState(retained.f);
+      const target = path.join(retained.f.root, retained.assetPath);
+      expectCloseRegression(await runWithReadAndCloseErrors(retained, target, bodyError), bodyError);
+      expect((await retained.read()).transition).toEqual(retained.completion);
+      expect(databaseState(retained.f)).toEqual(before);
+    });
   },
-  sourceRepairCaseTimeoutMs,
+  profileIntegrationTimeout,
 );
 
-test(
-  'source repair captures a closed config transition and reads it after later owner CAS progress',
-  () =>
-    withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = Object.assign(sourceCorrectionFixture(), {
-          targetVersion: sourceCorrectionPriorVersion,
-          publicationOperationId: 'local-46c2f01d-8541-46ce-8e31-30e467799538',
-        }),
-        native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion),
-        rebind = await sourceCorrectionRebindWithNative(native.runtime),
-        { f, deliveryArgs, repairArgs, changedPath, sidecarPath } = await prepareSourceCorrectionRepair(
-          rebind,
-          fixtureContext,
-        ),
-        run = async (args: string[], options?: ReconcileOptions): Promise<CliObject> =>
-          checkedCliObject(
-            await fixtureCall(
-              (entryArgs, entryOptions) => rebind.runRuntimeConfigRebind(entryArgs, entryOptions),
-              args,
-              options,
-            ),
-            'runtime config rebind fixture',
-          ),
-        sidecar = checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'Source correction sidecar'),
-        reportPath = path.join(f.root, '.tmp/source-correction-report.json');
-      const sidecarRequest = requiredCliObject(sidecar, 'request', 'source correction request');
-      const report = sourceCorrectionExternalReport(f, checkedSourceCorrectionReportRequest(sidecarRequest), native),
-        staleVersionReport = structuredClone(report);
-      staleVersionReport.build_manifest.version = '0.0.0';
-      f.put('.tmp/source-correction-report.json', json(staleVersionReport));
-      const applyArgs = [...repairArgs('repair-apply'), '--report', reportPath],
-        beforeApply = databaseState(f),
-        reusedOperationIdReport = structuredClone(report);
-      reusedOperationIdReport.publish_operation_id = requiredCliString(
-        sidecarRequest,
-        'operation_id',
-        'source correction operation id',
-      );
-      f.put('.tmp/source-correction-report.json', json(reusedOperationIdReport));
-      await Promise.resolve(
-        expect(run(applyArgs)).rejects.toThrow(
-          'source correction report does not bind the current package-native build and CI result',
-        ),
-      );
-      expect(databaseState(f)).toEqual(beforeApply);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-          'sidecar status',
-        ),
-      ).toBe('requested');
-      f.put('.tmp/source-correction-report.json', json(staleVersionReport));
-      await Promise.resolve(
-        expect(run(applyArgs)).rejects.toThrow(
-          'source correction report does not bind the current package-native build and CI result',
-        ),
-      );
-      expect(databaseState(f)).toEqual(beforeApply);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-          'sidecar status',
-        ),
-      ).toBe('requested');
-      for (const field of ['run_id', 'artifact_id'] as const) {
-        const staleCIReport = structuredClone(report);
-        staleCIReport.ci_delivery[field] = requiredCliString(
-          requiredCliObject(sidecarRequest, 'prior_system_update', 'prior system update'),
-          field,
-          `prior system update ${field}`,
-        );
-        if (field === 'run_id') staleCIReport.ci_delivery.result.run_id = staleCIReport.ci_delivery.run_id;
-        f.put('.tmp/source-correction-report.json', json(staleCIReport));
-        await Promise.resolve(
-          expect(run(applyArgs)).rejects.toThrow(
-            'source correction report does not bind the current package-native build and CI result',
-          ),
-        );
-        expect(databaseState(f)).toEqual(beforeApply);
-      }
-      f.put('.tmp/source-correction-report.json', json(report));
-      await Promise.resolve(
-        expect(
-          run(applyArgs, {
-            onPhase: (phase) => {
-              if (phase === 'applied') throw new Error('lost repair apply acknowledgement');
-            },
-          }),
-        ).rejects.toThrow('lost repair apply acknowledgement'),
-      );
-      expect(databaseState(f)).toEqual(beforeApply);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-          'sidecar status',
-        ),
-      ).toBe('applied');
-      expect((await run(applyArgs)).status).toBe('applied');
-      expect((await run(repairArgs('repair-resume'))).status).toBe('applied');
-      expect(
-        checkedRecord(
-          parseFixtureJson(
-            readFileSync(
-              path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-              'utf8',
-            ),
-          ),
-          'fenced delivery operation',
-        ),
-      ).toMatchObject({ revision: 2, phase: 'fenced', maintenance_released: false });
-      const heldFence = fence(f),
-        fencedOperation = checkedRecord(
-          parseFixtureJson(
-            readFileSync(
-              path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-              'utf8',
-            ),
-          ),
-          'fenced delivery operation',
-        ),
-        plan = requiredCliObject(fencedOperation, 'plan', 'fenced delivery plan');
-      expect(heldFence?.status).toBe('held');
-      const projectIds = checkedStringArray(plan.project_ids, 'fenced delivery project ids'),
-        planOperationId = requiredCliString(plan, 'operation_id', 'fenced operation id'),
-        planDigest = requiredCliString(fencedOperation, 'plan_digest', 'fenced operation plan digest'),
-        selectorDigest = requiredCliString(plan, 'selector_digest', 'fenced selector digest'),
-        stateDigest = requiredCliString(plan, 'state_digest', 'fenced state digest'),
-        baselineReceipt = requiredCliString(plan, 'baseline_receipt', 'fenced baseline receipt'),
-        targetConfigDigest = requiredCliString(plan, 'target_config_digest', 'fenced target config digest'),
-        bundleDigest = requiredCliString(plan, 'bundle_digest', 'fenced bundle digest');
-      expect(heldFence?.binding).toEqual({
-        schema: 'MaintenanceFenceBinding/v1',
-        project_ids: projectIds,
-        operation_id: planOperationId,
-        manifest_digest: planDigest,
-        request_digest: planDigest,
-        bindings_digest: canonicalJsonDigest({ selector: selectorDigest, state: stateDigest }),
-        closure_digest: canonicalJsonDigest({ old_receipt: baselineReceipt, target: targetConfigDigest }),
-        bundle_digest: bundleDigest,
-      });
+testProfile('closed Source transition denies changed beforeimage bytes under a valid outer digest', async () => {
+  const retained = await retainedSourceCorrectionFixture();
+  const { f, archived, archivedBytes, custodyPath, request, read, writeSidecar } = retained;
+  const before = databaseState(f);
+  const first = requiredElement(archived.beforeimages, 0, 'retained Source beforeimage');
+  const firstBytes = Buffer.from(first.bytes_base64, 'base64');
+  firstBytes[0] = (firstBytes[0] ?? 0) ^ 1;
+  const drifted = Buffer.from(
+    json({
+      ...archived,
+      beforeimages: [{ ...first, bytes_base64: firstBytes.toString('base64') }, ...archived.beforeimages.slice(1)],
+    }),
+  );
+  f.put(custodyPath, drifted);
+  request.source_beforeimages.bytes = drifted.length;
+  request.source_beforeimages.sha256 = sha(drifted);
+  writeSidecar();
+  await expectRejection(read(), /retained source beforeimage bytes differ/);
+  f.put(custodyPath, archivedBytes);
+  request.source_beforeimages.bytes = archivedBytes.length;
+  request.source_beforeimages.sha256 = sha(archivedBytes);
+  const restored = writeSidecar();
+  expect((await read()).transition).toEqual(restored);
+  expect(databaseState(f)).toEqual(before);
+});
 
-      await Promise.resolve(
-        expect(
-          run(deliveryArgs('resume'), {
-            onPhase: (phase: string) => {
-              if (phase === 'transition_captured') throw new Error('lost transition acknowledgement');
-            },
-          }),
-        ).rejects.toThrow('lost transition acknowledgement'),
-      );
-      const completedOperation = checkedRecord(
-          parseFixtureJson(
-            readFileSync(
-              path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-              'utf8',
-            ),
-          ),
-          'completed delivery operation',
-        ),
-        completedSidecar = checkedRecord(
-          parseFixtureJson(readFileSync(sidecarPath, 'utf8')),
-          'completed source correction sidecar',
-        ),
-        completedReceiptBytes = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
-      expect(completedOperation).toMatchObject({ revision: 4, phase: 'applied', maintenance_released: true });
-      expect(completedSidecar).toMatchObject({ status: 'applied', revision: 3 });
-      expect(checkedRecord(completedSidecar.completion, 'completed sidecar transition')).toMatchObject({
-        schema: 'RuntimeConfigDeliveryTransition/v1',
-        operation_sha256: sha(
-          readFileSync(path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json')),
-        ),
-        receipt_sha256: sha(completedReceiptBytes),
-        runtime_accepted: false,
-      });
-      const appliedSidecarBytes = readFileSync(sidecarPath),
-        beforeAppliedWithdrawal = databaseState(f),
-        appliedHistoryPath = path.join(
-          f.root,
-          `.agent/work/fixture-rebind/source-correction-request-history/${requiredCliString(requiredCliObject(completedSidecar, 'request', 'completed source correction request'), 'request_id', 'completed request id')}.json`,
-        );
-      await Promise.resolve(
-        expect(
-          run([
-            ...repairArgs('repair-withdraw'),
-            '--expected-request',
-            requiredCliString(
-              requiredCliObject(completedSidecar, 'request', 'completed source correction request'),
-              'request_id',
-              'completed request id',
-            ),
-          ]),
-        ).rejects.toThrow('only an unapplied source correction request can be withdrawn'),
-      );
-      expect(readFileSync(sidecarPath)).toEqual(appliedSidecarBytes);
-      expect(existsSync(appliedHistoryPath)).toBe(false);
-      expect(databaseState(f)).toEqual(beforeAppliedWithdrawal);
-      const initialProof = await run(repairArgs('repair-transition'));
-      expect(requiredCliString(initialProof, 'status', 'transition status')).toBe('closed_config_transition_proven');
-      expect(requiredCliString(initialProof, 'baseline_config_digest', 'transition baseline digest')).toBe(
-        requiredCliString(plan, 'old_config_digest', 'baseline config digest'),
-      );
-      expect(checkedBoolean(initialProof.caller_owner_cas_required, 'caller owner CAS required')).toBe(true);
-      expect(checkedBoolean(initialProof.runtime_accepted, 'transition runtime acceptance')).toBe(false);
-      expect(checkedBoolean(initialProof.writes_host_state, 'transition Host write flag')).toBe(false);
+testProfile('closed Source transition survives later Host progress and denies changed receipt and Source', async () => {
+  const {
+    f,
+    read,
+    completion,
+    changedPath,
+    completedReceipt,
+    receiptPath,
+    operationPath,
+    sidecarPath,
+    report,
+    request,
+    writeSidecar,
+  } = await retainedSourceCorrectionFixture();
+  const before = databaseState(f);
+  const operation = readFileSync(path.join(f.root, operationPath));
+  const sidecar = readFileSync(path.join(f.root, sidecarPath));
+  seedState(f);
+  const after = databaseState(f);
+  expect(after.agent_host_state).not.toEqual(before.agent_host_state);
+  expect((await read()).transition).toEqual(completion);
 
-      withDatabase(f, (db) => {
-        const store = new HostStateStore(db, f.workspace),
-          before = store.readHostStateSnapshot(fixtureContext.request.identity);
-        store.compareAndSwapHostState(advanceFixtureHostSnapshot(before));
-      });
-      const afterFreshOwnerCas = await run(repairArgs('repair-transition'));
-      expect(requiredCliString(afterFreshOwnerCas, 'transition_digest', 'fresh transition digest')).toBe(
-        requiredCliString(initialProof, 'transition_digest', 'initial transition digest'),
-      );
+  const retainedReport = structuredClone(report);
+  for (const change of [
+    () => {
+      report.publish_operation_id = request.operation_id;
+    },
+    () => {
+      report.build_manifest.version = '0.0.0';
+    },
+    () => {
+      report.ci_delivery.artifact_id = request.prior_system_update.artifact_id;
+    },
+  ]) {
+    change();
+    writeSidecar();
+    await expectRejection(read(), /report does not bind the current package-native build and CI result/);
+    Object.assign(report, structuredClone(retainedReport));
+  }
+  f.put(sidecarPath, sidecar);
 
-      f.put(
-        '.agent/runtime-initialization.v1.json',
-        json({
-          ...checkedFixtureInitializationReceipt(
-            f,
-            new TextDecoder('utf-8', { fatal: true }).decode(completedReceiptBytes),
-          ),
-          config_digest: sha(Buffer.from('foreign postimage')),
-        }),
-      );
-      await Promise.resolve(
-        expect(run(repairArgs('repair-transition'))).rejects.toThrow('closed source delivery configuration'),
-      );
-      f.put('.agent/runtime-initialization.v1.json', completedReceiptBytes);
-      f.put(changedPath, readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// post-delivery Source drift\n');
-      await Promise.resolve(
-        expect(run(repairArgs('repair-transition'))).rejects.toThrow('closed source delivery current Source differs'),
-      );
-    }, sourceRepairExtendedTimeoutMs),
-  sourceRepairExtendedTimeoutMs,
-);
+  f.put(receiptPath, json({ ...f.receipt, config_digest: sha('foreign postimage') }));
+  await expectRejection(read(), /closed source delivery configuration/);
+  f.put(receiptPath, completedReceipt);
+  const sourceBytes = readFileSync(path.join(f.root, changedPath));
+  f.put(changedPath, Buffer.concat([sourceBytes, Buffer.from('\n// post-delivery drift\n')]));
+  await expectRejection(read(), /closed source delivery current Source differs/);
+  f.put(changedPath, sourceBytes);
+  expect((await read()).transition).toEqual(completion);
+  expect(readFileSync(path.join(f.root, operationPath))).toEqual(operation);
+  expect(readFileSync(path.join(f.root, sidecarPath))).toEqual(sidecar);
+  expect(databaseState(f)).toEqual(after);
+});
 
 testProfile('profile configure CLI plans without changing Host, YAML or receipt and applies once', async () => {
   const f = fixture();

@@ -4,9 +4,8 @@ import {
   inspectCliHostWorkspaceDatabase,
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
-import { reconcileCliContracts, reconcileExpectedOptions } from './reconcile-cli-contracts.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, lstatSync } from 'node:fs';
+import { closeSync, fstatSync, readFileSync, readSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
@@ -40,7 +39,7 @@ import { readAdmittedSessionIntake } from '../src/orchestration/admitted-session
 import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-identity.ts';
 import workSchema from '../schemas/work-state.v1.schema.json' with { type: 'json' };
 import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
-import { compareScopedSourceSnapshots, snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import {
   parseSessionBridgeRequest,
   sessionBridgeRunId,
@@ -117,20 +116,6 @@ type RebindHistoricalTerminalCaptureRequest = {
   expected_maintenance_generation: number;
   body_base64: string;
   provenance: unknown;
-};
-type SourceCorrectionFlag =
-  | '--kind'
-  | '--mode'
-  | '--project-root'
-  | '--repair-id'
-  | '--source-beforeimages'
-  | '--authorized-paths'
-  | '--prior-system-update'
-  | '--publish-operation'
-  | '--report'
-  | '--expected-request';
-type ParsedSourceCorrectionArguments = Partial<Record<SourceCorrectionFlag, string>> & {
-  authorized_changed_paths?: readonly string[];
 };
 type RebindMastraSessionLedgerState =
   import('../src/orchestration/persistent-session-handoff.js').MastraSessionLedgerState;
@@ -321,13 +306,6 @@ type FrozenPriorSystemUpdateBinding = {
   runtime_accepted: false;
   developer_unblocked: false;
 };
-type FrozenSourceCorrectionRequestView = {
-  request_id: string;
-  publish_operation_id: string;
-  source_beforeimages: FrozenSourceBeforeimageBinding;
-  prior_system_update: FrozenPriorSystemUpdateBinding;
-  authorized_changed_paths: readonly string[];
-};
 type SourceCorrectionOperationView = {
   schema: 'SourceDeliveryConfigRebindOperation/v1';
   revision: number;
@@ -368,42 +346,6 @@ type RebindOperationView = {
     repository_root: string;
   };
 };
-type SourceCorrectionRequestCommon = {
-  access: RebindSafeRepositoryAccess;
-  root: string;
-  config: RebindAgentRuntimeConfig;
-  db: RebindDatabase;
-  id: string;
-  operationPath: string;
-  operationBytes: Uint8Array;
-  operation: SourceCorrectionOperationView;
-  authorizedPaths?: readonly string[] | undefined;
-  publishOperationId?: string | undefined;
-  allowForwardReceipt?: boolean | undefined;
-};
-type SourceCorrectionRequestInput = SourceCorrectionRequestCommon &
-  (
-    | { readonly beforeimagePath: string; readonly priorSystemUpdatePath: string; readonly frozenRequest?: undefined }
-    | {
-        readonly beforeimagePath?: never;
-        readonly priorSystemUpdatePath?: never;
-        readonly frozenRequest: FrozenSourceCorrectionRequestView;
-      }
-  );
-type SourceBeforeimageBindingInput = {
-  readonly access: RebindSafeRepositoryAccess;
-  readonly root: string;
-  readonly operationId: string;
-  readonly operationPath: string;
-  readonly operationBytes: Uint8Array;
-} & (
-  | { readonly beforeimagePath: string; readonly frozen?: undefined }
-  | { readonly beforeimagePath?: never; readonly frozen: FrozenSourceBeforeimageBinding }
-);
-type PriorSystemUpdateBindingInput = { readonly access: RebindSafeRepositoryAccess; readonly root: string } & (
-  | { readonly priorSystemUpdatePath: string; readonly frozen?: undefined }
-  | { readonly priorSystemUpdatePath?: never; readonly frozen: FrozenPriorSystemUpdateBinding }
-);
 type SourceCorrectionOriginalOperation = {
   readonly path: string;
   readonly sha256: string;
@@ -571,60 +513,17 @@ type SourceCorrectionArtifactView = {
   readonly digest: string;
 };
 type RebindConfigBytesReader = Pick<RebindSafeRepositoryAccess, 'readBytes'>;
-type PriorSystemUpdateReceipt = {
-  readonly status: string;
-  readonly operation_id: string;
-  readonly version: string;
-  readonly entry: string;
-  readonly run_id: string;
-  readonly artifact_id: string;
-  readonly installed_bytes: number;
-  readonly prior_bytes: number;
-  readonly delta_bytes: number;
-  readonly configuration_inspection: string;
-  readonly tests_invoked: false;
-  readonly reinstallation: false;
-  readonly runtime_accepted: false;
-  readonly developer_unblocked: false;
-};
-type SourceCorrectionCurrentRequestInput = {
+type ClosedSourceDeliveryInput = {
   readonly access: RebindSafeRepositoryAccess;
   readonly root: string;
-  readonly config: RebindAgentRuntimeConfig;
-  readonly db: RebindDatabase;
   readonly operationPath: string;
   readonly operationBytes: Uint8Array;
   readonly operation: SourceCorrectionOperationView;
-  readonly request: SourceCorrectionRequestView;
-  readonly allowForwardReceipt?: boolean;
-};
-type SourceCorrectionWithdrawalInput = Omit<SourceCorrectionCurrentRequestInput, 'request'> & {
-  readonly artifact: SourceCorrectionArtifactView;
-  readonly expectedRequest: string;
-};
-type SourceCorrectionBridgeInput = Omit<SourceCorrectionCurrentRequestInput, 'request' | 'operation'> & {
-  readonly operation: RebindOperationView | SourceCorrectionOperationView;
-  readonly artifact: SourceCorrectionArtifactView;
-};
-type ClosedSourceDeliveryInput = Omit<
-  SourceCorrectionCurrentRequestInput,
-  'request' | 'operation' | 'config' | 'db'
-> & {
-  readonly operation: RebindOperationView | SourceCorrectionOperationView;
   readonly artifact: SourceCorrectionArtifactView;
   readonly store: RebindHostStateStore;
 };
 type ClosedSourceDeliveryTransition = { readonly completion: unknown; readonly baseline_config_digest: string };
-type CorrectionRequestForInputs = {
-  readonly values: ParsedSourceCorrectionArguments;
-  readonly access: RebindSafeRepositoryAccess;
-  readonly root: string;
-  readonly config: RebindAgentRuntimeConfig;
-  readonly db: RebindDatabase;
-  readonly operationPath: string;
-  readonly stored: { readonly bytes: Buffer; readonly value: SourceCorrectionOperationView };
-  readonly frozenRequest?: SourceCorrectionRequestView;
-};
+
 type RebindRunOptions = { readonly onPhase?: ((phase: string) => void) | undefined };
 export type ConfigureProfileRebindRequest = {
   readonly projectRoot: string;
@@ -769,11 +668,6 @@ const operationDigest = (operation: { readonly schema: string; readonly plan: un
       : operation.plan,
   );
 const validateReadonlyOwner = ajv.compile(workSchema);
-
-function requireRebindPath(value: unknown, label: string): string {
-  requireRebind(typeof value === 'string' && value.length > 0, `${label} path is required without a frozen binding`);
-  return value;
-}
 
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
@@ -1187,57 +1081,6 @@ function originalContextEntryPair(
     selected = expected[index];
   requireRebind(entry !== undefined && selected !== undefined, 'original configured context entry is missing');
   return { entry, selected };
-}
-
-function parseRuntimeRebindArgument(key: unknown, value: unknown, values: Record<string, string>): [string, string] {
-  requireRebind(
-    typeof key === 'string' &&
-      key.startsWith('--') &&
-      typeof value === 'string' &&
-      value.length > 0 &&
-      !Object.hasOwn(values, key),
-    'invalid arguments',
-  );
-  return [key, value];
-}
-
-function validRuntimeRebindArguments(
-  values: Record<string, string>,
-  keys: string[],
-  kind: string,
-  mode: string,
-  projectRoot: string,
-  repairId: string,
-) {
-  const contract = reconcileCliContracts[kind];
-  return (
-    Object.keys(values).sort().join('|') === keys.sort().join('|') &&
-    contract !== undefined &&
-    ['runtime-config', 'runtime-config-delivery'].includes(kind) &&
-    contract.modes.includes(mode) &&
-    path.isAbsolute(projectRoot) &&
-    path.resolve(projectRoot) === projectRoot &&
-    identifier.test(repairId)
-  );
-}
-
-function parse(args: readonly string[]): Record<string, string> {
-  requireRebind(args.length % 2 === 0, 'arguments must be paired');
-  const values: Record<string, string> = {};
-  for (let i = 0; i < args.length; i += 2) {
-    const [key, value] = parseRuntimeRebindArgument(args[i], args[i + 1], values);
-    values[key] = value;
-  }
-  const mode = values['--mode'] ?? '',
-    kind = values['--kind'] ?? '',
-    projectRoot = values['--project-root'] ?? '',
-    repairId = values['--repair-id'] ?? '';
-  const keys = reconcileExpectedOptions(kind, mode, values) ?? [];
-  requireRebind(
-    validRuntimeRebindArguments(values, keys, kind, mode, projectRoot, repairId),
-    'mode, root, identity or argument set invalid',
-  );
-  return values;
 }
 
 function captureInitializationReceiptSchema() {
@@ -3213,21 +3056,18 @@ function runtimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentR
 }
 
 function frozenPlan(
-  values: Record<string, string>,
-  root: string,
+  request: Extract<ConfigureProfileRebindRequest, { mode: 'plan' }>,
   config: RebindAgentRuntimeConfig,
   access: RebindSafeRepositoryAccess,
   db: RebindDatabase,
-  profileChange = false,
 ) {
-  const delivery = values['--kind'] === 'runtime-config-delivery';
-  const baselinePath = delivery ? requireRebindPath(values['--baseline-config'], 'baseline config') : configPath;
-  const reader = profileChange
-    ? boundedProfileYaml(access, capturedRuntimeConfigurationBinding(config).source_digest)
-    : access;
+  const root = request.projectRoot;
+  const delivery = request.baselinePath !== undefined;
+  const baselinePath = request.baselinePath ?? configPath;
+  const reader = boundedProfileYaml(access, capturedRuntimeConfigurationBinding(config).source_digest);
   const baselineBytes = reader.readBytes(baselinePath, 'local accepted baseline YAML');
   const baselineYaml = baselineBytes.toString('utf8');
-  if (profileChange && !delivery)
+  if (!delivery)
     requireRebind(
       Buffer.from(baselineYaml, 'utf8').equals(baselineBytes),
       'profile baseline YAML is not canonical UTF-8',
@@ -3236,7 +3076,6 @@ function frozenPlan(
   if (delivery) {
     sameIdentity(root, config, receipt.value);
     config = validateRuntimeConfigRepairTargetBytes(baselineBytes, root);
-    requireRebind(values['--target-config'] === configPath, 'delivery target must be the current root YAML');
   }
   const projects = sameIdentity(root, config, receipt.value);
   const baselineConfigDigest = runtimeConfigDigest(config);
@@ -3244,21 +3083,15 @@ function frozenPlan(
     receipt.value.config_digest === baselineConfigDigest,
     'plan requires unchanged baseline YAML and receipt',
   );
-  const binding = runtimeBinding(access, config, profileChange);
-  const target = targetConfig(
-    reader,
-    root,
-    config,
-    requireRebindPath(values['--target-config'], 'target config'),
-    profileChange,
-  );
+  const binding = runtimeBinding(access, config, true);
+  const target = targetConfig(reader, root, config, request.targetPath, true);
   const schemaDigest = receipt.schema.digest;
   requireRebind(receipt.value.schema_sha256 === schemaDigest, 'baseline initialization schema differs');
   const plan = {
-    operation_id: values['--repair-id'],
-    actor: values['--actor'],
-    instruction_ref: values['--instruction-ref'],
-    created_at: values['--timestamp'],
+    operation_id: request.operationId,
+    actor: request.actor,
+    instruction_ref: request.instructionRef,
+    created_at: new Date().toISOString(),
     repository_root: root,
     repository_id: config.repository.repository_id,
     project_ids: projects,
@@ -3412,7 +3245,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
   };
 }
 
-function readExternalBytes(file: string, maximum: number, label: string, root?: string): Buffer {
+function readRootBoundBytes(file: string, maximum: number, label: string, root: string): Buffer {
   requireRebind(
     typeof file === 'string' &&
       file.length > 0 &&
@@ -3422,21 +3255,17 @@ function readExternalBytes(file: string, maximum: number, label: string, root?: 
       !hasNulOrLineBreak(file),
     `${label} path invalid`,
   );
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  const opened =
-    root === undefined
-      ? undefined
-      : openRootFileSync({
-          absolutePath: file,
-          rootPath: root,
-          boundaryLabel: label,
-          maxBytes: maximum,
-          rejectHardlinks: true,
-          rejectSymlinks: true,
-          allowedType: 'file',
-        });
-  if (opened !== undefined) requireRebind(opened.ok, `${label} is not a safe root-bound file`);
-  const fd = opened === undefined ? openSync(file, flags) : opened.fd;
+  const opened = openRootFileSync({
+    absolutePath: file,
+    rootPath: root,
+    boundaryLabel: label,
+    maxBytes: maximum,
+    rejectHardlinks: true,
+    rejectSymlinks: true,
+    allowedType: 'file',
+  });
+  requireRebind(opened.ok, `${label} is not a safe root-bound file`);
+  const fd = opened.fd;
   let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
   try {
     const before = fstatSync(fd, { bigint: true }),
@@ -3451,7 +3280,7 @@ function readExternalBytes(file: string, maximum: number, label: string, root?: 
         before.ino === namedBefore.ino &&
         before.size === namedBefore.size &&
         before.size <= BigInt(maximum) &&
-        (opened === undefined || sameFileIdentity(opened, before)),
+        sameFileIdentity(opened, before),
       `${label} is not a bounded regular file`,
     );
     const bytes = Buffer.alloc(Number(before.size));
@@ -3488,19 +3317,6 @@ function readExternalBytes(file: string, maximum: number, label: string, root?: 
   } finally {
     finishWorkspaceDatabaseClose(fd, outcome, closeSync, `${label} read and descriptor close failed`);
   }
-}
-
-function parseExternalJson(file: string, maximum: number, label: string): unknown {
-  try {
-    return parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(readExternalBytes(file, maximum, label)));
-  } catch (error) {
-    requireRebind(false, externalJsonFailureMessage(label, error));
-  }
-}
-
-function externalJsonFailureMessage(label: string, error: unknown): string {
-  const detail = error instanceof Error ? error.message : String(error);
-  return `${label} is not bounded UTF-8 JSON: ${detail}`;
 }
 
 function validSourceSnapshot(value: unknown): RebindScopedSourceSnapshot {
@@ -3604,8 +3420,6 @@ function sourceBeforeimageSnapshot(
       value.beforeimages.length === recorded.entries.length,
     'retained source custody inventory differs',
   );
-  /** @type {Map<string, Buffer>} */
-  const beforeimages = new Map<string, Buffer>();
   let total = 0;
   for (let index = 0; index < recorded.entries.length; index += 1) {
     const entry = recorded.entries[index],
@@ -3627,61 +3441,8 @@ function sourceBeforeimageSnapshot(
     );
     total += bytes.length;
     requireRebind(total <= 64 * 1024 * 1024, 'retained source beforeimages exceed the source bound');
-    beforeimages.set(entry.path, bytes);
   }
-  const recomputed = snapshotDeclaredSources(
-    {
-      fileExists: (relative) => beforeimages.has(relative),
-      readBytes: (relative) => {
-        const bytes = beforeimages.get(relative);
-        requireRebind(bytes !== undefined, 'retained source beforeimage is missing');
-        return bytes;
-      },
-    },
-    recorded.entries.map((entry) => entry.path),
-  );
-  requireRebind(recomputed.digest === recorded.digest, 'retained source snapshot does not match its beforeimages');
-  return recomputed;
-}
-
-function sourceSnapshotChanges(before: RebindScopedSourceSnapshot, after: RebindScopedSourceSnapshot) {
-  const beforeEntries = new Map(before.entries.map((entry) => [entry.path, entry])),
-    afterEntries = new Map(after.entries.map((entry) => [entry.path, entry])),
-    paths = [...new Set([...beforeEntries.keys(), ...afterEntries.keys()])].sort();
-  const normalize = (
-    entries: Map<string, RebindScopedSourceSnapshot['entries'][number]>,
-  ): RebindScopedSourceSnapshot => {
-    const projected: RebindScopedSourceSnapshot['entries'][number][] = paths.map(
-        (relative) => entries.get(relative) ?? { path: relative, exists: false, bytes: null, sha256: null },
-      ),
-      body = { schema: 'ScopedSourceSnapshot/v1' as const, entries: projected };
-    return { ...body, digest: canonicalJsonDigest(body) };
-  };
-  return compareScopedSourceSnapshots(normalize(beforeEntries), normalize(afterEntries));
-}
-
-function canonicalChangedPaths(value: unknown): readonly string[] {
-  requireRebind(Array.isArray(value) && value.length > 0 && value.length <= 64, 'authorized source path set invalid');
-  requireRebind(isStringArray(value), 'authorized source paths must be text');
-  const result = [...value].sort();
-  requireRebind(
-    result.length === new Set(result).size && result.every((relative) => isCanonicalAuthorizedSourcePath(relative)),
-    'authorized source paths must be canonical package paths',
-  );
-  return result;
-}
-
-function isCanonicalAuthorizedSourcePath(relative: string): boolean {
-  return (
-    relative.length > 0 &&
-    relative.length <= 512 &&
-    relative.startsWith('packages/agent/') &&
-    !relative.includes('\\') &&
-    !relative.startsWith('/') &&
-    !/^[A-Za-z]:/.test(relative) &&
-    !hasControlCharacter(relative) &&
-    relative.split('/').every((part) => part && part !== '.' && part !== '..')
-  );
+  return recorded;
 }
 
 export function currentNativeSelfAttestation() {
@@ -4020,146 +3781,19 @@ function assertSourceCorrectionArtifact(value: unknown): asserts value is Source
   requireRebind(validateSourceCorrection(value), 'source correction sidecar schema invalid');
 }
 
-function isAppliedSourceCorrectionArtifact(
-  value: unknown,
-): value is SourceCorrectionArtifactView & { readonly status: 'applied'; readonly report: SourceCorrectionReportView } {
-  return validateSourceCorrection(value) && value.status === 'applied' && value.report !== undefined;
-}
-
-function assertAppliedSourceCorrectionArtifact(value: unknown): asserts value is SourceCorrectionArtifactView & {
+function assertAppliedSourceCorrectionArtifact(
+  value: SourceCorrectionArtifactView,
+): asserts value is SourceCorrectionArtifactView & {
   readonly status: 'applied';
   readonly report: SourceCorrectionReportView;
 } {
-  requireRebind(isAppliedSourceCorrectionArtifact(value), 'source correction is not applied');
-}
-
-/** @type {ReadonlySet<string>} */
-const sourceCorrectionFlags = new Set([
-  '--kind',
-  '--mode',
-  '--project-root',
-  '--repair-id',
-  '--source-beforeimages',
-  '--authorized-paths',
-  '--prior-system-update',
-  '--publish-operation',
-  '--report',
-  '--expected-request',
-]);
-
-function isSourceCorrectionFlag(value: unknown): value is SourceCorrectionFlag {
-  return typeof value === 'string' && sourceCorrectionFlags.has(value);
-}
-
-function parseSourceCorrectionArgs(args: readonly string[]): ParsedSourceCorrectionArguments {
-  requireRebind(args.length % 2 === 0, 'source correction arguments must be paired');
-  const values: ParsedSourceCorrectionArguments = {};
-  for (let index = 0; index < args.length; index += 2) {
-    const key = args[index],
-      value = args[index + 1];
-    if (!isSourceCorrectionFlag(key) || value === undefined) {
-      requireRebind(false, 'source correction arguments invalid');
-    }
-    requireRebind(
-      key.startsWith('--') && value.length > 0 && !Object.hasOwn(values, key),
-      'source correction arguments invalid',
-    );
-    values[key] = value;
-  }
-  const mode = values['--mode'] ?? '';
-  const planning = ['repair-inspect', 'repair-plan'].includes(mode);
-  const projectRoot = requiredSourceArgument(values, '--project-root');
-  const repairId = requiredSourceArgument(values, '--repair-id');
-  const optionValues: Record<string, string> = {};
-  for (const [key, value] of Object.entries(values)) {
-    if (typeof value === 'string') optionValues[key] = value;
-  }
-  const expected = reconcileExpectedOptions('runtime-config-delivery', mode, optionValues) ?? [];
-  requireRebind(
-    Object.keys(values).sort().join('|') === expected.sort().join('|') &&
-      values['--kind'] === 'runtime-config-delivery' &&
-      ['repair-inspect', 'repair-plan', 'repair-apply', 'repair-resume', 'repair-withdraw'].includes(mode) &&
-      path.isAbsolute(projectRoot) &&
-      path.resolve(projectRoot) === projectRoot &&
-      identifier.test(repairId) &&
-      (mode !== 'repair-withdraw' ||
-        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-          values['--expected-request'] ?? '',
-        )) &&
-      (planning
-        ? (['--source-beforeimages', '--prior-system-update'] as const).every(
-            (key) =>
-              path.isAbsolute(requiredSourceArgument(values, key)) &&
-              path.resolve(requiredSourceArgument(values, key)) === requiredSourceArgument(values, key),
-          )
-        : mode === 'repair-apply'
-          ? path.isAbsolute(requiredSourceArgument(values, '--report')) &&
-            path.resolve(requiredSourceArgument(values, '--report')) === requiredSourceArgument(values, '--report')
-          : true),
-    'source correction mode, root, identity or argument set invalid',
-  );
-  let authorizedPaths: unknown = [];
-  if (planning) {
-    const authorizedPathsJson = requiredSourceArgument(values, '--authorized-paths');
-    requireRebind(
-      values['--publish-operation'] === undefined ||
-        identifier.test(requiredSourceArgument(values, '--publish-operation')),
-      'published operation identity is invalid',
-    );
-    try {
-      authorizedPaths = parseJsonUnknown(authorizedPathsJson);
-    } catch {
-      requireRebind(false, 'authorized source path set is not JSON');
-    }
-    values.authorized_changed_paths = canonicalChangedPaths(authorizedPaths);
-    requireRebind(
-      path.resolve(requiredSourceArgument(values, '--source-beforeimages')) ===
-        requiredSourceArgument(values, '--source-beforeimages') &&
-        !hasNulOrLineBreak(requiredSourceArgument(values, '--source-beforeimages')) &&
-        !hasNulOrLineBreak(requiredSourceArgument(values, '--prior-system-update')) &&
-        Buffer.byteLength(requiredSourceArgument(values, '--authorized-paths'), 'utf8') <= 32768,
-      'retained source custody or prior update path invalid',
-    );
-  } else if (mode === 'repair-apply') {
-    requireRebind(
-      path.resolve(requiredSourceArgument(values, '--report')) === requiredSourceArgument(values, '--report') &&
-        !hasNulOrLineBreak(requiredSourceArgument(values, '--report')),
-      'source correction report path invalid',
-    );
-  }
-  return values;
-}
-
-function requiredSourceArgument(values: ParsedSourceCorrectionArguments, key: SourceCorrectionFlag): string {
-  const value = values[key];
-  requireRebind(typeof value === 'string', `source correction argument ${key} is required`);
-  return value;
-}
-
-function projectRelativeExternalPath(root: string, absolutePath: string, label: string): string {
-  requireRebind(
-    typeof absolutePath === 'string' &&
-      path.isAbsolute(absolutePath) &&
-      path.resolve(absolutePath) === absolutePath &&
-      !hasNulOrLineBreak(absolutePath),
-    `${label} path invalid`,
-  );
-  const relative = path.relative(root, absolutePath).split(path.sep).join('/');
-  requireRebind(
-    relative.length > 0 &&
-      relative !== '..' &&
-      !relative.startsWith('../') &&
-      !path.isAbsolute(relative) &&
-      relative.split('/').every((part) => part && part !== '.' && part !== '..'),
-    `${label} must remain inside the project root`,
-  );
-  return relative;
+  requireRebind(value.status === 'applied' && value.report !== undefined, 'source correction is not applied');
 }
 
 function readRetainedSourceCustody(access: RebindSafeRepositoryAccess, relative: string): Buffer {
   const label = 'retained source custody';
   return access.withExclusiveLock(relative, label, () =>
-    readExternalBytes(
+    readRootBoundBytes(
       path.join(access.repository_root, relative),
       sourceCustodyByteLimit,
       label,
@@ -4168,501 +3802,10 @@ function readRetainedSourceCustody(access: RebindSafeRepositoryAccess, relative:
   );
 }
 
-function sourceBeforeimageBinding({
-  access,
-  root,
-  beforeimagePath,
-  operationId,
-  operationPath,
-  operationBytes,
-  frozen,
-}: SourceBeforeimageBindingInput): {
-  readonly snapshot: RebindScopedSourceSnapshot;
-  readonly binding: FrozenSourceBeforeimageBinding;
-} {
-  const relative = frozen
-    ? frozen.path
-    : projectRelativeExternalPath(
-        root,
-        requireRebindPath(beforeimagePath, 'retained source custody'),
-        'retained source custody',
-      );
-  requireRebind(
-    typeof relative === 'string' &&
-      !relative.includes('\\') &&
-      !relative.startsWith('/') &&
-      !/^[A-Za-z]:/.test(relative) &&
-      relative.split('/').every((part) => part && part !== '.' && part !== '..'),
-    'retained source custody path is not canonical',
-  );
-  const bytes = readRetainedSourceCustody(access, relative);
-  requireRebind(
-    bytes.length <= sourceCustodyByteLimit &&
-      (!frozen || (bytes.length === frozen.bytes && sha(bytes) === frozen.sha256)),
-    'retained source custody bytes changed',
-  );
-  let value;
-  try {
-    value = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    requireRebind(false, 'retained source custody is not bounded UTF-8 JSON');
-  }
-  const snapshot = sourceBeforeimageSnapshot(value, operationId, operationPath, operationBytes),
-    binding = {
-      schema: 'SourceBeforeimageBinding/v1',
-      path: relative,
-      bytes: bytes.length,
-      sha256: sha(bytes),
-      snapshot_digest: snapshot.digest,
-    };
-  requireRebind(
-    !frozen || canonicalJsonDigest(binding) === canonicalJsonDigest(frozen),
-    'retained source custody binding differs from the frozen request',
-  );
-  return { snapshot, binding };
-}
-
-function priorSystemUpdateBinding({
-  access,
-  root,
-  priorSystemUpdatePath,
-  frozen,
-}: PriorSystemUpdateBindingInput): FrozenPriorSystemUpdateBinding {
-  const relative = frozen
-    ? frozen.path
-    : projectRelativeExternalPath(
-        root,
-        requireRebindPath(priorSystemUpdatePath, 'prior system update receipt'),
-        'prior system update receipt',
-      );
-  requireRebind(
-    typeof relative === 'string' &&
-      !relative.includes('\\') &&
-      !relative.startsWith('/') &&
-      !/^[A-Za-z]:/.test(relative) &&
-      relative.split('/').every((part) => part && part !== '.' && part !== '..'),
-    'prior system update receipt path is not canonical',
-  );
-  const bytes = frozen
-    ? access.readBytes(relative, 'prior system update receipt')
-    : readExternalBytes(
-        requireRebindPath(priorSystemUpdatePath, 'prior system update receipt'),
-        1024 * 1024,
-        'prior system update receipt',
-      );
-  requireRebind(
-    bytes.length <= 1024 * 1024 && (!frozen || (bytes.length === frozen.bytes && sha(bytes) === frozen.sha256)),
-    'prior system update receipt bytes changed',
-  );
-  let value;
-  try {
-    value = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    requireRebind(false, 'prior system update receipt is not bounded UTF-8 JSON');
-  }
-  requireRebind(
-    isPriorSystemUpdateReceipt(value),
-    'prior system update receipt is not a bounded, non-acceptance update observation',
-  );
-  const binding: FrozenPriorSystemUpdateBinding = {
-    schema: 'PriorSystemUpdateBinding/v1',
-    path: relative,
-    bytes: bytes.length,
-    sha256: sha(bytes),
-    status: value.status,
-    operation_id: value.operation_id,
-    version: value.version,
-    entry: value.entry,
-    run_id: value.run_id,
-    artifact_id: value.artifact_id,
-    installed_bytes: value.installed_bytes,
-    prior_bytes: value.prior_bytes,
-    delta_bytes: value.delta_bytes,
-    configuration_inspection: value.configuration_inspection,
-    tests_invoked: false,
-    reinstallation: false,
-    runtime_accepted: false,
-    developer_unblocked: false,
-  };
-  requireRebind(
-    !frozen || canonicalJsonDigest(binding) === canonicalJsonDigest(frozen),
-    'prior system update binding differs',
-  );
-  return binding;
-}
-
-function isPriorSystemUpdateReceipt(value: unknown): value is PriorSystemUpdateReceipt {
-  return (
-    isPlainRecord(value) &&
-    isPriorSystemUpdateIdentity(value) &&
-    isPriorSystemUpdateSizes(value) &&
-    isPriorSystemUpdateNonAcceptance(value)
-  );
-}
-
-function isPriorSystemUpdateIdentity(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.status === 'string' &&
-    value.status.length > 0 &&
-    value.status.length <= 128 &&
-    typeof value.operation_id === 'string' &&
-    identifier.test(value.operation_id) &&
-    typeof value.version === 'string' &&
-    stableVersionParts(value.version) !== null &&
-    typeof value.entry === 'string' &&
-    path.isAbsolute(value.entry) &&
-    isPriorSystemUpdateRunBinding(value)
-  );
-}
-
-function isPriorSystemUpdateRunBinding(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.run_id === 'string' &&
-    /^[1-9][0-9]{0,31}$/.test(value.run_id) &&
-    typeof value.artifact_id === 'string' &&
-    /^[1-9][0-9]{0,31}$/.test(value.artifact_id)
-  );
-}
-
-function isPriorSystemUpdateSizes(value: Record<string, unknown>): boolean {
-  return (
-    isPositiveUpdateByteCount(value.installed_bytes) &&
-    isPositiveUpdateByteCount(value.prior_bytes) &&
-    isUpdateByteDelta(value.installed_bytes, value.prior_bytes, value.delta_bytes)
-  );
-}
-
-function isPositiveUpdateByteCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function isUpdateByteDelta(installed: unknown, prior: unknown, delta: unknown): boolean {
-  return (
-    typeof delta === 'number' &&
-    Number.isSafeInteger(delta) &&
-    typeof installed === 'number' &&
-    typeof prior === 'number' &&
-    installed - prior === delta
-  );
-}
-
-function isPriorSystemUpdateNonAcceptance(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.configuration_inspection === 'string' &&
-    value.configuration_inspection.length <= 128 &&
-    value.tests_invoked === false &&
-    value.reinstallation === false &&
-    value.runtime_accepted === false &&
-    value.developer_unblocked === false
-  );
-}
-
-function sourcePackageManifestBinding({
-  access,
-  bundle,
-  source,
-  priorVersion,
-}: {
-  readonly access: RebindSafeRepositoryAccess;
-  readonly bundle: string;
-  readonly source: RebindScopedSourceSnapshot;
-  readonly priorVersion: string;
-}): SourceCorrectionRequestView['new_source_manifest'] {
-  const relative = `${bundle}/package.json`,
-    bytes = access.readBytes(relative, 'current Source package manifest'),
-    entry = source.entries.find((candidate) => candidate.path === relative);
-  requireRebind(
-    bytes.length > 0 &&
-      bytes.length <= 1024 * 1024 &&
-      entry?.exists === true &&
-      entry.bytes === bytes.length &&
-      entry.sha256 === sha(bytes),
-    'current Source package manifest is not bound by the new Source snapshot',
-  );
-  let manifest;
-  try {
-    manifest = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    requireRebind(false, 'current Source package manifest is not bounded UTF-8 JSON');
-  }
-  requireRebind(
-    isCurrentSourcePackageManifest(manifest, priorVersion),
-    'current Source package version must be a valid release at or after the prior installed version',
-  );
-  return {
-    schema: 'RuntimeConfigSourcePackageBinding/v1',
-    path: relative,
-    bytes: bytes.length,
-    sha256: sha(bytes),
-    package_name: manifest.name,
-    version: manifest.version,
-  };
-}
-
-function isCurrentSourcePackageManifest(
-  value: unknown,
-  priorVersion: string,
-): value is Record<string, unknown> & { readonly name: string; readonly version: string } {
-  return (
-    isPackageManifest(value) &&
-    value.name === 'vida-agent' &&
-    isCurrentOrLaterStableVersion(value.version, priorVersion)
-  );
-}
-
-function sourceCorrectionCustody(
-  db: RebindDatabase,
-  workspace: string,
-  store: RebindHostStateStore,
-): SourceCorrectionCustodyView[] {
-  const rows = checkedRows(db, 'agent_host_mastra_session_ledger', workspace),
-    workRows = checkedRows(db, 'agent_host_state', workspace).filter(isCheckedWorkRow),
-    custody: SourceCorrectionCustodyView[] = [];
-  for (const row of rows) {
-    for (const item of row.value.items) {
-      if (item.issue_id === null || item.observation !== null) continue;
-      const work = workRows.find((candidate) => candidate.value.binding.lifecycle_work_id === row.value.work_id);
-      requireRebind(work !== undefined, 'source correction Journal has no checked owner work identity');
-      const identity = {
-          repository_id: work.value.binding.repository_id,
-          project_ids: work.value.binding.project_ids,
-          integrations_digest: work.value.binding.integrations_digest,
-          work_id: work.value.binding.lifecycle_work_id,
-        },
-        receipt = store.readHistoricalTerminalSynthesisCapture(identity, row.value.attempt, item.request.action_id);
-      if (!receipt) continue;
-      requireRebind(
-        isHistoricalTerminalCaptureRequest(receipt.request),
-        'historical terminal capture request is malformed',
-      );
-      custody.push({
-        schema: 'KnownTerminalCustodyBinding/v1',
-        work_id: row.value.work_id,
-        attempt: row.value.attempt,
-        action_id: item.request.action_id,
-        issue_id: item.issue_id,
-        receipt_digest: canonicalJsonDigest(receipt),
-        journal_revision: row.revision,
-        journal_digest: row.digest,
-        expected_maintenance_generation: receipt.request.expected_maintenance_generation,
-      });
-    }
-  }
-  custody.sort((left, right) =>
-    left.work_id < right.work_id
-      ? -1
-      : left.work_id > right.work_id
-        ? 1
-        : left.attempt - right.attempt || left.action_id.localeCompare(right.action_id),
-  );
-  requireRebind(custody.length > 0, 'known-terminal source correction custody is missing');
-  return custody;
-}
-
-function sourceCorrectionRequest({
-  access,
-  root,
-  config,
-  db,
-  id,
-  operationPath,
-  operationBytes,
-  operation,
-  beforeimagePath,
-  priorSystemUpdatePath,
-  authorizedPaths,
-  publishOperationId,
-  frozenRequest,
-  allowForwardReceipt = false,
-}: SourceCorrectionRequestInput): SourceCorrectionRequestView {
-  requireRebind(
-    operation.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
-      operation.revision === 2 &&
-      operation.phase === 'fenced' &&
-      operation.maintenance_released === false &&
-      operation.plan.operation_id === id,
-    'source correction requires the original fenced delivery operation',
-  );
-  const plan = operation.plan,
-    baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
-    target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
-    baselineReceipt = parseInitializationReceipt(plan.baseline_receipt).value,
-    projectIds = sameIdentity(root, baseline, baselineReceipt),
-    currentReceipt = readReceipt(access),
-    currentYamlBytes = access.readBytes(configPath, 'current authored configuration'),
-    currentYaml = currentYamlBytes.toString('utf8'),
-    yamlState = sourceCorrectionYamlState(currentYaml, plan.baseline_yaml, plan.target_yaml);
-  requireRebind(
-    baseline.runtime.bundle === 'packages/agent' &&
-      target.runtime.bundle === baseline.runtime.bundle &&
-      config.repository.repository_id === plan.repository_id &&
-      canonicalJsonDigest(projectIds) === canonicalJsonDigest(plan.project_ids) &&
-      (yamlState === 'baseline' || yamlState === 'target') &&
-      (currentReceipt.bytes.toString('utf8') === plan.baseline_receipt ||
-        (allowForwardReceipt &&
-          currentReceipt.bytes.toString('utf8') ===
-            json({ ...baselineReceipt, config_digest: plan.target_config_digest }))),
-    'source correction configuration or receipt differs from the frozen operation',
-  );
-  const initSchema = readRuntimePackageResourceBytes(
-      runtimePackageAccess(),
-      'schemas/runtime-initialization.v1.schema.json',
-      'initialization schema',
-    ),
-    { selectorDigest, source: newSource } = captureSourceRuntimeBinding(access, baseline),
-    beforeimages = frozenRequest
-      ? sourceBeforeimageBinding({
-          access,
-          root,
-          operationId: id,
-          operationPath,
-          operationBytes,
-          frozen: frozenRequest.source_beforeimages,
-        })
-      : sourceBeforeimageBinding({
-          access,
-          root,
-          beforeimagePath: requireRebindPath(beforeimagePath, 'retained source custody'),
-          operationId: id,
-          operationPath,
-          operationBytes,
-        }),
-    oldSource = beforeimages.snapshot,
-    priorSystemUpdate = frozenRequest
-      ? priorSystemUpdateBinding({ access, root, frozen: frozenRequest.prior_system_update })
-      : priorSystemUpdateBinding({
-          access,
-          root,
-          priorSystemUpdatePath: requireRebindPath(priorSystemUpdatePath, 'prior system update receipt'),
-        }),
-    newSourceManifest = sourcePackageManifestBinding({
-      access,
-      bundle: baseline.runtime.bundle,
-      source: newSource,
-      priorVersion: priorSystemUpdate.version,
-    }),
-    changes = sourceSnapshotChanges(oldSource, newSource),
-    requestedScopePaths = frozenRequest?.authorized_changed_paths ?? authorizedPaths,
-    sourceProjectIds = config.projects
-      .filter((project) => path.resolve(root, project.project_root) === path.resolve(root, baseline.runtime.bundle))
-      .map((project) => project.project_id)
-      .sort();
-  requireRebind(Array.isArray(requestedScopePaths), 'authorized Source path set is missing');
-  requireRebind(isStringArray(requestedScopePaths), 'authorized Source paths must be text');
-  const scopePaths = requestedScopePaths;
-  requireRebind(
-    sha(initSchema) === plan.initialization_schema_digest &&
-      selectorDigest === plan.selector_digest &&
-      oldSource.digest === plan.bundle_digest &&
-      changes.length > 0 &&
-      changes.every((change) => change.kind !== 'disappeared' && scopePaths.includes(change.path)) &&
-      sourceProjectIds.length === 1 &&
-      sourceProjectIds[0] === 'agent' &&
-      scopePaths.every((relative) => access.fileExists(relative, 'authorized Source path presence')),
-    'Source changes, initialization schema or source scope differ from the original operation',
-  );
-  requireRebind(
-    !frozenRequest || canonicalJsonDigest(authorizedPaths ?? scopePaths) === canonicalJsonDigest(scopePaths),
-    'authorized Source path set differs from the frozen repair scope',
-  );
-  const workspaceId = deriveWorkspaceId(plan.repository_id, root),
-    readOnlyMaintenanceInspection = {
-      principal: 'vida-agent-runtime-config-source-correction',
-      projectIds: plan.project_ids,
-      verify: async () => null,
-    },
-    store = createCliHostStateStore(
-      db,
-      workspaceId,
-      undefined,
-      undefined,
-      undefined,
-      readOnlyMaintenanceInspection,
-      root,
-    ),
-    expectedBinding = fenceBinding(plan, operation.plan_digest),
-    fence = store.readMaintenanceFence();
-  requireRebind(
-    workspaceId === plan.workspace_id &&
-      fence?.status === 'held' &&
-      fence.workspace_id === workspaceId &&
-      canonicalJsonDigest(fence.binding) === canonicalJsonDigest(expectedBinding),
-    'source correction requires the original held maintenance fence',
-  );
-  const maintenanceReceipt = { fence, token: plan.token },
-    stateDigest = store.withMaintenanceInspection(maintenanceReceipt, () =>
-      currentState(db, workspaceId, root, baseline, store, maintenanceReceipt),
-    );
-  requireRebind(stateDigest === plan.state_digest, 'source correction Host, Journal or state CAS differs');
-  const custody = sourceCorrectionCustody(db, workspaceId, store);
-  return {
-    schema: 'RuntimeConfigSourceCorrectionRequest/v1',
-    request_id: frozenRequest?.request_id ?? randomUUID(),
-    operation_id: id,
-    publish_operation_id: frozenRequest?.publish_operation_id ?? publishOperationId ?? randomUUID(),
-    original_operation: {
-      path: operationPath,
-      sha256: sha(operationBytes),
-      plan_digest: operation.plan_digest,
-      revision: operation.revision,
-      phase: operation.phase,
-      maintenance_released: operation.maintenance_released,
-    },
-    repository_root: root,
-    repository_id: plan.repository_id,
-    project_ids: projectIds,
-    source_project_ids: sourceProjectIds,
-    workspace_id: workspaceId,
-    state_digest: stateDigest,
-    config: {
-      schema: 'RuntimeConfigSourceCorrectionConfig/v1',
-      baseline_config_digest: plan.old_config_digest,
-      target_config_digest: plan.target_config_digest,
-      current_yaml_sha256: sha(currentYamlBytes),
-      yaml_state: yamlState,
-      receipt_sha256: sha(currentReceipt.bytes),
-      baseline_receipt_sha256: sha(Buffer.from(plan.baseline_receipt)),
-      initialization_schema_digest: plan.initialization_schema_digest,
-    },
-    fence: structuredClone(fence),
-    custody,
-    old_source: oldSource,
-    source_beforeimages: beforeimages.binding,
-    prior_system_update: priorSystemUpdate,
-    new_source: newSource,
-    new_source_manifest: newSourceManifest,
-    source_changes: changes.map((change) => structuredClone(change)),
-    authorized_changed_paths: scopePaths,
-  };
-}
-
-function sourceCorrectionYamlState(current: string, baseline: string, target: string): 'baseline' | 'target' | null {
-  return current === baseline ? 'baseline' : current === target ? 'target' : null;
-}
-
-function sealSourceCorrection(
-  status: 'requested' | 'applied',
-  operationId: string,
-  request: SourceCorrectionRequestView,
-  report?: SourceCorrectionReportView,
-): SourceCorrectionArtifactView {
-  const body: Omit<SourceCorrectionArtifactView, 'digest'> = {
-    schema: 'RuntimeConfigSourceCorrectionRepair/v1',
-    status,
-    revision: status === 'requested' ? 1 : 2,
-    operation_id: operationId,
-    request,
-    ...(report ? { report } : {}),
-  };
-  const artifact = { ...body, digest: canonicalJsonDigest(body) };
-  validateSourceCorrectionArtifact(artifact);
-  return artifact;
-}
-
 function readSourceCorrectionArtifact(
   access: RebindSafeRepositoryAccess,
   relative: string,
-): { readonly bytes: Buffer; readonly value: SourceCorrectionArtifactView } {
+): SourceCorrectionArtifactView {
   const bytes = access.readBytes(relative, 'source correction repair');
   requireRebind(bytes.length <= 16 * 1024 * 1024, 'source correction repair exceeds bound');
   let value;
@@ -4671,267 +3814,7 @@ function readSourceCorrectionArtifact(
   } catch {
     requireRebind(false, 'source correction repair is not valid JSON');
   }
-  return { bytes, value: validateSourceCorrectionArtifact(value) };
-}
-
-function sourceCorrectionCurrentRequest({
-  access,
-  root,
-  config,
-  db,
-  operationPath,
-  operationBytes,
-  operation,
-  request,
-  allowForwardReceipt = false,
-}: SourceCorrectionCurrentRequestInput): SourceCorrectionRequestView {
-  const retainedOriginal =
-      operation.revision === 2 && operation.phase === 'fenced' && operation.maintenance_released === false
-        ? { bytes: operationBytes, value: operation }
-        : originalSourceDeliveryOperation({ access, operationPath, operation, request }),
-    sourceOperation = retainedOriginal.value,
-    sourceOperationBytes = retainedOriginal.bytes,
-    plan = sourceOperation.plan;
-  requireRebind(
-    sourceOperation.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
-      sourceOperation.revision === 2 &&
-      sourceOperation.phase === 'fenced' &&
-      sourceOperation.maintenance_released === false &&
-      request.operation_id === sourceOperation.plan.operation_id &&
-      request.original_operation.path === operationPath &&
-      request.original_operation.sha256 === sha(sourceOperationBytes) &&
-      request.original_operation.plan_digest === sourceOperation.plan_digest &&
-      request.original_operation.revision === sourceOperation.revision &&
-      request.original_operation.phase === sourceOperation.phase &&
-      request.original_operation.maintenance_released === sourceOperation.maintenance_released &&
-      request.repository_root === root &&
-      request.repository_id === plan.repository_id &&
-      canonicalJsonDigest(request.project_ids) === canonicalJsonDigest(plan.project_ids) &&
-      request.workspace_id === plan.workspace_id &&
-      request.state_digest === plan.state_digest &&
-      request.config.baseline_config_digest === plan.old_config_digest &&
-      request.config.target_config_digest === plan.target_config_digest &&
-      request.config.baseline_receipt_sha256 === sha(Buffer.from(plan.baseline_receipt)) &&
-      request.config.receipt_sha256 === request.config.baseline_receipt_sha256 &&
-      request.config.current_yaml_sha256 ===
-        sha(Buffer.from(request.config.yaml_state === 'baseline' ? plan.baseline_yaml : plan.target_yaml)) &&
-      request.config.initialization_schema_digest === plan.initialization_schema_digest &&
-      request.old_source.digest === plan.bundle_digest &&
-      request.source_beforeimages.snapshot_digest === request.old_source.digest,
-    'source correction request does not bind the original frozen delivery operation',
-  );
-  const current = sourceCorrectionRequest({
-      access,
-      root,
-      config,
-      db,
-      id: request.operation_id,
-      operationPath,
-      operationBytes: sourceOperationBytes,
-      operation: sourceOperation,
-      authorizedPaths: request.authorized_changed_paths,
-      frozenRequest: request,
-      allowForwardReceipt,
-    }),
-    stable = (value: SourceCorrectionRequestView) => {
-      const {
-        current_yaml_sha256: _currentYamlSha256,
-        yaml_state: _yamlState,
-        receipt_sha256: _receiptSha256,
-        ...config
-      } = value.config;
-      return { ...value, config };
-    };
-  requireRebind(
-    canonicalJsonDigest(stable(current)) === canonicalJsonDigest(stable(request)) &&
-      [
-        sha(Buffer.from(plan.baseline_receipt)),
-        sha(
-          Buffer.from(
-            json({
-              ...parseInitializationReceipt(plan.baseline_receipt).value,
-              config_digest: plan.target_config_digest,
-            }),
-          ),
-        ),
-      ].includes(current.config.receipt_sha256),
-    'source correction config, fence, state, custody or Source snapshot drifted',
-  );
-  return current;
-}
-
-function validateSourceCorrectionWithdrawal({
-  access,
-  root,
-  config,
-  db,
-  operationPath,
-  operationBytes,
-  operation,
-  artifact,
-  expectedRequest,
-}: SourceCorrectionWithdrawalInput) {
-  validateSourceCorrectionArtifact(artifact);
-  requireRebind(
-    artifact.status === 'requested' &&
-      artifact.revision === 1 &&
-      !Object.hasOwn(artifact, 'report') &&
-      !Object.hasOwn(artifact, 'completion'),
-    'only an unapplied source correction request can be withdrawn',
-  );
-  const request = artifact.request,
-    plan = operation.plan;
-  requireRebind(
-    request.request_id === expectedRequest &&
-      operation.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
-      operation.revision === 2 &&
-      operation.phase === 'fenced' &&
-      operation.maintenance_released === false &&
-      request.operation_id === plan.operation_id &&
-      request.original_operation.path === operationPath &&
-      request.original_operation.sha256 === sha(operationBytes) &&
-      request.original_operation.plan_digest === operation.plan_digest &&
-      request.original_operation.revision === operation.revision &&
-      request.original_operation.phase === operation.phase &&
-      request.original_operation.maintenance_released === operation.maintenance_released &&
-      request.repository_root === root &&
-      request.repository_id === plan.repository_id &&
-      canonicalJsonDigest(request.project_ids) === canonicalJsonDigest(plan.project_ids) &&
-      request.workspace_id === plan.workspace_id &&
-      request.state_digest === plan.state_digest &&
-      request.config.baseline_config_digest === plan.old_config_digest &&
-      request.config.target_config_digest === plan.target_config_digest &&
-      request.config.baseline_receipt_sha256 === sha(Buffer.from(plan.baseline_receipt)) &&
-      request.config.initialization_schema_digest === plan.initialization_schema_digest &&
-      request.old_source.digest === plan.bundle_digest &&
-      request.source_beforeimages.snapshot_digest === request.old_source.digest,
-    'source correction request does not bind the original fenced delivery operation',
-  );
-
-  const baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
-    target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
-    baselineReceipt = parseInitializationReceipt(plan.baseline_receipt).value,
-    projectIds = sameIdentity(root, baseline, baselineReceipt),
-    currentReceipt = readReceipt(access),
-    currentYamlBytes = access.readBytes(configPath, 'current authored configuration'),
-    currentYaml = currentYamlBytes.toString('utf8'),
-    yamlState = currentYaml === plan.baseline_yaml ? 'baseline' : currentYaml === plan.target_yaml ? 'target' : null,
-    schemaBytes = readRuntimePackageResourceBytes(
-      runtimePackageAccess(),
-      'schemas/runtime-initialization.v1.schema.json',
-      'initialization schema',
-    ),
-    sourceProjectIds = config.projects
-      .filter((project) => path.resolve(root, project.project_root) === path.resolve(root, baseline.runtime.bundle))
-      .map((project) => project.project_id)
-      .sort(),
-    selection = snapshotDeclaredSources(access, [selectorPath, 'package.json']);
-  requireRebind(
-    baseline.runtime.bundle === 'packages/agent' &&
-      target.runtime.bundle === baseline.runtime.bundle &&
-      config.repository.repository_id === plan.repository_id &&
-      canonicalJsonDigest(sameIdentity(root, config, currentReceipt.value)) === canonicalJsonDigest(projectIds) &&
-      canonicalJsonDigest(projectIds) === canonicalJsonDigest(plan.project_ids) &&
-      sourceProjectIds.length === 1 &&
-      sourceProjectIds[0] === 'agent' &&
-      !selection.entries.find((entry) => entry.path === selectorPath)?.exists &&
-      selection.digest === plan.selector_digest &&
-      (currentYamlBytes.toString('utf8') === plan.baseline_yaml ||
-        currentYamlBytes.toString('utf8') === plan.target_yaml),
-    'source correction withdrawal configuration differs from the original operation',
-  );
-  requireRebind(
-    yamlState !== null &&
-      request.config.yaml_state === yamlState &&
-      request.config.current_yaml_sha256 === sha(currentYamlBytes) &&
-      currentReceipt.bytes.toString('utf8') === plan.baseline_receipt &&
-      request.config.receipt_sha256 === sha(currentReceipt.bytes) &&
-      request.config.receipt_sha256 === request.config.baseline_receipt_sha256 &&
-      sha(schemaBytes) === plan.initialization_schema_digest,
-    'source correction withdrawal YAML, receipt or initialization schema changed',
-  );
-
-  const beforeimages = sourceBeforeimageBinding({
-      access,
-      root,
-      operationId: request.operation_id,
-      operationPath,
-      operationBytes,
-      frozen: request.source_beforeimages,
-    }),
-    priorSystemUpdate = priorSystemUpdateBinding({
-      access,
-      root,
-      frozen: request.prior_system_update,
-    }),
-    workspaceId = deriveWorkspaceId(plan.repository_id, root),
-    inspection = {
-      principal: 'vida-agent-runtime-config-source-correction',
-      projectIds: plan.project_ids,
-      verify: async () => null,
-    },
-    store = createCliHostStateStore(db, workspaceId, undefined, undefined, undefined, inspection, root),
-    expectedBinding = fenceBinding(plan, operation.plan_digest),
-    fence = store.readMaintenanceFence();
-  requireRebind(
-    workspaceId === plan.workspace_id &&
-      canonicalJsonDigest(beforeimages.snapshot) === canonicalJsonDigest(request.old_source) &&
-      canonicalJsonDigest(beforeimages.binding) === canonicalJsonDigest(request.source_beforeimages) &&
-      canonicalJsonDigest(priorSystemUpdate) === canonicalJsonDigest(request.prior_system_update) &&
-      fence?.status === 'held' &&
-      fence.workspace_id === workspaceId &&
-      canonicalJsonDigest(fence.binding) === canonicalJsonDigest(expectedBinding) &&
-      canonicalJsonDigest(request.fence) === canonicalJsonDigest(fence),
-    'source correction withdrawal fence or immutable custody binding changed',
-  );
-  const maintenanceReceipt = { fence, token: plan.token },
-    stateDigest = store.withMaintenanceInspection(maintenanceReceipt, () =>
-      currentState(db, workspaceId, root, baseline, store, maintenanceReceipt),
-    ),
-    custody = sourceCorrectionCustody(db, workspaceId, store);
-  requireRebind(
-    stateDigest === plan.state_digest &&
-      stateDigest === request.state_digest &&
-      canonicalJsonDigest(custody) === canonicalJsonDigest(request.custody),
-    'source correction withdrawal Host state or custody CAS changed',
-  );
-}
-
-function validateSourceCorrectionBridge({
-  access,
-  root,
-  config,
-  db,
-  operationPath,
-  operationBytes,
-  operation,
-  artifact,
-}: SourceCorrectionBridgeInput) {
-  validateSourceCorrectionArtifact(artifact);
-  assertAppliedSourceCorrectionArtifact(artifact);
-  assertDeliveryRebindOperation(operation);
-  const request = artifact.request;
-  sourceCorrectionCurrentRequest({
-    access,
-    root,
-    config,
-    db,
-    operationPath,
-    operationBytes,
-    operation,
-    request,
-    allowForwardReceipt: true,
-  });
-  const selfAttestation = currentNativeSelfAttestation();
-  requireRebind(selfAttestation, 'source correction resume requires the installed native package');
-  const { native_self_attestation: recordedSelf, ...externalReport } = artifact.report,
-    validated = validateSourceCorrectionReport(externalReport, request, access, selfAttestation);
-  requireRebind(
-    canonicalJsonDigest(recordedSelf) === canonicalJsonDigest(selfAttestation) &&
-      canonicalJsonDigest(validated.report) === canonicalJsonDigest(artifact.report),
-    'source correction installed evidence changed or is not exact',
-  );
-  return true;
+  return validateSourceCorrectionArtifact(value);
 }
 
 function originalSourceDeliveryOperation({
@@ -4944,7 +3827,7 @@ function originalSourceDeliveryOperation({
   readonly operationPath: string;
   readonly operation: SourceCorrectionOperationView;
   readonly request: SourceCorrectionRequestView;
-}): { readonly bytes: Buffer; readonly value: SourceCorrectionOperationView } {
+}): SourceCorrectionOperationView {
   const beforeimageBytes = readRetainedSourceCustody(access, request.source_beforeimages.path);
   requireRebind(
     beforeimageBytes.length === request.source_beforeimages.bytes &&
@@ -4986,7 +3869,6 @@ function originalSourceDeliveryOperation({
     requireRebind(false, 'retained original delivery operation is not JSON');
   }
   assertDeliveryRebindOperation(original);
-  assertDeliveryRebindOperation(operation);
   requireRebind(
     original.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
       original.revision === 2 &&
@@ -5010,7 +3892,7 @@ function originalSourceDeliveryOperation({
       canonicalJsonDigest(operation.plan) === canonicalJsonDigest(original.plan),
     'source delivery close operation differs from its retained original bytes',
   );
-  return { bytes: operationBytes, value: original };
+  return original;
 }
 
 /**
@@ -5028,12 +3910,9 @@ function closedSourceDeliveryTransition({
   artifact,
   store,
 }: ClosedSourceDeliveryInput): ClosedSourceDeliveryTransition {
-  validateSourceCorrectionArtifact(artifact);
   assertAppliedSourceCorrectionArtifact(artifact);
-  assertDeliveryRebindOperation(operation);
   const request = artifact.request,
-    original = originalSourceDeliveryOperation({ access, operationPath, operation, request }),
-    originalOperation = original.value,
+    originalOperation = originalSourceDeliveryOperation({ access, operationPath, operation, request }),
     plan = operation.plan,
     expectedBinding = fenceBinding(plan, operation.plan_digest),
     heldFence = request.fence,
@@ -5140,7 +4019,7 @@ export async function readClosedSourceConfigTransition(
       operationPath,
       operationBytes: operation.bytes,
       operation: operation.value,
-      artifact: artifact.value,
+      artifact,
       store,
     });
     return {
@@ -5154,375 +4033,6 @@ export async function readClosedSourceConfigTransition(
       writes_host_state: false,
     };
   });
-}
-
-function sourceCorrectionWithCompletion(
-  artifact: SourceCorrectionArtifactView,
-  completion: unknown,
-): SourceCorrectionArtifactView {
-  if (artifact.completion) {
-    requireRebind(
-      canonicalJsonDigest(artifact.completion) === canonicalJsonDigest(completion),
-      'source correction completion changed after capture',
-    );
-    return artifact;
-  }
-  const { digest: _digest, ...previousBody } = artifact;
-  const body: Omit<SourceCorrectionArtifactView, 'digest'> = { ...previousBody, revision: 3, completion },
-    completed = { ...body, digest: canonicalJsonDigest(body) };
-  validateSourceCorrectionArtifact(completed);
-  return completed;
-}
-
-function correctionRequestForInputs({
-  values,
-  access,
-  root,
-  config,
-  db,
-  operationPath,
-  stored,
-  frozenRequest,
-}: CorrectionRequestForInputs): SourceCorrectionRequestView {
-  if (frozenRequest) {
-    requireRebind(
-      (values['--publish-operation'] === undefined ||
-        values['--publish-operation'] === frozenRequest.publish_operation_id) &&
-        projectRelativeExternalPath(
-          root,
-          requiredSourceArgument(values, '--source-beforeimages'),
-          'retained source custody',
-        ) === frozenRequest.source_beforeimages.path &&
-        projectRelativeExternalPath(
-          root,
-          requiredSourceArgument(values, '--prior-system-update'),
-          'prior system update receipt',
-        ) === frozenRequest.prior_system_update.path &&
-        canonicalJsonDigest(values.authorized_changed_paths) ===
-          canonicalJsonDigest(frozenRequest.authorized_changed_paths),
-      'repair inputs differ from the frozen source custody, prior update or scope',
-    );
-    return sourceCorrectionCurrentRequest({
-      access,
-      root,
-      config,
-      db,
-      operationPath,
-      operationBytes: stored.bytes,
-      operation: stored.value,
-      request: frozenRequest,
-    });
-  }
-  return sourceCorrectionRequest({
-    access,
-    root,
-    config,
-    db,
-    id: requiredSourceArgument(values, '--repair-id'),
-    operationPath,
-    operationBytes: stored.bytes,
-    operation: stored.value,
-    beforeimagePath: requiredSourceArgument(values, '--source-beforeimages'),
-    priorSystemUpdatePath: requiredSourceArgument(values, '--prior-system-update'),
-    authorizedPaths: values.authorized_changed_paths,
-    publishOperationId: values['--publish-operation'],
-  });
-}
-
-async function runSourceCorrectionRepair(args: readonly string[], { onPhase }: RebindRunOptions = {}) {
-  const values = parseSourceCorrectionArgs(args),
-    root = requiredSourceArgument(values, '--project-root'),
-    id = requiredSourceArgument(values, '--repair-id'),
-    mode = requiredSourceArgument(values, '--mode'),
-    access = requireSafeRepositoryAccess(root),
-    config = loadRuntimeConfig(root),
-    operationPath = `${config.control.work_root}/${id}/${deliveryOperationName}`,
-    sidecarPath = `${config.control.work_root}/${id}/${sourceCorrectionName}`,
-    db = database(root, config, true);
-  try {
-    const run = async () => {
-      const stored = readOperation(access, operationPath, id, root, true),
-        requireSidecar = () => {
-          requireRebind(
-            access.fileExists(sidecarPath, 'source correction repair presence'),
-            'source correction repair sidecar is missing',
-          );
-          return readSourceCorrectionArtifact(access, sidecarPath);
-        };
-      if (mode === 'repair-withdraw') {
-        return await access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
-          const latest = readOperation(access, operationPath, id, root, true),
-            expectedRequest = requiredSourceArgument(values, '--expected-request'),
-            historyDirectory = `${config.control.work_root}/${id}/source-correction-request-history`,
-            historyPath = `${historyDirectory}/${expectedRequest}.json`;
-          requireRebind(
-            latest.bytes.equals(stored.bytes),
-            'original delivery operation changed before source correction withdrawal',
-          );
-          const validate = (candidate: { readonly bytes: Buffer; readonly value: SourceCorrectionArtifactView }) =>
-              validateSourceCorrectionWithdrawal({
-                access,
-                root,
-                config: loadRuntimeConfig(root),
-                db,
-                operationPath,
-                operationBytes: latest.bytes,
-                operation: latest.value,
-                artifact: candidate.value,
-                expectedRequest,
-              }),
-            active = access.fileExists(sidecarPath, 'source correction repair presence');
-          if (active) {
-            const observed = readSourceCorrectionArtifact(access, sidecarPath);
-            validate(observed);
-            access.ensureDirectory(historyDirectory, 'source correction request history');
-            requireRebind(
-              !access.fileExists(historyPath, 'source correction request history presence'),
-              'source correction request history entry already exists while the request is active',
-            );
-            const currentOperation = readOperation(access, operationPath, id, root, true),
-              current = readSourceCorrectionArtifact(access, sidecarPath);
-            requireRebind(
-              currentOperation.bytes.equals(latest.bytes) && current.bytes.equals(observed.bytes),
-              'source correction request or original operation changed before withdrawal',
-            );
-            validate(current);
-            await access.moveNoReplaceAsync(
-              sidecarPath,
-              historyPath,
-              sha(current.bytes),
-              'source correction request withdrawal',
-            );
-            requireRebind(
-              !access.fileExists(sidecarPath, 'source correction repair presence'),
-              'source correction request remains active after withdrawal',
-            );
-            const archived = readSourceCorrectionArtifact(access, historyPath);
-            requireRebind(archived.bytes.equals(current.bytes), 'archived source correction request bytes differ');
-            validate(archived);
-            onPhase?.('withdrawn');
-          } else {
-            requireRebind(
-              access.fileExists(historyPath, 'source correction request history presence'),
-              'source correction request is neither active nor archived',
-            );
-            const archived = readSourceCorrectionArtifact(access, historyPath);
-            validate(archived);
-          }
-          return {
-            status: 'withdrawn',
-            operation_id: id,
-            request_id: expectedRequest,
-            history_path: historyPath,
-            writes_host_state: false,
-          };
-        });
-      }
-      if (mode === 'repair-inspect') {
-        if (access.fileExists(sidecarPath, 'source correction repair presence')) {
-          const artifact = readSourceCorrectionArtifact(access, sidecarPath).value,
-            current = correctionRequestForInputs({
-              values,
-              access,
-              root,
-              config,
-              db,
-              operationPath,
-              stored,
-              frozenRequest: artifact.request,
-            });
-          if (artifact.status === 'applied')
-            validateSourceCorrectionBridge({
-              access,
-              root,
-              config,
-              db,
-              operationPath,
-              operationBytes: stored.bytes,
-              operation: stored.value,
-              artifact,
-            });
-          return {
-            status: artifact.status === 'applied' ? 'applied' : 'repair_apply_required',
-            operation_id: id,
-            request_id: artifact.request.request_id,
-            request_digest: canonicalJsonDigest(current),
-            sidecar_path: sidecarPath,
-            writes_host_state: false,
-          };
-        }
-        const request = correctionRequestForInputs({ values, access, root, config, db, operationPath, stored });
-        return {
-          status: 'inspect_ready_unauthorized',
-          operation_id: id,
-          request_id: request.request_id,
-          request_digest: canonicalJsonDigest(request),
-          source_change_count: request.source_changes.length,
-          authorized_changed_paths: request.authorized_changed_paths,
-          writes_host_state: false,
-        };
-      }
-
-      if (mode === 'repair-plan') {
-        return await access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
-          const latest = readOperation(access, operationPath, id, root, true);
-          if (access.fileExists(sidecarPath, 'source correction repair presence')) {
-            const existing = readSourceCorrectionArtifact(access, sidecarPath),
-              current = correctionRequestForInputs({
-                values,
-                access,
-                root,
-                config: loadRuntimeConfig(root),
-                db,
-                operationPath,
-                stored: latest,
-                frozenRequest: existing.value.request,
-              });
-            if (existing.value.status === 'applied') {
-              validateSourceCorrectionBridge({
-                access,
-                root,
-                config: loadRuntimeConfig(root),
-                db,
-                operationPath,
-                operationBytes: latest.bytes,
-                operation: latest.value,
-                artifact: existing.value,
-              });
-              return {
-                status: 'applied',
-                operation_id: id,
-                request_id: current.request_id,
-                sidecar_path: sidecarPath,
-                writes_host_state: false,
-              };
-            }
-            return {
-              status: 'planned',
-              operation_id: id,
-              request_id: current.request_id,
-              request_digest: canonicalJsonDigest(current),
-              sidecar_path: sidecarPath,
-              writes_host_state: false,
-            };
-          }
-          const currentConfig = loadRuntimeConfig(root),
-            request = correctionRequestForInputs({
-              values,
-              access,
-              root,
-              config: currentConfig,
-              db,
-              operationPath,
-              stored: latest,
-            }),
-            artifact = sealSourceCorrection('requested', id, request);
-          access.writeExclusive(sidecarPath, json(artifact), 'source correction repair request');
-          onPhase?.('planned');
-          return {
-            status: 'planned',
-            operation_id: id,
-            request_id: request.request_id,
-            request_digest: canonicalJsonDigest(request),
-            sidecar_path: sidecarPath,
-            writes_host_state: false,
-          };
-        });
-      }
-
-      return await access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
-        const latest = readOperation(access, operationPath, id, root, true),
-          existing = requireSidecar();
-        requireRebind(
-          sha(latest.bytes) === sha(stored.bytes),
-          'original delivery operation changed before source correction',
-        );
-        if (mode === 'repair-resume') {
-          const current = sourceCorrectionCurrentRequest({
-            access,
-            root,
-            config,
-            db,
-            operationPath,
-            operationBytes: stored.bytes,
-            operation: stored.value,
-            request: existing.value.request,
-          });
-          if (existing.value.status === 'applied')
-            validateSourceCorrectionBridge({
-              access,
-              root,
-              config,
-              db,
-              operationPath,
-              operationBytes: stored.bytes,
-              operation: stored.value,
-              artifact: existing.value,
-            });
-          return {
-            status: existing.value.status === 'applied' ? 'applied' : 'repair_apply_required',
-            operation_id: id,
-            request_id: current.request_id,
-            request_digest: canonicalJsonDigest(current),
-            sidecar_path: sidecarPath,
-            writes_host_state: false,
-          };
-        }
-
-        requireRebind(mode === 'repair-apply', 'unsupported source correction mode');
-        const current = sourceCorrectionCurrentRequest({
-            access,
-            root,
-            config,
-            db,
-            operationPath,
-            operationBytes: stored.bytes,
-            operation: stored.value,
-            request: existing.value.request,
-          }),
-          report = parseExternalJson(
-            requiredSourceArgument(values, '--report'),
-            16 * 1024 * 1024,
-            'source correction report',
-          ),
-          selfAttestation = currentNativeSelfAttestation();
-        assertExternalSourceCorrectionReport(report);
-        requireRebind(selfAttestation !== null, 'source correction application requires the installed native package');
-        const completed = validateSourceCorrectionReport(report, current, access, selfAttestation);
-        if (existing.value.status === 'applied') {
-          requireRebind(
-            canonicalJsonDigest(completed) === canonicalJsonDigest(existing.value),
-            'source correction is already applied with different evidence; resume the exact operation',
-          );
-          return {
-            status: 'applied',
-            operation_id: id,
-            request_id: current.request_id,
-            sidecar_path: sidecarPath,
-            writes_host_state: false,
-          };
-        }
-        await access.replaceAtomicAsync(
-          sidecarPath,
-          sha(existing.bytes),
-          json(completed),
-          'source correction repair application',
-        );
-        onPhase?.('applied');
-        return {
-          status: 'applied',
-          operation_id: id,
-          request_id: current.request_id,
-          sidecar_path: sidecarPath,
-          source_snapshot_digest: current.new_source.digest,
-          writes_host_state: false,
-        };
-      });
-    };
-    return await run();
-  } finally {
-    closeWorkspaceDatabaseWithAdmission(db);
-  }
 }
 
 function fenceBinding(
@@ -5549,39 +4059,29 @@ function exactContext(
   db: RebindDatabase,
   hostStore: RebindHostStateStore,
   maintenanceReceipt: import('../src/host-state.ts').MaintenanceFenceReceipt | undefined,
-  operationPath: string,
-  operationBytes: Uint8Array,
-  profileChange = false,
   releasedProfileFence = false,
 ) {
   const plan = operation.plan;
-  if (profileChange) assertProfileConfigurationAvailable(access, config);
+  assertProfileConfigurationAvailable(access, config);
   const old = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root);
-  const target = targetConfig(
-    { readBytes: () => Buffer.from(plan.target_yaml) },
-    root,
-    old,
-    configPath,
-    profileChange,
-  ).config;
+  const target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, old, configPath, true).config;
   const receipt = readReceipt(access);
   const baselineReceipt = parseInitializationReceipt(plan.baseline_receipt, receipt.schema).value;
   sameIdentity(root, old, baselineReceipt);
   sameIdentity(root, target, receipt.value);
-  const binding = runtimeBinding(access, old, profileChange);
+  const binding = runtimeBinding(access, old, true);
   const verifyCurrentState = () => currentState(db, plan.workspace_id, root, old, hostStore, maintenanceReceipt);
   const stateMatches =
     releasedProfileFence ||
     (maintenanceReceipt
       ? hostStore.withMaintenanceInspection(maintenanceReceipt, verifyCurrentState)
       : verifyCurrentState()) === plan.state_digest;
-  if (profileChange)
-    requireRebind(
-      baselineReceipt.config_digest === plan.old_config_digest &&
-        baselineReceipt.workspace_id === plan.workspace_id &&
-        baselineReceipt.schema_sha256 === plan.initialization_schema_digest,
-      'accepted profile baseline receipt differs from the frozen configuration or workspace',
-    );
+  requireRebind(
+    baselineReceipt.config_digest === plan.old_config_digest &&
+      baselineReceipt.workspace_id === plan.workspace_id &&
+      baselineReceipt.schema_sha256 === plan.initialization_schema_digest,
+    'accepted profile baseline receipt differs from the frozen configuration or workspace',
+  );
   requireRebind(
     runtimeConfigDigest(old) === plan.old_config_digest &&
       runtimeConfigDigest(target) === plan.target_config_digest &&
@@ -5590,32 +4090,10 @@ function exactContext(
       stateMatches,
     'current selector/schema/global state differs from plan',
   );
-  if (binding.bundle_digest !== plan.bundle_digest) {
-    requireRebind(!profileChange, 'current runtime bundle differs from the approved profile plan');
-    requireRebind(
-      operation.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
-        ((operation.phase === 'fenced' && operation.revision === 2 && !operation.maintenance_released) ||
-          (operation.phase === 'applied' && operation.revision === 3 && !operation.maintenance_released)) &&
-        maintenanceReceipt,
-      'Source drift requires the applied same-operation source correction under its original fence',
-    );
-    const sidecarPath = `${config.control.work_root}/${plan.operation_id}/${sourceCorrectionName}`,
-      correction = readSourceCorrectionArtifact(access, sidecarPath);
-    validateSourceCorrectionBridge({
-      access,
-      root,
-      config,
-      db,
-      operationPath,
-      operationBytes,
-      operation,
-      artifact: correction.value,
-    });
-    requireRebind(
-      correction.value.request.new_source.digest === binding.bundle_digest,
-      'source correction does not bridge the current runtime Source inventory',
-    );
-  }
+  requireRebind(
+    binding.bundle_digest === plan.bundle_digest,
+    'current runtime bundle differs from the approved profile plan',
+  );
   const currentYaml = access.readBytes(configPath, 'current authored YAML').toString('utf8');
   requireRebind(
     operation.schema === 'SourceDeliveryConfigRebindOperation/v1'
@@ -5627,21 +4105,12 @@ function exactContext(
     ...baselineReceipt,
     config_digest: plan.target_config_digest,
   });
-  requireRebind(
-    receipt.bytes.toString('utf8') === plan.baseline_receipt || receipt.bytes.toString('utf8') === nextReceipt,
-    'initialization receipt changed outside rebind',
-  );
-  if (profileChange)
-    requireRebind(
-      currentYaml !== plan.baseline_yaml || receipt.bytes.toString('utf8') === plan.baseline_receipt,
-      'profile rebind receipt cannot precede target YAML',
-    );
-  return {
-    baseline: currentYaml === plan.baseline_yaml,
-    oldReceipt: receipt.bytes.toString('utf8') === plan.baseline_receipt,
-    nextReceipt,
-    receiptBytes: receipt.bytes,
-  };
+  const receiptText = receipt.bytes.toString('utf8');
+  const oldReceipt = receiptText === plan.baseline_receipt;
+  const baseline = currentYaml === plan.baseline_yaml;
+  requireRebind(oldReceipt || receiptText === nextReceipt, 'initialization receipt changed outside rebind');
+  requireRebind(!baseline || oldReceipt, 'profile rebind receipt cannot precede target YAML');
+  return { baseline, oldReceipt, nextReceipt, receiptBytes: receipt.bytes };
 }
 
 /** Public configure owns only approved profile changes on the unified configuration. */
@@ -5649,7 +4118,7 @@ export async function runConfigureProfileRebind(
   request: ConfigureProfileRebindRequest,
   options: RebindRunOptions = {},
 ) {
-  const { projectRoot, operationId, mode } = request;
+  const { projectRoot, operationId } = request;
   requireRebind(
     path.isAbsolute(projectRoot) &&
       path.resolve(projectRoot) === projectRoot &&
@@ -5657,30 +4126,18 @@ export async function runConfigureProfileRebind(
     'profile rebind requires a canonical physical project root',
   );
   requireRebind(profileOperationId.test(operationId), 'profile rebind operation ID must begin with profile-config-');
-  const values: Record<string, string> = {
-    '--project-root': projectRoot,
-    '--mode': mode,
-    '--repair-id': operationId,
-  };
   if (request.mode === 'plan') {
-    const { targetPath, baselinePath, actor, instructionRef } = request;
+    const { targetPath, baselinePath } = request;
     requireRebind(isCanonicalSnapshotPath(targetPath), 'profile target must be a canonical repository-relative path');
-    if (baselinePath !== undefined) {
+    if (baselinePath !== undefined)
       requireRebind(
         isCanonicalSnapshotPath(baselinePath) && baselinePath !== configPath && targetPath === configPath,
         'profile baseline adoption requires a separate repository-relative baseline and the current root YAML target',
       );
-      values['--baseline-config'] = baselinePath;
-      values['--kind'] = 'runtime-config-delivery';
-    }
-    values['--target-config'] = targetPath;
-    values['--actor'] = actor;
-    values['--instruction-ref'] = instructionRef;
-    values['--timestamp'] = new Date().toISOString();
   } else {
     requireRebind(/^[a-f0-9]{64}$/.test(request.approval), 'profile rebind requires the exact plan digest');
   }
-  return executeRuntimeConfigRebind(values, options, request);
+  return executeProfileRebind(request, options);
 }
 
 function profileOperationIsDelivery(
@@ -5699,54 +4156,39 @@ function profileOperationIsDelivery(
   return delivery;
 }
 
-async function executeRuntimeConfigRebind(
-  values: Record<string, string>,
-  { onPhase }: RebindRunOptions = {},
-  profile?: ConfigureProfileRebindRequest,
-) {
-  const root = requireRebindPath(values['--project-root'], 'project root');
+async function executeProfileRebind(request: ConfigureProfileRebindRequest, { onPhase }: RebindRunOptions = {}) {
+  const { projectRoot: root, mode, operationId: id } = request;
   const access = requireSafeRepositoryAccess(root),
     config = loadRuntimeConfig(root);
-  if (profile) assertProfileConfigurationAvailable(access, config);
-  const mode = requireRebindPath(values['--mode'], 'mode'),
-    id = requireRebindPath(values['--repair-id'], 'repair id'),
-    operationDirectory = `${config.control.work_root}/${id}`,
-    delivery = profile
-      ? profileOperationIsDelivery(
-          access,
-          operationDirectory,
-          mode === 'plan',
-          values['--kind'] === 'runtime-config-delivery',
-        )
-      : values['--kind'] === 'runtime-config-delivery';
+  assertProfileConfigurationAvailable(access, config);
+  const operationDirectory = `${config.control.work_root}/${id}`;
+  const delivery = profileOperationIsDelivery(
+    access,
+    operationDirectory,
+    mode === 'plan',
+    request.mode === 'plan' && request.baselinePath !== undefined,
+  );
   const operationPath = `${operationDirectory}/${delivery ? deliveryOperationName : operationName}`;
-  const db = database(root, config, ['inspect', 'plan'].includes(mode));
+  const db = database(root, config, mode === 'plan');
   try {
-    if (['inspect', 'plan'].includes(mode)) {
-      const operation = frozenPlan(values, root, config, access, db, profile !== undefined);
-      if (mode === 'plan') {
-        access.ensureDirectory(`${config.control.work_root}/${id}`, 'config rebind operation directory');
-        access.writeExclusive(operationPath, json(operation), 'config rebind operation');
-      }
+    if (request.mode === 'plan') {
+      const operation = frozenPlan(request, config, access, db);
+      access.ensureDirectory(operationDirectory, 'config rebind operation directory');
+      access.writeExclusive(operationPath, json(operation), 'config rebind operation');
       return {
-        status: mode === 'plan' ? 'planned' : 'inspect_ready_unauthorized',
+        status: 'planned',
         operation_id: id,
         operation_path: operationPath,
         writes_yaml: false,
         writes_receipt: false,
-        ...(profile
-          ? { plan_digest: operation.plan_digest, target_config_digest: operation.plan.target_config_digest }
-          : {}),
+        plan_digest: operation.plan_digest,
+        target_config_digest: operation.plan.target_config_digest,
       };
     }
     return await access.withExclusiveLockAsync(operationPath, 'config rebind operation', async () => {
       let stored = readOperation(access, operationPath, id, root, delivery),
         operation = stored.value;
-      if (profile && profile.mode !== 'plan')
-        requireRebind(
-          operation.plan_digest === profile.approval,
-          'profile operation plan digest differs from approval',
-        );
+      requireRebind(operation.plan_digest === request.approval, 'profile operation plan digest differs from approval');
       const plan = operation.plan,
         binding = fenceBinding(plan, operation.plan_digest);
       const profileResult = {
@@ -5772,9 +4214,6 @@ async function executeRuntimeConfigRebind(
           db,
           store,
           receiptFor(fence),
-          operationPath,
-          stored.bytes,
-          profile !== undefined,
           releasedProfileFence,
         );
       const verifier: import('../src/host-state.ts').MaintenanceReleaseVerifier = {
@@ -5801,10 +4240,7 @@ async function executeRuntimeConfigRebind(
         verify: async (held) => {
           const current = context(held);
           const complete = operation.phase === 'applied' && !current.baseline && !current.oldReceipt;
-          const abandoned =
-            operation.phase === 'abandoned_no_effect' && (delivery || current.baseline) && current.oldReceipt;
-          if ((!complete && !abandoned) || canonicalJsonDigest(held.binding) !== canonicalJsonDigest(binding))
-            return null;
+          if (!complete || canonicalJsonDigest(held.binding) !== canonicalJsonDigest(binding)) return null;
           return {
             schema: 'MaintenanceReleaseAuthorization/v1',
             principal: verifier.principal,
@@ -5826,164 +4262,79 @@ async function executeRuntimeConfigRebind(
         stored = { bytes: Buffer.from(contents), value: next };
         operation = next;
       };
-      if (profile && operation.phase === 'applied' && own && observedMaintenance?.status === 'released') {
+      if (operation.phase === 'applied' && own && observedMaintenance?.status === 'released') {
         const completed = context(observedMaintenance, true);
         requireRebind(!completed.baseline && !completed.oldReceipt, 'released profile operation afterimages differ');
         if (!operation.maintenance_released) await save('applied', true);
         return profileResult;
       }
-      if (profile) {
-        requireRebind(!operation.maintenance_released, 'exact released profile maintenance fence is unavailable');
-        requireRebind(operation.phase !== 'abandoned_no_effect', 'profile operation was abandoned');
-      }
+      requireRebind(!operation.maintenance_released, 'exact released profile maintenance fence is unavailable');
+      requireRebind(operation.phase !== 'abandoned_no_effect', 'profile operation was abandoned');
       const current = context(observedMaintenance);
-      if (mode === 'restore')
-        requireRebind(
-          (delivery || current.baseline) && current.oldReceipt,
-          'actual rollback is forbidden; resume forward',
-        );
-      if (operation.maintenance_released) {
-        requireRebind(['applied', 'abandoned_no_effect'].includes(operation.phase), 'terminal phase invalid');
-        requireRebind(
-          operation.phase === 'applied'
-            ? !current.baseline && !current.oldReceipt
-            : (delivery || current.baseline) && current.oldReceipt,
-          'terminal operation differs from current config/receipt',
-        );
-        return { status: operation.phase, operation_id: id, rollback_performed: false };
-      }
       let held = observedMaintenance;
-      if (mode === 'restore') {
+      if (operation.phase === 'planned') {
         requireRebind(
           (delivery || current.baseline) && current.oldReceipt,
-          'actual rollback is forbidden; resume forward',
+          'root YAML edit must wait for held maintenance fence',
         );
-        if (!held || (held.status === 'released' && !own)) {
-          requireRebind(operation.phase === 'planned', 'own maintenance fence missing');
-          await save('abandoned_no_effect', true);
-          return { status: 'abandoned_no_effect', operation_id: id, rollback_performed: false };
-        }
-        requireRebind(own, 'foreign maintenance fence');
-        await save('abandoned_no_effect');
-      } else {
-        if (operation.phase === 'planned') {
-          requireRebind(
-            (delivery || current.baseline) && current.oldReceipt,
-            'root YAML edit must wait for held maintenance fence',
-          );
-          const acquired = store.acquireMaintenanceFenceWithRecordedToken(binding, plan.token);
-          held = acquired.fence;
-          onPhase?.('fence_acquired');
-          await save('fenced');
-          onPhase?.('fenced');
-          if (!profile)
-            return {
-              status: delivery ? 'receipt_rebind_ready' : 'author_config_required',
-              operation_id: id,
-              maintenance_held: true,
-              target_config_digest: plan.target_config_digest,
-              writes_yaml: false,
-              writes_receipt: false,
-            };
-        } else requireRebind(own, 'foreign or absent maintenance fence');
-        assertFencePresent(held);
-        if (profile && !delivery && operation.phase === 'fenced' && current.baseline) {
-          requireRebind(held.status === 'held', 'profile YAML write needs the held maintenance fence');
-          store.assertMaintenanceFence({ fence: held, token: plan.token });
-          requireRebind(context(held).baseline, 'profile baseline changed before YAML CAS');
-          await access.replaceAtomicAsync(
-            configPath,
-            sha(plan.baseline_yaml),
-            plan.target_yaml,
-            'profile configuration rebind',
-          );
-          onPhase?.('yaml_published');
-        }
-        const observed = profile ? context(held) : current;
-        if (operation.phase === 'fenced' && observed.baseline)
-          return {
-            status: 'author_config_required',
-            operation_id: id,
-            maintenance_held: true,
-            writes_yaml: false,
-            writes_receipt: false,
-          };
-        requireRebind(!observed.baseline, 'target authored root YAML required');
-        if (held.status === 'held') store.assertMaintenanceFence({ fence: held, token: plan.token });
-        if (observed.oldReceipt) {
-          requireRebind(operation.phase === 'fenced' && held.status === 'held', 'receipt write needs fenced phase');
-          await access.withExclusiveLockAsync(receiptPath, 'configuration receipt rebind', async () => {
-            const latest = context(held);
-            requireRebind(!latest.baseline && latest.oldReceipt, 'receipt/configuration changed before CAS');
-            await access.replaceAtomicAsync(
-              receiptPath,
-              sha(latest.receiptBytes),
-              latest.nextReceipt,
-              'configuration receipt rebind',
-            );
-          });
-          onPhase?.('receipt_rebound');
-        }
-        requireRebind(!context(held).oldReceipt, 'rebound receipt not observed');
-        if (operation.phase !== 'applied') await save('applied');
-        onPhase?.('applied');
-      }
+        const acquired = store.acquireMaintenanceFenceWithRecordedToken(binding, plan.token);
+        held = acquired.fence;
+        onPhase?.('fence_acquired');
+        await save('fenced');
+        onPhase?.('fenced');
+      } else requireRebind(own, 'foreign or absent maintenance fence');
       assertFencePresent(held);
+      if (!delivery && operation.phase === 'fenced' && current.baseline) {
+        requireRebind(held.status === 'held', 'profile YAML write needs the held maintenance fence');
+        store.assertMaintenanceFence({ fence: held, token: plan.token });
+        requireRebind(context(held).baseline, 'profile baseline changed before YAML CAS');
+        await access.replaceAtomicAsync(
+          configPath,
+          sha(plan.baseline_yaml),
+          plan.target_yaml,
+          'profile configuration rebind',
+        );
+        onPhase?.('yaml_published');
+      }
+      const observed = context(held);
+      if (operation.phase === 'fenced' && observed.baseline)
+        return {
+          status: 'author_config_required',
+          operation_id: id,
+          maintenance_held: true,
+          writes_yaml: false,
+          writes_receipt: false,
+        };
+      requireRebind(!observed.baseline, 'target authored root YAML required');
+      if (held.status === 'held') store.assertMaintenanceFence({ fence: held, token: plan.token });
+      if (observed.oldReceipt) {
+        requireRebind(operation.phase === 'fenced' && held.status === 'held', 'receipt write needs fenced phase');
+        await access.withExclusiveLockAsync(receiptPath, 'configuration receipt rebind', async () => {
+          const latest = context(held);
+          requireRebind(!latest.baseline && latest.oldReceipt, 'receipt/configuration changed before CAS');
+          await access.replaceAtomicAsync(
+            receiptPath,
+            sha(latest.receiptBytes),
+            latest.nextReceipt,
+            'configuration receipt rebind',
+          );
+        });
+        onPhase?.('receipt_rebound');
+      }
+      requireRebind(!context(held).oldReceipt, 'rebound receipt not observed');
+      if (operation.phase !== 'applied') await save('applied');
+      onPhase?.('applied');
       if (held.status === 'held') await store.releaseMaintenanceFence({ fence: held, token: plan.token });
       else
         requireRebind(
-          held.status === 'released' && ['applied', 'abandoned_no_effect'].includes(operation.phase),
+          held.status === 'released' && operation.phase === 'applied',
           'maintenance release outcome differs',
         );
       onPhase?.('released');
-      await save(operation.phase, true);
-      if (profile) return profileResult;
-      if (
-        delivery &&
-        access.fileExists(
-          `${config.control.work_root}/${id}/${sourceCorrectionName}`,
-          'source correction repair presence',
-        )
-      ) {
-        const sidecar = readSourceCorrectionArtifact(
-            access,
-            `${config.control.work_root}/${id}/${sourceCorrectionName}`,
-          ),
-          completion = closedSourceDeliveryTransition({
-            access,
-            root,
-            operationPath,
-            operationBytes: stored.bytes,
-            operation,
-            artifact: sidecar.value,
-            store,
-          }).completion,
-          completed = sourceCorrectionWithCompletion(sidecar.value, completion);
-        if (completed !== sidecar.value)
-          await access.replaceAtomicAsync(
-            `${config.control.work_root}/${id}/${sourceCorrectionName}`,
-            sha(sidecar.bytes),
-            json(completed),
-            'source correction closed transition capture',
-          );
-        onPhase?.('transition_captured');
-      }
-      return { status: operation.phase, operation_id: id, rollback_performed: false, writes_yaml: false };
+      await save('applied', true);
+      return profileResult;
     });
   } finally {
     closeWorkspaceDatabaseWithAdmission(db);
   }
-}
-
-export async function runRuntimeConfigRebind(args: readonly string[], options: RebindRunOptions = {}) {
-  const repairIdIndex = args.indexOf('--repair-id');
-  requireRebind(
-    repairIdIndex === -1 || !profileOperationId.test(args[repairIdIndex + 1] ?? ''),
-    'profile operations require configure',
-  );
-  const modeValue = args[args.indexOf('--mode') + 1] ?? '';
-  if (['repair-inspect', 'repair-plan', 'repair-apply', 'repair-resume', 'repair-withdraw'].includes(modeValue))
-    return runSourceCorrectionRepair(args, options);
-  const values = parse(args);
-  return executeRuntimeConfigRebind(values, options);
 }
