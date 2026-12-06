@@ -110,14 +110,12 @@ import {
   validateNativeCIReceipts,
   validateNativeCIDenial,
   validateNativeCIUnadmittedRun,
-  validateNativeCICommandDenialInventory,
   nativeCIDenialDiagnostics,
   createNativeCICommandRunner,
   smokeNativeInstruction,
   nativeCIUnadmittedWorkflowDenial,
   validateCIArtifactMemberSizes,
 } from '../../../tooling/agent/native-ci-delivery.ts';
-import { cliCommandNames } from '../bin/cli-command-contracts.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
 import { withWorkspaceDatabaseClose } from '../src/config/workspace-database-raw.ts';
@@ -1495,21 +1493,6 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
   }
   const expectedLine: DenialExpectation = { kind: 'line', message: { exact: 'invalid argument' } };
   validateNativeCIDenial({ code: 1, signal: null, stderr: 'invalid argument\n' }, expectedLine);
-  const publicCommandNames = cliCommandNames.filter((name) => !['help', 'instructions', 'version'].includes(name));
-  const commandDenials = validateNativeCICommandDenialInventory(publicCommandNames, {
-    'vida-agent': './bin/vida-agent.ts',
-    'vida-agent-run': './bin/run.mjs',
-    'vida-agent-documentation-clear': './bin/documentation-clear.ts',
-  });
-  assert.strictEqual(commandDenials.get(path.basename('./bin/run.mjs', '.mjs')), commandDenials.get('run'));
-  assert.throws(
-    () => validateNativeCICommandDenialInventory(new Set([...publicCommandNames, 'future-command']), {}),
-    /public command denial expectation inventory differs/,
-  );
-  assert.throws(
-    () => validateNativeCICommandDenialInventory(publicCommandNames, { 'vida-agent-future': './bin/future.mjs' }),
-    /maintained alias lacks an explicit command denial expectation/,
-  );
   const blocked = {
     schema: 'VidaAgentRunResult/v1',
     status: 'blocked',

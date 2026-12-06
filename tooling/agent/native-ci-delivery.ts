@@ -620,70 +620,15 @@ function hasTerminalDenialObservation(record: CommandRecord | undefined | null):
   return typeof record?.code === 'number' && Number.isInteger(record.code) && record.signal === null;
 }
 
-function jsonDenial(
-  fields: Record<string, string>,
-  message: MessageExpectation,
-  keys = [...Object.keys(fields), 'message'],
-): JsonDenialExpectation {
-  return { kind: 'json', keys, fields, message };
-}
-
-const nativeCICommandDenialEntries: Array<[string, DenialExpectation]> = [
-  [
-    'run',
-    jsonDenial(
-      { schema: 'VidaAgentRunResult/v1', status: 'blocked', code: 'GAP-VIDA-RUN-CLI-001' },
-      {
-        exact:
-          'Launcher arguments are incomplete or contain an unsupported option. Next action: inspect the exact work and check its issued contract before retrying.',
-      },
-    ),
-  ],
-  ['init', { kind: 'line', message: { prefix: 'Usage: init.mjs ' } }],
-  ['install', { kind: 'line', message: { prefix: 'Usage: install.mjs ' } }],
-  ['reconcile-artifacts', jsonDenial({ status: 'blocked' }, { exact: 'vida repair artifacts: invalid arguments' })],
-  ['documentation-clear', { kind: 'line', message: { exact: 'documentation CLEAR arguments invalid' } }],
-  [
-    'scope',
-    jsonDenial(
-      { schema: 'VidaAgentCommandResult/v1', status: 'blocked', code: 'GAP-VIDA-SCOPE-001' },
-      {
-        prefix: 'scope requires --project-root ABSOLUTE --repository ID --project ID --path RELATIVE',
-      },
-    ),
-  ],
-  [
-    'development-controller',
-    jsonDenial(
-      { status: 'blocked', code: 'GAP-DEVELOPMENT-CONTROLLER-001' },
-      { prefix: 'development-controller prepare --target ABS --controller-root NEW_ABS' },
-    ),
-  ],
-];
-const nativeCICommandDenials = new Map(nativeCICommandDenialEntries);
-
-export function validateNativeCICommandDenialInventory(
-  commands: Iterable<string>,
-  bin?: Record<string, string>,
-): Map<string, DenialExpectation> {
-  const expectedCommands = [...nativeCICommandDenials.keys()].sort(),
-    advertisedCommands = [...commands].sort();
-  requireCI(json(advertisedCommands) === json(expectedCommands), 'public command denial expectation inventory differs');
-  for (const [name, entry] of Object.entries(bin ?? {})) {
-    if (name === 'vida-agent') continue;
-    const command = path.basename(entry, path.extname(entry));
-    requireCI(nativeCICommandDenials.has(command), 'maintained alias lacks an explicit command denial expectation');
-  }
-  return nativeCICommandDenials;
-}
-
-export const nativeCIUnadmittedWorkflowDenial = jsonDenial(
-  { schema: 'VidaAgentRunResult/v1', status: 'blocked', code: 'GAP-VIDA-RUN-WORKFLOW-001' },
-  {
+export const nativeCIUnadmittedWorkflowDenial: JsonDenialExpectation = {
+  kind: 'json',
+  keys: ['schema', 'status', 'code', 'message'],
+  fields: { schema: 'VidaAgentRunResult/v1', status: 'blocked', code: 'GAP-VIDA-RUN-WORKFLOW-001' },
+  message: {
     exact:
       'The requested workflow is not configured for this selection. Next action: inspect the exact work and check its issued contract before retrying.',
   },
-);
+};
 
 export function validateNativeCIUnadmittedRun(record: CommandRecord): void {
   validateNativeCIDenial(record, nativeCIUnadmittedWorkflowDenial);
