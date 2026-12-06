@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as coverageConsumerBinding from '../tooling/coverage-consumer-binding.ts';
 import { buildCoverageReviewScope, captureCoverageConsumerBinding } from '../tooling/coverage-consumer-binding.ts';
 import {
@@ -40,7 +39,6 @@ const scope = {
   architecture: 'x64',
   package_root_identity_sha256: 'e'.repeat(64),
 };
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const input = (name: string, fill = 'f'): InputDigest => ({ path: `tests/${name}.test.ts`, sha256: fill.repeat(64) });
 const resource = `package-root:${'9'.repeat(64)}`;
 const configurationRows = [
@@ -587,7 +585,7 @@ describe('resolveCoverageShardEligibility', () => {
 });
 
 describe('prepareCurrentCoverageShardLaunches', () => {
-  test('binds the two host-state files to distinct captured caller and package scratch namespaces', () => {
+  test('binds reviewed host-state inputs to distinct caller and package scratch namespaces', () => {
     const partition = mutationPartitions().find(({ name }) => name === 'bun-host-state');
     if (!partition?.sources || !partition.tests) throw new Error('Host-state selection is missing.');
     const selection = {
@@ -598,10 +596,16 @@ describe('prepareCurrentCoverageShardLaunches', () => {
     };
     const callback = focusedCoverageShardReview(selection);
     if (!callback) throw new Error('Reviewed host-state selection was not recognized.');
-    const testInputs = partition.tests.map((file) => ({
-      path: file,
-      sha256: sha256(readFileSync(path.join(packageRoot, file))),
-    }));
+    const testInputs: InputDigest[] = [
+      {
+        path: 'tests/bun/host-state.test.ts',
+        sha256: '1b6c053a500bbd9fbb0cb240c69078f71b6078fc985240952bfbdc242637d38e',
+      },
+      {
+        path: 'tests/stopped-source-capture.test.ts',
+        sha256: '99f8f1083746dff78a70ea5e4f837230bcebe9ab0e25549b17fc7a6ba4e50eb1',
+      },
+    ];
     const metadata = {
       sources: partition.sources.map((file) => ({ path: file, sha256: 'a'.repeat(64) })),
       tests: [...partition.tests],
@@ -676,10 +680,28 @@ describe('prepareCurrentCoverageShardLaunches', () => {
     const callback = focusedCoverageShardReview(selection);
     expect(callback).toBeDefined();
     if (!callback) throw new Error('Reviewed main runtime core selection was not recognized.');
-    const testInputs = partition.tests.map((file) => ({
-      path: file,
-      sha256: sha256(readFileSync(path.join(packageRoot, file))),
-    }));
+    const testInputs: InputDigest[] = [
+      {
+        path: 'tests/configured-workflow.test.ts',
+        sha256: 'ab66245ad2594df09fad52f5f628ad4131d1d2291c33ab0bb4e7910d8d3e11e7',
+      },
+      {
+        path: 'tests/interrupted-source-retirement.test.ts',
+        sha256: '43f404d76bac9ab7cc7a77735fcf96bb634c11e643a90e449153f8a807493705',
+      },
+      {
+        path: 'tests/runtime-kernel-boundary.test.ts',
+        sha256: 'c940135c3ccc4fc789be2ece04a6e912048fb669f42f63192a50da498684452b',
+      },
+      {
+        path: 'tests/runtime-kernel-composition.test.ts',
+        sha256: '55fa3125239425c8d1be6494b95b68694fcf996fb46e4bcbd7c1864f42deb297',
+      },
+      {
+        path: 'tests/smoke.test.ts',
+        sha256: '7de674ab7ef3f01b3974253ba1002cc95996c1afe53fa8f612188328f67f6632',
+      },
+    ];
     const metadata = {
       sources: partition.sources.map((file) => ({ path: file, sha256: 'a'.repeat(64) })),
       tests: [...partition.tests],

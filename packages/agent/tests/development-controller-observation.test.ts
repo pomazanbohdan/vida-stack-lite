@@ -249,7 +249,7 @@ test('controller config identity uses the no-write verified observation path', (
   ];
   const before = lockPaths.map(existsSync);
   const identity = readRuntimeConfigIdentityForObservation(repositoryRoot);
-  expect(identity.bundle).toBe('packages/agent');
+  expect(identity.bundle).toBe('vida-agent');
   expect(identity.repository_id.length).toBeGreaterThan(0);
   expect(identity.project_ids.length).toBeGreaterThan(0);
   expect(lockPaths.map(existsSync)).toEqual(before);

@@ -11,7 +11,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { PROJECT_CONFIGURATION_PATHS } from '../src/config/project-paths.ts';
+import { PROJECT_CONFIGURATION_PATHS, STORAGE_ADMISSION_GATE_FILE } from '../src/config/project-paths.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import {
   validateRuntimeInitializationReceipt,
@@ -812,7 +812,11 @@ v8CoverageTest(
     const firstBytes = await readFile(path.join(root, 'AGENTS.md'));
     const template = await readFile(path.join(bundle, 'templates/AGENTS.template.md'), 'utf8');
     expect(firstBytes.toString()).toBe(template.replaceAll('{{BUNDLE}}', 'tools/agents'));
-    expect((await readdir(root)).sort(compareNames)).toEqual(['.agent', 'AGENTS.md', 'tools']);
+    const partialPaths = ['.agent', '.vida', 'AGENTS.md', 'tools'];
+    const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+    const pendingBytes = await readFile(pendingPath);
+    expect((await readdir(root)).sort(compareNames)).toEqual(partialPaths);
+    expect(await readdir(path.join(root, '.vida'))).toEqual([STORAGE_ADMISSION_GATE_FILE]);
     const repeated = await init(budget);
     expect(repeated.exitCode, repeated.stderr).toBe(1);
     expect(parseJsonRecord(repeated.stderr, 'partial initialization error')).toMatchObject({
@@ -820,7 +824,9 @@ v8CoverageTest(
       existing: ['AGENTS.md'],
     });
     expect(await readFile(path.join(root, 'AGENTS.md'))).toEqual(firstBytes);
-    expect((await readdir(root)).sort(compareNames)).toEqual(['.agent', 'AGENTS.md', 'tools']);
+    expect(await readFile(pendingPath)).toEqual(pendingBytes);
+    expect((await readdir(root)).sort(compareNames)).toEqual(partialPaths);
+    expect(await readdir(path.join(root, '.vida'))).toEqual([STORAGE_ADMISSION_GATE_FILE]);
   },
   30_000,
 );
