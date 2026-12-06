@@ -969,7 +969,10 @@ target that changes only `model` and `reasoning` on the executor and focused
 correctness and requirements reviewer profiles, and `reasoning` on the architect
 profile. The plan writes an operation
 record with the exact target and accepted baseline, initialization receipt,
-runtime identity, and quiescent Host snapshot. The returned `plan_digest`
+runtime identity, and quiescent Host snapshot. The active YAML bytes captured
+for the plan must match the validated configuration's source digest. A
+baseline that cannot round-trip through UTF-8 is refused before a plan is
+stored. The returned `plan_digest`
 binds approval. With `--profile-baseline REL` and `--profile-target
 agent-runtime.config.v1.yaml`, the plan binds already authored root YAML to
 the retained accepted baseline and authorizes a receipt-only adoption.

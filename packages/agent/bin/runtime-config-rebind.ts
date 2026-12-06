@@ -13,9 +13,11 @@ import { openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
 import { canonicalJsonDigest, isPlainRecord, MAX_CANONICAL_BYTES } from '../src/contracts/public-ingress.ts';
 import { validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
 import {
+  capturedRuntimeConfigurationBinding,
   loadRuntimeConfig,
   parseRuntimeConfigYaml,
   runtimeConfigDigest,
+  runtimeConfigYamlSourceDigest,
   runtimePackageAccess,
   readRuntimePackageResourceBytes,
   readRuntimePackageResourceText,
@@ -1259,10 +1261,10 @@ function parseInitializationReceipt(text: string): RebindInitializationReceipt {
   return value;
 }
 
-function readReceipt(
-  access: RebindSafeRepositoryAccess,
-  _config: RebindAgentRuntimeConfig,
-): { readonly bytes: Buffer; readonly value: RebindInitializationReceipt } {
+function readReceipt(access: RebindSafeRepositoryAccess): {
+  readonly bytes: Buffer;
+  readonly value: RebindInitializationReceipt;
+} {
   const bytes = access.readBytes(receiptPath, 'initialization receipt');
   return { bytes, value: parseInitializationReceipt(bytes.toString('utf8')) };
 }
@@ -1484,8 +1486,18 @@ export function isExactProfileRebindDelta(
   return sameJson(normalized, oldConfig) && runtimeConfigDigest(target) !== runtimeConfigDigest(oldConfig);
 }
 
-function boundedProfileYaml(access: RebindSafeRepositoryAccess): RebindConfigBytesReader {
-  return { readBytes: (name, label) => access.readCapturedBytes(name, label, profileYamlByteLimit) };
+function boundedProfileYaml(access: RebindSafeRepositoryAccess, activeSourceDigest: string): RebindConfigBytesReader {
+  return {
+    readBytes(name, label) {
+      const bytes = access.readCapturedBytes(name, label, profileYamlByteLimit);
+      if (name === configPath)
+        requireRebind(
+          runtimeConfigYamlSourceDigest(bytes) === activeSourceDigest,
+          'active profile YAML changed during planning',
+        );
+      return bytes;
+    },
+  };
 }
 
 function assertProfileConfigurationAvailable(access: RebindSafeRepositoryAccess, config: RebindAgentRuntimeConfig) {
@@ -1574,7 +1586,7 @@ export function inspectHistoricalOwnerContext(
   const baselineBytes = access.readBytes(baselinePath, 'original configuration');
   requireRebind(baselineBytes.length <= 1024 * 1024, 'historical baseline exceeds bound');
   const config = validateRuntimeConfigRepairTargetBytes(baselineBytes, root),
-    receipt = readReceipt(access, current);
+    receipt = readReceipt(access);
   sameIdentity(root, config, receipt.value);
   sameIdentity(root, current, receipt.value);
   requireRebind(
@@ -3211,17 +3223,26 @@ function frozenPlan(
 ) {
   const delivery = values['--kind'] === 'runtime-config-delivery';
   const baselinePath = delivery ? requireRebindPath(values['--baseline-config'], 'baseline config') : configPath;
-  const reader = profileChange ? boundedProfileYaml(access) : access;
+  const reader = profileChange
+    ? boundedProfileYaml(access, capturedRuntimeConfigurationBinding(config).source_digest)
+    : access;
   const baselineBytes = reader.readBytes(baselinePath, 'local accepted baseline YAML');
-  const receipt = readReceipt(access, config);
+  const baselineYaml = baselineBytes.toString('utf8');
+  if (profileChange && !delivery)
+    requireRebind(
+      Buffer.from(baselineYaml, 'utf8').equals(baselineBytes),
+      'profile baseline YAML is not canonical UTF-8',
+    );
+  const receipt = readReceipt(access);
   if (delivery) {
     sameIdentity(root, config, receipt.value);
     config = validateRuntimeConfigRepairTargetBytes(baselineBytes, root);
     requireRebind(values['--target-config'] === configPath, 'delivery target must be the current root YAML');
   }
   const projects = sameIdentity(root, config, receipt.value);
+  const baselineConfigDigest = runtimeConfigDigest(config);
   requireRebind(
-    receipt.value.config_digest === runtimeConfigDigest(config),
+    receipt.value.config_digest === baselineConfigDigest,
     'plan requires unchanged baseline YAML and receipt',
   );
   const binding = runtimeBinding(access, config, profileChange);
@@ -3232,12 +3253,14 @@ function frozenPlan(
     requireRebindPath(values['--target-config'], 'target config'),
     profileChange,
   );
-  const schema = readRuntimePackageResourceBytes(
-    runtimePackageAccess(),
-    'schemas/runtime-initialization.v1.schema.json',
-    'initialization schema',
+  const schemaDigest = sha(
+    readRuntimePackageResourceBytes(
+      runtimePackageAccess(),
+      'schemas/runtime-initialization.v1.schema.json',
+      'initialization schema',
+    ),
   );
-  requireRebind(receipt.value.schema_sha256 === sha(schema), 'baseline initialization schema differs');
+  requireRebind(receipt.value.schema_sha256 === schemaDigest, 'baseline initialization schema differs');
   const plan = {
     operation_id: values['--repair-id'],
     actor: values['--actor'],
@@ -3247,12 +3270,12 @@ function frozenPlan(
     repository_id: config.repository.repository_id,
     project_ids: projects,
     workspace_id: receipt.value.workspace_id,
-    baseline_yaml: baselineBytes.toString('utf8'),
+    baseline_yaml: baselineYaml,
     target_yaml: target.bytes.toString('utf8'),
     baseline_receipt: receipt.bytes.toString('utf8'),
-    old_config_digest: runtimeConfigDigest(config),
+    old_config_digest: baselineConfigDigest,
     target_config_digest: runtimeConfigDigest(target.config),
-    initialization_schema_digest: sha(schema),
+    initialization_schema_digest: schemaDigest,
     ...binding,
     state_digest: currentState(db, receipt.value.workspace_id, root, config),
     token: randomUUID(),
@@ -3343,7 +3366,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
     plan = operation.plan,
     before = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     after = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.target_yaml), root),
-    receipt = readReceipt(access, config);
+    receipt = readReceipt(access);
   sameIdentity(root, config, receipt.value);
   const projects = config.projects.map((project) => project.project_id).sort();
   requireRebind(
@@ -4469,7 +4492,7 @@ function sourceCorrectionRequest({
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
     baselineReceipt = parseInitializationReceipt(plan.baseline_receipt),
     projectIds = sameIdentity(root, baseline, baselineReceipt),
-    currentReceipt = readReceipt(access, config),
+    currentReceipt = readReceipt(access),
     currentYamlBytes = access.readBytes(configPath, 'current authored configuration'),
     currentYaml = currentYamlBytes.toString('utf8'),
     yamlState = sourceCorrectionYamlState(currentYaml, plan.baseline_yaml, plan.target_yaml);
@@ -4790,7 +4813,7 @@ function validateSourceCorrectionWithdrawal({
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
     baselineReceipt = parseInitializationReceipt(plan.baseline_receipt),
     projectIds = sameIdentity(root, baseline, baselineReceipt),
-    currentReceipt = readReceipt(access, config),
+    currentReceipt = readReceipt(access),
     currentYamlBytes = access.readBytes(configPath, 'current authored configuration'),
     currentYaml = currentYamlBytes.toString('utf8'),
     yamlState = currentYaml === plan.baseline_yaml ? 'baseline' : currentYaml === plan.target_yaml ? 'target' : null,
@@ -5018,7 +5041,7 @@ function closedSourceDeliveryTransition({
     releasedFence = store.readMaintenanceFence(),
     currentYamlBytes = access.readBytes(configPath, 'current authored YAML'),
     currentConfig = loadRuntimeConfig(root),
-    currentReceipt = readReceipt(access, currentConfig),
+    currentReceipt = readReceipt(access),
     baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
     nextReceipt = json({
@@ -5542,7 +5565,7 @@ function exactContext(
     configPath,
     profileChange,
   ).config;
-  const receipt = readReceipt(access, config);
+  const receipt = readReceipt(access);
   const baselineReceipt = parseInitializationReceipt(plan.baseline_receipt);
   sameIdentity(root, old, baselineReceipt);
   sameIdentity(root, target, receipt.value);
@@ -5805,8 +5828,9 @@ async function executeRuntimeConfigRebind(
 
       const save = async (phase: RebindOperationView['phase'], released: boolean = false) => {
         const next = { ...operation, revision: operation.revision + 1, phase, maintenance_released: released };
-        await access.replaceAtomicAsync(operationPath, sha(stored.bytes), json(next), 'config rebind operation phase');
-        stored = { bytes: Buffer.from(json(next)), value: next };
+        const contents = json(next);
+        await access.replaceAtomicAsync(operationPath, sha(stored.bytes), contents, 'config rebind operation phase');
+        stored = { bytes: Buffer.from(contents), value: next };
         operation = next;
       };
       if (profile && operation.phase === 'applied' && own && observedMaintenance?.status === 'released') {

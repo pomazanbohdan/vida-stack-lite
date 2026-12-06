@@ -1414,6 +1414,65 @@ testProfile('profile configure CLI plans without changing Host, YAML or receipt 
   expect(databaseState(f)).toEqual(appliedState);
 });
 
+for (const adoption of [false, true]) {
+  testProfile(
+    `profile configure refuses active YAML byte drift during ${adoption ? 'adoption' : 'standard'} planning`,
+    async () => {
+      const f = fixture();
+      const activePath = 'agent-runtime.config.v1.yaml';
+      const active = adoption ? f.target : f.oldYaml;
+      if (adoption) {
+        f.put(activePath, active);
+        f.put('accepted.yaml', f.oldYaml);
+      }
+      const args = profilePlanArgs(f.root, adoption ? activePath : 'proposed.yaml');
+      if (adoption) args.push('--profile-baseline', 'accepted.yaml');
+      const edited = active + '\n# drift after active configuration load\n';
+      const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+      const receipt = readFileSync(receiptPath);
+      const before = databaseState(f);
+      const originalLoad = runtimeConfig.loadRuntimeConfig;
+      let captured = false;
+      const load = spyOn(runtimeConfig, 'loadRuntimeConfig').mockImplementation((root) => {
+        const config = originalLoad(root);
+        if (root === f.root && !captured) {
+          captured = true;
+          f.put(activePath, edited);
+        }
+        return config;
+      });
+      try {
+        await expectRejection(configureProfile(args), /active profile YAML changed during planning/);
+      } finally {
+        load.mockRestore();
+      }
+      expect(captured).toBe(true);
+      expect(readFileSync(path.join(f.root, activePath), 'utf8')).toBe(edited);
+      expect(readFileSync(receiptPath)).toEqual(receipt);
+      expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+      expect(databaseState(f)).toEqual(before);
+    },
+  );
+}
+
+testProfile('profile configure refuses baseline YAML that cannot be stored byte-exactly', async () => {
+  const f = fixture();
+  const activePath = 'agent-runtime.config.v1.yaml';
+  const invalidBytes = Buffer.concat([Buffer.from(f.oldYaml + '\n# malformed UTF-8 '), Buffer.from([0xff, 0x0a])]);
+  f.put(activePath, invalidBytes);
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receipt = readFileSync(receiptPath);
+  const before = databaseState(f);
+  await expectRejection(
+    configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
+    /profile baseline YAML is not canonical UTF-8/,
+  );
+  expect(readFileSync(path.join(f.root, activePath))).toEqual(invalidBytes);
+  expect(readFileSync(receiptPath)).toEqual(receipt);
+  expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+  expect(databaseState(f)).toEqual(before);
+});
+
 testProfile('profile configure rebinds Source without a selector and preserves work state', async () => {
   const f = fixture({ sourceMode: true });
   const before = databaseState(f);

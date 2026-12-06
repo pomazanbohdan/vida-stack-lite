@@ -1801,6 +1801,10 @@ export function capturedRuntimeConfigurationBinding(config: AgentRuntimeConfig) 
   return binding!;
 }
 
+export function runtimeConfigYamlSourceDigest(bytes: Uint8Array): string {
+  return CONFIG_FILE + ':' + createHash('sha256').update(bytes).digest('hex');
+}
+
 export function assertLoadedRuntimeConfig(config: AgentRuntimeConfig, repositoryRoot?: string): void {
   assertCondition(authorizedRuntimeConfigs.has(config), 'runtime config must come from loadRuntimeConfig');
   const boundRoot = authorizedRuntimeConfigRoots.get(config);
@@ -2079,7 +2083,7 @@ function readLegacyRuntimeConfiguration(
   const target = resolveConfigPath(root, CONFIG_FILE, 'runtime config');
   const capture = (view: SafeRepositoryAccess | SafeRepositoryObservation) => view.readBytes(target, 'runtime config');
   const bytes = cached ? readIdleConfigSlot(access, capture) : capture(access);
-  const sourceDigest = CONFIG_FILE + ':' + createHash('sha256').update(bytes).digest('hex');
+  const sourceDigest = runtimeConfigYamlSourceDigest(bytes);
   return {
     source_digest: sourceDigest,
     config: cacheMatches(cached, sourceDigest)
