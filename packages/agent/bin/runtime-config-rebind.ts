@@ -1240,33 +1240,32 @@ function parse(args: readonly string[]): Record<string, string> {
   return values;
 }
 
-function assertInitializationReceipt(value: unknown): asserts value is RebindInitializationReceipt {
-  const schemaValue = parseJsonUnknown(
-    readRuntimePackageResourceText(
-      runtimePackageAccess(),
-      'schemas/runtime-initialization.v1.schema.json',
-      'initialization schema',
-    ),
+function captureInitializationReceiptSchema() {
+  const bytes = readRuntimePackageResourceBytes(
+    runtimePackageAccess(),
+    'schemas/runtime-initialization.v1.schema.json',
+    'initialization schema',
   );
+  const schemaValue = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   requireRebind(isPlainRecord(schemaValue), 'initialization schema must be a JSON object');
   const schema = /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (schemaValue);
-  /** @type {import('ajv').ValidateFunction<RebindInitializationReceipt>} */
-  const validateReceipt = new Ajv2020({ strict: true, allErrors: true }).compile(schema);
-  requireRebind(validateReceipt(value), 'initialization receipt schema invalid');
+  const validate = new Ajv2020({ strict: true, allErrors: true }).compile<RebindInitializationReceipt>(schema);
+  return { digest: sha(bytes), validate };
 }
 
-function parseInitializationReceipt(text: string): RebindInitializationReceipt {
+function parseInitializationReceipt(
+  text: string,
+  capturedSchema?: ReturnType<typeof captureInitializationReceiptSchema>,
+) {
   const value = parseJsonUnknown(text);
-  assertInitializationReceipt(value);
-  return value;
+  const schema = capturedSchema ?? captureInitializationReceiptSchema();
+  requireRebind(schema.validate(value), 'initialization receipt schema invalid');
+  return { value, schema };
 }
 
-function readReceipt(access: RebindSafeRepositoryAccess): {
-  readonly bytes: Buffer;
-  readonly value: RebindInitializationReceipt;
-} {
+function readReceipt(access: RebindSafeRepositoryAccess) {
   const bytes = access.readBytes(receiptPath, 'initialization receipt');
-  return { bytes, value: parseInitializationReceipt(bytes.toString('utf8')) };
+  return { bytes, ...parseInitializationReceipt(bytes.toString('utf8')) };
 }
 
 function sameIdentity(root: string, config: RebindAgentRuntimeConfig, receipt: RebindInitializationReceipt) {
@@ -3253,13 +3252,7 @@ function frozenPlan(
     requireRebindPath(values['--target-config'], 'target config'),
     profileChange,
   );
-  const schemaDigest = sha(
-    readRuntimePackageResourceBytes(
-      runtimePackageAccess(),
-      'schemas/runtime-initialization.v1.schema.json',
-      'initialization schema',
-    ),
-  );
+  const schemaDigest = receipt.schema.digest;
   requireRebind(receipt.value.schema_sha256 === schemaDigest, 'baseline initialization schema differs');
   const plan = {
     operation_id: values['--repair-id'],
@@ -3383,7 +3376,10 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
       access.readBytes(configPath, 'current normal config target').equals(Buffer.from(plan.target_yaml)) &&
       receipt.bytes.equals(
         Buffer.from(
-          json({ ...parseInitializationReceipt(plan.baseline_receipt), config_digest: plan.target_config_digest }),
+          json({
+            ...parseInitializationReceipt(plan.baseline_receipt).value,
+            config_digest: plan.target_config_digest,
+          }),
         ),
       ),
     'normal config operation is not the exact released current edge',
@@ -3404,7 +3400,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
     ...stored,
     operationPath,
     receiptPath,
-    receipt,
+    receipt: { bytes: receipt.bytes, value: receipt.value },
     release,
     targetSchemaDigest: sha(
       readRuntimePackageResourceBytes(
@@ -4490,7 +4486,7 @@ function sourceCorrectionRequest({
   const plan = operation.plan,
     baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
-    baselineReceipt = parseInitializationReceipt(plan.baseline_receipt),
+    baselineReceipt = parseInitializationReceipt(plan.baseline_receipt).value,
     projectIds = sameIdentity(root, baseline, baselineReceipt),
     currentReceipt = readReceipt(access),
     currentYamlBytes = access.readBytes(configPath, 'current authored configuration'),
@@ -4752,7 +4748,10 @@ function sourceCorrectionCurrentRequest({
         sha(Buffer.from(plan.baseline_receipt)),
         sha(
           Buffer.from(
-            json({ ...parseInitializationReceipt(plan.baseline_receipt), config_digest: plan.target_config_digest }),
+            json({
+              ...parseInitializationReceipt(plan.baseline_receipt).value,
+              config_digest: plan.target_config_digest,
+            }),
           ),
         ),
       ].includes(current.config.receipt_sha256),
@@ -4811,7 +4810,7 @@ function validateSourceCorrectionWithdrawal({
 
   const baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
-    baselineReceipt = parseInitializationReceipt(plan.baseline_receipt),
+    baselineReceipt = parseInitializationReceipt(plan.baseline_receipt).value,
     projectIds = sameIdentity(root, baseline, baselineReceipt),
     currentReceipt = readReceipt(access),
     currentYamlBytes = access.readBytes(configPath, 'current authored configuration'),
@@ -5045,7 +5044,7 @@ function closedSourceDeliveryTransition({
     baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
     nextReceipt = json({
-      ...parseInitializationReceipt(plan.baseline_receipt),
+      ...parseInitializationReceipt(plan.baseline_receipt).value,
       config_digest: plan.target_config_digest,
     });
   requireRebind(
@@ -5566,7 +5565,7 @@ function exactContext(
     profileChange,
   ).config;
   const receipt = readReceipt(access);
-  const baselineReceipt = parseInitializationReceipt(plan.baseline_receipt);
+  const baselineReceipt = parseInitializationReceipt(plan.baseline_receipt, receipt.schema).value;
   sameIdentity(root, old, baselineReceipt);
   sameIdentity(root, target, receipt.value);
   const binding = runtimeBinding(access, old, profileChange);
@@ -5587,13 +5586,7 @@ function exactContext(
     runtimeConfigDigest(old) === plan.old_config_digest &&
       runtimeConfigDigest(target) === plan.target_config_digest &&
       binding.selector_digest === plan.selector_digest &&
-      sha(
-        readRuntimePackageResourceBytes(
-          runtimePackageAccess(),
-          'schemas/runtime-initialization.v1.schema.json',
-          'initialization schema',
-        ),
-      ) === plan.initialization_schema_digest &&
+      receipt.schema.digest === plan.initialization_schema_digest &&
       stateMatches,
     'current selector/schema/global state differs from plan',
   );

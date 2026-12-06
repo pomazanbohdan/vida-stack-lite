@@ -1516,7 +1516,16 @@ request builder cannot also serve as the expected-value oracle.
 
 Use actual SQLite JSONB fixtures. Cover unrelated valid state, matching run ID, same-work alias, malformed BLOB, NULL and JSON5. A record within the 8 MiB storage bound whose decoded JSON exceeds 8 MiB must deny before projected payload fetch. Preserve physical/count preflight and bounded decoding. Text-only records do not prove store-codec behavior.
 
-Configuration rebind uses `runtime-config` and `ConfigRebindOperation/v1`. Keep YAML and initialization schemas unchanged. Check the exact executor-only target, read-only inspect/plan, maintenance before owner YAML authoring and receipt-only CAS. Preserve provenance and stale work. Deny queued/active ownership and issued/uncertain effects. Check own-fence release, interruption, no-effect abandonment and forbidden rollback. Verify exact two-file ownership retirement and deny partial or unrelated omissions. Keep parent proof and the current changelog path valid.
+Initialized-Host profile rebind uses `configure plan/apply/resume` with exact
+plan approval. Check the allowed profile fields, ownership and maintenance
+fence, exact YAML and receipt bytes, and preserved Work and Journal history.
+Receipt-only adoption validates the accepted baseline and current authored YAML.
+Test each interrupted phase, wrong-approval refusal, exact resume, forbidden
+rollback, and rejection of an ambiguous or retagged operation. Each synchronous
+check validates receipts and computes the schema digest from one verified
+executing-package capture. Refuse schema drift at apply before taking the fence.
+Verify exact two-file ownership retirement and deny partial or unrelated
+omissions. Keep parent proof and the current changelog path valid.
 
 Correction-generation repair must use an actual isolated admitted Source attempt with an issued action, started Host state, `commit_unknown` approval and null observation. Remove only the coupled correction fields from the Host and mirrored receipts. Check inspect/plan/apply/resume/restore. All other semantic fields must stay unchanged. Deny partial fields, conflicting history, foreign receipts, competing ownership and dependency drift. Inject a transaction failure. Strict readers reject the unrepaired shape. Repair grants no replay, outcome or ownership transition.
 

@@ -20,7 +20,6 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import * as fs from 'node:fs';
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
-import { configure } from '../bin/configure.ts';
 import {
   cooperativeReadonlyAssignments,
   currentState,
@@ -29,11 +28,10 @@ import {
   readClosedSourceConfigTransition,
   runConfigureProfileRebind,
 } from '../bin/runtime-config-rebind.ts';
-import { readAppliedRuntimeConfigRebind } from '../bin/runtime-config-rebind.ts';
 import { inspectHistoricalOwnerWork, suspendHistoricalOwnerWork } from '../src/orchestration/suspend-local-work.ts';
 import * as runtimeConfig from '../src/config/runtime-config.ts';
 import { loadRuntimeConfig, parseRuntimeConfigYaml, runtimeConfigDigest } from '../src/config/runtime-config.ts';
-import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { validateCoordinationLedgerV1, type CoordinationLedger } from '../src/contracts/envelopes.ts';
 import {
   HostStateStore,
@@ -61,7 +59,7 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
-import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
+import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { SessionBridgeRequest } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   advanceFixtureHostSnapshot,
@@ -79,6 +77,7 @@ import {
   checkedString,
   checkedStringArray,
   cliChildDiagnostic,
+  configureProfile,
   databaseState,
   deliveryFixture,
   expectMissingFixtureContextRead,
@@ -224,10 +223,6 @@ test('profile rebind preserves optional architect profile presence', () => {
 });
 
 const profileIntegrationTimeout = 45_000;
-
-function configureProfile(args: string[]): Promise<unknown> {
-  return fixtureCall((input) => configure(input), args);
-}
 
 test('closed Source transition inspection validates the retained operation', async () => {
   const f = fixture();
@@ -1550,230 +1545,152 @@ testProfile(
   },
 );
 
-test('prewriter template adoption preserves a multi-project registry and rejects unrelated changes', async () => {
+test('profile planning preserves the multi-project registry and uses one verified initialization schema capture', async () => {
   const f = fixture({ sourceMode: true, extraProject: true });
-  const target = parseRuntimeConfigYaml(f.oldYaml);
-  const baseline = withoutPrewriterTemplateDelta(target);
-  f.put('agent-runtime.config.v1.yaml', json(baseline));
-  f.put('.agent/runtime-initialization.v1.json', json({ ...f.receipt, config_digest: runtimeConfigDigest(baseline) }));
-  f.put('proposed.yaml', json(target));
+  const baseline = parseRuntimeConfigYaml(f.oldYaml);
+  const target = parseRuntimeConfigYaml(f.target);
   const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f)).toEqual(before);
-  const mutateCandidates: readonly ((value: AgentRuntimeConfig) => AgentRuntimeConfig)[] = [
-    (value) => withProjectTitle(value, 1, 'foreign project change'),
-    withoutLastProject,
-    (value) => withAgentProfileChange(value, 'architect', { reasoning: 'low' }),
-  ];
-  for (const mutate of mutateCandidates) {
-    const changed = mutate(target);
+  for (const changed of [
+    withProjectTitle(target, 1, 'foreign project change'),
+    withoutPrewriterTemplateDelta(target),
+    withAgentProfileChange(target, 'architect', { model: 'gpt-6.1-sol' }),
+  ]) {
     f.put('proposed.yaml', json(changed));
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow());
+    await expectProfilePlanRefusal(f.root, /only executor and reviewer model and reasoning/);
     expect(databaseState(f)).toEqual(before);
   }
-  f.put('proposed.yaml', json(target));
-  const nativeAccess = runtimeConfig.runtimePackageAccess(),
-    nativeVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
-  if (nativeAccess.provider === 'linux-proc-fd') {
-    if (!nativeVerifiedRead) throw new Error('Native package reader has no verified capture method');
-    const observed: { target: string; label: string; bytes: Buffer }[] = [],
-      rawReads: string[] = [],
-      accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
-        ...nativeAccess,
-        readBytes(target: string, label: string): Buffer {
-          if (
-            target === 'templates/agent-runtime.config.template.v1.yaml' ||
-            target === 'schemas/runtime-initialization.v1.schema.json'
-          )
-            rawReads.push(`${target}:${label}`);
-          return nativeAccess.readBytes.call(nativeAccess, target, label);
-        },
-        readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
-          const bytes = nativeVerifiedRead.call(nativeAccess, target, label, maxBytes);
-          observed.push({ target, label, bytes: Buffer.from(bytes) });
+  const withRemovedProject = withoutLastProject(target);
+  f.put('proposed.yaml', json(withRemovedProject));
+  await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')));
+  expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+  expect(databaseState(f)).toEqual(before);
+  f.put('proposed.yaml', f.target);
+
+  const schemaPath = 'schemas/runtime-initialization.v1.schema.json';
+  const native = runtimeConfig.runtimePackageAccess();
+  const verifiedRead = native.readVerifiedCaptureBytes;
+  const captures: Buffer[] = [];
+  const accessSpy = verifiedRead
+    ? spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
+        ...native,
+        readVerifiedCaptureBytes(name: string, label: string, maxBytes?: number) {
+          const bytes = verifiedRead.call(native, name, label, maxBytes);
+          if (name === schemaPath && label === 'initialization schema') captures.push(Buffer.from(bytes));
           return bytes;
         },
-      }));
-    try {
-      expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
-    } finally {
-      accessSpy.mockRestore();
-    }
-    expect(
-      observed.filter(
-        ({ target, label }) =>
-          target === 'templates/agent-runtime.config.template.v1.yaml' &&
-          label === 'maintained prewriter workflow template',
-      ),
-    ).toHaveLength(1);
-    const schemaReads = observed.filter(
-      ({ target, label }) =>
-        target === 'schemas/runtime-initialization.v1.schema.json' && label === 'initialization schema',
-    );
-    expect(schemaReads).toHaveLength(2);
-    const schemaRead = requiredElement(schemaReads, 0, 'verified initialization schema');
-    expect(requiredElement(schemaReads, 1, 'verified plan initialization schema').bytes).toEqual(schemaRead.bytes);
-    expect(rawReads).toEqual([]);
-    const operationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json'),
-      operation = checkedRecord(parseFixtureJson(readFileSync(operationPath, 'utf8')), 'planned prewriter operation'),
-      plan = requiredCliObject(operation, 'plan', 'planned prewriter operation plan');
-    expect(plan.initialization_schema_digest).toBe(sha(schemaRead.bytes));
-  } else {
-    console.warn(
-      'Native verified package-resource caller qualification unavailable; retaining semantic case assertions',
-    );
-    expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
+      }))
+    : undefined;
+  let approval: string;
+  try {
+    approval = await approveProfilePlan(f.root);
+  } finally {
+    accessSpy?.mockRestore();
   }
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(target));
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-  const adopted = loadRuntimeConfig(f.root);
-  expect(adopted.projects).toEqual(baseline.projects);
-  expect(adopted.integrations).toEqual(baseline.integrations);
-  for (const id of ['implementation_new', 'implementation_change', 'bug_fix', 'task_execution'])
-    expect(requiredRuntimeWorkflow(adopted, id).stages.some((stage) => stage.id === 'review_source_prewrite')).toBe(
-      true,
-    );
+  if (verifiedRead) {
+    expect(captures).toHaveLength(1);
+    const operationPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
+    const operationBytes = readFileSync(operationPath);
+    const operation = checkedRecord(parseFixtureJson(operationBytes.toString('utf8')), 'profile operation');
+    const plan = requiredCliObject(operation, 'plan', 'profile operation plan');
+    expect(plan.initialization_schema_digest).toBe(sha(requiredElement(captures, 0, 'verified schema bytes')));
+
+    const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const receipt = readFileSync(receiptPath);
+    let freshReads = 0;
+    const changedSchema = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
+      ...native,
+      readVerifiedCaptureBytes(name: string, label: string, maxBytes?: number) {
+        const bytes = verifiedRead.call(native, name, label, maxBytes);
+        if (name !== schemaPath || label !== 'initialization schema') return bytes;
+        freshReads++;
+        return Buffer.concat([bytes, Buffer.from('\n')]);
+      },
+    }));
+    try {
+      await expectRejection(
+        configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+        'current selector/schema/global state differs from plan',
+      );
+    } finally {
+      changedSchema.mockRestore();
+    }
+    expect(freshReads).toBe(1);
+    expect(readFileSync(receiptPath)).toEqual(receipt);
+    expect(readFileSync(operationPath)).toEqual(operationBytes);
+  }
+  expect(databaseState(f)).toEqual(before);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
+  const observed = loadRuntimeConfig(f.root);
+  expect(observed.projects).toEqual(baseline.projects);
+  expect(observed.integrations).toEqual(baseline.integrations);
+  expect(observed.workflows).toEqual(baseline.workflows);
+  expect(runtimeConfigDigest(observed)).toBe(runtimeConfigDigest(target));
 }, 120_000);
 
-test('a new normal config operation adopts only the approved prewriter delta after delivery closes', async () => {
-  const f = deliveryFixture(),
-    baseline = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.oldYaml)),
-    deliveryTarget = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.target)),
-    prewriterTarget = parseRuntimeConfigYaml(f.target),
-    receipt = checkedFixtureInitializationReceipt(
-      f,
-      readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'),
-    ),
-    deliveryOperationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json');
+test('a normal profile rebind follows receipt-only adoption and rejects workflow changes', async () => {
+  const f = deliveryFixture();
+  const baseline = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.oldYaml));
+  const target = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.target));
+  const template = parseRuntimeConfigYaml(f.target);
+  const targetYaml = json(target);
+  const deliveryId = 'profile-config-prior-delivery';
+  const deliveryPath = path.join(f.root, '.agent/work', deliveryId, 'runtime-config-delivery-operation.v1.json');
+  const normalPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
   f.put('accepted-baseline.yaml', json(baseline));
-  f.put('agent-runtime.config.v1.yaml', json(deliveryTarget));
-  f.put('.agent/runtime-initialization.v1.json', json({ ...receipt, config_digest: runtimeConfigDigest(baseline) }));
-
-  expect((await runReconcileArtifacts(f.deliveryArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(f.deliveryArgs('apply'))).status).toBe('receipt_rebind_ready');
-  expect((await runReconcileArtifacts(f.deliveryArgs('resume'))).status).toBe('applied');
-  const frozenDeliveryOperation = readFileSync(deliveryOperationPath),
-    frozenDeliveryValue = checkedRecord(
-      parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(frozenDeliveryOperation)),
-      'completed delivery operation',
-    ),
-    normalOperationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json'),
-    normalArgs = (mode: string) => {
-      const args = f.args(mode);
-      const instructionRefIndex = args.indexOf('--instruction-ref');
-      if (instructionRefIndex >= 0)
-        args[instructionRefIndex + 1] =
-          'TEST SETUP: adopt approved prewriter workflow template after prior delivery closure';
-      return args;
-    },
-    beforeRejectedTarget = databaseState(f),
-    authoredBaseline = readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'));
-  expect(frozenDeliveryValue.phase).toBe('applied');
-  expect(frozenDeliveryValue.maintenance_released).toBe(true);
-
-  const unrelatedTarget = withAgentProfileChange(prewriterTarget, 'architect', { reasoning: 'high' });
-  f.put('proposed.yaml', json(unrelatedTarget));
-  await Promise.resolve(
-    expect(runReconcileArtifacts(normalArgs('inspect'))).rejects.toThrow(/approved prewriter workflow template delta/),
+  f.put('agent-runtime.config.v1.yaml', targetYaml);
+  f.put('.agent/runtime-initialization.v1.json', json({ ...f.receipt, config_digest: runtimeConfigDigest(baseline) }));
+  const planned = checkedCliObject(
+    await configureProfile([
+      ...profilePlanArgs(f.root, 'agent-runtime.config.v1.yaml', deliveryId),
+      '--profile-baseline',
+      'accepted-baseline.yaml',
+    ]),
+    'receipt adoption plan',
   );
-  expect(databaseState(f)).toEqual(beforeRejectedTarget);
-  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'))).toEqual(authoredBaseline);
-  expect(readFileSync(deliveryOperationPath)).toEqual(frozenDeliveryOperation);
-  expect(existsSync(normalOperationPath)).toBe(false);
-
-  f.put('proposed.yaml', json(prewriterTarget));
-  expect((await runReconcileArtifacts(normalArgs('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect((await runReconcileArtifacts(normalArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(normalArgs('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(prewriterTarget));
-  expect((await runReconcileArtifacts(normalArgs('resume'))).status).toBe('applied');
-
-  const adopted = loadRuntimeConfig(f.root),
-    completedNormalOperation = checkedRecord(
-      parseFixtureJson(readFileSync(normalOperationPath, 'utf8')),
-      'completed normal operation',
-    );
-  for (const role of ['source-planner', 'security-prewriter']) {
-    const adoptedInstruction = adopted.agents.role_instructions[role],
-      expectedInstruction = prewriterTarget.agents.role_instructions[role],
-      adoptedTeam = adopted.teams['default-development'],
-      expectedTeam = prewriterTarget.teams['default-development'];
-    if (
-      adoptedInstruction === undefined ||
-      expectedInstruction === undefined ||
-      adoptedTeam === undefined ||
-      expectedTeam === undefined
-    )
-      throw Error(`Fixture config is missing role ${role}`);
-    const adoptedRole = adoptedTeam.roles[role],
-      expectedRole = expectedTeam.roles[role];
-    if (adoptedRole === undefined || expectedRole === undefined) throw Error(`Fixture team is missing role ${role}`);
-    expect(adoptedInstruction).toEqual(expectedInstruction);
-    expect(adoptedRole).toBe(expectedRole);
-  }
-  const lifecycleContract = adopted.artifact_contracts['LifecyclePreparationObservation/v1'];
-  if (lifecycleContract === undefined) throw Error('Fixture lifecycle preparation contract is missing');
-  expect(lifecycleContract.required_fields).toEqual([
-    'schema',
-    'record_id',
-    'kind',
-    'work_id',
-    'attempt',
-    'source_revision',
-    'scope_id',
-    'config_digest',
-    'ac_ids',
-    'observed_at',
-    'observer_id',
-    'status',
-    'evidence_refs',
-    'observations',
-    'gaps',
-  ]);
-  const requiredStageIds: readonly [string, string][] = [
-    ['implementation_new', 'develop_change'],
-    ['implementation_change', 'develop_change'],
-    ['bug_fix', 'develop_fix'],
-    ['task_execution', 'develop_task'],
-  ];
-  for (const [workflowId, developerId] of requiredStageIds) {
-    const workflow = requiredWorkflow(adopted, workflowId),
-      expectedWorkflow = requiredWorkflow(prewriterTarget, workflowId),
-      review = workflow.stages.find((stage) => stage.id === 'review_source_prewrite');
-    expect(review).toEqual(expectedWorkflow.stages.find((stage) => stage.id === 'review_source_prewrite'));
-    if (!review) throw Error(`Fixture workflow ${workflowId} has no source review stage`);
-    expect(review.required_after).toEqual(['synthesize_task']);
-    const developerStage = workflow.stages.find((stage) => stage.id === developerId);
-    if (!developerStage) throw Error(`Fixture workflow ${workflowId} has no developer stage`);
-    expect(developerStage.required_after).toEqual(['review_source_prewrite']);
-  }
-  expect(completedNormalOperation.schema).toBe('ConfigRebindOperation/v1');
-  expect(completedNormalOperation.phase).toBe('applied');
-  expect(completedNormalOperation.maintenance_released).toBe(true);
-  const normalOperationPlan = requiredCliObject(completedNormalOperation, 'plan', 'completed normal operation plan'),
-    normalOperationId = requiredCliString(normalOperationPlan, 'operation_id', 'normal operation id'),
-    normalEdge = readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId);
-  expect(canonicalJson(normalEdge.value)).toBe(canonicalJson(completedNormalOperation));
-  expect(normalEdge.receipt.value.config_digest).toBe(runtimeConfigDigest(adopted));
-  const savedNormal = readFileSync(normalOperationPath);
-  for (const patch of [{ maintenance_released: false }, { phase: 'fenced' }, { plan_digest: '0'.repeat(64) }]) {
-    writeFileSync(normalOperationPath, json({ ...completedNormalOperation, ...patch }));
-    expect(() => readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId)).toThrow();
-  }
-  writeFileSync(normalOperationPath, savedNormal);
-  expect(readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId).bytes).toEqual(savedNormal);
-  const forgedPlan = { ...normalOperationPlan, actor: 'forged-controller' };
-  writeFileSync(
-    normalOperationPath,
-    json({ ...completedNormalOperation, plan: forgedPlan, plan_digest: canonicalJsonDigest(forgedPlan) }),
+  expect(planned.status).toBe('planned');
+  const approval = requiredCliString(planned, 'plan_digest', 'receipt adoption approval');
+  const adopted = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval, deliveryId)),
+    'applied receipt adoption',
   );
-  expect(() => readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId)).toThrow(
-    /typed Host maintenance release/,
+  expect(adopted.status).toBe('applied');
+  const deliveryBytes = readFileSync(deliveryPath);
+  expect(parseFixtureJson(deliveryBytes.toString('utf8'))).toMatchObject({
+    phase: 'applied',
+    maintenance_released: true,
+  });
+  const before = databaseState(f);
+  const receipt = readFileSync(receiptPath);
+
+  for (const incompatible of [template, withAgentProfileChange(template, 'architect', { reasoning: 'high' })]) {
+    f.put('proposed.yaml', json(incompatible));
+    await expectProfilePlanRefusal(f.root, /only executor and reviewer model and reasoning/);
+    expect(databaseState(f)).toEqual(before);
+    expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(targetYaml);
+    expect(readFileSync(receiptPath)).toEqual(receipt);
+    expect(readFileSync(deliveryPath)).toEqual(deliveryBytes);
+  }
+
+  const next = withAgentProfileChange(target, 'executor', { reasoning: 'high' });
+  f.put('proposed.yaml', json(next));
+  const nextApproval = await approveProfilePlan(f.root);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval)),
+    'applied normal profile',
   );
-  writeFileSync(normalOperationPath, savedNormal);
-  expect(readFileSync(deliveryOperationPath)).toEqual(frozenDeliveryOperation);
-  expect(JSON.parse(readFileSync(deliveryOperationPath, 'utf8'))).toEqual(frozenDeliveryValue);
+  expect(applied.status).toBe('applied');
+  expect(parseFixtureJson(readFileSync(normalPath, 'utf8'))).toMatchObject({
+    phase: 'applied',
+    maintenance_released: true,
+  });
+  expect(readFileSync(deliveryPath)).toEqual(deliveryBytes);
+  expect(runtimeConfigDigest(loadRuntimeConfig(f.root))).toBe(runtimeConfigDigest(next));
+  expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
 }, 120_000);
 
 test.each(['source bytes', 'selector appearance'])(
@@ -1807,31 +1724,31 @@ test.each(['source bytes', 'selector appearance'])(
   profileIntegrationTimeout,
 );
 
-test('no-effect abandonment releases its own fence; receipt-applied rollback is always denied', async () => {
+test('ordinary profile recovery rejects rollback and resumes the exact fenced operation', async () => {
   const f = fixture();
-  await runReconcileArtifacts(f.args('plan'));
-  await runReconcileArtifacts(f.args('apply'));
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receipt = readFileSync(receiptPath);
+  const approval = await approveProfilePlan(f.root);
+  await expectRejection(interruptProfileEffect(f.root, 'apply', approval, 'fenced'), 'fixture interruption at fenced');
   const held = fence(f);
-  if (held === null) throw Error('Applied fixture operation did not retain its maintenance fence');
-  expect(held.status).toBe('held');
-  expect(held.binding.operation_id).toBe('fixture-rebind');
-  const result = await runReconcileArtifacts(f.args('restore'));
-  expect(result.status).toBe('abandoned_no_effect');
-  expect(result.rollback_performed).toBe(false);
+  expect(held).toMatchObject({ status: 'held', binding: { operation_id: profileOperation } });
+  const before = databaseState(f);
+  const rollback = () => configureProfile(['restore', ...profileEffectArgs(f.root, 'resume', approval).slice(1)]);
+  await expectRejection(rollback());
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(receiptPath)).toEqual(receipt);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-    f.receipt,
+  const resumed = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
+    'resumed ordinary profile',
   );
-  const released = fence(f);
-  expect(released).toEqual({ ...held, revision: held.revision + 1, status: 'released' });
-  expect((await runReconcileArtifacts(f.args('restore'))).status).toBe('abandoned_no_effect');
-  expect(fence(f)).toEqual(released);
-  const g = fixture();
-  await runReconcileArtifacts(g.args('plan'));
-  await runReconcileArtifacts(g.args('apply'));
-  g.put('agent-runtime.config.v1.yaml', g.target);
-  await runReconcileArtifacts(g.args('resume'));
-  await Promise.resolve(expect(runReconcileArtifacts(g.args('restore'))).rejects.toThrow(/rollback/));
+  expect(resumed.status).toBe('applied');
+  expect(fence(f)).toMatchObject({ status: 'released', binding: held?.binding });
+  const appliedReceipt = readFileSync(receiptPath);
+  const after = databaseState(f);
+  await expectRejection(rollback());
+  expect(readFileSync(receiptPath)).toEqual(appliedReceipt);
+  expect(databaseState(f)).toEqual(after);
 }, 30_000);
 
 testProfile('profile configure denies changes to operational fields and YAML edits before its fence', async () => {

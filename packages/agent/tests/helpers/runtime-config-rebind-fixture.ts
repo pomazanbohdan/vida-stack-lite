@@ -8,6 +8,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { isUnknownSynchronousChild } from './synchronous-child-outcome.ts';
 import { captureSourceBeforeimages } from './source-beforeimage-fixture.ts';
+import { configure } from '../../bin/configure.ts';
 import { runReconcileArtifacts as reconcileEntrypoint } from '../../bin/reconcile-artifacts.ts';
 import { run as runEntrypoint } from '../../bin/run.ts';
 import { readPin } from '../../bin/bun.ts';
@@ -521,6 +522,10 @@ const sourceCorrectionNextVersion = (version: string): string => {
 export type ReconcileOptions = NonNullable<Parameters<typeof reconcileEntrypoint>[1]>;
 
 export const profileOperation = 'profile-config-fixture';
+
+export function configureProfile(args: string[]): Promise<unknown> {
+  return fixtureCall((input) => configure(input), args);
+}
 
 export function profilePlanArgs(root: string, target: string, operation = profileOperation): string[] {
   return [
@@ -1491,7 +1496,7 @@ export function fixture({
       },
     };
     put('packages/plugin/.keep', 'fixture project');
-    put('agent-runtime.config.v1.yaml', stringifyYaml(expanded));
+    put('agent-runtime.config.v1.yaml', stringifyYaml(expanded, { aliasDuplicateObjects: false }));
   }
   const config = loadRuntimeConfig(root),
     workspace = deriveWorkspaceId(config.repository.repository_id, root);
@@ -1587,16 +1592,7 @@ export function deliveryFixture() {
   const f = fixture({ sourceMode: true });
   f.put('accepted-baseline.yaml', f.oldYaml);
   f.put('agent-runtime.config.v1.yaml', f.target);
-  const args = (mode: string): string[] => {
-    const values = f.args(mode);
-    values[1] = 'runtime-config-delivery';
-    if (['inspect', 'plan'].includes(mode)) {
-      values[values.indexOf('--target-config') + 1] = 'agent-runtime.config.v1.yaml';
-      values.push('--baseline-config', 'accepted-baseline.yaml');
-    }
-    return values;
-  };
-  return { ...f, deliveryArgs: args };
+  return f;
 }
 
 export function withoutPrewriterTemplateDelta(config: AgentRuntimeConfig): AgentRuntimeConfig {
@@ -1692,7 +1688,6 @@ export function withProjectTitle(config: AgentRuntimeConfig, projectIndex: numbe
 
 export function withoutLastProject(config: AgentRuntimeConfig): AgentRuntimeConfig {
   if (config.projects.length === 0) throw Error('Fixture config has no project to remove');
-  if (config.schema === 'AgentRuntimeConfig/v1') return { ...config, projects: config.projects.slice(0, -1) };
   return { ...config, projects: config.projects.slice(0, -1) };
 }
 

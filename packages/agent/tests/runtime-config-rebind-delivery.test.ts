@@ -1,162 +1,207 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { runConfigureProfileRebind } from '../bin/runtime-config-rebind.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
+import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { expectRejection } from './helpers/expect-rejection.ts';
 import {
   checkedCliObject,
+  configureProfile,
   databaseState,
   deliveryFixture,
+  fence,
   fixture,
   json,
   parseFixtureJson,
+  profileEffectArgs,
+  profileOperation,
+  profilePlanArgs,
   registerRuntimeConfigFixtureCleanup,
   requiredCliString,
-  runReconcileArtifacts,
 } from './helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
-test('delivered configuration adopts only its receipt under the original fence and preserves history', async () => {
-  const f = deliveryFixture(),
-    before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow('unchanged baseline YAML and receipt'),
+const configPath = 'agent-runtime.config.v1.yaml';
+const receiptPath = '.agent/runtime-initialization.v1.json';
+const operationDirectory = `.agent/work/${profileOperation}`;
+const standardOperation = `${operationDirectory}/runtime-config-rebind-operation.v1.json`;
+const deliveryOperation = `${operationDirectory}/runtime-config-delivery-operation.v1.json`;
+
+function planDelivery(root: string) {
+  return configureProfile([...profilePlanArgs(root, configPath), '--profile-baseline', 'accepted-baseline.yaml']);
+}
+
+async function approveDelivery(root: string): Promise<string> {
+  const plan = checkedCliObject(await planDelivery(root), 'profile delivery plan');
+  expect(plan.status).toBe('planned');
+  expect(plan.operation_path).toBe(deliveryOperation);
+  return requiredCliString(plan, 'plan_digest', 'profile delivery approval');
+}
+
+function interruptApply(projectRoot: string, approval: string, cutoff: string) {
+  return runConfigureProfileRebind(
+    { mode: 'apply', projectRoot, operationId: profileOperation, approval },
+    {
+      onPhase(phase) {
+        if (phase === cutoff) throw new Error('injected profile apply interruption');
+      },
+    },
   );
-  expect((await runReconcileArtifacts(f.deliveryArgs('inspect'))).status).toBe('inspect_ready_unauthorized');
+}
+
+test('delivered profile adopts only the authored receipt and preserves historical state', async () => {
+  const f = deliveryFixture();
+  const before = databaseState(f);
+  const authored = path.join(f.root, configPath);
+  const authoredIdentity = statSync(authored, { bigint: true });
+  const originalReceipt = readFileSync(path.join(f.root, receiptPath));
+  await expectRejection(configureProfile(profilePlanArgs(f.root, configPath)), 'unchanged baseline YAML and receipt');
+  const approval = await approveDelivery(f.root);
+  const operationPath = path.join(f.root, deliveryOperation);
+  const planned = checkedCliObject(
+    parseFixtureJson(readFileSync(operationPath, 'utf8')),
+    'planned profile delivery operation',
+  );
+  expect(planned).toMatchObject({ schema: 'SourceDeliveryConfigRebindOperation/v1', phase: 'planned' });
   expect(databaseState(f)).toEqual(before);
-  const planned = await runReconcileArtifacts(f.deliveryArgs('plan'));
-  expect(requiredCliString(planned, 'operation_path', 'planned operation path')).toEndWith(
-    '/runtime-config-delivery-operation.v1.json',
+  expect(readFileSync(path.join(f.root, receiptPath))).toEqual(originalReceipt);
+
+  const completed = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'applied profile delivery',
   );
-  expect(
-    checkedCliObject(
-      parseFixtureJson(
-        readFileSync(path.join(f.root, requiredCliString(planned, 'operation_path', 'operation path')), 'utf8'),
-      ),
-      'planned delivery operation',
-    ).schema,
-  ).toBe('SourceDeliveryConfigRebindOperation/v1');
-  expect((await runReconcileArtifacts(f.deliveryArgs('apply'))).status).toBe('receipt_rebind_ready');
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-    f.receipt,
-  );
-  const completed = await runReconcileArtifacts(f.deliveryArgs('resume'));
   expect(completed.status).toBe('applied');
-  expect(completed.writes_yaml).toBe(false);
-  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual({
+  expect(readFileSync(authored, 'utf8')).toBe(f.target);
+  expect(statSync(authored, { bigint: true })).toMatchObject({
+    dev: authoredIdentity.dev,
+    ino: authoredIdentity.ino,
+    mtimeNs: authoredIdentity.mtimeNs,
+  });
+  expect(parseFixtureJson(readFileSync(path.join(f.root, receiptPath), 'utf8'))).toEqual({
     ...f.receipt,
     config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)),
   });
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
-  expect((await runReconcileArtifacts(f.deliveryArgs('resume'))).status).toBe('applied');
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.deliveryArgs('restore'))).rejects.toThrow('rollback is forbidden'),
-  );
-}, 30000);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(completed);
+  await expectRejection(configureProfile(['restore', ...profileEffectArgs(f.root, 'resume', approval).slice(1)]));
+  expect(databaseState(f)).toEqual(after);
+}, 30_000);
 
-test('delivered configuration denies substituted baseline, target drift and cross-kind operation conversion', async () => {
-  const f = deliveryFixture(),
-    before = databaseState(f);
+test('delivered profile denies a substituted baseline and changed authored target before receipt effects', async () => {
+  const f = deliveryFixture();
+  const before = databaseState(f);
+  const receipt = readFileSync(path.join(f.root, receiptPath));
   f.put('accepted-baseline.yaml', f.target);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.deliveryArgs('inspect'))).rejects.toThrow('unchanged baseline YAML and receipt'),
-  );
+  await expectRejection(planDelivery(f.root), 'unchanged baseline YAML and receipt');
   expect(databaseState(f)).toEqual(before);
   f.put('accepted-baseline.yaml', f.oldYaml);
-  const planned = await runReconcileArtifacts(f.deliveryArgs('plan'));
-  f.put(
-    '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json',
-    readFileSync(path.join(f.root, requiredCliString(planned, 'operation_path', 'operation path'))),
-  );
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow('frozen operation invalid or foreign'),
-  );
+  const approval = await approveDelivery(f.root);
+  const operation = readFileSync(path.join(f.root, deliveryOperation));
+  f.put(configPath, f.oldYaml);
+  await expectRejection(configureProfile(profileEffectArgs(f.root, 'apply', approval)), 'authored YAML bytes differ');
   expect(databaseState(f)).toEqual(before);
-  f.put('agent-runtime.config.v1.yaml', f.oldYaml);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.deliveryArgs('apply'))).rejects.toThrow('authored YAML bytes differ'),
-  );
-  expect(databaseState(f)).toEqual(before);
-}, 30000);
+  expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+  expect(readFileSync(path.join(f.root, deliveryOperation))).toEqual(operation);
+}, 30_000);
 
-test('delivered configuration abandons a no-effect fence without reverting the desired YAML', async () => {
-  const f = deliveryFixture(),
-    before = databaseState(f);
-  await runReconcileArtifacts(f.deliveryArgs('plan'));
-  await runReconcileArtifacts(f.deliveryArgs('apply'));
-  expect((await runReconcileArtifacts(f.deliveryArgs('restore'))).status).toBe('abandoned_no_effect');
-  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-    f.receipt,
+test('delivered profile keeps the pre-receipt fence until resume presents the exact approval', async () => {
+  const f = deliveryFixture();
+  const before = databaseState(f);
+  const receipt = readFileSync(path.join(f.root, receiptPath));
+  const approval = await approveDelivery(f.root);
+  await expectRejection(interruptApply(f.root, approval, 'fenced'), 'injected profile apply interruption');
+  const fencedState = databaseState(f);
+  const operation = readFileSync(path.join(f.root, deliveryOperation));
+  const held = fence(f);
+  expect(held).toMatchObject({ status: 'held', binding: { operation_id: profileOperation } });
+
+  await expectRejection(
+    configureProfile(profileEffectArgs(f.root, 'resume', '0'.repeat(64))),
+    'profile operation plan digest differs from approval',
   );
+  expect(fence(f)).toEqual(held);
+  expect(databaseState(f)).toEqual(fencedState);
+  expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.target);
+  expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+  expect(readFileSync(path.join(f.root, deliveryOperation))).toEqual(operation);
+
+  const resumed = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
+    'resumed profile delivery',
+  );
+  expect(resumed.status).toBe('applied');
+  expect(fence(f)).toMatchObject({ status: 'released', binding: held?.binding });
   expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
-}, 30000);
+}, 30_000);
 
 test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released'])(
-  'delivered configuration resumes interrupted %s without duplicating receipt effects',
+  'delivered profile resumes interrupted %s without duplicating receipt effects',
   async (cutoff) => {
     const f = deliveryFixture();
-    await runReconcileArtifacts(f.deliveryArgs('plan'));
-    const options = {
-      onPhase: (phase: string) => {
-        if (phase === cutoff) throw new Error('injected delivery interruption');
-      },
-    };
-    if (['fence_acquired', 'fenced'].includes(cutoff)) {
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.deliveryArgs('apply'), options)).rejects.toThrow(
-          'injected delivery interruption',
-        ),
-      );
-      await runReconcileArtifacts(f.deliveryArgs('resume'));
-    } else {
-      await runReconcileArtifacts(f.deliveryArgs('apply'));
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.deliveryArgs('resume'), options)).rejects.toThrow(
-          'injected delivery interruption',
-        ),
-      );
-    }
-    expect((await runReconcileArtifacts(f.deliveryArgs('resume'))).status).toBe('applied');
-    expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
-    expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual({
+    const approval = await approveDelivery(f.root);
+    await expectRejection(interruptApply(f.root, approval, cutoff), 'injected profile apply interruption');
+
+    const resume = () => configureProfile(profileEffectArgs(f.root, 'resume', approval));
+    const completed = checkedCliObject(await resume(), 'resumed profile delivery');
+    expect(completed.status).toBe('applied');
+    expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.target);
+    const receipt = readFileSync(path.join(f.root, receiptPath));
+    expect(parseFixtureJson(receipt.toString('utf8'))).toEqual({
       ...f.receipt,
       config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)),
     });
+    const after = databaseState(f);
+    expect(await resume()).toEqual(completed);
+    expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+    expect(databaseState(f)).toEqual(after);
   },
-  30000,
+  30_000,
 );
 
-test('delivered configuration rejects retagging a fenced standard operation without receipt effects', async () => {
+test('delivered profile rejects an ambiguous or retagged fenced standard operation', async () => {
   const f = fixture({ sourceMode: true });
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  await runReconcileArtifacts(f.args('apply'));
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  const operation = checkedCliObject(
-    parseFixtureJson(
-      readFileSync(path.join(f.root, requiredCliString(planned, 'operation_path', 'operation path')), 'utf8'),
-    ),
-    'planned source operation',
+  const planned = checkedCliObject(
+    await configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
+    'planned standard profile',
   );
-  f.put(
-    '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json',
-    json({ ...operation, schema: 'SourceDeliveryConfigRebindOperation/v1' }),
-  );
-  const before = databaseState(f),
-    args = f.args('resume');
-  args[1] = 'runtime-config-delivery';
-  await Promise.resolve(expect(runReconcileArtifacts(args)).rejects.toThrow('frozen operation invalid or foreign'));
-  expect(databaseState(f)).toEqual(before);
+  const approval = requiredCliString(planned, 'plan_digest', 'standard profile approval');
+  await expectRejection(interruptApply(f.root, approval, 'fenced'), 'injected profile apply interruption');
+  const ordinaryPath = path.join(f.root, standardOperation);
+  const deliveredPath = path.join(f.root, deliveryOperation);
+  const operation = checkedCliObject(parseFixtureJson(readFileSync(ordinaryPath, 'utf8')), 'fenced standard operation');
   const retagged = { ...operation, schema: 'SourceDeliveryConfigRebindOperation/v1' };
-  retagged.plan_digest = canonicalJsonDigest({ schema: retagged.schema, plan: retagged.plan });
-  f.put('.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json', json(retagged));
-  await Promise.resolve(expect(runReconcileArtifacts(args)).rejects.toThrow('foreign or absent maintenance fence'));
-  expect(databaseState(f)).toEqual(before);
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-    f.receipt,
+  const before = databaseState(f);
+  const receipt = readFileSync(path.join(f.root, receiptPath));
+
+  f.put(deliveryOperation, json(retagged));
+  await expectRejection(
+    configureProfile(profileEffectArgs(f.root, 'resume', approval)),
+    'profile operation is missing or ambiguous',
   );
-}, 30000);
+
+  renameSync(ordinaryPath, ordinaryPath + '.before');
+  await expectRejection(
+    configureProfile(profileEffectArgs(f.root, 'resume', approval)),
+    'frozen operation invalid or foreign',
+  );
+
+  const deliveryDigest = canonicalJsonDigest({ schema: retagged.schema, plan: retagged.plan });
+  f.put(deliveryOperation, json({ ...retagged, plan_digest: deliveryDigest }));
+  f.put(configPath, f.target);
+  await expectRejection(configureProfile(profileEffectArgs(f.root, 'resume', deliveryDigest)), /maintenance/);
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+
+  rmSync(deliveredPath);
+  renameSync(ordinaryPath + '.before', ordinaryPath);
+  f.put(configPath, f.oldYaml);
+  const resumed = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
+    'resumed original profile',
+  );
+  expect(resumed.status).toBe('applied');
+}, 30_000);
