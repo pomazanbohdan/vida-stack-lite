@@ -138,6 +138,7 @@ function forwardPublicCommand(
       root: packageRoot,
       cwd: process.cwd(),
       executable: embedded.executable,
+      inheritProcessGroup: command === 'clean-init',
     });
   } else {
     const childArgs = ['reconcile-artifacts', 'documentation-clear', 'development-controller'].includes(command)

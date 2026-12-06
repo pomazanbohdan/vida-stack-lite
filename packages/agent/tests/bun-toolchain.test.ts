@@ -1787,6 +1787,31 @@ test('malformed optional command durations reject before any spawn or version pr
   }
 });
 
+test('a caller group opt-in keeps finite launcher deadlines in a separate POSIX group', () => {
+  const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+  const program = `import assert from 'node:assert/strict';
+    const { boundedSpawnSync } = await import(${JSON.stringify(moduleUrl)});
+    const posixGroup = process.platform !== 'win32';
+    const launch = (options, expectedGroup, finite) => boundedSpawnSync((_command, _args, child) => {
+      assert.equal(child.detached, expectedGroup);
+      if (finite) assert.ok(child.timeout > 0 && child.timeout <= 5000);
+      else assert.equal(child.timeout, undefined);
+      return { status: 0 };
+    }, 'fixture', [], options, 'group ownership');
+    assert.equal(launch({}, posixGroup, false).status, 0);
+    assert.equal(launch({ detached: false }, posixGroup && process.platform !== 'linux', false).status, 0);
+    assert.equal(launch({ detached: false, timeout: 5000 }, posixGroup, true).status, 0);
+    assert.equal(launch({ detached: false, env: { VIDA_PINNED_COMMAND_BUDGET_MS: '5000' } }, posixGroup, true).status, 0);`;
+  const result = spawnSync(process.execPath, ['-e', program], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+    env: { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: undefined, VIDA_PINNED_COMMAND_DEADLINE_MS: undefined },
+  });
+  assert.equal(commandOutcomeUnknown(result), false, result.stderr);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('an expired inherited deadline rejects before invoking the child launcher', () => {
   let launched = false;
   assert.throws(

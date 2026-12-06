@@ -85,6 +85,7 @@ interface BunOptions {
   cwd?: string;
   timeoutMs?: number;
   diagnostics?: boolean;
+  inheritProcessGroup?: boolean;
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -430,11 +431,13 @@ export function boundedSpawnSync(
   const childDeadline = Math.min(ceiling.expiry, inherited.expiry, issuedAt + timeoutMs);
   const started = performance.now();
   const childEnvironment: NodeJS.ProcessEnv = { ...environment, VIDA_COVERAGE_REVIEW_CLOCK_POLICY: undefined };
+  // A finite launch needs a separate group for its own timeout cleanup.
+  const inheritProcessGroup = process.platform === 'linux' && timeoutMs === Infinity && spawnOptions.detached === false;
   const childOptions: PinnedSpawnOptions = {
     ...spawnOptions,
     env: childEnvironment,
     killSignal: 'SIGKILL',
-    detached: process.platform !== 'win32',
+    detached: process.platform !== 'win32' && !inheritProcessGroup,
   };
   if (Number.isFinite(timeoutMs)) {
     childOptions.timeout = timeoutMs;
@@ -456,7 +459,7 @@ export function boundedSpawnSync(
     result.cleanupTimeoutMs = budget ? Math.min(30_000, budget.cleanupTimeout()) : 30_000;
     const cleanupStarted = performance.now();
     const observation =
-      result.cleanupTimeoutMs > 0
+      result.cleanupTimeoutMs > 0 && !inheritProcessGroup
         ? cleanupTimedOutProcessTree(result, cleanup)
         : { attempted: false, outcome: 'unknown', status: undefined, error_code: undefined };
     result.cleanupAttempted = observation.attempted;
@@ -794,6 +797,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
     {
       cwd: options.cwd ?? process.cwd(),
       env: { ...pinnedEnvironment(executable, env, root), VIDA_PIPELINE_DIAGNOSTICS: undefined },
+      ...(embedded && options.inheritProcessGroup ? { detached: false } : {}),
       stdio: 'inherit',
       windowsHide: true,
       timeout: timeoutMs,
