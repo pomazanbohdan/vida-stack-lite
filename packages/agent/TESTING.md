@@ -2711,6 +2711,12 @@ Arbitrary private launchers still require an explicit Root import after terminal
 custody. Audit a suspected omission against retained report paths and the existing
 snapshot; do not rerun tests or rescan Source to repair an import gap.
 
+Inspect file-level measurements and canonical AST function identities with
+`bun run quality:contours --file bin/install.ts --coverage-run <diagnostic.json>`.
+The file view reads the explicit diagnostic and its bound operation outcome. It
+reports the Source, diagnostic and manifest digests together with the recorded
+operation status and leaves the published contour snapshot untouched.
+
 Focused development launchers retain native JUnit and report actual executed and
 skipped case counts with their terminal result. A zero-match/skip-only selection
 does not verify a repair. Reuse the existing JUnit reader; this census does not

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import * as nodeFs from 'node:fs';
 import {
   existsSync,
   linkSync,
@@ -9,6 +10,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -71,6 +73,8 @@ test.each([
   [['--unknown', 'value'], /Usage:/],
   [['--repository'], /Usage:/],
   [['--repository', 'one', '--repository', 'two'], /Usage:/],
+  [['--repository', 'fixture'], /Initialization arguments must be all present/],
+  [['--project', 'app=.'], /Initialization arguments must be all present/],
   [['--check', '--project', 'app=.'], /Initialization arguments must be all present/],
   [['--project-root', 'relative', '--repository', 'fixture', '--project', 'app=.'], /canonical absolute project root/],
 ] as const)('installer rejects invalid arguments %j before reading package inputs', (args, expected) => {
@@ -83,6 +87,19 @@ test('installer rejects invalid repository and relative Bun executable before di
   const { root } = fixture();
   const args = ['--project-root', root, '--repository', 'Invalid', '--project', 'app=.'];
   const runBun = () => assert.fail('invalid arguments must not dispatch');
+  assert.throws(() => install(['--check', ...args], { root, runBun }), /Initialization arguments must be all present/);
+  assert.throws(
+    () => install(['--project-root', root, '--repository', 'fixture'], { root, runBun }),
+    /Initialization arguments must be all present/,
+  );
+  assert.throws(
+    () =>
+      install(['--project-root', root + path.sep + '.', '--repository', 'fixture', '--project', 'app=.'], {
+        root,
+        runBun,
+      }),
+    /canonical absolute project root/,
+  );
   assert.throws(() => install(args, { root, runBun }), /Repository must be a lowercase slug/);
   assert.throws(() => install([], { root, runBun, bunExecutable: 'bun' }), /Bun executable must be an absolute path/);
 });
@@ -132,6 +149,14 @@ test('installer inputs reject nonregular manifests and linked lockfiles', () => 
   unlinkSync(manifest);
   mkdirSync(manifest);
   assert.throws(() => install(['--check'], { root }), /Installer input must be a regular unlinked file: package\.json/);
+});
+
+test('installer refuses linked package roots before accepting their regular files', () => {
+  const { root } = fixture();
+  const alias = path.join(fixture().root, 'linked-package');
+  symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => readPortableLock(alias), /Installer requires non-link directories/);
+  assert.throws(() => install(['--check'], { root: alias }), /Installer requires non-link directories/);
 });
 
 test('embedded installer binds the root, delegates initialization and rechecks input bytes', () => {
@@ -239,9 +264,23 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
     writeManifest();
     const node = process.execPath;
     assert.throws(() => install(['--check'], { root, node, nodeVersion: '0.0.0' }), /Node version must equal/);
-    manifest.engines.npm = '^10';
-    writeManifest();
-    assert.throws(() => install(['--check'], { root, node }), /engines.npm must declare one major/);
+    for (const version of ['v22.14.0', '22.14.0-dev', '01.14.0', '22.01.0', '22.14.00']) {
+      manifest.engines.node = version;
+      writeManifest();
+      assert.throws(() => install(['--check'], { root, node, nodeVersion: version }), /Node version must equal/);
+    }
+    manifest.engines.node = process.versions.node;
+    for (const version of ['^10', '10.x-extra', 'x10.x', '10.xx', '010.x']) {
+      manifest.engines.npm = version;
+      writeManifest();
+      assert.throws(() => install(['--check'], { root, node }), /engines.npm must declare one major/);
+    }
+    for (const major of ['9', '123']) {
+      manifest.engines.npm = major + '.x';
+      writeManifest();
+      writeFileSync(npm, `console.log('${major}.0.0');\n`);
+      assert.doesNotThrow(() => install(['--check'], { root, node }));
+    }
     manifest.engines.npm = '10.x';
     writeManifest();
     writeFileSync(npm, 'console.log("11.0.0");\n');
@@ -282,6 +321,23 @@ test('default Bun installer check qualifies the absolute pinned host without Nod
   assert.equal(result.dependencies, 'not_checked');
   assert.equal(result.bun_executable, process.execPath);
   assert.equal(path.isAbsolute(String(result.bun_executable)), true);
+});
+
+test('Bun installer prerequisites check reads the manifest exactly three times', () => {
+  const { root } = fixture();
+  const manifest = path.join(root, 'package.json');
+  const originalRead = nodeFs.readFileSync;
+  let reads = 0;
+  const reader = spyOn(nodeFs, 'readFileSync').mockImplementation(((...args: Parameters<typeof originalRead>) => {
+    if (args[0] === manifest) reads++;
+    return originalRead(...args);
+  }) as typeof originalRead);
+  try {
+    assert.equal(install(['--check'], { root }).status, 'prerequisites_valid');
+    assert.equal(reads, 3);
+  } finally {
+    reader.mockRestore();
+  }
 });
 
 test('the direct installer entrypoint returns help, prerequisites and a usage failure', () => {

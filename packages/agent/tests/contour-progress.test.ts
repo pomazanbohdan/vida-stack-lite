@@ -461,7 +461,11 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
         ...coverage(),
         source_fingerprint: 'c'.repeat(64),
         test_fingerprint: 'd'.repeat(64),
+        manifest_sha256: 'e'.repeat(64),
       };
+      const sourceFile = report.sources[0]!.path;
+      const identity = sourceFile + '#fixture';
+      report.metrics[0]!.functions[0]!.identity = identity;
       const file = path.join(root, 'coverage.json');
       mkdirSync(path.join(root, 'operation-outcomes'));
       writeFileSync(file, JSON.stringify(report));
@@ -509,6 +513,32 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
       });
       runContourProgress(args, root);
       expect(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')).toBe(bytes);
+      const unrelated = path.join(root, 'coverage/bun-unified/contours/observations');
+      mkdirSync(unrelated, { recursive: true });
+      writeFileSync(path.join(unrelated, 'unrelated.json'), 'not a diagnostic');
+      const published = path.join(output, 'CONTOUR-STATUS.json');
+      const inspect = [...args, '--file', sourceFile];
+      const view = JSON.parse(runContourProgress(inspect, root)) as unknown;
+      expect(view).toMatchObject({
+        schema: 'VidaContourFileView/v1',
+        file: sourceFile,
+        observations: [
+          {
+            operation_status: status,
+            coverage_status: 'focused-diagnostic',
+            binding: { manifest_sha256: report.manifest_sha256, source_sha256: report.sources[0]!.sha256 },
+            functions: [{ identity, complexity: 2, coverage: 1, crap: 2 }],
+          },
+        ],
+      });
+      expect(readFileSync(published, 'utf8')).toBe(bytes);
+      expect(() => runContourProgress([...inspect, '--file', 'bin/install.ts'], root)).toThrow(
+        'matching --coverage-run',
+      );
+      report.metrics[0]!.functions[0]!.identity = 'bin/install.ts#foreign';
+      writeFileSync(file, JSON.stringify(report));
+      expect(() => runContourProgress(inspect, root)).toThrow('Coverage function does not bind');
+      expect(readFileSync(published, 'utf8')).toBe(bytes);
       passed = true;
     } finally {
       if (passed) rmSync(root, { recursive: true });

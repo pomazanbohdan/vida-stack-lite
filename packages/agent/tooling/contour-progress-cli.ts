@@ -175,6 +175,48 @@ function coverageRun(file: string, report: unknown): { file: string; value: unkn
   return { file: outcomeFile, value: outcome };
 }
 
+function coverageFileObservation(
+  file: string,
+  report: unknown,
+  attempt: ReturnType<typeof contourAttempts>[number],
+  operationStatus: string,
+) {
+  const source = attempt.sources.find((row) => row.path === file);
+  if (!source) return null;
+  if (!attempt.coverage_binding) throw new Error('File inspection requires bound coverage bytes.');
+  const binding = { ...attempt.coverage_binding, source_sha256: source.sha256 };
+  const { metrics, source_fingerprint, test_fingerprint, tool_fingerprint } = contourRecord(report);
+  const counts = Array.isArray(metrics) && metrics.map(contourRecord).find((row) => row.file === file);
+  if (!counts || !Array.isArray(counts.functions))
+    throw new Error('Coverage metrics do not contain the requested file.');
+  const functions = attempt.accepted
+    ? counts.functions.map((value: unknown) => {
+        const { identity, complexity, coverage, crap } = contourRecord(value);
+        if (
+          typeof identity !== 'string' ||
+          !identity.startsWith(file + '#') ||
+          identity.length <= file.length + 1 ||
+          typeof complexity !== 'number' ||
+          (coverage !== 0 && coverage !== 1) ||
+          typeof crap !== 'number'
+        )
+          throw new Error('Coverage function does not bind to the requested file.');
+        return { identity, complexity, coverage, crap };
+      })
+    : [];
+  return {
+    contour: attempt.contour,
+    run_id: attempt.run_id,
+    commit: attempt.commit,
+    binding,
+    input_fingerprints: { source: source_fingerprint, tests: test_fingerprint, tools: tool_fingerprint },
+    operation_status: operationStatus,
+    coverage_status: attempt.status,
+    coverage: attempt.accepted ? counts.coverage : null,
+    functions,
+  };
+}
+
 /** Producer output only: independent per-run files avoid a shared writer during frozen/parallel execution. */
 export function recordContourReport(root: string, report: unknown, artifact: string, artifactSha256?: string): void {
   const attempts = contourAttempts(
@@ -304,6 +346,7 @@ export function runContourProgress(
 ): string {
   let output = outputRoot(root);
   let snapshotPath: string | undefined;
+  let inspectedFile: string | undefined;
   let commit = 'not-captured';
   let recordedAt = new Date().toISOString();
   const reports: { file: string; pair: boolean }[] = [];
@@ -313,7 +356,7 @@ export function runContourProgress(
     const value = args[++index];
     if (!value)
       throw new Error(
-        'Expected --report, --coverage-run, --selection, --snapshot, --output, --commit or --at with a value.',
+        'Expected --report, --coverage-run, --selection, --snapshot, --output, --commit, --file or --at with a value.',
       );
     if (name === '--report' || name === '--coverage-run')
       reports.push({ file: path.resolve(value), pair: name === '--coverage-run' });
@@ -321,17 +364,18 @@ export function runContourProgress(
     else if (name === '--snapshot') snapshotPath = path.resolve(value);
     else if (name === '--output') output = path.resolve(value);
     else if (name === '--commit') commit = value;
+    else if (name === '--file') inspectedFile = value;
     else if (name === '--at') recordedAt = value;
     else throw new Error('Unknown contour option: ' + name);
   }
   const target = path.join(output, 'CONTOUR-STATUS.json');
   if (snapshotPath && !existsSync(snapshotPath)) throw new Error('Missing explicit contour snapshot: ' + snapshotPath);
-  let snapshot = mergeContourProgress(existsSync(target) ? load(target) : empty, []);
+  let snapshot = mergeContourProgress(!inspectedFile && existsSync(target) ? load(target) : empty, []);
   if (snapshotPath && snapshotPath !== target)
     snapshot = mergeContourProgress(snapshot, mergeContourProgress(load(snapshotPath), []).attempts);
   const incoming: ReturnType<typeof contourAttempts> = [...qualifiedNativeAttempts];
   const observations = path.join(outputRoot(root), 'observations');
-  if (existsSync(observations)) {
+  if (!inspectedFile && existsSync(observations)) {
     const names = readdirSync(observations)
       .filter((name) => name.endsWith('.json'))
       .sort();
@@ -342,6 +386,7 @@ export function runContourProgress(
     }
   }
   const coverageRuns: unknown[] = [];
+  const fileObservations: NonNullable<ReturnType<typeof coverageFileObservation>>[] = [];
   for (const { file, pair } of reports) {
     const { value, sha256 } = pair ? load(file, true) : { value: load(file), sha256: undefined };
     const attempts = contourAttempts(
@@ -362,18 +407,31 @@ export function runContourProgress(
         recorded_at: recordedAt,
       });
       incoming.push(...outcomeAttempts);
-      for (const attempt of attempts)
+      for (const attempt of attempts) {
+        const operationStatus = outcomeAttempts[0]!.status;
+        if (inspectedFile) {
+          const observation = coverageFileObservation(inspectedFile, value, attempt, operationStatus);
+          if (observation) fileObservations.push(observation);
+          continue;
+        }
         coverageRuns.push({
           contour: attempt.contour,
           run_id: attempt.run_id,
           coverage: attempt.coverage,
           max_cc: attempt.max_cc,
           max_entry_crap: attempt.max_entry_crap,
-          operation_status: outcomeAttempts[0]!.status,
+          operation_status: operationStatus,
         });
+      }
     }
   }
   snapshot = mergeContourProgress(snapshot, incoming);
+  if (inspectedFile) {
+    if (!fileObservations.length) throw new Error('File inspection requires a matching --coverage-run.');
+    return (
+      JSON.stringify({ schema: 'VidaContourFileView/v1', file: inspectedFile, observations: fileObservations }) + '\n'
+    );
+  }
   const report = publishSnapshot(output, snapshot);
   return (
     JSON.stringify({
