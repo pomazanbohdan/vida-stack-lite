@@ -173,7 +173,14 @@ test('Node-compatible installer path checks npm and resolves declared entries be
   const { root, pin } = fixture();
   const file = path.join(root, 'package.json');
   const npm = path.join(root, 'npm-cli.js');
-  writeFileSync(npm, 'console.log("10.9.2");\n');
+  const canonicalRoot = realpathSync.native(root);
+  writeFileSync(
+    npm,
+    `const cwd = require('node:fs').realpathSync.native(process.cwd());
+if (process.argv[2] !== '--version' || cwd !== ${JSON.stringify(canonicalRoot)}) process.exit(9);
+console.log('10.9.2');
+`,
+  );
   const manifest = {
     name: 'vida-agent',
     packageManager: `bun@${pin}`,
@@ -203,7 +210,11 @@ test('Node-compatible installer path checks npm and resolves declared entries be
   try {
     assert.equal(install(['--check'], options).status, 'prerequisites_valid');
     assert.equal(install([], options).initialization, 'not_requested');
-    assert.equal(install(argv, options).initialization, 'delegated_successfully');
+    let result: ReturnType<typeof install> | undefined;
+    assert.doesNotThrow(() => {
+      result = install(argv, options);
+    });
+    assert.equal(result?.initialization, 'delegated_successfully');
     unlinkSync(entry);
     assert.equal(install(['--check'], options).status, 'prerequisites_valid');
     assert.throws(() => install(argv, options), /Cannot find module for a declared npm dependency/);
@@ -246,7 +257,7 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
     });
     writeFileSync(npm, 'console.log("10.9.2");\n');
     assert.equal(install(['--check'], { root, nodeVersion: manifest.engines.node }).status, 'prerequisites_valid');
-    writeFileSync(npm, 'require("node:fs").appendFileSync("package.json", "\\n"); console.log("10.9.2");\n');
+    writeFileSync(npm, `require('node:fs').appendFileSync(${JSON.stringify(file)}, '\\n'); console.log('10.9.2');\n`);
     assert.throws(() => install(['--check'], { root, node }), /Installer inputs changed/);
   } finally {
     npmCli.mockRestore();
@@ -255,11 +266,15 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
 
 test('default Bun installer check qualifies the absolute pinned host without Node or npm metadata', () => {
   const { root, pin } = fixture();
-  const result = install(['--check'], {
-    root,
-    env: { PATH: '' },
-    runBun: () => assert.fail('check must not resolve or initialize dependencies'),
+  let result: ReturnType<typeof install> | undefined;
+  assert.doesNotThrow(() => {
+    result = install(['--check'], {
+      root,
+      env: { PATH: '' },
+      runBun: () => assert.fail('check must not resolve or initialize dependencies'),
+    });
   });
+  assert.ok(result);
   assert.equal(process.versions.bun, pin);
   assert.equal(result.bun, pin);
   assert.equal(result.bun_pin, pin);
@@ -267,6 +282,32 @@ test('default Bun installer check qualifies the absolute pinned host without Nod
   assert.equal(result.dependencies, 'not_checked');
   assert.equal(result.bun_executable, process.execPath);
   assert.equal(path.isAbsolute(String(result.bun_executable)), true);
+});
+
+test('the direct installer entrypoint returns help, prerequisites and a usage failure', () => {
+  const { root, pin } = fixture();
+  const entry = fileURLToPath(new URL('../bin/install.ts', import.meta.url));
+  const launch = (flag: string) =>
+    spawnSync(process.execPath, ['--no-env-file', '--no-install', entry, flag], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5_000,
+    });
+  const help = launch('--help');
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /"schema":"VidaAgentCommandResult\/v1"/);
+  assert.match(help.stdout, /"status":"help"/);
+  assert.match(help.stdout, /"command":"install"/);
+  const check = launch('--check');
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /"status":"prerequisites_valid"/);
+  assert.match(check.stdout, /"runtime":"bun"/);
+  assert.ok(check.stdout.includes(`"bun_pin":"${pin}"`));
+  const invalid = launch('--invalid');
+  assert.equal(invalid.status, 1, invalid.stderr);
+  assert.equal(invalid.stdout, '');
+  assert.match(invalid.stderr, /^Usage: vida-agent install /);
 });
 
 test('embedded public install --check stays in the running dispatcher', () => {
@@ -319,7 +360,11 @@ test('default Bun installer resolves a declared local dependency with its pinned
     JSON.stringify({ name: 'fixture-dependency', version: '1.0.0', exports: './index.ts' }),
   );
   writeFileSync(path.join(dependency, 'index.ts'), 'export const fixture = true;\n');
-  const result = install([], { root, env: { PATH: '' } });
+  let result: ReturnType<typeof install> | undefined;
+  assert.doesNotThrow(() => {
+    result = install([], { root, env: { PATH: '' } });
+  });
+  assert.ok(result);
   assert.equal(result.status, 'bun_dependencies_valid');
   assert.equal(result.initialization, 'not_requested');
 });

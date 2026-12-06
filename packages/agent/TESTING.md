@@ -1188,6 +1188,11 @@ its selected-scope effective_score never establish full mutation qualification;
 final quality accepts only the complete CandidateMutationReport/v4 contract.
 Zero mutants, survivors, unconfirmed Killed and UNKNOWN cannot pass the pilot.
 
+The `bun-cli-installer` contour selects `bin/install.ts` with
+`tests/install-toolchain.test.ts`. The `bun-cli-release` contour owns the
+remaining release Sources. The retired `bun-cli-release-and-installation`
+selection retains its original receipt scope for historical reads.
+
 MutationInputDescriptor/v3 keeps the complete captured test_selection separate
 from partition tests. Both producer and runner use the coverage owner's test
 fingerprint formula; selected tests must belong to that captured selection.
