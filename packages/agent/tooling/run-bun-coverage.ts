@@ -349,10 +349,12 @@ export function assertCoverageShardOutcomesKnown(group: CoverageProducerGroup): 
     );
 }
 
-function writeAtomic(file: string, value: unknown): void {
+function writeAtomic(file: string, value: unknown): string {
   const temporary = file + '.tmp-' + process.pid;
-  writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  const serialized = JSON.stringify(value, null, 2) + '\n';
+  writeFileSync(temporary, serialized, { flag: 'wx', mode: 0o600 });
   renameSync(temporary, file);
+  return serialized;
 }
 
 /** Factual parent observations only; neither coverage receipts nor resource-quiescence proof. */
@@ -1922,10 +1924,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       commandBudget.remaining();
     }
     await assertCoverageImageTestContext(imageContext, lockedInputs);
-    writeAtomic(finalPath, finalReport);
+    const published = writeAtomic(finalPath, finalReport);
     if (focused && process.env.VIDA_QUALITY_IMAGE_MANIFEST === undefined) {
       try {
-        recordContourReport(root, finalReport, finalPath);
+        recordContourReport(root, finalReport, finalPath, sha256(published));
       } catch (error) {
         await writeContourOutput('stderr', 'Contour projection output gap: ' + String(error) + '\n');
       }

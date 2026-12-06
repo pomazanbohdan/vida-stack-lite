@@ -2,20 +2,22 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, test } from 'bun:test';
-import { install } from '../bin/install.ts';
-import { readPin } from '../bin/bun.ts';
+import { afterEach, spyOn, test } from 'bun:test';
+import { install, readPortableLock } from '../bin/install.ts';
+import * as toolchain from '../bin/bun.ts';
 import agentPackage from '../package.json' with { type: 'json' };
 
 const temporaryRoots = new Set<string>();
@@ -27,7 +29,7 @@ afterEach(() => {
 function fixture(): { root: string; pin: string } {
   const root = mkdtempSync(path.join(os.tmpdir(), 'install-bun-toolchain-'));
   temporaryRoots.add(root);
-  const pin = readPin();
+  const pin = toolchain.readPin();
   mkdirSync(path.join(root, 'bin'));
   writeFileSync(path.join(root, '.bun-version'), `${pin}\n`);
   writeFileSync(
@@ -46,6 +48,210 @@ function fixture(): { root: string; pin: string } {
   for (const file of ['bin/bun.ts', 'bin/init.ts', 'bin/install.ts']) writeFileSync(path.join(root, file), '');
   return { root, pin };
 }
+
+test.each([
+  ['', SyntaxError],
+  ['null', /package\.json must contain an object/],
+  ['[]', /package\.json must contain an object/],
+  ['{"engines":null}', /engines must contain an object/],
+  ['{"engines":{"node":22}}', /engines\.node and engines\.npm must be strings/],
+  ['{"engines":{"npm":10}}', /engines\.node and engines\.npm must be strings/],
+  ['{"dependencies":[]}', /dependencies must map package names to version strings/],
+  ['{"dependencies":{"fixture":1}}', /dependencies must map package names to version strings/],
+] as const)('installer rejects malformed manifest %j before dispatch', (manifest, expected) => {
+  const { root } = fixture();
+  const file = path.join(root, 'package.json');
+  writeFileSync(file, manifest);
+  assert.throws(() => install([], { root, runBun: () => assert.fail('invalid manifest must not dispatch') }), expected);
+  assert.equal(readFileSync(file, 'utf8'), manifest);
+});
+
+test.each([
+  [['--check', '--check'], /Usage:/],
+  [['--unknown', 'value'], /Usage:/],
+  [['--repository'], /Usage:/],
+  [['--repository', 'one', '--repository', 'two'], /Usage:/],
+  [['--check', '--project', 'app=.'], /Initialization arguments must be all present/],
+  [['--project-root', 'relative', '--repository', 'fixture', '--project', 'app=.'], /canonical absolute project root/],
+] as const)('installer rejects invalid arguments %j before reading package inputs', (args, expected) => {
+  const { root } = fixture();
+  unlinkSync(path.join(root, 'package.json'));
+  assert.throws(() => install(args, { root }), expected);
+});
+
+test('installer rejects invalid repository and relative Bun executable before dispatch', () => {
+  const { root } = fixture();
+  const args = ['--project-root', root, '--repository', 'Invalid', '--project', 'app=.'];
+  const runBun = () => assert.fail('invalid arguments must not dispatch');
+  assert.throws(() => install(args, { root, runBun }), /Repository must be a lowercase slug/);
+  assert.throws(() => install([], { root, runBun, bunExecutable: 'bun' }), /Bun executable must be an absolute path/);
+});
+
+test('installer requires directories and preserves the pinned manifest defaults', () => {
+  const { root, pin } = fixture();
+  assert.throws(() => install(['--check'], { root: path.join(root, 'bun.lock') }), /requires non-link directories/);
+  const manifest = path.join(root, 'package.json');
+  writeFileSync(manifest, JSON.stringify({ name: 'vida-agent', packageManager: `bun@${pin}` }));
+  assert.throws(() => install(['--check'], { root }), /Bun manifest mirrors differ/);
+  writeFileSync(manifest, JSON.stringify({ name: 'vida-agent', packageManager: `bun@${pin}`, engines: { bun: pin } }));
+  assert.equal(install([], { root }).status, 'bun_dependencies_valid');
+  const foreign = '0.0.0';
+  writeFileSync(path.join(root, '.bun-version'), foreign + '\n');
+  writeFileSync(
+    manifest,
+    JSON.stringify({ name: 'vida-agent', packageManager: `bun@${foreign}`, engines: { bun: foreign } }),
+  );
+  assert.throws(() => install(['--check'], { root }), /Bun version must equal package.json and .bun-version/);
+});
+
+test('portable lock reader prefers the primary file and accepts the packed fallback', () => {
+  const { root } = fixture();
+  const defaultLock = fileURLToPath(new URL('../bun.lock', import.meta.url));
+  assert.deepEqual(readPortableLock(), readFileSync(defaultLock));
+  const primary = path.join(root, 'bun.lock');
+  const portable = path.join(root, 'dist', 'portable', 'bun.lock');
+  mkdirSync(path.dirname(portable), { recursive: true });
+  writeFileSync(portable, 'packed lock\n');
+  assert.equal(readPortableLock(root).toString('utf8'), '{}\n');
+  unlinkSync(primary);
+  assert.equal(readPortableLock(root).toString('utf8'), 'packed lock\n');
+  assert.equal(install(['--check'], { root }).status, 'prerequisites_valid');
+  unlinkSync(portable);
+  assert.throws(() => readPortableLock(root), /Portable bundle is missing its lockfile/);
+});
+
+test('installer inputs reject nonregular manifests and linked lockfiles', () => {
+  const { root } = fixture();
+  const lock = path.join(root, 'bun.lock');
+  const alias = path.join(root, 'alias');
+  linkSync(lock, alias);
+  assert.throws(() => readPortableLock(root), /Installer lockfile must be a regular unlinked file/);
+  assert.throws(() => install(['--check'], { root }), /Installer input must be a regular unlinked file: bun\.lock/);
+  unlinkSync(alias);
+  const manifest = path.join(root, 'package.json');
+  unlinkSync(manifest);
+  mkdirSync(manifest);
+  assert.throws(() => install(['--check'], { root }), /Installer input must be a regular unlinked file: package\.json/);
+});
+
+test('embedded installer binds the root, delegates initialization and rechecks input bytes', () => {
+  const { root, pin } = fixture();
+  const argv = ['--project-root', root, '--repository', 'fixture', '--project', 'app=.'];
+  const embedded = spyOn(toolchain, 'standaloneRuntime').mockReturnValue({ root, executable: process.execPath });
+  const run = spyOn(toolchain, 'runPinnedBun').mockReturnValue(0);
+  try {
+    assert.throws(() => install(['--check'], { root: path.dirname(root) }), /Embedded installer package root differs/);
+    assert.deepEqual(install(['--check']), {
+      status: 'prerequisites_valid',
+      bun_pin: pin,
+      runtime: 'embedded',
+      initialization: 'not_requested',
+    });
+    assert.deepEqual(install([]), {
+      status: 'embedded_runtime_valid',
+      bun_pin: pin,
+      initialization: 'not_requested',
+      runtime_activation: 'not_performed',
+    });
+    assert.equal(run.mock.calls.length, 0);
+    const init = [path.join(root, 'bin/init.ts'), ...argv];
+    const options = { root, cwd: root, executable: process.execPath };
+    assert.equal(install(argv).initialization, 'delegated_successfully');
+    assert.deepEqual(run.mock.calls, [[init, options]]);
+    run.mockImplementationOnce(() => {
+      writeFileSync(path.join(root, 'bun.lock'), 'changed during initialization\n');
+      return 0;
+    });
+    assert.throws(() => install(argv), /Installer inputs changed/);
+  } finally {
+    run.mockRestore();
+    embedded.mockRestore();
+  }
+});
+
+test('Node-compatible installer path checks npm and resolves declared entries before initialization', () => {
+  const { root, pin } = fixture();
+  const file = path.join(root, 'package.json');
+  const npm = path.join(root, 'npm-cli.js');
+  writeFileSync(npm, 'console.log("10.9.2");\n');
+  const manifest = {
+    name: 'vida-agent',
+    packageManager: `bun@${pin}`,
+    engines: { bun: pin, node: '22.14.0', npm: '10.x' },
+    dependencies: { 'installer-node-fixture': '1.0.0' },
+  };
+  writeFileSync(file, JSON.stringify(manifest));
+  const dependency = path.join(root, 'node_modules', 'installer-node-fixture');
+  mkdirSync(dependency, { recursive: true });
+  writeFileSync(path.join(dependency, 'package.json'), '{"type":"module","exports":"./index.js"}');
+  const entry = path.join(dependency, 'index.js');
+  writeFileSync(entry, 'export const fixture = true;\n');
+  const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
+  const argv = ['--project-root', root, '--repository', 'fixture', '--project', 'app=.'];
+  let initialized = 0;
+  const options: NonNullable<Parameters<typeof install>[1]> = {
+    root,
+    node: process.execPath,
+    nodeVersion: '22.14.0',
+    runBun: (args, invocation) => {
+      initialized++;
+      assert.deepEqual(args, [path.join(root, 'bin/init.ts'), ...argv]);
+      assert.deepEqual(invocation, { root, cwd: root, node: process.execPath, npmCli: npm, timeoutMs: 300_000 });
+      return 0;
+    },
+  };
+  try {
+    assert.equal(install(['--check'], options).status, 'prerequisites_valid');
+    assert.equal(install([], options).initialization, 'not_requested');
+    assert.equal(install(argv, options).initialization, 'delegated_successfully');
+    unlinkSync(entry);
+    assert.equal(install(['--check'], options).status, 'prerequisites_valid');
+    assert.throws(() => install(argv, options), /Cannot find module for a declared npm dependency/);
+    assert.equal(initialized, 1);
+  } finally {
+    npmCli.mockRestore();
+  }
+});
+
+test('Node-compatible installer refuses incompatible versions, failed probes and drift', () => {
+  const { root, pin } = fixture();
+  const file = path.join(root, 'package.json');
+  const npm = path.join(root, 'npm-cli.js');
+  const manifest = {
+    name: 'vida-agent',
+    packageManager: `bun@${pin}`,
+    engines: { bun: pin, node: process.versions.node, npm: '10.x' },
+  };
+  const writeManifest = () => writeFileSync(file, JSON.stringify(manifest));
+  const npmCli = spyOn(toolchain, 'findNpmCli').mockReturnValue(npm);
+  try {
+    writeManifest();
+    const node = process.execPath;
+    assert.throws(() => install(['--check'], { root, node, nodeVersion: '0.0.0' }), /Node version must equal/);
+    manifest.engines.npm = '^10';
+    writeManifest();
+    assert.throws(() => install(['--check'], { root, node }), /engines.npm must declare one major/);
+    manifest.engines.npm = '10.x';
+    writeManifest();
+    writeFileSync(npm, 'console.log("11.0.0");\n');
+    assert.throws(() => install(['--check'], { root, node }), /npm version must satisfy/);
+    writeFileSync(npm, 'process.exitCode = 7;\n');
+    assert.throws(() => install(['--check'], { root, node }), {
+      message: 'Node-adjacent npm prerequisite check failed.',
+      exitCode: 7,
+    });
+    assert.throws(() => install(['--check'], { root, node: path.join(root, 'missing-node') }), {
+      message: 'Node-adjacent npm prerequisite check failed.',
+      exitCode: 1,
+    });
+    writeFileSync(npm, 'console.log("10.9.2");\n');
+    assert.equal(install(['--check'], { root, nodeVersion: manifest.engines.node }).status, 'prerequisites_valid');
+    writeFileSync(npm, 'require("node:fs").appendFileSync("package.json", "\\n"); console.log("10.9.2");\n');
+    assert.throws(() => install(['--check'], { root, node }), /Installer inputs changed/);
+  } finally {
+    npmCli.mockRestore();
+  }
+});
 
 test('default Bun installer check qualifies the absolute pinned host without Node or npm metadata', () => {
   const { root, pin } = fixture();

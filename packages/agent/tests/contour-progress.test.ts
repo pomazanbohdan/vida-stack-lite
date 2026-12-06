@@ -282,7 +282,7 @@ test('synthetic reader projection forms an exact local native pair and replays i
     mutants: 2,
     native_provenance: { universe_sha256: 'f'.repeat(64) },
   });
-  const coverageAttempt = contourAttempts(c, receipt)[0]!;
+  const coverageAttempt = boundCoverage(c)[0]!;
   const crap = frozenCrap(c);
   crap.contour = 'main-runtime-timing';
   crap.original_sources = [digest('src/runtime-timing.ts')];
@@ -300,7 +300,7 @@ test('synthetic reader projection forms an exact local native pair and replays i
   const foreignReceipt = { ...receipt, commit: 'other-commit' };
   const hostCoverage = coverage();
   const mixed = mergeContourProgress(snapshot, [
-    ...contourAttempts(hostCoverage, foreignReceipt),
+    ...boundCoverage(hostCoverage, foreignReceipt),
     ...contourAttempts(retiredCoverage(), receipt),
     ...contourAttempts(mutation(), foreignReceipt),
     ...contourAttempts(frozenCrap(hostCoverage), foreignReceipt),
@@ -319,7 +319,7 @@ test('synthetic reader projection forms an exact local native pair and replays i
   );
   for (const foreignLane of ['coverage', 'mutation'] as const) {
     const splitCommit = mergeContourProgress(empty, [
-      ...contourAttempts(hostCoverage, foreignLane === 'coverage' ? foreignReceipt : receipt),
+      ...boundCoverage(hostCoverage, foreignLane === 'coverage' ? foreignReceipt : receipt),
       ...contourAttempts(mutation(), foreignLane === 'mutation' ? foreignReceipt : receipt),
       ...contourAttempts(frozenCrap(hostCoverage), receipt),
     ]);
@@ -736,6 +736,10 @@ function frozenCrap(c = coverage()) {
     limits: 'Local proof only.',
   };
 }
+function boundCoverage(c = coverage(), context = receipt) {
+  return contourAttempts({ ...c, manifest_sha256: 'b'.repeat(64) }, context, 'a'.repeat(64));
+}
+
 function coverageWithTwoFunctions() {
   const c = coverage();
   c.metrics[0]!.coverage.functions = { covered: 2, total: 2 };
@@ -1218,6 +1222,41 @@ test('retired governance observations survive the split without closing the new 
   expect(owners.map((row) => row.name)).toEqual(['main-governance-validation']);
 });
 
+test('installer and release have disjoint active scopes and preserve the original observation', () => {
+  const active = mutationPartitions();
+  const installer = active.find((row) => row.name === 'bun-cli-installer')!;
+  const release = active.find((row) => row.name === 'bun-cli-release')!;
+  const original = mutationPartitions({ includeRetired: true }).find(
+    (row) => row.name === 'bun-cli-release-and-installation',
+  )!;
+  expect(installer.sources).toEqual(['bin/install.ts']);
+  expect(installer.tests).toEqual(['tests/install-toolchain.test.ts']);
+  expect(release.tests).toEqual(original.tests);
+  expect(original.sources).toEqual([...installer.sources!, ...release.sources!]);
+  expect(active.filter((row) => row.sources?.includes('bin/install.ts')).map((row) => row.name)).toEqual([
+    installer.name,
+  ]);
+
+  const previous = coverage();
+  previous.test_selection = { contour: original.name, tests: original.tests! };
+  previous.sources = original.sources!.map((file) => digest(file));
+  previous.module_inputs = previous.sources;
+  previous.test_inputs = original.tests!.map((file) => digest(file));
+  previous.metrics = original.sources!.map((file) => ({
+    ...previous.metrics[0]!,
+    file,
+    functions: [{ ...previous.metrics[0]!.functions[0]!, identity: file + '#fixture' }],
+  }));
+  const snapshot = mergeContourProgress(empty, contourAttempts(previous, receipt));
+  expect(renderContourProgress(snapshot)).toContain('bun-cli-release-and-installation (retired)');
+  expect(selectContourCampaign(snapshot, 'unclosed', receipt.commit, 'coverage-only').map((row) => row.name)).toContain(
+    installer.name,
+  );
+  expect(() =>
+    contourAttempts({ ...previous, test_selection: { contour: installer.name, tests: installer.tests! } }, receipt),
+  ).toThrow('Contour Source selection differs');
+});
+
 test.each([
   'missing',
   'duplicate',
@@ -1442,7 +1481,7 @@ test.each(['coverage-run', 'source', 'test', 'tool', 'closure', 'functions'] as 
     if (kind === 'functions')
       crap.functions.push({ ...crap.functions[0]!, identity: 'original#extra', current_identity: 'current#extra' });
     const snapshot = mergeContourProgress(empty, [
-      ...contourAttempts(c, receipt),
+      ...boundCoverage(c),
       ...contourAttempts(mutation(), receipt),
       ...contourAttempts(crap, receipt),
     ]);
@@ -1459,10 +1498,86 @@ test.each(['coverage-run', 'source', 'test', 'tool', 'closure', 'functions'] as 
   },
 );
 
+test.each(['coverage_report_sha256', 'manifest_sha256'] as const)(
+  'same-run frozen CRAP cannot bind to measured coverage with a different %s',
+  (field) => {
+    const root = mkdtempSync(path.join(tmpdir(), 'contour-frozen-binding-'));
+    let passed = false;
+    try {
+      const measured = {
+        ...coverage(),
+        manifest_sha256: 'b'.repeat(64),
+        source_fingerprint: 'c'.repeat(64),
+        test_fingerprint: 'd'.repeat(64),
+      };
+      const coverageFile = path.join(root, 'coverage.json');
+      const frozenFile = path.join(root, 'frozen.json');
+      const mutationFile = path.join(root, 'mutation.json');
+      const output = path.join(root, 'published');
+      const measuredBytes = JSON.stringify(measured) + '\n';
+      writeFileSync(coverageFile, measuredBytes);
+      const scoped = {
+        ...frozenCrap(measured),
+        coverage_report_sha256: new Bun.CryptoHasher('sha256').update(measuredBytes).digest('hex'),
+      };
+      scoped[field] = (scoped[field][0] === 'f' ? 'e' : 'f') + scoped[field].slice(1);
+      writeFileSync(frozenFile, JSON.stringify(scoped));
+      writeFileSync(mutationFile, JSON.stringify(mutation()));
+      mkdirSync(path.join(root, 'operation-outcomes'));
+      writeFileSync(
+        path.join(root, 'operation-outcomes', measured.run_id + '.json'),
+        JSON.stringify({
+          schema: 'VidaBunCoverageOperationOutcome/v1',
+          run_id: measured.run_id,
+          status: 'PASS',
+          selection: { contour: measured.test_selection.contour, fingerprint: measured.test_fingerprint },
+          input_fingerprints: {
+            source: measured.source_fingerprint,
+            tests: measured.test_fingerprint,
+            tools: measured.tool_fingerprint,
+          },
+        }),
+      );
+
+      runContourProgress(
+        [
+          '--coverage-run',
+          coverageFile,
+          '--report',
+          frozenFile,
+          '--report',
+          mutationFile,
+          '--commit',
+          receipt.commit,
+          '--output',
+          output,
+        ],
+        root,
+      );
+      const snapshot = mergeContourProgress(
+        JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')) as unknown,
+        [],
+      );
+      const displayed = readFileSync(path.join(output, 'CONTOUR-STATUS.md'), 'utf8');
+      expect(snapshot.attempts).toHaveLength(4);
+      expect(displayed).toContain(
+        'Historical same-coverage-run coverage + scoped frozen CRAP pairs: **0/' + activeCount + '**.',
+      );
+      expect(displayed).toContain(
+        'Separate same-coverage-run local triples with scoped frozen CRAP: **0/' + activeCount + '**.',
+      );
+      expect(selectContourCampaign(snapshot, 'unclosed', receipt.commit).map((row) => row.name)).toContain('main-host');
+      passed = true;
+    } finally {
+      if (passed) rmSync(root, { recursive: true });
+    }
+  },
+);
+
 test('compatible exact coverage, scoped frozen CRAP and assertion-confirmed mutation form a separate local triple', () => {
   const c = coverage();
   const snapshot = mergeContourProgress(empty, [
-    ...contourAttempts(c, receipt),
+    ...boundCoverage(c),
     ...contourAttempts(mutation(), receipt),
     ...contourAttempts(frozenCrap(c), receipt),
   ]);
@@ -1492,12 +1607,32 @@ test('compatible exact coverage, scoped frozen CRAP and assertion-confirmed muta
   expect(report).toContain('qualification: pending');
 });
 
+test('historic unbound frozen proof is retained and enriched only by reimporting the same exact evidence', () => {
+  const coverageReport = coverage();
+  const proof = frozenCrap(coverageReport);
+  const [oldProof] = contourAttempts(proof, receipt);
+  delete oldProof!.coverage_binding;
+  const historic = mergeContourProgress(empty, [...contourAttempts(coverageReport, receipt), oldProof!]);
+  expect(historic.attempts).toHaveLength(2);
+  expect(renderContourProgress(historic)).toContain(
+    'Historical same-coverage-run coverage + scoped frozen CRAP pairs: **0/' + activeCount + '**.',
+  );
+
+  const observed = [...boundCoverage(coverageReport), ...contourAttempts(proof, receipt)];
+  const recovered = mergeContourProgress(serializeContourProgress(historic), observed);
+  expect(recovered.attempts).toHaveLength(2);
+  expect(renderContourProgress(recovered)).toContain(
+    'Historical same-coverage-run coverage + scoped frozen CRAP pairs: **1/' + activeCount + '**.',
+  );
+  expect(mergeContourProgress(serializeContourProgress(recovered), observed)).toEqual(recovered);
+  expect(() =>
+    mergeContourProgress(recovered, contourAttempts({ ...proof, manifest_sha256: 'f'.repeat(64) }, receipt)),
+  ).toThrow('Conflicting coverage report/manifest binding');
+});
+
 test('coverage and same-run frozen proof are visible while mutation remains open', () => {
   const c = coverage();
-  const snapshot = mergeContourProgress(empty, [
-    ...contourAttempts(c, receipt),
-    ...contourAttempts(frozenCrap(c), receipt),
-  ]);
+  const snapshot = mergeContourProgress(empty, [...boundCoverage(c), ...contourAttempts(frozenCrap(c), receipt)]);
   const report = renderContourProgress(snapshot);
   expect(report).toContain('Historical contours with exact F/L/S/B coverage: **1/' + activeCount + '**.');
   expect(report).toContain(
@@ -1521,7 +1656,7 @@ test('v2 projects retained and new measurements while excluding removed roles fr
   expect(attempt.max_entry_crap).toBe(3);
   expect(attempt.accepted).toBe(true);
   const snapshot = mergeContourProgress(empty, [
-    ...contourAttempts(c, receipt),
+    ...boundCoverage(c),
     ...contourAttempts(mutation(), receipt),
     ...contourAttempts(crap, receipt),
   ]);

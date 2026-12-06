@@ -700,6 +700,14 @@ function assertStageOutcomeObservation(attempt: Attempt): void {
     throw new Error('Stage outcome is not admitted evidence.');
 }
 
+function scopedCoverageBinding(report: Record<string, unknown>): NonNullable<Attempt['coverage_binding']> {
+  const reportSha256 = text(report.coverage_report_sha256);
+  const manifestSha256 = text(report.manifest_sha256);
+  if (![reportSha256, manifestSha256].every((digest) => /^[a-f0-9]{64}$/u.test(digest)))
+    throw new Error('Scoped CRAP coverage report or manifest digest is malformed.');
+  return { report_sha256: reportSha256, manifest_sha256: manifestSha256 };
+}
+
 export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256?: string): Attempt[] {
   if (artifactSha256 !== undefined && !/^[a-f0-9]{64}$/u.test(artifactSha256))
     throw new Error('Invalid observed contour artifact digest.');
@@ -744,10 +752,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         tool_fingerprint: null,
         status: 'reviewed-not-applicable',
         accepted: true,
-        coverage_binding: {
-          report_sha256: text(report.coverage_report_sha256),
-          manifest_sha256: text(report.manifest_sha256),
-        },
+        coverage_binding: scopedCoverageBinding(report),
         coverage: null,
         max_cc: null,
         max_entry_crap: null,
@@ -951,6 +956,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         run_id: runId,
         coverage_run_id: text(report.coverage_run_id),
         function_count: functions.length,
+        coverage_binding: scopedCoverageBinding(report),
         sources,
         tests,
         tools,
@@ -1241,6 +1247,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         run_id: runId,
         coverage_run_id: text(report.coverage_run_id),
         function_count: currentRows.length,
+        coverage_binding: scopedCoverageBinding(report),
         sources,
         tests,
         tools,
@@ -1434,7 +1441,8 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
     )
       throw new Error('Contour lane metrics differ.');
     if (
-      (attempt.coverage_binding !== undefined && !['coverage', 'crap-applicability'].includes(attempt.lane)) ||
+      (attempt.coverage_binding !== undefined &&
+        !['coverage', 'frozen-crap', 'crap-applicability'].includes(attempt.lane)) ||
       (attempt.lane !== 'crap-applicability' && attempt.producer_schema === 'VidaScopedCrapApplicabilityNA/v1') ||
       (attempt.lane === 'crap-applicability' &&
         (attempt.contour !== fsSafeApplicabilityReview.contour ||
@@ -1580,7 +1588,13 @@ function compatible(coverage: Attempt, mutation: Attempt): boolean {
   );
 }
 function compatibleScopedMeasurement(coverage: Attempt, crap: Attempt): boolean {
+  const measured = coverage.coverage_binding;
+  const scoped = crap.coverage_binding;
   return (
+    measured !== undefined &&
+    scoped !== undefined &&
+    measured.report_sha256 === scoped.report_sha256 &&
+    measured.manifest_sha256 === scoped.manifest_sha256 &&
     crap.coverage_run_id === coverage.run_id &&
     coverage.selection_complete &&
     crap.selection_complete &&
@@ -1728,8 +1742,7 @@ export function reviewedDataOnlyClosure(coverage: Attempt[], mutation: Attempt[]
         row.producer_schema === 'VidaScopedCrapApplicabilityNA/v1' &&
         row.max_cc === null &&
         row.max_entry_crap === null &&
-        compatibleScopedMeasurement(current, row) &&
-        canonicalJson(row.coverage_binding) === canonicalJson(current.coverage_binding),
+        compatibleScopedMeasurement(current, row),
     );
     if (!reviewed) continue;
     const killed = mutation.find(

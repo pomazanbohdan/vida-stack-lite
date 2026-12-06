@@ -176,8 +176,12 @@ function coverageRun(file: string, report: unknown): { file: string; value: unkn
 }
 
 /** Producer output only: independent per-run files avoid a shared writer during frozen/parallel execution. */
-export function recordContourReport(root: string, report: unknown, artifact: string): void {
-  const attempts = contourAttempts(report, { artifact, commit: 'not-captured', recorded_at: new Date().toISOString() });
+export function recordContourReport(root: string, report: unknown, artifact: string, artifactSha256?: string): void {
+  const attempts = contourAttempts(
+    report,
+    { artifact, commit: 'not-captured', recorded_at: new Date().toISOString() },
+    artifactSha256,
+  );
   const snapshot = mergeContourProgress(empty, attempts);
   const directory = path.join(outputRoot(root), 'observations');
   mkdirSync(directory, { recursive: true });

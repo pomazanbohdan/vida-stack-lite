@@ -16,6 +16,25 @@ export function mutationPartitionSources(partition: MutationPartition): string[]
 
 /** Single partition owner; reading it performs no inventory, hashing or execution. */
 export function mutationPartitions(options: { includeRetired?: boolean } = {}): MutationPartition[] {
+  const installerSource = 'bin/install.ts';
+  const releaseSources = [
+    'bin/local-release-artifacts.ts',
+    'bin/release-preparation.ts',
+    'bin/repair-delivered-work-continuation.ts',
+    'bin/repair-native-delivery-evidence.ts',
+    'bin/repair-release-retarget.ts',
+    'bin/standalone-resources.ts',
+    'bin/standalone.ts',
+  ];
+  const releaseTests = [
+    'tests/development-controller.test.ts',
+    'tests/native-delivery-evidence-repair.test.ts',
+    'tests/release-retarget-state.test.ts',
+    'tests/version-policy.test.ts',
+    'tests/release-preparation.test.ts',
+    'tests/standalone.test.ts',
+    'tests/delivered-work-continuation.test.ts',
+  ];
   const mainSlices: MutationPartition[] = [
     {
       name: 'main-runtime-core',
@@ -591,28 +610,18 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-bun-orchestration-recovery-contracts.json',
     },
     {
-      name: 'bun-cli-release-and-installation',
+      name: 'bun-cli-installer',
       environment: 'bun',
-      sources: [
-        'bin/install.ts',
-        'bin/local-release-artifacts.ts',
-        'bin/release-preparation.ts',
-        'bin/repair-delivered-work-continuation.ts',
-        'bin/repair-native-delivery-evidence.ts',
-        'bin/repair-release-retarget.ts',
-        'bin/standalone-resources.ts',
-        'bin/standalone.ts',
-      ],
-      tests: [
-        'tests/development-controller.test.ts',
-        'tests/native-delivery-evidence-repair.test.ts',
-        'tests/release-retarget-state.test.ts',
-        'tests/version-policy.test.ts',
-        'tests/release-preparation.test.ts',
-        'tests/standalone.test.ts',
-        'tests/delivered-work-continuation.test.ts',
-      ],
-      report: 'mutation-bun-cli-release-and-installation.json',
+      sources: [installerSource],
+      tests: ['tests/install-toolchain.test.ts'],
+      report: 'mutation-bun-cli-installer.json',
+    },
+    {
+      name: 'bun-cli-release',
+      environment: 'bun',
+      sources: releaseSources,
+      tests: releaseTests,
+      report: 'mutation-bun-cli-release.json',
     },
     {
       name: 'bun-controller-observation',
@@ -679,6 +688,13 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
   ];
   if (options.includeRetired)
     partitions.push(
+      {
+        name: 'bun-cli-release-and-installation',
+        environment: 'retired',
+        sources: [installerSource, ...releaseSources],
+        tests: [...releaseTests],
+        report: 'mutation-bun-cli-release-and-installation.json',
+      },
       {
         name: 'bun-session-handoff',
         environment: 'retired',

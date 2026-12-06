@@ -45,19 +45,26 @@ function directoryChain(directory: string): void {
 }
 
 /** @param {string} root */
-function snapshot(root: string): string {
+function snapshot(root: string): { fingerprint: string; manifest: Buffer } {
   directoryChain(root);
-  return installerProtectedFiles
-    .map((relative) => {
-      const file = path.join(root, relative === 'bun.lock' ? packedLockfilePath(root) : relative);
-      directoryChain(path.dirname(file));
-      const stat = lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
-        throw new Error('Installer input must be a regular unlinked file: ' + relative);
-      }
-      return new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex');
-    })
-    .join(':');
+  const read = (relative: string): Buffer => {
+    const file = path.join(root, relative === 'bun.lock' ? packedLockfilePath(root) : relative);
+    directoryChain(path.dirname(file));
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+      throw new Error('Installer input must be a regular unlinked file: ' + relative);
+    }
+    return readFileSync(file);
+  };
+  const manifest = read('package.json');
+  return {
+    fingerprint: installerProtectedFiles
+      .map((relative) =>
+        new Bun.CryptoHasher('sha256').update(relative === 'package.json' ? manifest : read(relative)).digest('hex'),
+      )
+      .join(':'),
+    manifest,
+  };
 }
 
 interface InstallEngines {
@@ -79,16 +86,8 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
 }
 
-/** @param {string} root @returns {unknown} */
-function readManifestValue(root: string): unknown {
-  /** @type {unknown} */
-  const value: unknown = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-  return value;
-}
-
-/** @param {unknown} value @returns {InstallEngines|undefined} */
-function readManifestEngines(value: unknown): InstallEngines | undefined {
-  if (!isRecord(value)) return undefined;
+/** @param {Record<string, unknown>} value @returns {InstallEngines|undefined} */
+function readManifestEngines(value: Record<string, unknown>): InstallEngines | undefined {
   const rawEngines = value.engines;
   if (rawEngines === undefined) return undefined;
   if (!isRecord(rawEngines)) throw new Error('package.json engines must contain an object.');
@@ -104,9 +103,8 @@ function readManifestEngines(value: unknown): InstallEngines | undefined {
   };
 }
 
-/** @param {unknown} value @returns {Record<string, string>|undefined} */
-function readManifestDependencies(value: unknown): Record<string, string> | undefined {
-  if (!isRecord(value)) return undefined;
+/** @param {Record<string, unknown>} value @returns {Record<string, string>|undefined} */
+function readManifestDependencies(value: Record<string, unknown>): Record<string, string> | undefined {
   const dependencies = value.dependencies;
   if (dependencies === undefined) return undefined;
   if (!isStringRecord(dependencies))
@@ -114,9 +112,9 @@ function readManifestDependencies(value: unknown): Record<string, string> | unde
   return dependencies;
 }
 
-/** @param {string} root @returns {InstallManifest} */
-function readInstallManifest(root: string): InstallManifest {
-  const value = readManifestValue(root);
+/** @param {Buffer} bytes @returns {InstallManifest} */
+function readInstallManifest(bytes: Buffer): InstallManifest {
+  const value: unknown = JSON.parse(bytes.toString('utf8'));
   if (!isRecord(value)) throw new Error('package.json must contain an object.');
   const engines = readManifestEngines(value);
   const dependencies = readManifestDependencies(value);
@@ -311,7 +309,8 @@ function installBunProtocol(
   const executable = options.bunExecutable ?? process.execPath;
   if (!path.isAbsolute(executable)) throw new Error('Bun executable must be an absolute path.');
   const unchanged = () => {
-    if (snapshot(root) !== before) throw new Error('Installer inputs changed; stop and reconcile before retrying.');
+    if (snapshot(root).fingerprint !== before)
+      throw new Error('Installer inputs changed; stop and reconcile before retrying.');
   };
   unchanged();
   if (check)
@@ -386,11 +385,12 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
   const root = path.resolve(options.root ?? embedded?.root ?? bundleRoot);
   if (embedded && root !== embedded.root) throw new Error('Embedded installer package root differs.');
   const { check, init } = argumentsFor(args);
-  const before = snapshot(root);
-  const manifest = readInstallManifest(root);
+  const { fingerprint: before, manifest: manifestBytes } = snapshot(root);
+  const manifest = readInstallManifest(manifestBytes);
   if (embedded) {
     const unchanged = () => {
-      if (snapshot(root) !== before) throw new Error('Installer inputs changed; stop and reconcile before retrying.');
+      if (snapshot(root).fingerprint !== before)
+        throw new Error('Installer inputs changed; stop and reconcile before retrying.');
     };
     unchanged();
     if (check)
@@ -445,7 +445,8 @@ export function install(args: readonly string[], options: InstallOptions = {}): 
     throw new Error('npm version must satisfy package.json engines.npm: ' + manifest.engines?.npm);
   }
   const unchanged = () => {
-    if (snapshot(root) !== before) throw new Error('Installer inputs changed; stop and reconcile before retrying.');
+    if (snapshot(root).fingerprint !== before)
+      throw new Error('Installer inputs changed; stop and reconcile before retrying.');
   };
   unchanged();
   if (check)

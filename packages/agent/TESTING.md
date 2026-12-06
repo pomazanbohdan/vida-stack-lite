@@ -2569,6 +2569,13 @@ they trigger no new scans or runs. Retired and static contours do not enter the
 executable denominator. A coverage-only result never implies a CRAP or mutation
 PASS, and historical counters do not establish current input freshness.
 
+A scoped frozen CRAP match requires the same coverage run, coverage report
+SHA-256 and manifest SHA-256, plus the existing exact input and executed-test
+selection. Focused coverage publication reuses the bytes written for the report
+digest. Retain historic unbound observations. Re-import the exact coverage run
+and scoped CRAP report to recover their bindings. A missing or different digest
+keeps the scoped pair and triple open.
+
 Mutation attempts retain raw runner counters separately from an optional
 assertion-confirmed count. Global producer totals apply to a contour only for a
 single selected partition with matching denominator. Same-run imports may enrich
