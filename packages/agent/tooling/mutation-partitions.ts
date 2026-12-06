@@ -14,9 +14,14 @@ export function mutationPartitionSources(partition: MutationPartition): string[]
   return [...(partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : []))];
 }
 
+export const installerContour = {
+  name: 'bun-cli-installer',
+  source: 'bin/install.ts',
+  test: 'tests/install-toolchain.test.ts',
+} as const;
+
 /** Single partition owner; reading it performs no inventory, hashing or execution. */
 export function mutationPartitions(options: { includeRetired?: boolean } = {}): MutationPartition[] {
-  const installerSource = 'bin/install.ts';
   const releaseSources = [
     'bin/local-release-artifacts.ts',
     'bin/release-preparation.ts',
@@ -610,10 +615,10 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-bun-orchestration-recovery-contracts.json',
     },
     {
-      name: 'bun-cli-installer',
+      name: installerContour.name,
       environment: 'bun',
-      sources: [installerSource],
-      tests: ['tests/install-toolchain.test.ts'],
+      sources: [installerContour.source],
+      tests: [installerContour.test],
       report: 'mutation-bun-cli-installer.json',
     },
     {
@@ -691,7 +696,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       {
         name: 'bun-cli-release-and-installation',
         environment: 'retired',
-        sources: [installerSource, ...releaseSources],
+        sources: [installerContour.source, ...releaseSources],
         tests: [...releaseTests],
         report: 'mutation-bun-cli-release-and-installation.json',
       },

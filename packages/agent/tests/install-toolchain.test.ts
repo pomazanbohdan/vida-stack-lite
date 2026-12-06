@@ -51,6 +51,14 @@ function fixture(): { root: string; pin: string } {
   return { root, pin };
 }
 
+function expectInstallerResult<T>(action: () => T): T {
+  let result!: T;
+  assert.doesNotThrow(() => {
+    result = action();
+  });
+  return result;
+}
+
 test.each([
   ['', SyntaxError],
   ['null', /package\.json must contain an object/],
@@ -111,7 +119,7 @@ test('installer requires directories and preserves the pinned manifest defaults'
   writeFileSync(manifest, JSON.stringify({ name: 'vida-agent', packageManager: `bun@${pin}` }));
   assert.throws(() => install(['--check'], { root }), /Bun manifest mirrors differ/);
   writeFileSync(manifest, JSON.stringify({ name: 'vida-agent', packageManager: `bun@${pin}`, engines: { bun: pin } }));
-  assert.equal(install([], { root }).status, 'bun_dependencies_valid');
+  assert.equal(expectInstallerResult(() => install([], { root })).status, 'bun_dependencies_valid');
   const foreign = '0.0.0';
   writeFileSync(path.join(root, '.bun-version'), foreign + '\n');
   writeFileSync(
@@ -124,15 +132,15 @@ test('installer requires directories and preserves the pinned manifest defaults'
 test('portable lock reader prefers the primary file and accepts the packed fallback', () => {
   const { root } = fixture();
   const defaultLock = fileURLToPath(new URL('../bun.lock', import.meta.url));
-  assert.deepEqual(readPortableLock(), readFileSync(defaultLock));
+  assert.deepEqual(expectInstallerResult(readPortableLock), readFileSync(defaultLock));
   const primary = path.join(root, 'bun.lock');
   const portable = path.join(root, 'dist', 'portable', 'bun.lock');
   mkdirSync(path.dirname(portable), { recursive: true });
   writeFileSync(portable, 'packed lock\n');
-  assert.equal(readPortableLock(root).toString('utf8'), '{}\n');
+  assert.equal(expectInstallerResult(() => readPortableLock(root)).toString('utf8'), '{}\n');
   unlinkSync(primary);
-  assert.equal(readPortableLock(root).toString('utf8'), 'packed lock\n');
-  assert.equal(install(['--check'], { root }).status, 'prerequisites_valid');
+  assert.equal(expectInstallerResult(() => readPortableLock(root)).toString('utf8'), 'packed lock\n');
+  assert.equal(expectInstallerResult(() => install(['--check'], { root })).status, 'prerequisites_valid');
   unlinkSync(portable);
   assert.throws(() => readPortableLock(root), /Portable bundle is missing its lockfile/);
 });
@@ -166,22 +174,28 @@ test('embedded installer binds the root, delegates initialization and rechecks i
   const run = spyOn(toolchain, 'runPinnedBun').mockReturnValue(0);
   try {
     assert.throws(() => install(['--check'], { root: path.dirname(root) }), /Embedded installer package root differs/);
-    assert.deepEqual(install(['--check']), {
-      status: 'prerequisites_valid',
-      bun_pin: pin,
-      runtime: 'embedded',
-      initialization: 'not_requested',
-    });
-    assert.deepEqual(install([]), {
-      status: 'embedded_runtime_valid',
-      bun_pin: pin,
-      initialization: 'not_requested',
-      runtime_activation: 'not_performed',
-    });
+    assert.deepEqual(
+      expectInstallerResult(() => install(['--check'])),
+      {
+        status: 'prerequisites_valid',
+        bun_pin: pin,
+        runtime: 'embedded',
+        initialization: 'not_requested',
+      },
+    );
+    assert.deepEqual(
+      expectInstallerResult(() => install([])),
+      {
+        status: 'embedded_runtime_valid',
+        bun_pin: pin,
+        initialization: 'not_requested',
+        runtime_activation: 'not_performed',
+      },
+    );
     assert.equal(run.mock.calls.length, 0);
     const init = [path.join(root, 'bin/init.ts'), ...argv];
     const options = { root, cwd: root, executable: process.execPath };
-    assert.equal(install(argv).initialization, 'delegated_successfully');
+    assert.equal(expectInstallerResult(() => install(argv)).initialization, 'delegated_successfully');
     assert.deepEqual(run.mock.calls, [[init, options]]);
     run.mockImplementationOnce(() => {
       writeFileSync(path.join(root, 'bun.lock'), 'changed during initialization\n');
@@ -233,15 +247,11 @@ console.log('10.9.2');
     },
   };
   try {
-    assert.equal(install(['--check'], options).status, 'prerequisites_valid');
-    assert.equal(install([], options).initialization, 'not_requested');
-    let result: ReturnType<typeof install> | undefined;
-    assert.doesNotThrow(() => {
-      result = install(argv, options);
-    });
-    assert.equal(result?.initialization, 'delegated_successfully');
+    assert.equal(expectInstallerResult(() => install(['--check'], options)).status, 'prerequisites_valid');
+    assert.equal(expectInstallerResult(() => install([], options)).initialization, 'not_requested');
+    assert.equal(expectInstallerResult(() => install(argv, options)).initialization, 'delegated_successfully');
     unlinkSync(entry);
-    assert.equal(install(['--check'], options).status, 'prerequisites_valid');
+    assert.equal(expectInstallerResult(() => install(['--check'], options)).status, 'prerequisites_valid');
     assert.throws(() => install(argv, options), /Cannot find module for a declared npm dependency/);
     assert.equal(initialized, 1);
   } finally {
@@ -295,7 +305,10 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
       exitCode: 1,
     });
     writeFileSync(npm, 'console.log("10.9.2");\n');
-    assert.equal(install(['--check'], { root, nodeVersion: manifest.engines.node }).status, 'prerequisites_valid');
+    assert.equal(
+      expectInstallerResult(() => install(['--check'], { root, nodeVersion: manifest.engines.node })).status,
+      'prerequisites_valid',
+    );
     writeFileSync(npm, `require('node:fs').appendFileSync(${JSON.stringify(file)}, '\\n'); console.log('10.9.2');\n`);
     assert.throws(() => install(['--check'], { root, node }), /Installer inputs changed/);
   } finally {
@@ -305,15 +318,13 @@ test('Node-compatible installer refuses incompatible versions, failed probes and
 
 test('default Bun installer check qualifies the absolute pinned host without Node or npm metadata', () => {
   const { root, pin } = fixture();
-  let result: ReturnType<typeof install> | undefined;
-  assert.doesNotThrow(() => {
-    result = install(['--check'], {
+  const result = expectInstallerResult(() =>
+    install(['--check'], {
       root,
       env: { PATH: '' },
       runBun: () => assert.fail('check must not resolve or initialize dependencies'),
-    });
-  });
-  assert.ok(result);
+    }),
+  );
   assert.equal(process.versions.bun, pin);
   assert.equal(result.bun, pin);
   assert.equal(result.bun_pin, pin);
@@ -333,7 +344,7 @@ test('Bun installer prerequisites check reads the manifest exactly three times',
     return originalRead(...args);
   }) as typeof originalRead);
   try {
-    assert.equal(install(['--check'], { root }).status, 'prerequisites_valid');
+    assert.equal(expectInstallerResult(() => install(['--check'], { root })).status, 'prerequisites_valid');
     assert.equal(reads, 3);
   } finally {
     reader.mockRestore();
@@ -341,14 +352,14 @@ test('Bun installer prerequisites check reads the manifest exactly three times',
 });
 
 test('the direct installer entrypoint returns help, prerequisites and a usage failure', () => {
-  const { root, pin } = fixture();
+  const pin = toolchain.readPin();
   const entry = fileURLToPath(new URL('../bin/install.ts', import.meta.url));
+  const config = fileURLToPath(new URL('../bunfig.toml', import.meta.url));
   const launch = (flag: string) =>
-    spawnSync(process.execPath, ['--no-env-file', '--no-install', entry, flag], {
-      cwd: root,
+    spawnSync(process.execPath, ['--no-env-file', '--no-install', '--config=' + config, entry, flag], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 5_000,
+      timeout: 4000,
     });
   const help = launch('--help');
   assert.equal(help.status, 0, help.stderr);
@@ -416,11 +427,7 @@ test('default Bun installer resolves a declared local dependency with its pinned
     JSON.stringify({ name: 'fixture-dependency', version: '1.0.0', exports: './index.ts' }),
   );
   writeFileSync(path.join(dependency, 'index.ts'), 'export const fixture = true;\n');
-  let result: ReturnType<typeof install> | undefined;
-  assert.doesNotThrow(() => {
-    result = install([], { root, env: { PATH: '' } });
-  });
-  assert.ok(result);
+  const result = expectInstallerResult(() => install([], { root, env: { PATH: '' } }));
   assert.equal(result.status, 'bun_dependencies_valid');
   assert.equal(result.initialization, 'not_requested');
 });
@@ -460,7 +467,7 @@ for (const initialize of [false, true])
       } else assert.deepEqual(argv, [path.join(root, 'bin/init.ts'), ...args]);
       return 0;
     };
-    const result = install(args, {
+    const options = {
       root,
       get bunExecutable() {
         events.push('executable');
@@ -482,7 +489,8 @@ for (const initialize of [false, true])
         events.push('spawn');
         return spawn;
       },
-    });
+    };
+    const result = expectInstallerResult(() => install(args, options));
     assert.deepEqual(events, [
       'executable',
       'runner',
@@ -505,7 +513,7 @@ for (const initialize of [false, true])
 test('Bun check returns before reading runner options or dispatching a process', () => {
   const { root } = fixture();
   const fail = (): never => assert.fail('check must not read runner options');
-  const result = install(['--check'], {
+  const options = {
     root,
     get runBun() {
       return fail();
@@ -519,7 +527,8 @@ test('Bun check returns before reading runner options or dispatching a process',
     get env() {
       return fail();
     },
-  });
+  };
+  const result = expectInstallerResult(() => install(['--check'], options));
   assert.equal(result.status, 'prerequisites_valid');
 });
 

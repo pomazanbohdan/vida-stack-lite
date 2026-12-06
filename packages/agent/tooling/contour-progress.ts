@@ -1612,6 +1612,33 @@ function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean {
     compatibleScopedMeasurement(coverage, crap)
   );
 }
+
+export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
+  const attempts = coverage.accepted ? snapshot.attempts.filter((attempt) => attempt.contour === coverage.contour) : [];
+  const frozen_crap = attempts
+    .filter((attempt) => compatibleFrozenCrap(coverage, attempt))
+    .map((attempt) => ({
+      run_id: attempt.run_id,
+      artifact: attempt.artifact,
+      status: attempt.status,
+      accepted: attempt.accepted,
+      max_entry_crap: attempt.max_entry_crap,
+    }));
+  const mutation = attempts
+    .filter(
+      (attempt) => (attempt.lane === 'native-mutation' || attempt.lane === 'mutation') && compatible(coverage, attempt),
+    )
+    .map((attempt) => ({
+      run_id: attempt.run_id,
+      artifact: attempt.artifact,
+      status: attempt.status,
+      accepted: attempt.accepted,
+      confirmed_killed: attempt.confirmed_killed ?? null,
+      mutants: attempt.mutants,
+    }));
+  return { frozen_crap, mutation };
+}
+
 function maximum(attempt: Attempt): boolean {
   return (
     attempt.lane !== 'crap-applicability' &&

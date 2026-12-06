@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   contourAttempts,
   contourRecord,
+  matchingContourProofs,
   mergeContourProgress,
   nativeMutationAttempt,
   renderContourProgress,
@@ -386,7 +387,10 @@ export function runContourProgress(
     }
   }
   const coverageRuns: unknown[] = [];
-  const fileObservations: NonNullable<ReturnType<typeof coverageFileObservation>>[] = [];
+  const fileObservations: {
+    attempt: ReturnType<typeof contourAttempts>[number];
+    observation: NonNullable<ReturnType<typeof coverageFileObservation>>;
+  }[] = [];
   for (const { file, pair } of reports) {
     const { value, sha256 } = pair ? load(file, true) : { value: load(file), sha256: undefined };
     const attempts = contourAttempts(
@@ -411,7 +415,7 @@ export function runContourProgress(
         const operationStatus = outcomeAttempts[0]!.status;
         if (inspectedFile) {
           const observation = coverageFileObservation(inspectedFile, value, attempt, operationStatus);
-          if (observation) fileObservations.push(observation);
+          if (observation) fileObservations.push({ attempt, observation });
           continue;
         }
         coverageRuns.push({
@@ -428,9 +432,11 @@ export function runContourProgress(
   snapshot = mergeContourProgress(snapshot, incoming);
   if (inspectedFile) {
     if (!fileObservations.length) throw new Error('File inspection requires a matching --coverage-run.');
-    return (
-      JSON.stringify({ schema: 'VidaContourFileView/v1', file: inspectedFile, observations: fileObservations }) + '\n'
-    );
+    const observations = fileObservations.map(({ attempt, observation }) => ({
+      ...observation,
+      contour_proofs: matchingContourProofs(attempt, snapshot),
+    }));
+    return JSON.stringify({ schema: 'VidaContourFileView/v1', file: inspectedFile, observations }) + '\n';
   }
   const report = publishSnapshot(output, snapshot);
   return (

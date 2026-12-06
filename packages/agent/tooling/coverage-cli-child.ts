@@ -12,6 +12,7 @@ import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { observeOwnedProcessGroup } from './owned-process-group.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
+import { installerContour } from './mutation-partitions.ts';
 import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 
@@ -252,7 +253,18 @@ const workItemSubjects = [
   }),
 ];
 
+const installerSubjects: CliSubject[] = [
+  { role: 'installer-help', source: installerContour.source, argument: '--help', exit_code: 0 },
+  { role: 'installer-usage', source: installerContour.source, argument: '--invalid', exit_code: 1 },
+];
+
 const cliProfiles = [
+  {
+    contour: installerContour.name,
+    sources: [installerContour.source],
+    tests: [installerContour.test],
+    subject: installerSubjects[0]!,
+  },
   {
     contour: 'bun-doc-clear',
     sources: documentationClearSources,
@@ -336,6 +348,7 @@ function cliSubjects(manifest: CliCoverageManifest): CliSubject[] {
   const subject = cliSubject(manifest);
   if (!subject) return [];
   if (subject.workItem) return workItemSubjects;
+  if (subject.source === installerContour.source) return installerSubjects;
   if (subject.source === 'bin/documentation-clear.ts')
     return [
       subject,
@@ -1767,6 +1780,12 @@ export function cliCoverageChildMaps(
       assert.equal(help.command, 'run');
       assert.equal(help.syntax, cliCommandContracts.run.syntax);
       assert.deepEqual(help.options, runOptionDetails());
+    } else if (subject.role === 'installer-help') {
+      assert.equal(stderr.length, 0);
+      assert.deepEqual(JSON.parse(stdout.toString('utf8')), cliMetadataResult(['install', '--help'], {}));
+    } else if (subject.role === 'installer-usage') {
+      assert.equal(stdout.length, 0);
+      assert.deepEqual(stderr, Buffer.from('Usage: ' + cliCommandContracts.install.syntax + '\n'));
     } else if (subject.role === 'run-admission-prepared') {
       assert.equal(stderr.length, 0);
       const prepared = proofRecord(JSON.parse(stdout.toString('utf8')));

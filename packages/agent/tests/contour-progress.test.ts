@@ -466,9 +466,10 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
       const sourceFile = report.sources[0]!.path;
       const identity = sourceFile + '#fixture';
       report.metrics[0]!.functions[0]!.identity = identity;
+      const reportBytes = JSON.stringify(report);
       const file = path.join(root, 'coverage.json');
       mkdirSync(path.join(root, 'operation-outcomes'));
-      writeFileSync(file, JSON.stringify(report));
+      writeFileSync(file, reportBytes);
       writeFileSync(
         path.join(root, 'operation-outcomes', report.run_id + '.json'),
         JSON.stringify({
@@ -532,6 +533,30 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
         ],
       });
       expect(readFileSync(published, 'utf8')).toBe(bytes);
+      const frozen = path.join(root, 'frozen.json');
+      const mutations = path.join(root, 'mutation.json');
+      const proof = {
+        ...frozenCrap(report),
+        coverage_report_sha256: new Bun.CryptoHasher('sha256').update(reportBytes).digest('hex'),
+        manifest_sha256: report.manifest_sha256,
+      };
+      writeFileSync(frozen, JSON.stringify(proof));
+      writeFileSync(mutations, JSON.stringify(mutation()));
+      const paired = [...inspect, '--report', frozen, '--report', mutations];
+      expect(JSON.parse(runContourProgress(paired, root))).toMatchObject({
+        observations: [
+          {
+            contour_proofs: {
+              frozen_crap: [{ run_id: proof.run_id, status: 'scoped-proof-pass', accepted: true }],
+              mutation: [{ run_id: 'mutation-1', mutants: 3, confirmed_killed: null }],
+            },
+          },
+        ],
+      });
+      writeFileSync(frozen, JSON.stringify({ ...proof, manifest_sha256: 'f'.repeat(64) }));
+      expect(JSON.parse(runContourProgress(paired, root))).toMatchObject({
+        observations: [{ contour_proofs: { frozen_crap: [] } }],
+      });
       expect(() => runContourProgress([...inspect, '--file', 'bin/install.ts'], root)).toThrow(
         'matching --coverage-run',
       );
