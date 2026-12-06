@@ -1,4 +1,4 @@
-import { test, expect, spyOn, afterEach, type Mock } from 'bun:test';
+import { test, expect, spyOn, afterEach, setSystemTime, type Mock } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import {
@@ -3594,19 +3594,21 @@ test.each(['started', 'completed'] as const)('explicit correction-generation rep
 });
 
 const correctiveCliCustody = createPublicCliFixtureCustody();
-const correctiveCaseTimeoutMs = 60_000;
+// Success includes two complete workflows, cold CLI starts, and expiry/rebind controls.
+const correctiveCaseTimeoutMs = (scenario: string) => (scenario === 'success' ? 360_000 : 60_000);
 
 for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
   test(
     'public same-work correction after real report resume sync ' + scenario,
     async () => {
       using fixtureCustody = correctiveCliCustody.enter();
-      const deadline = performance.now() + correctiveCaseTimeoutMs;
+      const deadline = performance.now() + correctiveCaseTimeoutMs(scenario);
       const failureStage = ['runtime-rebind', 'success'].includes(scenario) ? 'validate' : scenario;
       const fixtureSetupStartedNs = process.hrtime.bigint();
       const f = fixture(true, true);
       const diagnosticReceiptPath = path.join(f.root, '.tmp', 'public-cli-' + scenario + '.ndjson');
       const markPhase = createPublicCliFixturePhaseMarker(diagnosticReceiptPath, fixtureSetupStartedNs);
+      let reboundPackage: Mock<typeof runtimeConfig.runtimePackageAccess> | undefined;
       markPhase('fixture_setup', fixtureSetupStartedNs);
       let failure: unknown,
         didFail = false,
@@ -3642,6 +3644,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
         if (!isPlainRecord(result)) throw new Error('in-process fixture run result is malformed');
         return result;
       };
+      const runRecoverySetup = scenario === 'success' ? runFixture : publicRun;
       try {
         try {
           const id = 'corrective-public',
@@ -3846,10 +3849,17 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           expect(reservation.approvalAction).toBe('source.write');
           const claimed = reservation.receipt;
           expect(issuedAction.host_attempt_id).toBe(claimed.attempt.attempt_id);
+          const sourcePath = path.join(f.root, 'AGENT.sidecar.md');
+          const changedPaths = scenario === 'success' ? ['AGENT.sidecar.md'] : [];
+          if (changedPaths.length)
+            writeFileSync(
+              sourcePath,
+              Buffer.concat([readFileSync(sourcePath), Buffer.from('\nFixture Source edit.\n')]),
+            );
           const writer = {
             ...observed(writerItem, 'Actual isolated fixture writer terminal'),
             host_attempt_id: claimed.attempt.attempt_id,
-            changed_paths: [],
+            changed_paths: changedPaths,
           };
           const writerReport = path.join(f.root, '.agent/work/' + id + '/report-develop_task-0.json');
           writeFileSync(writerReport, JSON.stringify(writer));
@@ -3934,6 +3944,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             journal = sync();
           }
           const original = journal.state;
+          if (changedPaths.length) expect(original.source_scope?.digest).not.toBe(context.scope_digest);
           expect(original.items.filter((item) => item.observation?.status === 'reported_failed')).toHaveLength(
             failureStage === 'validate' ? 2 : 1,
           );
@@ -3979,9 +3990,9 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             expect(requireHostWork(f.store.readHostStateSnapshot(identity)).execution.assignment_attempts).toEqual(
               beforeHost.work.execution.assignment_attempts,
             );
-            expect(
+            expect(beforeJournal.state.source_scope).toEqual(
               snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), work.lifecycle.scope.allowed_paths),
-            ).toEqual(fixtureSource);
+            );
             const deniedBridgeSnapshot = await bridge.snapshot();
             if (!deniedBridgeSnapshot) throw new Error('denied execution bridge snapshot is missing');
             expect(deniedBridgeSnapshot.status).toBe('suspended');
@@ -4406,7 +4417,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               .readHostStateSnapshot(identity)
               .work?.lifecycle.references.find((ref) => ref.kind === 'correction_authorization')?.disposition,
           ).toBe('retired');
-          const resumed = await publicRun(args);
+          const resumed = await runRecoverySetup(args);
           const resumedRunId = resumed.mastra_run_id;
           if (typeof resumedRunId !== 'string') throw new Error('corrective resume omitted Mastra run id');
           expect(resumedRunId).toBe(authorizedExecution.engine_run_id);
@@ -4524,7 +4535,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             };
             const correctionReport = path.join(f.root, '.agent/work/' + id + '/correction-writer-report.json');
             writeFileSync(correctionReport, JSON.stringify(corrected));
-            await publicRun([
+            await runRecoverySetup([
               ...args,
               '--report',
               correctionReport,
@@ -4538,7 +4549,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               'validate_focused',
               'validate_focused',
             ]);
-            await publicRun([
+            await runRecoverySetup([
               ...args,
               '--issue-wave',
               'true',
@@ -4548,22 +4559,130 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               journal.version.digest,
             ]);
             journal = requireSessionJournal(ledger.resume(id, 1));
-            for (const item of [...journal.state.items]) {
-              await report(
-                item,
-                JSON.stringify({
-                  schema: 'VidaValidatorVerdict/v1',
-                  verdict: 'pass',
-                  findings: [],
-                  evidence_refs: ['local://fixture/terminal'],
-                }),
-                'reported_complete',
-                runFixture,
-              );
-              journal = requireSessionJournal(ledger.resume(id, 1));
+            const passingVerdict = JSON.stringify({
+              schema: 'VidaValidatorVerdict/v1',
+              verdict: 'pass',
+              findings: [],
+              evidence_refs: ['local://fixture/terminal'],
+            });
+            const validationItems = [...journal.state.items];
+            const hostBeforeExpiry = scenario === 'success' ? fixtureHost.readHostStateSnapshot(identity) : null;
+            const activeTicket = hostBeforeExpiry?.ledger?.tickets.find(
+              (ticket) => ticket.ticket_id === hostBeforeExpiry.work?.lease?.ticket_id,
+            );
+            const recoveryArgs = () => [
+              ...args,
+              '--recover-expired-lease',
+              'true',
+              '--rebind-current-bundle',
+              'true',
+              '--native-session-handle',
+              input.nativeSessionHandle,
+              '--lease-generation',
+              String(activeTicket?.generation),
+              '--expected-revision',
+              String(journal.version.revision),
+              '--expected-digest',
+              journal.version.digest,
+            ];
+            try {
+              for (const [index, item] of validationItems.entries()) {
+                if (scenario === 'success' && index === validationItems.length - 1) {
+                  if (!activeTicket?.expires_at) throw new Error('corrective fixture execution ticket missing');
+                  setSystemTime(new Date(Date.parse(activeTicket.expires_at) + 1));
+                  const beforeMissingReport = fixtureHost.readHostStateSnapshot(identity);
+                  await expectRejection(
+                    runFixture(recoveryArgs()),
+                    'expired corrective recovery requires a complete passing validation wave',
+                  );
+                  expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(beforeMissingReport);
+                  expect(ledger.resume(id, 1)).toEqual(journal);
+                }
+                await report(item, passingVerdict, 'reported_complete', runFixture);
+                journal = requireSessionJournal(ledger.resume(id, 1));
+              }
+              if (scenario === 'success') {
+                expect(journal.resume_status).toBe('ready_to_resume');
+                const beforeRecovery = fixtureHost.readHostStateSnapshot(identity);
+                const recover = recoveryArgs();
+                const recoveryPath = path.join(f.root, '.agent/work/' + id + '/correction-1-recovery.json');
+                const recoveryBytes = readFileSync(recoveryPath);
+                try {
+                  writeFileSync(recoveryPath, Buffer.concat([recoveryBytes, Buffer.from('\n')]));
+                  await expectRejection(runFixture(recover), 'expired corrective recovery archive bytes differ');
+                  expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(beforeRecovery);
+                  expect(ledger.resume(id, 1)).toEqual(journal);
+                } finally {
+                  writeFileSync(recoveryPath, recoveryBytes);
+                }
+                const acceptedSource = readFileSync(sourcePath);
+                try {
+                  writeFileSync(sourcePath, Buffer.concat([acceptedSource, Buffer.from('\nUnexpected drift.\n')]));
+                  await expectRejection(runFixture(recover), 'Expired lease recovery declared source changed.');
+                  expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(beforeRecovery);
+                  expect(ledger.resume(id, 1)).toEqual(journal);
+                } finally {
+                  writeFileSync(sourcePath, acceptedSource);
+                }
+                const runtimeAccess = runtimeConfig.runtimePackageAccess();
+                const readVerified = runtimeAccess.readVerifiedCaptureBytes;
+                if (!readVerified) throw new Error('fixture requires verified runtime reads');
+                const successorSuffix = Buffer.from('\n// Fixture successor runtime bytes.\n');
+                reboundPackage = spyOn(runtimeConfig, 'runtimePackageAccess').mockReturnValue({
+                  ...runtimeAccess,
+                  readVerifiedCaptureBytes(target, label, limit) {
+                    const bytes = readVerified.call(runtimeAccess, target, label, limit);
+                    return target === 'src/host-state.ts' ? Buffer.concat([bytes, successorSuffix]) : bytes;
+                  },
+                });
+                f.database.exec(
+                  'CREATE TABLE agent_host_runtime_code_rebind (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt,action_id))',
+                );
+                f.database.exec(
+                  "CREATE TRIGGER reject_expired_lease_runtime_history BEFORE INSERT ON agent_host_runtime_code_rebind BEGIN SELECT RAISE(ABORT,'controlled expired lease history failure'); END",
+                );
+                try {
+                  await expectRejection(runFixture(recover), 'controlled expired lease history failure');
+                  expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(beforeRecovery);
+                  expect(ledger.resume(id, 1)).toEqual(journal);
+                } finally {
+                  f.database.exec('DROP TRIGGER reject_expired_lease_runtime_history');
+                }
+                await runFixture(recover);
+                const renewed = requireSessionJournal(ledger.resume(id, 1));
+                const afterRecovery = new HostStateStore(
+                  f.database,
+                  f.store.workspaceId,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  f.root,
+                ).readHostStateSnapshot(identity);
+                expect(afterRecovery.work?.lease?.ticket_id).not.toBe(activeTicket?.ticket_id);
+                expect(
+                  afterRecovery.ledger?.tickets.find((ticket) => ticket.ticket_id === activeTicket?.ticket_id),
+                ).toMatchObject({ status: 'read_only', active_resources: [] });
+                expect(afterRecovery.work?.execution.assignment_attempts).toEqual(
+                  beforeRecovery.work?.execution.assignment_attempts,
+                );
+                expect(afterRecovery.work?.binding.runtime_code_digest).not.toBe(
+                  beforeRecovery.work?.binding.runtime_code_digest,
+                );
+                expect(renewed.version).toEqual({
+                  revision: journal.version.revision + 1,
+                  digest: journal.version.digest,
+                });
+                expect(renewed.state).toEqual(journal.state);
+                await runFixture(args);
+                journal = requireSessionJournal(ledger.resume(id, 1));
+              }
+            } finally {
+              setSystemTime();
             }
             expect(journal.state.items.map((item) => item.request.stage_id)).toEqual(['test_task']);
-            await publicRun([
+            const issueTester = reboundPackage ? runFixture : publicRun;
+            await issueTester([
               ...args,
               '--issue-wave',
               'true',
@@ -4630,6 +4749,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           failure = error;
           didFail = true;
         } finally {
+          reboundPackage?.mockRestore();
           f.close({ retainRoot: retainFixtureRootOnUnknown });
           expect(existsSync(f.root)).toBe(retainFixtureRootOnUnknown);
         }
@@ -4643,5 +4763,5 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
       }
       if (didFail) throw failure;
     },
-    correctiveCaseTimeoutMs,
+    correctiveCaseTimeoutMs(scenario),
   );

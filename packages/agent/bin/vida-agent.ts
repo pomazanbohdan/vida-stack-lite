@@ -3,8 +3,15 @@ import { readFileSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { resolvePinnedBun, runPinnedBun, standaloneRuntime } from './bun.ts';
-import { cliMetadataResult, cliErrorResult, cliCommandEntrypoint, type CliManifest } from './cli-metadata.ts';
+import { readStandalonePackage, resolvePinnedBun, runPinnedBun } from './bun.ts';
+import {
+  cliMetadataResult,
+  cliErrorResult,
+  cliCommandEntrypoint,
+  isInstallCheckCommand,
+  resolveCliCommand,
+  type CliManifest,
+} from './cli-metadata.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 
 function isStringMap(value: unknown): value is Record<string, string> {
@@ -26,9 +33,10 @@ function isCliPackageManifest(value: unknown): value is CliManifest & { name: st
 }
 
 function cliContext() {
-  const embedded = standaloneRuntime();
+  const embedded = readStandalonePackage();
   const packageRoot = embedded?.root ?? realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
-  const manifest: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const manifest: unknown =
+    embedded?.manifest ?? JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   if (!isCliPackageManifest(manifest)) throw new Error('CLI package manifest is invalid');
   return { embedded, packageRoot, manifest };
 }
@@ -130,6 +138,7 @@ function forwardPublicCommand(
       root: packageRoot,
       cwd: process.cwd(),
       executable: embedded.executable,
+      inheritProcessGroup: command === 'clean-init',
     });
   } else {
     const childArgs = ['reconcile-artifacts', 'documentation-clear', 'development-controller'].includes(command)
@@ -154,13 +163,20 @@ export async function main({
   exit?: Partial<Pick<NodeJS.Process, 'exitCode'>>;
 } = {}): Promise<void> {
   const context = cliContext();
-  const [command = '', ...args] = suppliedArgs;
+  const [suppliedCommand = '', ...args] = suppliedArgs;
   try {
     if (!context.embedded) resolvePinnedBun({ root: context.packageRoot, executable: process.execPath });
-    const metadata = cliMetadataResult([command, ...args], context.manifest);
-    if (metadata) output(metadata);
-    else if (command === 'instructions') output(instructionResult(context, args));
-    else if (command === 'work-item' && !context.embedded) {
+    const metadata = cliMetadataResult([suppliedCommand, ...args], context.manifest);
+    if (metadata) {
+      output(metadata);
+      return;
+    }
+    const command = resolveCliCommand(suppliedCommand, context.manifest);
+    if (command === 'instructions') output(instructionResult(context, args));
+    else if (context.embedded && isInstallCheckCommand(command, args)) {
+      const { install } = await import('./install.ts');
+      output(install(args));
+    } else if (command === 'work-item' && !context.embedded) {
       const { runWorkItemCommand, workItemExitCode } = await import('./work-item.ts');
       const result = await runWorkItemCommand(args);
       output(result);
@@ -180,5 +196,10 @@ export async function main({
   }
 }
 
-if (import.meta.main || standaloneRuntime()) await main();
+if (
+  import.meta.main ||
+  process.env.VIDA_STANDALONE_ROOT !== undefined ||
+  process.env.VIDA_STANDALONE_EXECUTABLE !== undefined
+)
+  await main();
 else cliContext();

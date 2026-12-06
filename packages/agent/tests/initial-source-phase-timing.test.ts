@@ -15,8 +15,14 @@ import {
 
 const captureTest = test.skipIf(process.platform !== 'linux');
 
+function createTraceRoot(): string {
+  const parent = path.resolve(import.meta.dir, '../../../.tmp');
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(path.join(parent, 'initial-phase-'));
+}
+
 function withFixture<T>(operation: (file: string, fixture: PhaseFixture) => T): T {
-  const traceRoot = mkdtempSync(path.resolve(import.meta.dir, '../../../.tmp/initial-phase-unit-'));
+  const traceRoot = createTraceRoot();
   const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-initial-source-phase-'));
   try {
     return operation(path.join(traceRoot, 'phases.jsonl'), {
@@ -115,7 +121,7 @@ captureTest('phase capture preserves sync thrown objects and emits a rejected ed
 });
 
 captureTest('phase capture preserves original Promise identity and measures its actual settlement', async () => {
-  const traceRoot = mkdtempSync(path.resolve(import.meta.dir, '../../../.tmp/initial-phase-unit-'));
+  const traceRoot = createTraceRoot();
   const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-initial-source-phase-'));
   const file = path.join(traceRoot, 'phases.jsonl');
   const fixture: PhaseFixture = {
@@ -293,7 +299,7 @@ captureTest('phase preload observes real capability denial without granting righ
     }
     return;
   }
-  const traceRoot = mkdtempSync(path.resolve(import.meta.dir, '../../../.tmp/initial-phase-probe-'));
+  const traceRoot = createTraceRoot();
   const file = path.join(traceRoot, 'phases.jsonl');
   try {
     const child = spawnSync(

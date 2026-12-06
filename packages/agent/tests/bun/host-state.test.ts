@@ -16,6 +16,7 @@ import { validateQualifiedRuntimeCodeContinuationReceipt } from '../../src/orche
 import { expectHistorySnapshotAfterOwner } from '../helpers/ledger-cache-observer.ts';
 import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test, setSystemTime } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { LibSQLStore } from '@mastra/libsql';
 import { observeWorkStateSchemaCompiles } from '../helpers/ajv-compile-observer.ts';
 import { expectReturned, expectRejection, rejectionReason } from '../helpers/expect-rejection.ts';
 import { createWorkflowReconciliationAuthorization } from '../helpers/workflow-reconciliation-authorization-fixture.ts';
@@ -9318,7 +9319,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                   return result;
                 },
               }),
-            ).toThrow('lifecycle artifact authority binding differs from current work');
+            ).toThrow('completed Source report recovery: current Host, Journal, or initial lineage unavailable');
             expect(missingDuringVerificationCalls).toBe(1);
             expect(recoveryDb.inTransaction).toBe(false);
             expect(recoveryHistory.get(reopened.workspaceId, f.identity.work_id)).toEqual(originalHistory);
@@ -14397,16 +14398,21 @@ test.each([
   { label: 'unchanged large inode is accepted', observedInode: 9_007_199_254_740_992n, rejects: false },
 ])('Mastra engine guard: $label', async ({ observedInode, rejects }) => {
   await withProducerFixtureCustody(async (f) => {
-    let bridgeIdentityReads = 0;
+    let engineInitialized = false;
+    const initialize = Reflect.get(LibSQLStore.prototype, 'init') as typeof LibSQLStore.prototype.init;
+    const initialization = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
+      const engineWasPublished = existsSync(f.enginePath);
+      await initialize.call(this);
+      if (engineWasPublished) engineInitialized = true;
+    });
     const originalLstat = nodeFs.lstatSync;
     const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
       const actual = Reflect.apply(originalLstat, nodeFs, args);
       if (actual === undefined || args[0] !== f.enginePath) return actual;
-      // Keep the native file shape and link count; synthesize only the inode at this lstat boundary.
-      // Stack discrimination changes only workflowDatabaseIdentity's two reads. Bun client identity
-      // reads see stable A, so the control reaches the intended late initialization guard.
+      // Keep the seed and Bun client's observations stable. Substitute at the bridge's
+      // identity check after initialization of the physical database.
       const bridgeIdentityCall = new Error().stack?.includes('workflowDatabaseIdentity') ?? false;
-      const inode = bridgeIdentityCall && ++bridgeIdentityReads === 2 ? observedInode : 9_007_199_254_740_992n;
+      const inode = engineInitialized && bridgeIdentityCall ? observedInode : 9_007_199_254_740_992n;
       const exact = Object.create(actual) as typeof actual;
       const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
       Reflect.set(exact, 'dev', bigint ? 17n : 17);
@@ -14424,7 +14430,7 @@ test.each([
           return undefined;
         },
       );
-      expect(bridgeIdentityReads).toBeGreaterThanOrEqual(2);
+      expect(engineInitialized).toBe(true);
       if (rejects) {
         expect(bridge).toBeUndefined();
         expect(openError).toBeInstanceOf(Error);
@@ -14441,8 +14447,12 @@ test.each([
         bridge = undefined;
       }
     } finally {
-      if (bridge) await bridge.close();
-      observed.mockRestore();
+      try {
+        if (bridge) await bridge.close();
+      } finally {
+        observed.mockRestore();
+        initialization.mockRestore();
+      }
     }
   });
 });
@@ -15496,12 +15506,26 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   expect(() => competing.recordAdmissionAttempt('interrupted-fence', 1, { valid: 'fixture' })).toThrow(
     /maintenance fence/,
   );
-  const restored = migration.consumerMigrationState(fence, 'restore', () => {
-    callbacks++;
-    expect(() => store.recordAdmissionAttempt('blocked', 1, { valid: 'fixture' })).toThrow(/maintenance|nested/);
-    expect(readFileSync(consumerFile)).toEqual(originalBytes);
-    return 'files restored';
-  });
+  let restoreStateSnapshots = 0;
+  const nativeQuery = database.query.bind(database);
+  const observedRestoreQuery: typeof database.query = (sql) => {
+    if (sql.includes(' FROM agent_host_state WHERE workspace_id=? ORDER BY rowid')) restoreStateSnapshots++;
+    return nativeQuery(sql);
+  };
+  const restoreObserver = spyOn(database, 'query').mockImplementation(observedRestoreQuery);
+  const restored = (() => {
+    try {
+      return migration.consumerMigrationState(fence, 'restore', () => {
+        callbacks++;
+        expect(() => store.recordAdmissionAttempt('blocked', 1, { valid: 'fixture' })).toThrow(/maintenance|nested/);
+        expect(readFileSync(consumerFile)).toEqual(originalBytes);
+        return 'files restored';
+      });
+    } finally {
+      restoreObserver.mockRestore();
+    }
+  })();
+  expect(restoreStateSnapshots).toBe(4);
   expect(restored.status).toBe('restored');
   expect(journalRows.all()).toEqual(retainedJournal);
   await migration.releaseMaintenanceFence(fence);
@@ -15691,6 +15715,120 @@ test('consumer migration rejects foreign canonical rows appearing after its base
 });
 
 describe('host-owned durable maintenance fence', () => {
+  test('maintenance planning, inspection and release read Work once per transaction', async () => {
+    preserveHostFixtureRoot = 'case failed or timed out';
+    const binding = maintenanceBinding();
+    let changeWorkDuringRelease = false;
+    const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+      ...maintenanceVerifier,
+      verifyAcquisition: () => undefined,
+      async verify(fence) {
+        await Promise.resolve();
+        if (changeWorkDuringRelease) seedQuiescentWork('late-foreign-work', ['foreign']);
+        return maintenanceVerifier.verify(fence);
+      },
+    });
+    const nativeQuery = database.query.bind(database);
+    let scans = 0;
+    let stateReads = 0;
+    let historyCatalogReads = 0;
+    const observedQuery: typeof database.query = (sql) => {
+      if (sql === "SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'") scans++;
+      if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) stateReads++;
+      if (
+        sql.startsWith('SELECT name FROM sqlite_master ') &&
+        sql.includes('agent_host_qualified_runtime_code_continuation')
+      )
+        historyCatalogReads++;
+      return nativeQuery(sql);
+    };
+    const takeReads = () => {
+      const result = { scans, stateReads, historyCatalogReads };
+      scans = 0;
+      stateReads = 0;
+      historyCatalogReads = 0;
+      return result;
+    };
+    const query = spyOn(database, 'query').mockImplementation(observedQuery);
+    try {
+      let seeded = 0;
+      const observations = [];
+      for (const workCount of [0, 1, 100]) {
+        database
+          .transaction(() => {
+            for (; seeded < workCount; seeded++) seedQuiescentWork(`maintenance-work-${seeded}`, ['project']);
+          })
+          .immediate();
+        const rows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+        const before = rows.all();
+        checked.assertMaintenancePlanningAuthority(binding);
+        const planning = takeReads();
+        const receipt = checked.acquireMaintenanceFence(binding);
+        const acquisition = takeReads().historyCatalogReads;
+        expect(checked.acquireMaintenanceFenceWithRecordedToken(binding, receipt.token)).toEqual(receipt);
+        const replay = takeReads().historyCatalogReads;
+        expect(checked.withMaintenanceInspection(receipt, () => 'inspected')).toBe('inspected');
+        const inspection = takeReads();
+        expect((await checked.releaseMaintenanceFence(receipt)).status).toBe('released');
+        const release = takeReads();
+        expect(rows.all()).toEqual(before);
+        observations.push({ workCount, planning, acquisition, replay, inspection, release });
+      }
+      const held = checked.acquireMaintenanceFence(binding);
+      changeWorkDuringRelease = true;
+      await Promise.resolve(
+        expect(checked.releaseMaintenanceFence(held)).rejects.toThrow('maintenance scope excludes persisted project'),
+      );
+      expect(checked.readMaintenanceFence()).toEqual(held.fence);
+      expect(observations).toEqual(
+        [0, 1, 100].map((workCount) => {
+          const historyCatalogReads = workCount === 0 ? 0 : 1;
+          return {
+            workCount,
+            planning: { scans: 1, stateReads: workCount + 1, historyCatalogReads },
+            acquisition: historyCatalogReads,
+            replay: historyCatalogReads,
+            inspection: { scans: 1, stateReads: workCount, historyCatalogReads },
+            release: { scans: 2, stateReads: 2 * workCount + 1, historyCatalogReads: 2 * historyCatalogReads },
+          };
+        }),
+      );
+    } finally {
+      query.mockRestore();
+    }
+    preserveHostFixtureRoot = false;
+  });
+
+  test('maintenance token replay validates a history table created after acquisition', () => {
+    preserveHostFixtureRoot = 'case failed or timed out';
+    const checked = maintenanceStore();
+    const binding = maintenanceBinding();
+    seedQuiescentWork('history-first', ['project']);
+    seedQuiescentWork('history-second', ['project']);
+    const token = randomUUID();
+    const receipt = checked.acquireMaintenanceFenceWithRecordedToken(binding, token);
+    database.exec(
+      'CREATE TABLE agent_host_runtime_code_rebind (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
+    );
+    database
+      .query('INSERT INTO agent_host_runtime_code_rebind VALUES(?,?,?,?,?,?)')
+      .run(workspace, 'history-second', 1, 'corrupt-history', '{}', '0'.repeat(64));
+    const workRows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+    const historyRows = database.query('SELECT * FROM agent_host_runtime_code_rebind');
+    const before = { work: workRows.all(), history: historyRows.all() };
+    expect(() => checked.acquireMaintenanceFenceWithRecordedToken(binding, token)).toThrow(
+      'runtime binding history receipt checksum differs',
+    );
+    expect(database.inTransaction).toBe(false);
+    expect({ work: workRows.all(), history: historyRows.all() }).toEqual(before);
+    expect(checked.readMaintenanceFence()).toEqual(receipt.fence);
+    database
+      .query('DELETE FROM agent_host_runtime_code_rebind WHERE workspace_id=? AND work_id=?')
+      .run(workspace, 'history-second');
+    expect(checked.acquireMaintenanceFenceWithRecordedToken(binding, token)).toEqual(receipt);
+    preserveHostFixtureRoot = false;
+  });
+
   test('planning authority validates project scope and releases its failed read scope without acquiring a fence', () => {
     preserveHostFixtureRoot = 'case failed or timed out';
     const binding = maintenanceBinding();
@@ -16591,6 +16729,70 @@ describe('host-owned durable maintenance fence', () => {
     expect(store.completeReconciliationRestore(reservation, fence).status).toBe('restored');
     await store.releaseMaintenanceFence(fence);
   });
+
+  test.each(['absent', 'released', 'held'] as const)(
+    'reconciliation reads the maintenance fence once (%s)',
+    async (status) => {
+      preserveHostFixtureRoot = 'case failed or timed out';
+      store = maintenanceStore();
+      const seed = fixture();
+      quiesceImportedState([seed.nextWork], seed.nextLedger);
+      const held = status === 'held';
+      const workVersion = held
+        ? { revision: 1, digest: canonicalJsonDigest(seed.nextWork) }
+        : commitHostState(seed).workVersion;
+      const binding = reconciliationBinding({ workVersion });
+      const acquired = status === 'absent' ? undefined : store.acquireMaintenanceFence(maintenanceBinding());
+      const receipt = held ? acquired : undefined;
+      const released = acquired && !held ? await store.releaseMaintenanceFence(acquired) : undefined;
+      const generation = released?.generation;
+      const refuse = () =>
+        store.openReconciliationGate(binding, receipt && { ...receipt, token: randomUUID() }, generation ? 0 : 1);
+      const fence = store.readMaintenanceFence();
+      if (fence) {
+        const update = database.query('UPDATE agent_host_maintenance SET digest=? WHERE workspace_id=?');
+        update.run('0'.repeat(64), workspace);
+        expect(refuse).toThrow('maintenance fence checksum or identity invalid');
+        update.run(canonicalJsonDigest(fence), workspace);
+      }
+      expect(refuse).toThrow(
+        held ? 'maintenance fence receipt stale or forged' : 'maintenance generation is stale or missing',
+      );
+      expect(store.readReconciliationGate()).toBeNull();
+      expect(database.inTransaction).toBe(false);
+
+      const nativeQuery = database.query.bind(database);
+      let fenceReads = 0;
+      const observedQuery: typeof database.query = (sql) => {
+        if (sql.includes(' FROM agent_host_maintenance WHERE workspace_id=?')) fenceReads++;
+        return nativeQuery(sql);
+      };
+      const query = spyOn(database, 'query').mockImplementation(observedQuery);
+      const readOnce = <T>(operation: () => T): T => {
+        fenceReads = 0;
+        const result = operation();
+        expect(fenceReads).toBe(1);
+        return result;
+      };
+      try {
+        if (receipt) {
+          const importState = () => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt);
+          expect(readOnce(importState).status).toBe('open');
+        }
+        const open = () => store.openReconciliationGate(binding, receipt, generation);
+        const gate = readOnce(open);
+        expect(readOnce(open)).toEqual(gate);
+        const reservation = readOnce(() => store.reserveReconciliationRestore(binding, receipt, generation));
+        expect(readOnce(() => store.completeReconciliationRestore(reservation, receipt, generation)).status).toBe(
+          'restored',
+        );
+      } finally {
+        query.mockRestore();
+      }
+      expect(store.readMaintenanceFence()).toEqual(fence);
+      preserveHostFixtureRoot = false;
+    },
+  );
 });
 
 describe('host-owned reconciliation rollback gate', () => {

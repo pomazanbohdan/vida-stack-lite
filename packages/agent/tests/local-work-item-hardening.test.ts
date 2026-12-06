@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { rename } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -125,7 +125,8 @@ localWorkItemTest(
     const fixture = await createOwnedFixture('hardening-missing-items');
     const access = fixture.binding.access;
     const recordBefore = access.readText(`work/items/${fixture.item.internal_id}.md`, 'preserved record before move');
-    const indexBefore = access.readText('work/index.md', 'index preimage');
+    const indexPath = 'work/index.md';
+    expect(access.fileExists(indexPath, 'index preimage')).toBe(true);
     const source = path.resolve(fixture.root, 'work/items');
     const retained = path.resolve(fixture.root, 'work/items.retained');
     for (const target of [source, retained]) {
@@ -135,7 +136,7 @@ localWorkItemTest(
     }
     await rename(source, retained);
     const emptyIndex = '# Local work items\n\n_No work items._\n';
-    await access.replaceAtomicAsync('work/index.md', digest(indexBefore), emptyIndex, 'controlled empty derived index');
+    await writeFile(path.join(fixture.root, indexPath), emptyIndex);
     const counterPath = 'work/.local-work-item-counter.v1.json';
     const operations = 'work/.local-work-item-operations';
     const counterBefore = access.readText(counterPath, 'missing items counter preimage');
@@ -153,9 +154,83 @@ localWorkItemTest(
     expect(access.readText(`work/items.retained/${fixture.item.internal_id}.md`, 'retained moved record')).toBe(
       recordBefore,
     );
-    expect(access.readText('work/index.md', 'unchanged controlled index')).toBe(emptyIndex);
+    expect(access.readText(indexPath, 'unchanged controlled index')).toBe(emptyIndex);
   },
   { timeout_ms: 15_000 },
+);
+
+localWorkItemTest(
+  'native fences an owned store after the last operation journal disappears',
+  async () => {
+    const fixture = await createOwnedFixture('hardening-lost-history');
+    const { root, binding, item } = fixture;
+    const operations = 'work/.local-work-item-operations';
+    const retained = 'work/retained-operation.json';
+    await rename(path.join(root, operations, 'hardening-lost-history.json'), path.join(root, retained));
+    const targets = [
+      'work/.local-work-item-owner.v1.json',
+      'work/.local-work-item-counter.v1.json',
+      'work/index.md',
+      `work/items/${item.internal_id}.md`,
+      retained,
+    ];
+    const before = targets.map((target) => readFileSync(path.join(root, target)));
+
+    const inspection = await inspectLocalWorkItemStore(binding);
+    const creation = await createLocalWorkItem(binding, {
+      operation_id: 'hardening-create-after-history-loss',
+      type_code: 'TASK',
+      title: 'Refuse a new operation with missing history',
+    });
+    expect({ inspection: inspection.status, creation: creation.status }).toEqual({
+      inspection: 'needs_reconciliation',
+      creation: 'needs_reconciliation',
+    });
+    expect(targets.map((target) => readFileSync(path.join(root, target)))).toEqual(before);
+    expect(binding.access.listFiles(operations, 'operation history still empty')).toEqual([]);
+    expect(binding.access.listFiles('work/items', 'record inventory preserved')).toEqual([`${item.internal_id}.md`]);
+  },
+  { timeout_ms: 15_000 },
+);
+
+localWorkItemTest(
+  'native refuses to repeat a create with a missing journal in otherwise retained history',
+  async () => {
+    const { root, binding } = await createLocalWorkItemFixture();
+    const request = { operation_id: 'partially-lost-create', type_code: 'TASK', title: 'Original item' };
+    const first = await createLocalWorkItem(binding, request);
+    const second = await createLocalWorkItem(binding, {
+      operation_id: 'retained-create',
+      type_code: 'TASK',
+      title: 'Another item',
+    });
+    if (first.status !== 'applied' || second.status !== 'applied') throw new Error('Expected two completed creates');
+    const operations = 'work/.local-work-item-operations';
+    const retained = 'work/retained-create.json';
+    await rename(path.join(root, operations, 'partially-lost-create.json'), path.join(root, retained));
+    const targets = [
+      'work/.local-work-item-owner.v1.json',
+      'work/.local-work-item-counter.v1.json',
+      'work/index.md',
+      `work/items/${first.item.internal_id}.md`,
+      `work/items/${second.item.internal_id}.md`,
+      retained,
+      `${operations}/retained-create.json`,
+    ];
+    const before = targets.map((target) => readFileSync(path.join(root, target)));
+    const inspection = await inspectLocalWorkItemStore(binding);
+    const retry = await createLocalWorkItem(binding, request);
+    expect({ inspection: inspection.status, retry: retry.status }).toEqual({
+      inspection: 'needs_reconciliation',
+      retry: 'needs_reconciliation',
+    });
+    expect(targets.map((target) => readFileSync(path.join(root, target)))).toEqual(before);
+    expect(binding.access.listFiles(operations, 'other creation journal preserved')).toEqual(['retained-create.json']);
+    expect(binding.access.listFiles('work/items', 'record inventory preserved').toSorted()).toEqual(
+      [first.item, second.item].map(({ internal_id }) => `${internal_id}.md`).toSorted(),
+    );
+  },
+  { timeout_ms: 45_000 },
 );
 
 localWorkItemTest(
@@ -241,11 +316,7 @@ localWorkItemTest(
   async () => {
     const fixture = await createOwnedFixture('hardening-owned-data');
     const access = fixture.binding.access;
-    await access.writeExclusiveAtomicAsync(
-      'work/items/foreign.txt',
-      'Retained foreign data\n',
-      'controlled foreign item',
-    );
+    await writeFile(path.join(fixture.root, 'work/items/foreign.txt'), 'Retained foreign data\n', { flag: 'wx' });
     const targets = [
       'work/.local-work-item-owner.v1.json',
       'work/.local-work-item-counter.v1.json',

@@ -30,20 +30,23 @@ permissions:
 concurrency:
   group: ${{ inputs.publish && 'vida-native-publication' || format('vida-native-{0}-{1}', fromJSON(inputs.request).request_id, fromJSON(inputs.request).target) }}
   cancel-in-progress: false
+env:
+  VIDA_NATIVE_CI_ENABLED: ${{ vars.VIDA_NATIVE_CI_ENABLED }}
+  VIDA_NATIVE_CI_ADMISSION: ${{ vars.VIDA_NATIVE_CI_ADMISSION }}
+  CI_REQUEST: ${{ inputs.request }}
+  CI_REQUEST_LINUX: ${{ inputs.request_linux }}
+  CI_SOURCE_COMMIT: ${{ inputs.source_commit }}
+  CI_PUBLICATION: ${{ inputs.publish }}
+  CI_DIAGNOSE_RUNTIME: ${{ inputs.diagnose_runtime }}
 jobs:
   native-windows-x64:
     name: native-windows-x64
-    if: ${{ vars.VIDA_NATIVE_CI_ENABLED == 'true' && !inputs.diagnose_runtime }}
+    if: ${{ vars.VIDA_NATIVE_CI_ENABLED == 'false' && vars.VIDA_NATIVE_CI_ADMISSION != '' && !inputs.diagnose_runtime && fromJSON(inputs.request).target == 'bun-windows-x64' }}
     runs-on: windows-2025
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       producer_attempt: ${{ github.run_attempt }}
     env:
-      VIDA_NATIVE_CI_ENABLED: ${{ vars.VIDA_NATIVE_CI_ENABLED }}
-      CI_REQUEST: ${{ inputs.request }}
-      CI_PUBLICATION: ${{ inputs.publish }}
-      CI_REQUEST_LINUX: ${{ inputs.request_linux }}
-      CI_SOURCE_COMMIT: ${{ inputs.source_commit }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -55,10 +58,28 @@ jobs:
         name: selected-source
         run: |
           $ErrorActionPreference = 'Stop'
-          ('BUN_INSTALL_CACHE_DIR=' + (Join-Path $env:RUNNER_TEMP 'vida-bun-install-cache')) | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
           if ($env:CI_SOURCE_COMMIT -cnotmatch '^[a-f0-9]{40}$' -or $env:CI_SOURCE_COMMIT -cne $env:GITHUB_SHA) { throw 'Selected published Source differs' }
           if ($env:GITHUB_REPOSITORY -cne 'pomazanbohdan/vida-stack-lite' -or $env:GITHUB_REPOSITORY_ID -cne '1340911900') { throw 'Selected repository differs' }
-           if ($env:CI_PUBLICATION -ceq 'true' -and [string]::IsNullOrWhiteSpace($env:CI_REQUEST_LINUX)) { throw 'Publication requires the Linux native request' }
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -or
+              $env:GITHUB_WORKFLOW_REF -cne 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main') {
+            throw 'Native delivery requires the configured workflow on main'
+          }
+          $mode = if ($env:CI_PUBLICATION -ceq 'true') { 'publish' } elseif ($env:CI_DIAGNOSE_RUNTIME -ceq 'true') { 'diagnostic' } else { 'build' }
+          if (!$env:CI_REQUEST -or (!$env:CI_REQUEST_LINUX -and $mode -cne 'build')) { throw 'Dispatch request inputs differ' }
+          $primaryBytes = [Text.Encoding]::UTF8.GetBytes($env:CI_REQUEST)
+          $linuxBytes = [Text.Encoding]::UTF8.GetBytes([string]$env:CI_REQUEST_LINUX)
+          if ($primaryBytes.Length -gt 65536 -or $linuxBytes.Length -gt 65536) { throw 'Dispatch request input is oversized' }
+          $primaryDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($primaryBytes)).ToLowerInvariant()
+          $linuxDigest = if ($linuxBytes.Length) {
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($linuxBytes)).ToLowerInvariant()
+          } else {
+            '-'
+          }
+          if ($env:VIDA_NATIVE_CI_ENABLED -cne 'false' -or
+              $env:VIDA_NATIVE_CI_ADMISSION -cne "${mode}:${env:CI_SOURCE_COMMIT}:${primaryDigest}:${linuxDigest}") {
+            throw 'Dispatch approval differs'
+          }
+          ('BUN_INSTALL_CACHE_DIR=' + (Join-Path $env:RUNNER_TEMP 'vida-bun-install-cache')) | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
       - &shared-checkout
         name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -248,14 +269,9 @@ jobs:
           retention-days: 14
   release-assurance:
     name: release-assurance
-    if: ${{ vars.VIDA_NATIVE_CI_ENABLED == 'true' && inputs.publish && !inputs.diagnose_runtime }}
+    if: ${{ vars.VIDA_NATIVE_CI_ENABLED == 'false' && vars.VIDA_NATIVE_CI_ADMISSION != '' && inputs.publish && !inputs.diagnose_runtime }}
     runs-on: ubuntu-24.04
     env:
-      VIDA_NATIVE_CI_ENABLED: ${{ vars.VIDA_NATIVE_CI_ENABLED }}
-      CI_REQUEST: ${{ inputs.request_linux }}
-      CI_REQUEST_LINUX: ${{ inputs.request_linux }}
-      CI_PUBLICATION: ${{ inputs.publish }}
-      CI_SOURCE_COMMIT: ${{ inputs.source_commit }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -289,15 +305,9 @@ jobs:
           retention-days: 14
   diagnose-public-cli-runtime:
     name: diagnose-public-cli-runtime
-    if: ${{ vars.VIDA_NATIVE_CI_ENABLED == 'true' && inputs.diagnose_runtime && !inputs.publish && inputs.request_linux != '' }}
+    if: ${{ vars.VIDA_NATIVE_CI_ENABLED == 'false' && vars.VIDA_NATIVE_CI_ADMISSION != '' && inputs.diagnose_runtime && !inputs.publish && inputs.request_linux != '' }}
     runs-on: ubuntu-24.04
     env:
-      VIDA_NATIVE_CI_ENABLED: ${{ vars.VIDA_NATIVE_CI_ENABLED }}
-      CI_REQUEST: ${{ inputs.request_linux }}
-      CI_REQUEST_LINUX: ${{ inputs.request_linux }}
-      CI_PUBLICATION: ${{ inputs.publish }}
-      CI_DIAGNOSE_RUNTIME: ${{ inputs.diagnose_runtime }}
-      CI_SOURCE_COMMIT: ${{ inputs.source_commit }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -331,17 +341,12 @@ jobs:
   native-linux-x64:
     name: native-linux-x64
     needs: release-assurance
-    if: ${{ always() && vars.VIDA_NATIVE_CI_ENABLED == 'true' && !inputs.diagnose_runtime && inputs.request_linux != '' && (!inputs.publish || needs.release-assurance.result == 'success') }}
+    if: ${{ always() && vars.VIDA_NATIVE_CI_ENABLED == 'false' && vars.VIDA_NATIVE_CI_ADMISSION != '' && !inputs.diagnose_runtime && inputs.request_linux != '' && (!inputs.publish || needs.release-assurance.result == 'success') }}
     runs-on: ubuntu-24.04
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       producer_attempt: ${{ github.run_attempt }}
     env:
-      VIDA_NATIVE_CI_ENABLED: ${{ vars.VIDA_NATIVE_CI_ENABLED }}
-      CI_REQUEST: ${{ inputs.request_linux }}
-      CI_REQUEST_LINUX: ${{ inputs.request_linux }}
-      CI_PUBLICATION: ${{ inputs.publish }}
-      CI_SOURCE_COMMIT: ${{ inputs.source_commit }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -388,7 +393,7 @@ jobs:
       - release-assurance
       - native-windows-x64
       - native-linux-x64
-    if: ${{ always() && inputs.publish && needs.release-assurance.result == 'success' }}
+    if: ${{ always() && vars.VIDA_NATIVE_CI_ENABLED == 'false' && vars.VIDA_NATIVE_CI_ADMISSION != '' && inputs.publish && needs.release-assurance.result == 'success' && needs.native-windows-x64.result == 'success' && needs.native-linux-x64.result == 'success' }}
     runs-on: windows-2025
     permissions:
       actions: read
@@ -397,10 +402,6 @@ jobs:
       run:
         shell: pwsh
     env:
-      VIDA_NATIVE_CI_ENABLED: ${{ vars.VIDA_NATIVE_CI_ENABLED }}
-      CI_REQUEST: ${{ inputs.request }}
-      CI_REQUEST_LINUX: ${{ inputs.request_linux }}
-      CI_SOURCE_COMMIT: ${{ inputs.source_commit }}
       CI_WINDOWS_RESULT: ${{ needs.native-windows-x64.result }}
       CI_LINUX_RESULT: ${{ needs.native-linux-x64.result }}
       CI_WINDOWS_ARTIFACT_ID: ${{ needs.native-windows-x64.outputs.artifact_id }}

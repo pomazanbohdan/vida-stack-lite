@@ -110,14 +110,12 @@ import {
   validateNativeCIReceipts,
   validateNativeCIDenial,
   validateNativeCIUnadmittedRun,
-  validateNativeCICommandDenialInventory,
   nativeCIDenialDiagnostics,
   createNativeCICommandRunner,
   smokeNativeInstruction,
   nativeCIUnadmittedWorkflowDenial,
   validateCIArtifactMemberSizes,
 } from '../../../tooling/agent/native-ci-delivery.ts';
-import { cliCommandNames } from '../bin/cli-command-contracts.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
 import { withWorkspaceDatabaseClose } from '../src/config/workspace-database-raw.ts';
@@ -1265,52 +1263,43 @@ async function fixture({ success = false }: { success?: boolean } = {}): Promise
 const plan = (value: RetargetFixture) => planReleaseRetarget({ ...value.input, actor: 'isolated human controller' });
 
 const ciContext = { schema: 'ProjectContext/v1', repository_id: 'vida-agent', project_ids: ['agent'] };
-test('Windows delivery source manifest names existing maintained regular files without extension fallback', () => {
-  const sourceRoot = path.resolve(import.meta.dirname, '../../..');
-  const workflow = readFileSync(path.join(sourceRoot, '.github/workflows/agent-native-delivery.yml'), 'utf8');
-  const declaration = /\$files\s*=\s*@\(([\s\S]*?)\)/u.exec(workflow);
-  assert.ok(declaration, 'workflow must declare its isolated-source copy list');
-  const body = declaration[1];
-  if (body === undefined) throw new Error('Workflow copy list body is missing.');
-  const files = [...body.matchAll(/'([^']+)'/gu)].map((match) => {
-    const file = match[1];
-    if (file === undefined) throw new Error('Workflow copy path is missing.');
-    return file;
-  });
-  assert.ok(files.length > 0, 'workflow copy list must contain literal paths');
-  assert.equal(body.replace(/'[^']+'/gu, '').replace(/[\s,]/gu, ''), '', 'copy list must contain only path literals');
-  assert.match(workflow, /foreach \(\$root in @\('packages\/plugin','tests\/agent','tooling\/agent','\.githooks'\)\)/u);
-  for (const file of files) {
-    assert.ok(!path.isAbsolute(file) && !file.split(/[\\/]/u).includes('..'), `copy path must stay in Source: ${file}`);
-    assert.ok(lstatSync(path.join(sourceRoot, file)).isFile(), `copy input must be a maintained regular file: ${file}`);
-  }
-  for (const stalePath of [
-    'tooling/agent/release-assurance.mjs',
-    'tooling/agent/controllers/forward-review-proof.mjs',
-  ]) {
-    assert.ok(!files.includes(stalePath), `workflow must not use extension fallback for ${stalePath}`);
-    assert.equal(existsSync(path.join(sourceRoot, stalePath)), false, `stale path must remain absent: ${stalePath}`);
-  }
-});
 
-test('CI dormant invocation binds exact repository job published commit and native target', async () => {
+function nativeBuildEnvironment(request: CIDeliveryRequest, commit: string) {
+  const { request_id: _requestId, ...body } = request;
+  const windowsBody = { ...body, target: 'bun-windows-x64' };
+  const primary =
+    request.target === 'bun-windows-x64' ? request : { ...windowsBody, request_id: sha(json(windowsBody)) };
+  const linux = request.target === 'bun-linux-x64' ? request : null;
+  const primaryInput = json(primary);
+  const linuxInput = linux ? json(linux) : '';
+  return {
+    CI: 'true',
+    GITHUB_ACTIONS: 'true',
+    VIDA_NATIVE_CI_ENABLED: 'false',
+    VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission('build', commit, primaryInput, linuxInput),
+    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
+    GITHUB_REPOSITORY_ID: '1340911900',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
+    CI_SOURCE_COMMIT: commit,
+    GITHUB_SHA: commit,
+    CI_REQUEST: primaryInput,
+    CI_REQUEST_LINUX: linuxInput,
+    CI_PUBLICATION: 'false',
+    CI_DIAGNOSE_RUNTIME: 'false',
+  };
+}
+
+test('CI invocation binds exact dispatch admission, repository, job, commit and native target', async () => {
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const commit = sha('inert published commit').slice(0, 40),
     executingPin = readPin();
   const env = {
-    CI: 'true',
-    GITHUB_ACTIONS: 'true',
-    VIDA_NATIVE_CI_ENABLED: 'true',
-    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
-    GITHUB_REPOSITORY_ID: '1340911900',
+    ...nativeBuildEnvironment(request, commit),
     GITHUB_JOB: 'native-windows-x64',
     GITHUB_RUN_ID: '17',
     GITHUB_RUN_ATTEMPT: '2',
-    CI_SOURCE_COMMIT: commit,
-    GITHUB_SHA: commit,
-    GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-    CI_REQUEST: JSON.stringify(request),
     VIDA_CI_CACHE_ID: '1',
     VIDA_CI_CACHE_KEY: 'vida-bun-install-v1-lock-bun-' + executingPin + '-' + 'a'.repeat(64),
     VIDA_CI_CACHE_REF: 'refs/heads/main',
@@ -1327,12 +1316,22 @@ test('CI dormant invocation binds exact repository job published commit and nati
   const linux = {
     ...input,
     platform: 'linux',
-    env: { ...env, GITHUB_JOB: 'native-linux-x64', CI_REQUEST: JSON.stringify(linuxRequest) },
+    env: { ...env, ...nativeBuildEnvironment(linuxRequest, commit), GITHUB_JOB: 'native-linux-x64' },
   };
   assert.deepEqual(validateNativeCIInvocation(linux).request, linuxRequest);
   const quality = {
     ...linux,
-    env: { ...linux.env, GITHUB_JOB: 'full-source-quality', CI_PUBLICATION: 'true' },
+    env: {
+      ...linux.env,
+      GITHUB_JOB: 'release-assurance',
+      CI_PUBLICATION: 'true',
+      VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission(
+        'publish',
+        commit,
+        linux.env.CI_REQUEST,
+        linux.env.CI_REQUEST_LINUX,
+      ),
+    },
   };
   assert.deepEqual(validateCISourceQualityInvocation(quality).request, linuxRequest);
   assert.throws(() => validateNativeCIInvocation(quality), /pinned producer/);
@@ -1344,12 +1343,18 @@ test('CI dormant invocation binds exact repository job published commit and nati
   assert.throws(() => validateCISourceQualityInvocation({ ...quality, platform: 'win32' }), /pinned producer/);
   assert.throws(() => validateNativeCIInvocation({ ...linux, platform: 'win32' }), /pinned producer/);
   assert.throws(
-    () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST: JSON.stringify(request) } }),
-    /CI context differs/,
+    () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST_LINUX: JSON.stringify(request) } }),
+    /dispatch approval differs/,
   );
   for (const [key, bad] of [
-    ['VIDA_NATIVE_CI_ENABLED', 'false'],
+    ['VIDA_NATIVE_CI_ENABLED', 'true'],
+    ['VIDA_NATIVE_CI_ENABLED', ''],
+    ['VIDA_NATIVE_CI_ADMISSION', ''],
+    ['VIDA_NATIVE_CI_ADMISSION', env.VIDA_NATIVE_CI_ADMISSION + ':extra'],
+    ['VIDA_NATIVE_CI_ADMISSION', linux.env.VIDA_NATIVE_CI_ADMISSION],
+    ['CI_REQUEST', JSON.stringify({ ...request, version: '9.1.0' })],
     ['GITHUB_SHA', sha('other commit').slice(0, 40)],
+    ['GITHUB_REF', 'refs/tags/v0.1.30'],
     ['GITHUB_REPOSITORY_ID', '18'],
     ['GITHUB_JOB', 'other'],
     ['GITHUB_RUN_ATTEMPT', '0'],
@@ -1362,6 +1367,78 @@ test('CI dormant invocation binds exact repository job published commit and nati
   assert.throws(
     () => validateNativeCIInvocation({ ...input, bun: executingPin === '1.4.2' ? '1.4.3' : '1.4.2' }),
     /pinned producer/,
+  );
+  assert.throws(
+    () =>
+      validateNativeCIInvocation({
+        ...linux,
+        env: { ...linux.env, CI_REQUEST: json(linuxRequest), CI_REQUEST_LINUX: json(request) },
+      }),
+    /dispatch approval differs/,
+  );
+  const { request_id: _linuxId, ...linuxBody } = linuxRequest;
+  const foreignBody = { ...linuxBody, operation_id: 'foreign-operation' };
+  const foreignLinux = { ...foreignBody, request_id: sha(json(foreignBody)) };
+  assert.throws(
+    () =>
+      validateNativeCIInvocation({
+        ...linux,
+        env: {
+          ...linux.env,
+          CI_REQUEST_LINUX: json(foreignLinux),
+          VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission(
+            'build',
+            commit,
+            linux.env.CI_REQUEST,
+            json(foreignLinux),
+          ),
+        },
+      }),
+    /dispatch request pair differs/,
+  );
+  assert.throws(
+    () =>
+      validateCISourceQualityInvocation({
+        ...quality,
+        env: { ...quality.env, VIDA_NATIVE_CI_ADMISSION: linux.env.VIDA_NATIVE_CI_ADMISSION },
+      }),
+    /dispatch approval differs/,
+  );
+  const diagnostic = {
+    ...linux.env,
+    CI_DIAGNOSE_RUNTIME: 'true',
+    VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission(
+      'diagnostic',
+      commit,
+      linux.env.CI_REQUEST,
+      linux.env.CI_REQUEST_LINUX,
+    ),
+  };
+  assert.equal(ciEvidence.readAuthorizedNativeCIDispatch(diagnostic).mode, 'diagnostic');
+  assert.throws(() => validateNativeCIInvocation({ ...linux, env: diagnostic }), /requires native build admission/);
+  assert.throws(
+    () => ciEvidence.readAuthorizedNativeCIDispatch({ ...diagnostic, CI_PUBLICATION: 'true' }),
+    /dispatch mode differs/,
+  );
+  assert.deepEqual(
+    validateNativeCIInvocation({ ...linux, env: { ...linux.env, GITHUB_RUN_ATTEMPT: '3' } }).request,
+    linuxRequest,
+  );
+  const linuxOnly = linux.env.CI_REQUEST_LINUX;
+  assert.deepEqual(
+    validateNativeCIInvocation({
+      ...linux,
+      env: {
+        ...linux.env,
+        CI_REQUEST: linuxOnly,
+        VIDA_NATIVE_CI_ADMISSION: ciEvidence.nativeCIDispatchAdmission('build', commit, linuxOnly, linuxOnly),
+      },
+    }).request,
+    linuxRequest,
+  );
+  assert.throws(
+    () => validateNativeCIInvocation({ ...linux, env: { ...linux.env, CI_REQUEST_LINUX: linuxOnly + ' ' } }),
+    /dispatch approval differs/,
   );
 });
 
@@ -1416,21 +1493,6 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
   }
   const expectedLine: DenialExpectation = { kind: 'line', message: { exact: 'invalid argument' } };
   validateNativeCIDenial({ code: 1, signal: null, stderr: 'invalid argument\n' }, expectedLine);
-  const publicCommandNames = cliCommandNames.filter((name) => !['help', 'instructions', 'version'].includes(name));
-  const commandDenials = validateNativeCICommandDenialInventory(publicCommandNames, {
-    'vida-agent': './bin/vida-agent.ts',
-    'vida-agent-run': './bin/run.mjs',
-    'vida-agent-documentation-clear': './bin/documentation-clear.ts',
-  });
-  assert.strictEqual(commandDenials.get(path.basename('./bin/run.mjs', '.mjs')), commandDenials.get('run'));
-  assert.throws(
-    () => validateNativeCICommandDenialInventory(new Set([...publicCommandNames, 'future-command']), {}),
-    /public command denial expectation inventory differs/,
-  );
-  assert.throws(
-    () => validateNativeCICommandDenialInventory(publicCommandNames, { 'vida-agent-future': './bin/future.mjs' }),
-    /maintained alias lacks an explicit command denial expectation/,
-  );
   const blocked = {
     schema: 'VidaAgentRunResult/v1',
     status: 'blocked',
@@ -1895,15 +1957,52 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
     const first = intake();
     await releaseLocal.recordCISdkBeforeimage(first);
     const committed = read(root, folder + '/release.json');
+    const committedState = releaseArtifacts.decodeReleaseStateBytes(committed);
     const intakeReceipt = read(root, folder + '/ci-sdk-intake.json');
     assert.deepEqual(read(root, archive), archiveBytes);
-    assert.equal(releaseState(path.join(root, folder, 'release.json')).tarball_sha256, sha(archiveBytes));
-    await releaseLocal.recordCISdkBeforeimage(intake());
+    assert.equal(committedState.tarball_sha256, sha(archiveBytes));
+    const archivePath = releaseArtifacts.releasePath(root, archive);
+    const openArchive = nodeFs.openSync;
+    let archiveOpens = 0;
+    const reader = spyOn(nodeFs, 'openSync').mockImplementation((...args) => {
+      if (args[0] === archivePath) archiveOpens++;
+      return openArchive(...args);
+    });
+    try {
+      await releaseLocal.recordCISdkBeforeimage(intake());
+    } finally {
+      reader.mockRestore();
+    }
+    assert.equal(archiveOpens, 1, 'the retry must validate integrity and bytes from one archive descriptor');
     assert.deepEqual(read(root, folder + '/release.json'), committed);
     assert.deepEqual(read(root, folder + '/ci-sdk-intake.json'), intakeReceipt);
     await assert.rejects(
       releaseLocal.recordCISdkBeforeimage({ ...intake(), pair: [first.pair[0]!] }),
       /receipt or beforeimage differs/,
+    );
+    const archiveFolder = path.dirname(archivePath);
+    assert.throws(
+      () =>
+        releaseArtifacts.readSelectedTarball(committedState.pack_metadata, archiveFolder, version, {
+          root,
+          limit: archiveBytes.length - 1,
+        }),
+      /release file unsafe or oversized/,
+    );
+    const linkedAncestor = path.join(root, '.tmp', 'link-to-releases');
+    symlinkSync(path.dirname(archiveFolder), linkedAncestor, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(
+      () =>
+        releaseArtifacts.readSelectedTarball(
+          committedState.pack_metadata,
+          path.join(linkedAncestor, operation),
+          version,
+          {
+            root,
+            limit: archiveBytes.length,
+          },
+        ),
+      /linked or non-regular path/,
     );
     assert.deepEqual(read(root, pending), pendingBefore);
   } finally {
@@ -2954,12 +3053,21 @@ for (const bundle of pairBundles) {
   test('release CLI issues the native dispatch pair for ' + bundle, async () => {
     const main = (
       releaseLocal as unknown as {
-        main: (args: string[], root: string) => Promise<{ linux: CIDeliveryRequest; windows: CIDeliveryRequest }>;
+        main: (
+          args: string[],
+          root: string,
+        ) => Promise<{
+          linux: CIDeliveryRequest;
+          windows: CIDeliveryRequest;
+          publication_admission: string;
+          publication_inputs: { source_commit: string; request: string; request_linux: string; publish: boolean };
+        }>;
       }
     ).main;
     const value = await nativePairFixture(fixtureConfigForBundle(bundle));
     assert.equal(readRuntimeConfigIdentityForObservation(value.root).bundle, bundle);
-    const pair = await main(['--issue-native-pair', operation, commitFixture(value.root)], value.root);
+    const commit = commitFixture(value.root);
+    const pair = await main(['--issue-native-pair', operation, commit], value.root);
     assert.equal(pair.linux.schema, 'VidaCIDeliveryRequest/v1');
     assert.equal(pair.windows.schema, 'VidaCIDeliveryRequest/v1');
     assert.equal(pair.linux.target, 'bun-linux-x64');
@@ -2973,6 +3081,16 @@ for (const bundle of pairBundles) {
     assert.deepEqual(pair.linux.project_ids, ['agent']);
     assert.deepEqual(pair.windows.project_ids, ['agent']);
     assert.notEqual(pair.linux.request_id, pair.windows.request_id);
+    assert.deepEqual(pair.publication_inputs, {
+      source_commit: commit,
+      request: json(pair.windows),
+      request_linux: json(pair.linux),
+      publish: true,
+    });
+    assert.equal(
+      pair.publication_admission,
+      ['publish', commit, sha(pair.publication_inputs.request), sha(pair.publication_inputs.request_linux)].join(':'),
+    );
   });
 }
 
@@ -3043,6 +3161,61 @@ test('approved native pair ignores dirty WIP and untracked files and resumes onl
     version,
     status: 'awaiting_assurance',
   });
+});
+
+test('sealed native pair reads each canonical request once per validation boundary', async () => {
+  const value = await nativePairFixture();
+  const commit = commitFixture(value.root);
+  const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
+  const linux = `${folder}/ci/${pair.linux.request_id}/request.json`;
+  const windows = `${folder}/ci/${pair.windows.request_id}/request.json`;
+  const reads: string[] = [];
+  const originalRead = releaseArtifacts.readReleaseBytes;
+  const reader = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+    if (args[0] === value.root && (args[1] === linux || args[1] === windows)) reads.push(args[1]);
+    return originalRead(...args);
+  });
+  try {
+    const selection = ciEvidence.readNativePairSelection(value.root, value.input.operation);
+    assert.ok(selection);
+    assert.deepEqual(reads.splice(0), [linux, windows]);
+    ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection);
+    assert.deepEqual(reads.splice(0), [linux, windows]);
+
+    const request = path.join(value.root, windows);
+    const bytes = readFileSync(request);
+    writeFileSync(request, Buffer.concat([bytes, Buffer.from(' ')]));
+    assert.throws(
+      () => ciEvidence.readNativePairSelection(value.root, value.input.operation),
+      /changed native pair request/,
+    );
+    assert.throws(
+      () => ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection),
+      /native pair request bytes changed/,
+    );
+    writeFileSync(request, bytes);
+
+    const foreign = path.join(value.root, folder, 'ci', 'foreign');
+    mkdirSync(foreign);
+    assert.throws(() => ciEvidence.readNativePairSelection(value.root, value.input.operation), /CI namespace differs/);
+    assert.throws(
+      () => ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection),
+      /CI namespace differs/,
+    );
+    rmdirSync(foreign);
+
+    rmSync(request);
+    rmdirSync(path.dirname(request));
+    assert.throws(() => ciEvidence.readNativePairSelection(value.root, value.input.operation), /request custody/);
+    assert.throws(
+      () => ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection),
+      /request custody/,
+    );
+    assert.deepEqual(await ciEvidence.issueApprovedNativePair({ ...value.input, commit }), pair);
+    ciEvidence.recheckNativePairSelection(value.root, value.input.operation, selection);
+  } finally {
+    reader.mockRestore();
+  }
 });
 
 test('owned committed Source binds canonical inputs and reads every materialized blob by descriptor', async () => {
@@ -7398,19 +7571,10 @@ test('native build reports the failed build child and retains its issued intent'
                   timeout: Math.max(1, Math.floor(deadline - performance.now())),
                   env: {
                     ...process.env,
-                    CI: 'true',
-                    GITHUB_ACTIONS: 'true',
-                    VIDA_NATIVE_CI_ENABLED: 'true',
-                    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
-                    GITHUB_REPOSITORY_ID: '1340911900',
+                    ...nativeBuildEnvironment(request, commit),
                     GITHUB_JOB: job,
                     GITHUB_RUN_ID: '123',
                     GITHUB_RUN_ATTEMPT: '1',
-                    CI_SOURCE_COMMIT: commit,
-                    GITHUB_SHA: commit,
-                    GITHUB_WORKFLOW_REF:
-                      'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-                    CI_REQUEST: JSON.stringify(request),
                     VIDA_CI_CACHE_ID: '1',
                     VIDA_CI_CACHE_KEY: 'vida-bun-install-v1-lock-bun-' + Bun.version + '-' + 'a'.repeat(64),
                     VIDA_CI_CACHE_REF: 'refs/heads/main',
@@ -7502,6 +7666,7 @@ test('the native producer emits candidate beside the formation result and archiv
     manifest,
   };
   const base = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-producer-'));
+  roots.add(base);
   const temporary = path.join(base, 'runner');
   const source = path.join(temporary, 'source');
   const checkout = path.join(base, 'checkout');
@@ -7532,18 +7697,10 @@ test('the native producer emits candidate beside the formation result and archiv
   const commit = 'a'.repeat(40);
   const environment = {
     ...process.env,
-    CI: 'true',
-    GITHUB_ACTIONS: 'true',
-    VIDA_NATIVE_CI_ENABLED: 'true',
-    GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite',
-    GITHUB_REPOSITORY_ID: '1340911900',
+    ...nativeBuildEnvironment(request, commit),
     GITHUB_JOB: 'native-linux-x64',
     GITHUB_RUN_ID: '123',
     GITHUB_RUN_ATTEMPT: '1',
-    CI_SOURCE_COMMIT: commit,
-    GITHUB_SHA: commit,
-    GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
-    CI_REQUEST: JSON.stringify(request),
     VIDA_CI_CACHE_ID: '1',
     VIDA_CI_CACHE_KEY: key,
     VIDA_CI_CACHE_REF: 'refs/heads/main',
@@ -7558,17 +7715,42 @@ test('the native producer emits candidate beside the formation result and archiv
     RUNNER_TEMP: temporary,
     GITHUB_OUTPUT: output,
   };
+  const preload = path.join(base, 'mock-sdk.mjs');
+  const sdkOwner = pathToFileURL(path.join(sourceRoot, 'packages/agent/tooling/pack-sdk.ts')).href;
+  const producerOwner = path.join(sourceRoot, 'tooling/agent/native-ci-delivery.ts');
+  writeFileSync(
+    preload,
+    `
+import { mock } from 'bun:test';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+const sdk = await import(${JSON.stringify(sdkOwner)});
+mock.module(${JSON.stringify(sdkOwner)}, () => ({
+  ...sdk,
+  packSdkCompatibility: async ({ destination }) => {
+    const archive = path.join(destination, 'fixture-sdk.tgz');
+    writeFileSync(archive, 'inert SDK archive');
+    return { archive, manifest: { value: { version: ${JSON.stringify(version)} }, bytes: Buffer.from('inert SDK manifest') } };
+  }
+}));
+`,
+  );
   const result = spawnSync(
     process.execPath,
-    [path.join(sourceRoot, 'tooling/agent/native-ci-delivery.ts'), '--phase', 'emit-build'],
-    { env: environment, encoding: 'utf8' },
+    ['--no-env-file', '--no-install', '--preload', preload, producerOwner, '--phase', 'emit-build'],
+    {
+      env: environment,
+      encoding: 'utf8',
+    },
   );
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const formationCandidate = path.join(operationRoot, 'output/candidate.json');
   assert.equal(existsSync(formationCandidate), true, 'formation artifact has candidate metadata');
   assert.deepEqual(readFileSync(formationCandidate), readFileSync(path.join(operationRoot, 'candidate.json')));
   assert.equal(existsSync(path.join(operationRoot, 'output/result.json')), true);
-  assert.deepEqual(read(operationRoot, 'output/vida-agent-' + version + '.tgz'), item.bytes);
+  assert.deepEqual(read(operationRoot, 'publication/candidate.json'), readFileSync(formationCandidate));
+  assert.deepEqual(read(operationRoot, 'publication/vida-agent-' + version + '.tgz'), item.bytes);
+  assert.equal(read(operationRoot, 'publication/sdk-package.tgz').toString(), 'inert SDK archive');
 });
 
 test('the approved pair stages provider-bound targets before retarget and formation', async () => {
@@ -8031,6 +8213,68 @@ const sdkPackManifestExtra = {
   engines: { bun: '1.4.5', node: '24.0.0', npm: '12.x' },
   dependencies: {},
 };
+
+test('SDK pack refuses archive corruption during requalification before recording packed bytes', async () => {
+  const { root, input } = await fixture();
+  const packageRoot = path.join(root, 'packages/agent');
+  const original: unknown = JSON.parse(read(root, 'packages/agent/package.json').toString('utf8'));
+  assert.ok(isFixtureRecord(original));
+  write(root, 'packages/agent/package.json', {
+    ...original,
+    ...sdkPackManifestExtra,
+    packageManager: `bun@${Bun.version}`,
+  });
+  write(root, 'packages/agent/.bun-version', Bun.version + '\n');
+  mkdirSync(path.join(packageRoot, 'node_modules'));
+  symlinkSync(
+    path.resolve(import.meta.dir, '../node_modules/tar'),
+    path.join(packageRoot, 'node_modules/tar'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const pendingBefore = read(root, pending);
+  write(root, folder + '/release.json', pendingBefore);
+  const inputs = ['packages/agent/lib.js'];
+  const tests = ['retained-behavior', 'static', 'release-local'].map((lane) => {
+    const file = `.tmp/${lane}-pack-proof.json`;
+    write(root, file, { exit_code: 0, command: 'fixture', started_at: 'fixture', completed_at: 'fixture' });
+    return { lane, path: file, inputs, sha256: sha(read(root, file)), input_binding: testInputBinding(root, inputs) };
+  });
+  write(root, folder + '/tests.json', { operation_id: operation, version, tests });
+  const contents = {
+    'package/package.json': sdkCompatibilityManifest({ root: packageRoot }).bytes,
+    'package/lib.js': read(root, 'packages/agent/lib.js'),
+  };
+  const packed = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
+  const files = Object.entries(contents).map(([name, bytes]) => ({
+    path: name.slice('package/'.length),
+    size: bytes.length,
+  }));
+  let qualificationCount = 0;
+  await assert.rejects(
+    executeRelease({
+      ...input,
+      packOnly: true,
+      distribution: 'npm',
+      command: async (_command, args) => {
+        assert.ok(args.includes('--pack'));
+        write(root, archive, packed);
+        return json(metadata(packed, files));
+      },
+      qualify: async (request) => {
+        const qualification = await verifyLocalPackTests(request);
+        if (++qualificationCount === 2) write(root, archive, packed.subarray(0, packed.length - 8));
+        return qualification;
+      },
+    }),
+  );
+  assert.equal(qualificationCount, 2);
+  const journal = releaseState(path.join(root, folder, 'release.json'));
+  assert.equal(journal.status, 'failed');
+  assert.equal(journal.tarball_sha256, undefined);
+  assert.equal(journal.pack_metadata, undefined);
+  assert.match(String(journal.error), /archive integrity differs/);
+  assert.deepEqual(read(root, pending), pendingBefore);
+});
 
 test('sealed committed successor publishes the SDK package and refuses reuse on custody drift', async () => {
   const value = await preparedNativePairFixture(sdkPackManifestExtra);

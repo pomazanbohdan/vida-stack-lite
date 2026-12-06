@@ -1,4 +1,3 @@
-// No compiler or typed-lint run has qualified this draft.
 import {
   releaseState,
   decodeReleaseStateBytes,
@@ -73,6 +72,7 @@ import {
 } from '../../packages/agent/bin/repair-release-retarget.ts';
 import { assertNativeDeliveryEvidenceRepairSettled } from '../../packages/agent/bin/repair-native-delivery-evidence.ts';
 import {
+  ciArchiveLimit,
   readConfirmedCIDeliveryFormation,
   verifyRetainedCIDeliveryFormation,
   readNativePairSelection,
@@ -89,6 +89,7 @@ import {
 import { requireSafeRepositoryAccess } from '../../packages/agent/src/config/safe-repository-access.ts';
 import {
   committedReleaseRecipe,
+  nextReleasePatch,
   prepareCommittedSourceSuccessor,
   publishCommittedReleasePreparation,
   publishReleasePreparation,
@@ -3359,26 +3360,31 @@ export async function prepareReleaseAfterDisposition(
   return withReleaseAdmission(root, () => prepareCandidate(root, false, selection, proposal), true);
 }
 
-function publishedPreparationSnapshot(root: string, operation: string) {
+function publishedPreparationSnapshot(root: string, operation: string, capturedPending?: Buffer) {
   if (!idPattern.test(operation)) throw new Error('Published predecessor identity is invalid.');
   const base = '.agent/work/agent-local-release';
+  const pendingPath = `${base}/pending.json`;
+  const journalPath = `${base}/${operation}/release.json`;
+  const receiptPath = `${base}/${operation}/preparation.json`;
   const paths = [
-    `${base}/pending.json`,
-    `${base}/${operation}/release.json`,
-    `${base}/${operation}/preparation.json`,
+    journalPath,
+    receiptPath,
     `${base}/preparation.json`,
     `${base}/successful.json`,
     `${base}/formed.json`,
   ];
-  const images = new Map<string, Buffer | null>();
+  const pendingBytes = capturedPending ?? readReleaseBytes(root, pendingPath);
+  const images = new Map<string, Buffer | null>([[pendingPath, pendingBytes]]);
   for (const relative of paths) {
     const file = releasePath(root, relative, true);
     images.set(relative, existsSync(file) ? readReleaseBytes(root, relative) : null);
   }
-  if (paths.slice(0, 3).some((relative) => !images.get(relative)))
+  const journalBytes = images.get(journalPath);
+  const receiptBytes = images.get(receiptPath);
+  if (!journalBytes || !receiptBytes)
     throw new Error('Published predecessor state or preparation receipt is missing; preserve UNKNOWN.');
-  const pending = releaseState(releasePath(root, `${base}/pending.json`));
-  const journal = releaseState(journalFile(root, operation));
+  const pending = decodeReleaseStateBytes(pendingBytes);
+  const journal = decodeReleaseStateBytes(journalBytes);
   if (
     pending.operation_id !== operation ||
     journal.operation_id !== operation ||
@@ -3387,7 +3393,7 @@ function publishedPreparationSnapshot(root: string, operation: string) {
     journal.status !== 'awaiting_assurance' ||
     pending.install_started ||
     journal.install_started ||
-    !readReleasePreparation(root, pending, true)
+    !readReleasePreparation(root, pending, false, receiptBytes)
   )
     throw new Error('Published predecessor is not the current uninstalled pending candidate.');
   const identity = readRuntimeConfigIdentityForObservation(root);
@@ -3467,7 +3473,7 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
       }
       resumeReleasePreparation(root);
       const pendingBytes = readReleaseBytes(root, `${base}/pending.json`);
-      const pending = releaseState(releasePath(root, `${base}/pending.json`));
+      const pending = decodeReleaseStateBytes(pendingBytes);
       if (pending.operation_id !== operation) {
         const receipt = readReleasePreparation(root, pending, true);
         const witness = receipt?.disposition;
@@ -3493,7 +3499,7 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
           throw new Error('Published preparation retry differs; preserve UNKNOWN.');
         return { prepared: pending } as const;
       }
-      return { snapshot: publishedPreparationSnapshot(root, operation) } as const;
+      return { snapshot: publishedPreparationSnapshot(root, operation, pendingBytes) } as const;
     },
     true,
   );
@@ -3528,6 +3534,60 @@ export async function prepareReleaseAfterPublication(root: string, operation: st
     true,
   );
 }
+async function nativePairRetirement(root: string, operation: string, rulesetId: number, commit?: string) {
+  if (commit !== undefined && !/^[a-f0-9]{40}$/.test(commit))
+    throw new Error('Native pair retirement requires an exact versioned commit.');
+  const target = commit === undefined ? undefined : { commit, rulesetId };
+  const pair = readNativePairSelection(root, operation, 'retirement', target);
+  if (!pair) throw new Error('Native pair retirement requires issued requests.');
+  const { selection, preparation } = pair;
+  const successorVersion = nextReleasePatch(selection.version);
+  if (!successorVersion) throw new Error('Native pair retirement successor version is unavailable.');
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (!token) throw new Error('GitHub read token is required for native pair retirement.');
+  const { createPublishedReleaseReadClient } = await import('./release-ci-publisher.ts');
+  const { observeNativePairReplacementFence, observeRetirementBaselineSource } =
+    await import('./release-github-publication.ts');
+  const api = createPublishedReleaseReadClient(token);
+  const retirement = {
+    operation_id: operation,
+    version: selection.version,
+    pair_digest: selection.digest,
+    ruleset_id: rulesetId,
+  };
+  const publishedSource = target && (await observeRetirementBaselineSource(api, preparation.witness));
+  const provider = await observeNativePairReplacementFence(api, retirement, successorVersion);
+  const recheck = () => {
+    const current = readNativePairSelection(root, operation, 'retirement', target);
+    if (
+      !current ||
+      current.selection.digest !== selection.digest ||
+      current.preparation.preparationDigest !== preparation.preparationDigest ||
+      current.preparation.pendingDigest !== preparation.pendingDigest ||
+      current.preparation.transitionDigest !== preparation.transitionDigest
+    )
+      throw new Error('Native pair preparation changed during observation; preserve UNKNOWN.');
+    return current.preparation;
+  };
+  if (target && publishedSource)
+    return prepareCommittedSourceSuccessor(root, operation, target.commit, {
+      retirement,
+      publishedSource,
+      preparation,
+      recheck,
+    });
+  recheck();
+  return {
+    status: 'retirement_fence_observed',
+    ...retirement,
+    preparation_digest: preparation.preparationDigest,
+    source_commit: selection.commit,
+    successor_version: successorVersion,
+    historical_outcome: 'UNKNOWN',
+    provider,
+  };
+}
+
 export function prepareIndependentSuccessor(root: string, predecessor: string) {
   return withReleaseAdmission(root, () => {
     if (!idPattern.test(predecessor)) throw new Error('Predecessor operation identity is invalid.');
@@ -3651,7 +3711,10 @@ function prepareCandidate(
   const pendingFile = path.join(releases, 'pending.json');
   const successFile = path.join(releases, 'successful.json');
   let successful = existsSync(successFile) ? releaseState(successFile) : null;
-  const pending = existsSync(pendingFile) ? releaseState(pendingFile) : null;
+  const pendingBytes = existsSync(pendingFile)
+    ? readReleaseBytes(root, '.agent/work/agent-local-release/pending.json')
+    : null;
+  const pending = pendingBytes ? decodeReleaseStateBytes(pendingBytes) : null;
   if (publishedBaseline) {
     const claim = publishedBaseline.claim;
     const commit = typeof committedCommit === 'string' ? committedCommit : '';
@@ -3660,6 +3723,7 @@ function prepareCandidate(
       dispositionProposal ||
       selection.mode !== 'patch' ||
       publishedBaseline.kind !== 'published_version_baseline' ||
+      !pendingBytes ||
       !pending ||
       pending.operation_id !== claim.operation_id ||
       pending.version !== claim.version ||
@@ -3680,10 +3744,8 @@ function prepareCandidate(
       throw new Error('Published baseline precedes a confirmed version.');
     assertReleaseRetargetSettled(root, pending.operation_id);
     assertNativeDeliveryEvidenceRepairSettled(root, pending.operation_id);
-    const pendingBytes = readFileSync(pendingFile);
-    const journal = journalFile(root, pending.operation_id);
-    const journalBytes = readFileSync(journal);
-    const current = releaseState(journal);
+    const journalBytes = readReleaseBytes(root, `.agent/work/agent-local-release/${pending.operation_id}/release.json`);
+    const current = decodeReleaseStateBytes(journalBytes);
     if (
       current.operation_id !== pending.operation_id ||
       current.version !== pending.version ||
@@ -4799,7 +4861,9 @@ async function executeSealedPackRelease(input: {
       if (current.source_binding !== qualification.source_binding)
         throw new Error('Source changed during npm prepack.');
       sealed.recheck();
-      update('packed', { pack_metadata: metadata, tarball_sha256: sha(readFileSync(tarball)) });
+      const selected = readSelectedArchiveDigest(metadata, folder, value.version);
+      tarball = selected.path;
+      update('packed', { pack_metadata: metadata, tarball_sha256: selected.sha256 });
     }
     const releaseMetadata = requirePresentValue(packedMetadata, 'Qualified release package image is unavailable.');
     const releaseTarball = requirePresentValue(tarball, 'Qualified release package image is unavailable.');
@@ -4933,7 +4997,9 @@ export async function executeRelease({
       assertQualifiedSourceBinding(current);
       if (current.source_binding !== qualification.source_binding)
         throw new Error('Source changed during npm prepack.');
-      update('packed', { pack_metadata: metadata, tarball_sha256: sha(readFileSync(tarball)) });
+      const selected = readSelectedArchiveDigest(metadata, folder, value.version);
+      tarball = selected.path;
+      update('packed', { pack_metadata: metadata, tarball_sha256: selected.sha256 });
     }
     update('qualified', { source_binding: qualification.source_binding, error: undefined });
     const releaseMetadata = requirePresentValue(packedMetadata, 'Qualified release package image is unavailable.');
@@ -5010,9 +5076,10 @@ async function verifyTerminalSdkIntake(
   const { digest, ...intentBody } = intent;
   const selection = readNativePairSelection(root, operation);
   const historicalBytes = readReleaseBytes(root, `${selected}/before-journal.json`);
-  const historical = releaseState(releasePath(root, `${selected}/before-journal.json`));
+  const historical = decodeReleaseStateBytes(historicalBytes);
   const binding = intent.binding;
   const sdkReceipt: unknown = parseJson(sdk.receipt_bytes.toString('utf8'));
+  const archiveHash = sha(sdk.archive_bytes);
   if (
     digest !== sha(releaseJSON(intentBody)) ||
     !selection ||
@@ -5041,9 +5108,9 @@ async function verifyTerminalSdkIntake(
     sdkReceipt.run_id !== runId ||
     sdkReceipt.run_attempt !== runAttempt ||
     sdkReceipt.request_id !== selection.linux.request_id ||
-    sdkReceipt.archive_sha256 !== sha(sdk.archive_bytes) ||
+    sdkReceipt.archive_sha256 !== archiveHash ||
     sdkReceipt.archive_size !== sdk.archive_bytes.length ||
-    historical.tarball_sha256 !== sha(sdk.archive_bytes) ||
+    historical.tarball_sha256 !== archiveHash ||
     !Array.isArray(binding.producers) ||
     pair.length !== 2 ||
     binding.producers.length !== 2 ||
@@ -5075,18 +5142,14 @@ async function verifyTerminalSdkIntake(
     custody.operation_id !== operation
   )
     throw new Error('Terminal SDK pack custody is unavailable; preserve UNKNOWN.');
-  const archive = selectedTarball(
+  const { bytes: archiveBytes } = readSelectedTarball(
     parseReleasePackMetadata(historical.pack_metadata),
     path.join(root, '.tmp/releases', operation),
     version,
-  );
-  const archiveBytes = readReleaseBytes(
-    root,
-    releaseRelative(path.relative(root, archive).replaceAll('\\', '/')),
-    240 * 1024 * 1024,
+    { root, limit: ciArchiveLimit },
   );
   if (!archiveBytes.equals(sdk.archive_bytes)) throw new Error('Terminal SDK archive differs; preserve UNKNOWN.');
-  if (releaseEvidenceDigest(historical, sha(archiveBytes)) !== custody.evidence_digest)
+  if (releaseEvidenceDigest(historical, archiveHash) !== custody.evidence_digest)
     throw new Error('Terminal SDK pack custody differs; preserve UNKNOWN.');
   if (
     !readReleaseBytes(root, `${selected}/before-journal.json`).equals(historicalBytes) ||
@@ -5137,8 +5200,8 @@ export async function recordCISdkBeforeimage(input: {
     const journal = base + '/release.json';
     const pending = '.agent/work/agent-local-release/pending.json';
     const receipt = base + '/ci-sdk-intake.json';
-    const current = releaseState(releasePath(root, journal));
     const currentBytes = readReleaseBytes(root, journal);
+    const current = decodeReleaseStateBytes(currentBytes);
     const pendingBytes = readReleaseBytes(root, pending);
     if (
       !currentBytes.equals(expectedJournal) ||
@@ -5181,15 +5244,16 @@ export async function recordCISdkBeforeimage(input: {
         )
           throw new Error('Terminal SDK custody changed; preserve UNKNOWN.');
       }
+      const currentHash = sha(currentBytes);
+      const archiveHash = sha(sdk.archive_bytes);
       const preserveMetadata =
         terminalCandidate ||
         (existing &&
           current.pack_metadata !== undefined &&
-          current.tarball_sha256 === sha(sdk.archive_bytes) &&
+          current.tarball_sha256 === archiveHash &&
           packedDistribution(current.pack_metadata) === 'npm');
       const metadata = parseReleasePackMetadata(preserveMetadata ? current.pack_metadata : sdk.pack_metadata);
       if (packedDistribution(metadata) !== 'npm') throw new Error('CI SDK beforeimage has the wrong distribution.');
-      const archiveHash = sha(sdk.archive_bytes);
       const next = { ...current, source_binding: sourceBinding, pack_metadata: metadata, tarball_sha256: archiveHash };
       const nextHash = sha(Buffer.from(releaseJSON(next)));
       const evidence = {
@@ -5210,11 +5274,12 @@ export async function recordCISdkBeforeimage(input: {
       const relativeArchive = archiveFolder + '/' + metadata[0]!.filename;
       const filename = releasePath(root, relativeArchive, true);
       if (existing) {
-        const recorded = parseJson(readReleaseBytes(root, receipt).toString('utf8'));
+        const receiptBytes = readReleaseBytes(root, receipt);
+        const recorded = parseJson(receiptBytes.toString('utf8'));
         if (
           !isRecord(recorded) ||
           typeof recorded.before_journal_sha256 !== 'string' ||
-          !readReleaseBytes(root, receipt).equals(
+          !receiptBytes.equals(
             Buffer.from(
               releaseJSON({
                 ...evidence,
@@ -5222,7 +5287,7 @@ export async function recordCISdkBeforeimage(input: {
               }),
             ),
           ) ||
-          (sha(currentBytes) !== nextHash && sha(currentBytes) !== recorded.before_journal_sha256)
+          (currentHash !== nextHash && currentHash !== recorded.before_journal_sha256)
         )
           throw new Error('CI SDK intake receipt or beforeimage differs; preserve UNKNOWN.');
       } else {
@@ -5231,9 +5296,9 @@ export async function recordCISdkBeforeimage(input: {
           (current.pack_metadata !== undefined || current.tarball_sha256 !== undefined || existsSync(filename))
         )
           throw new Error('CI SDK intake found foreign pack evidence; preserve UNKNOWN.');
-        save(receiptPath, { ...evidence, before_journal_sha256: sha(currentBytes) });
+        save(receiptPath, { ...evidence, before_journal_sha256: currentHash });
       }
-      if (sha(currentBytes) === nextHash && !existsSync(filename))
+      if (currentHash === nextHash && !existsSync(filename))
         throw new Error('CI SDK journal has no retained archive; preserve UNKNOWN.');
       if (!existsSync(filename)) {
         const fd = openSync(filename, 'wx', 0o600);
@@ -5244,10 +5309,11 @@ export async function recordCISdkBeforeimage(input: {
           closeSync(fd);
         }
       }
-      if (
-        selectedTarball(metadata, path.dirname(filename), version) !== filename ||
-        !readReleaseBytes(root, relativeArchive, 240 * 1024 * 1024).equals(sdk.archive_bytes)
-      )
+      const retained = readSelectedTarball(metadata, path.join(root, archiveFolder), version, {
+        root,
+        limit: ciArchiveLimit,
+      });
+      if (retained.path !== filename || !retained.bytes.equals(sdk.archive_bytes))
         throw new Error('Retained CI SDK archive differs; preserve UNKNOWN.');
       recheck();
       if (
@@ -5255,7 +5321,7 @@ export async function recordCISdkBeforeimage(input: {
         !readReleaseBytes(root, pending).equals(pendingBytes)
       )
         throw new Error('CI SDK intake lost its journal comparison; preserve UNKNOWN.');
-      if (sha(currentBytes) !== nextHash) save(releasePath(root, journal), next);
+      if (currentHash !== nextHash) save(releasePath(root, journal), next);
       if (sha(readReleaseBytes(root, journal)) !== nextHash)
         throw new Error('CI SDK packed journal readback differs; preserve UNKNOWN.');
     } finally {
@@ -5296,6 +5362,8 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
     '--prepare-after-disposition --proposal REL [--minor | --major | --version X.Y.Z] | ' +
     '--prepare-after-publication OP BASE_COMMIT | ' +
     '--prepare-independent-successor ID [VERSIONED_COMMIT] | ' +
+    '--inspect-native-pair-retirement ID RULESET_ID | ' +
+    '--prepare-retired-native-pair ID VERSIONED_COMMIT RULESET_ID | ' +
     '--prepare-system-update | --pack ID | --pack-npm ID | --operation ID | --status ID | --issue-native-pair ID COMMIT | ' +
     '--stage-observe-native-pair OP SOURCE RUN ATTEMPT LREQ LART LZIP WREQ WART WZIP ACTOR | ' +
     '--qualify-published-pair OP RUN ATTEMPT';
@@ -5303,8 +5371,15 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
     return qualifyPublishedPairCommand(args, issueRoot);
   }
   if (isIssueNativePairCommand(args)) {
-    const { issueApprovedNativePair } = await import('./release-ci-evidence.ts');
-    return issueApprovedNativePair({ root: issueRoot, operation: args[1], commit: args[2] });
+    const { issueApprovedNativePair, nativeCIDispatchAdmission } = await import('./release-ci-evidence.ts');
+    const pair = await issueApprovedNativePair({ root: issueRoot, operation: args[1], commit: args[2] });
+    const request = json(pair.windows);
+    const request_linux = json(pair.linux);
+    return {
+      ...pair,
+      publication_inputs: { source_commit: args[2], request, request_linux, publish: true },
+      publication_admission: nativeCIDispatchAdmission('publish', args[2], request, request_linux),
+    };
   }
   if (args.length === 12 && args[0] === '--stage-observe-native-pair') {
     const [
@@ -5425,6 +5500,17 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   }
   if (args.length === 3 && args[0] === '--prepare-after-publication' && args[1] && args[2])
     return await prepareReleaseAfterPublication(issueRoot, args[1], args[2]);
+  if (args[0] === '--inspect-native-pair-retirement' || args[0] === '--prepare-retired-native-pair') {
+    const prepare = args[0] === '--prepare-retired-native-pair';
+    const operation = args[1];
+    const ruleset = args[prepare ? 3 : 2];
+    if (args.length !== (prepare ? 4 : 3) || !operation || !ruleset || (prepare && !args[2]))
+      throw new Error(usageMessage);
+    const rulesetId = Number(ruleset);
+    if (!/^[1-9]\d*$/.test(ruleset) || !Number.isSafeInteger(rulesetId))
+      throw new Error('Native pair retirement ruleset id is invalid.');
+    return nativePairRetirement(issueRoot, operation, rulesetId, prepare ? args[2] : undefined);
+  }
   if (args[0] === '--prepare-after-disposition') {
     const parsed = parseDispositionPreparationArgs(args.slice(1));
     const proposal = readDispositionProposal(repositoryRoot, parsed.proposalPath);
@@ -5456,17 +5542,17 @@ export async function main(args: string[], issueRoot = path.resolve(repositoryRo
   )
     throw new Error(usageMessage);
   const operation = operationArgument;
-  const folder = directory(repositoryRoot, `.tmp/releases/${operation}`);
   if (commandName === '--status') {
     const status = requireJsonRecord(
-      read(journalFile(repositoryRoot, operation)),
+      read(journalFile(issueRoot, operation)),
       'Release journal status must be an object.',
     );
     return {
       ...status,
-      custody_prerequisite: releaseCustodyStatus(repositoryRoot),
+      custody_prerequisite: releaseCustodyStatus(issueRoot),
     };
   }
+  const folder = directory(repositoryRoot, `.tmp/releases/${operation}`);
   if (
     [
       '--worker',

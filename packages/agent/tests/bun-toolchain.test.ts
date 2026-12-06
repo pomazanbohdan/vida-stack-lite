@@ -444,17 +444,33 @@ test('embedded runtime markers select one package root and strip loader options 
   );
 
   const childCalls: LauncherCall[] = [];
-  const exit = expectReturned(() =>
-    runPinnedBun(['--version'], {
-      env,
-      spawn(command, argv, options) {
-        childCalls.push({ command, argv, options });
-        return { status: 23, signal: null };
-      },
-    }),
-  );
+  const manifest = path.join(root, 'package.json');
+  const pinFile = path.join(root, '.bun-version');
+  const nativeRead = fs.readFileSync;
+  let manifestReads = 0;
+  let pinReads = 0;
+  const read = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+    if (args[0] === manifest) manifestReads++;
+    if (args[0] === pinFile) pinReads++;
+    return nativeRead(...args);
+  }) as typeof fs.readFileSync);
+  let exit: number;
+  try {
+    exit = expectReturned(() =>
+      runPinnedBun(['--version'], {
+        env,
+        spawn(command, argv, options) {
+          childCalls.push({ command, argv, options });
+          return { status: 23, signal: null };
+        },
+      }),
+    );
+  } finally {
+    read.mockRestore();
+  }
 
   assert.equal(exit, 23);
+  assert.deepEqual({ manifestReads, pinReads }, { manifestReads: 2, pinReads: 2 });
   assert.equal(childCalls.length, 1, 'embedded dispatch must not probe PATH, Node, npm, or another runtime');
   const child = childCalls[0];
   assert.ok(child);
@@ -533,6 +549,26 @@ test('embedded runtime rejects partial or mismatched selectors before spawning',
   assert.throws(
     () => resolvePinnedBun({ env: valid, executable: differentExecutable }),
     /Embedded runtime executable differs/,
+  );
+
+  const budget = executionBudget(5_000, 0);
+  assert.throws(
+    () =>
+      runPinnedBun([], {
+        env: valid,
+        budget: {
+          ...budget,
+          remaining(maximum) {
+            writeFileSync(
+              path.join(root, 'package.json'),
+              JSON.stringify({ name: 'vida-agent', packageManager: 'bun@99.0.0', engines: { bun: pin } }),
+            );
+            return budget.remaining(maximum);
+          },
+        },
+        spawn: () => assert.fail('manifest drift must fail before a child launch'),
+      }),
+    /Bun manifest mirrors differ/,
   );
 
   writeFileSync(path.join(root, '.bun-version'), '99.0.0\n');
@@ -1749,6 +1785,31 @@ test('malformed optional command durations reject before any spawn or version pr
       /bounded integer/,
     );
   }
+});
+
+test('a caller group opt-in keeps finite launcher deadlines in a separate POSIX group', () => {
+  const moduleUrl = new URL('../bin/bun.ts', import.meta.url).href;
+  const program = `import assert from 'node:assert/strict';
+    const { boundedSpawnSync } = await import(${JSON.stringify(moduleUrl)});
+    const posixGroup = process.platform !== 'win32';
+    const launch = (options, expectedGroup, finite) => boundedSpawnSync((_command, _args, child) => {
+      assert.equal(child.detached, expectedGroup);
+      if (finite) assert.ok(child.timeout > 0 && child.timeout <= 5000);
+      else assert.equal(child.timeout, undefined);
+      return { status: 0 };
+    }, 'fixture', [], options, 'group ownership');
+    assert.equal(launch({}, posixGroup, false).status, 0);
+    assert.equal(launch({ detached: false }, posixGroup && process.platform !== 'linux', false).status, 0);
+    assert.equal(launch({ detached: false, timeout: 5000 }, posixGroup, true).status, 0);
+    assert.equal(launch({ detached: false, env: { VIDA_PINNED_COMMAND_BUDGET_MS: '5000' } }, posixGroup, true).status, 0);`;
+  const result = spawnSync(process.execPath, ['-e', program], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+    env: { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: undefined, VIDA_PINNED_COMMAND_DEADLINE_MS: undefined },
+  });
+  assert.equal(commandOutcomeUnknown(result), false, result.stderr);
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('an expired inherited deadline rejects before invoking the child launcher', () => {

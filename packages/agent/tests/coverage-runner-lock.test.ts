@@ -24,7 +24,6 @@ const maintainedSources = [
   'src/orchestration/persistent-session-handoff.ts',
   'src/orchestration/session-handoff.ts',
   'src/runtime-kernel.ts',
-  'bin/cli-metadata.ts',
 ];
 
 function write(root: string, relative: string, bytes: string | Uint8Array): void {

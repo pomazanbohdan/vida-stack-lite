@@ -1,6 +1,15 @@
 import { describe, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import JSZip from 'jszip';
@@ -8,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
+import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import {
   getReleaseSourceRoots,
   releaseDigest,
@@ -15,11 +25,17 @@ import {
   releaseState,
   withReleaseAdmission,
 } from '../bin/local-release-artifacts.ts';
-import { publishReleasePreparation, readCommittedReleaseRecipe } from '../bin/release-preparation.ts';
+import {
+  publishReleasePreparation,
+  readCommittedReleaseRecipe,
+  readReleasePreparation,
+  resumeReleasePreparation,
+} from '../bin/release-preparation.ts';
 import {
   publicationFailureReason,
   publishGitHubRelease,
   observePublishedRelease,
+  observeNativePairReplacementFence,
   type PublicationAPI,
   type PublicationAsset,
   type PublicationClaim,
@@ -47,6 +63,161 @@ const identity: PublicationIdentity = {
   source_binding: 'b'.repeat(64),
 };
 const taggerDate = '2026-10-30T12:00:00Z';
+const retirementWorkflow = '/actions/workflows/374583166';
+const firstRetirementRunPage = `${retirementWorkflow}/runs?per_page=100&page=1`;
+const lastRetirementRunPage = `${retirementWorkflow}/runs?per_page=100&page=2`;
+const retirementRule = {
+  id: 104,
+  source_type: 'Repository',
+  source: 'pomazanbohdan/vida-stack-lite',
+  target: 'tag',
+  enforcement: 'active',
+  bypass_actors: [],
+  conditions: { ref_name: { include: ['refs/tags/v0.1.6'], exclude: [] } },
+  rules: [{ type: 'creation' }],
+};
+
+function retirementProvider(
+  version = identity.version,
+  override?: (suffix: string) => Response | Promise<Response> | undefined,
+) {
+  const calls: string[] = [];
+  const fetcher = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const root = 'https://api.github.com/repos/pomazanbohdan/vida-stack-lite';
+    assert.ok(url.href === root || url.href.startsWith(root + '/'));
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture-read-token');
+    const suffix = url.href.slice(root.length);
+    calls.push(suffix);
+    const replacement = override?.(suffix);
+    if (replacement) return Promise.resolve(replacement);
+    const response = (() => {
+      switch (suffix) {
+        case '':
+          return Response.json({
+            id: 1340911900,
+            full_name: 'pomazanbohdan/vida-stack-lite',
+            default_branch: 'main',
+            permissions: { push: true },
+          });
+        case retirementWorkflow:
+          return Response.json({
+            id: 374583166,
+            path: '.github/workflows/agent-native-delivery.yml',
+            state: 'disabled_manually',
+          });
+        case '/actions/variables/VIDA_NATIVE_CI_ENABLED':
+          return Response.json({ name: 'VIDA_NATIVE_CI_ENABLED', value: 'false' });
+        case '/rulesets/104':
+          return Response.json({
+            ...retirementRule,
+            conditions: { ref_name: { include: [`refs/tags/v${version}`], exclude: [] } },
+          });
+        case firstRetirementRunPage: {
+          const runs = Array.from({ length: 100 }, (_, offset) => ({
+            id: offset + 1,
+            workflow_id: 374583166,
+            head_sha: identity.source_commit,
+            status: 'completed',
+          }));
+          return Response.json(
+            { total_count: 101, workflow_runs: runs },
+            { headers: { Link: `<${root}${lastRetirementRunPage}>; rel="next"` } },
+          );
+        }
+        case lastRetirementRunPage:
+          return Response.json({
+            total_count: 101,
+            workflow_runs: [{ id: 101, workflow_id: 374583166, head_sha: identity.source_commit, status: 'completed' }],
+          });
+        case '/releases?per_page=100&page=1':
+          return Response.json([{ id: 31, tag_name: 'v0.1.5', draft: false }]);
+        default:
+          assert.match(suffix, /^(?:\/git\/ref\/tags\/v\d+\.\d+\.\d+|\/actions\/variables\/VIDA_NATIVE_CI_ADMISSION)$/);
+          return new Response(null, { status: 404 });
+      }
+    })();
+    return Promise.resolve(response);
+  };
+  return { calls, fetcher: Object.assign(fetcher, { preconnect: () => undefined }) };
+}
+
+describe('issued native pair retirement fence', () => {
+  const retirement = {
+    operation_id: identity.operation_id,
+    version: identity.version,
+    pair_digest: 'e'.repeat(64),
+    ruleset_id: 104,
+  };
+
+  test('checks the bound ruleset and every visible run without disqualifying a completed old run', async () => {
+    const { calls, fetcher } = retirementProvider();
+    const api = createPublishedReleaseReadClient('fixture-read-token', fetcher);
+    assert.deepEqual(await observeNativePairReplacementFence(api, retirement, '0.1.7'), {
+      workflow_id: 374583166,
+      run_count: 101,
+      release_count: 1,
+    });
+    assert.equal(calls.filter((call) => call === firstRetirementRunPage).length, 1);
+    assert.equal(calls.filter((call) => call === lastRetirementRunPage).length, 1);
+    assert.equal(calls.filter((call) => call === '/rulesets/104').length, 2);
+    assert.equal(calls.at(-1), '/rulesets/104');
+    await assert.rejects(api.json('GET', firstRetirementRunPage), /GitHub pagination incomplete/);
+  });
+
+  for (const check of [
+    {
+      suffix: '/rulesets/104',
+      reply: { ...retirementRule, bypass_actors: [{ actor_id: 41 }] },
+      error: /without bypass/,
+    },
+    { suffix: '/rulesets/104', reply: { ...retirementRule, enforcement: 'evaluate' }, error: /active creation/ },
+    {
+      suffix: lastRetirementRunPage,
+      reply: {
+        total_count: 101,
+        workflow_runs: [{ id: 101, workflow_id: 374583166, head_sha: identity.source_commit, status: 'queued' }],
+      },
+      error: /unfinished runs/,
+    },
+    {
+      suffix: lastRetirementRunPage,
+      reply: { total_count: 102, workflow_runs: [] },
+      error: /run census is incomplete/,
+    },
+    {
+      suffix: '/releases?per_page=100&page=1',
+      reply: [{ id: 31, tag_name: 'v0.1.7', draft: true }],
+      error: /release or draft/,
+    },
+    { suffix: '/git/ref/tags/v0.1.6', reply: { ref: 'refs/tags/v0.1.6' }, error: /tag exists/ },
+  ]) {
+    test(`refuses ${check.suffix} with ${check.error.source}`, async () => {
+      const { fetcher } = retirementProvider(identity.version, (suffix) =>
+        suffix === check.suffix ? Response.json(check.reply) : undefined,
+      );
+      const api = createPublishedReleaseReadClient('fixture-read-token', fetcher);
+      await assert.rejects(observeNativePairReplacementFence(api, retirement, '0.1.7'), check.error);
+    });
+  }
+
+  test('refuses version reuse and a workflow that reactivates during the census', async () => {
+    let reads = 0;
+    const { calls, fetcher } = retirementProvider(identity.version, (suffix) =>
+      suffix === retirementWorkflow && ++reads === 2 ? Response.json({ state: 'active' }) : undefined,
+    );
+    const api = createPublishedReleaseReadClient('fixture-read-token', fetcher);
+    await assert.rejects(observeNativePairReplacementFence(api, retirement, retirement.version), /next patch version/);
+    assert.deepEqual(calls, []);
+    await assert.rejects(
+      observeNativePairReplacementFence(api, retirement, '0.1.7'),
+      /workflow must be manually disabled/,
+    );
+  });
+});
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -92,6 +263,7 @@ class MemoryGitHub implements PublicationAPI {
   readonly releases: StoredRelease[] = [];
   readonly mutations: string[] = [];
   readonly unrelatedReleases: unknown[] = [];
+  readonly draftListingWaits: number[] = [];
   nextAssetId = 500;
   failAfter: string | null = null;
   malformedDraft = false;
@@ -235,7 +407,10 @@ class DelayedDraftGitHub extends MemoryGitHub {
   draftLists = 0;
   exactReads = 0;
 
-  constructor(private readonly observation: DraftObservation = 'visible') {
+  constructor(
+    private readonly observation: DraftObservation = 'visible',
+    private readonly firstVisibleList = 2,
+  ) {
     super();
   }
 
@@ -248,7 +423,7 @@ class DelayedDraftGitHub extends MemoryGitHub {
     const draft = this.releases.find((release) => release.draft);
     if (method === 'GET' && suffix === '/releases?per_page=100' && draft && draft.assets.length === 0) {
       this.draftLists++;
-      if (this.draftLists === 1 || this.observation === 'unlisted') return [];
+      if (this.draftLists < this.firstVisibleList || this.observation === 'unlisted') return [];
       if (this.observation === 'duplicate') return [draft, { ...draft, id: 78 }];
       if (this.observation === 'tag-drift') {
         const ref = this.refs.get(draft.tag_name);
@@ -282,6 +457,10 @@ async function publish(
     api,
     identity,
     tagger_date: taggerDate,
+    waitForDraftListing: async (delayMs) => {
+      assert.deepEqual(api.mutations, ['POST /git/tags', 'POST /git/refs', 'POST /releases']);
+      api.draftListingWaits.push(delayMs);
+    },
     formAssets: async (existing) => {
       existingClaims.push(existing);
       return { producers: producers(), assets: formedAssets };
@@ -496,7 +675,8 @@ describe('published version baseline', () => {
         formAssets: async () => ({ producers: issued, assets: managedAssets }),
       });
       const beforeRemote = [...api.mutations];
-      const predecessorJournal = path.join(root, custody, predecessor.operation_id, 'release.json');
+      const predecessorRelative = `${custody}/${predecessor.operation_id}/release.json`;
+      const predecessorJournal = path.join(root, predecessorRelative);
       const oldJournal = readFileSync(predecessorJournal);
       write('packages/agent/patch.txt', 'reviewed patch\n');
       git('add', '--', 'packages/agent/patch.txt');
@@ -507,7 +687,13 @@ describe('published version baseline', () => {
       write(manifestFile, wip);
       await assert.rejects(releaseMain(['--prepare-after-publication', predecessor.operation_id], root), /Usage:/);
       await assert.rejects(releaseMain(['--issue-native-pair', predecessor.operation_id], root), /Usage:/);
+      let observedRequests = 0;
+      let changeJournalDuringRead: (() => void) | undefined;
+      let fence: ReturnType<typeof retirementProvider> | undefined;
       const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+        observedRequests++;
+        changeJournalDuringRead?.();
+        if (fence) return fence.fetcher(input, init);
         const url = new URL(input instanceof Request ? input.url : input);
         const prefix = '/repos/pomazanbohdan/vida-stack-lite';
         assert.equal(url.origin, 'https://api.github.com');
@@ -523,6 +709,44 @@ describe('published version baseline', () => {
       };
       fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(fetcher, { preconnect: () => undefined }));
       process.env.GH_TOKEN = 'fixture-read-token';
+      const originalRead = releaseArtifacts.readReleaseBytes;
+      const pendingPath = path.join(root, custody, 'pending.json');
+      const beforePending = readFileSync(pendingPath);
+      let captured = false;
+      const journalCapture = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+        const bytes = originalRead(...args);
+        if (captured || args[0] !== root || args[1] !== predecessorRelative) return bytes;
+        captured = true;
+        return Buffer.from(releaseJSON({ ...predecessor, status: 'failed' }));
+      });
+      try {
+        await assert.rejects(
+          releaseMain(['--prepare-after-publication', predecessor.operation_id, base], root),
+          /not the current uninstalled pending candidate/,
+        );
+      } finally {
+        journalCapture.mockRestore();
+      }
+      assert.ok(captured);
+      assert.equal(observedRequests, 0);
+      assert.deepEqual(readFileSync(pendingPath), beforePending);
+      assert.deepEqual(readFileSync(predecessorJournal), oldJournal);
+      const changedJournal = Buffer.concat([oldJournal, Buffer.from('\n')]);
+      changeJournalDuringRead = () => {
+        changeJournalDuringRead = undefined;
+        writeFileSync(predecessorJournal, changedJournal);
+      };
+      try {
+        await assert.rejects(
+          releaseMain(['--prepare-after-publication', predecessor.operation_id, base], root),
+          /Published predecessor changed during observation/,
+        );
+        assert.deepEqual(readFileSync(pendingPath), beforePending);
+        assert.deepEqual(readFileSync(predecessorJournal), changedJournal);
+      } finally {
+        changeJournalDuringRead = undefined;
+        writeFileSync(predecessorJournal, oldJournal);
+      }
       await assert.rejects(
         releaseMain(['--prepare-after-publication', predecessor.operation_id, unrelated], root),
         /does not descend/,
@@ -575,10 +799,186 @@ describe('published version baseline', () => {
       await assert.rejects(issue(successor.operation_id), /request operation differs/);
       const requests = await issue(current.operation_id);
       assert.ok(requests !== null && 'windows' in requests && 'linux' in requests);
+      assert.ok(isRecord(requests.linux) && typeof requests.linux.request_id === 'string');
       await assert.rejects(
         releaseMain(['--prepare-independent-successor', current.operation_id, revisedSource], root),
         /worker, request, or archive custody/,
       );
+      const inspect = () => releaseMain(['--inspect-native-pair-retirement', current.operation_id, '104'], root);
+      const sealedPath = path.join(root, custody, current.operation_id, 'native-pair.json');
+      const beforeSeal = readFileSync(sealedPath);
+      const pendingAfterIssue = readFileSync(pendingPath);
+      fence = retirementProvider(current.version);
+      let receiptReads = 0;
+      const capture = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+        if (args[0] === root && args[1] === `${custody}/${current.operation_id}/preparation.json`) receiptReads++;
+        return originalRead(...args);
+      });
+      const proof = await inspect().finally(() => capture.mockRestore());
+      assert.ok(proof && 'historical_outcome' in proof);
+      assert.equal(proof.historical_outcome, 'UNKNOWN');
+      assert.equal(proof.successor_version, '0.1.8');
+      assert.equal(receiptReads, 2);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+      assert.deepEqual(readFileSync(sealedPath), beforeSeal);
+
+      const previousCalls = fence.calls.length;
+      const result = `${custody}/${current.operation_id}/ci/${requests.linux.request_id}/result.json`;
+      write(result, '{}');
+      try {
+        await assert.rejects(inspect(), /existing CI result or foreign request custody/);
+        assert.equal(fence.calls.length, previousCalls);
+      } finally {
+        unlinkSync(path.join(root, result));
+      }
+      changeJournalDuringRead = () => {
+        changeJournalDuringRead = undefined;
+        writeFileSync(sealedPath, Buffer.concat([beforeSeal, Buffer.from('\n')]));
+      };
+      try {
+        await assert.rejects(inspect(), /native pair selection bytes differ/);
+        assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+      } finally {
+        changeJournalDuringRead = undefined;
+        writeFileSync(sealedPath, beforeSeal);
+      }
+
+      const nextVersion = '0.1.8';
+      const nextManifest = releaseJSON({ ...manifest, version: nextVersion });
+      write(manifestFile, nextManifest);
+      git('add', '--', manifestFile);
+      const nextTree = git('write-tree');
+      git('reset', '-q', '--', manifestFile);
+      write(manifestFile, wip);
+      const nextSource = git('commit-tree', nextTree, '-p', publishedCommit, '-m', 'retired-pair successor');
+      assert.equal(git('merge-base', nextSource, revisedSource), publishedCommit);
+      const foreignSource = git('commit-tree', nextTree, '-m', 'foreign versioned Source');
+      let fenceHeld = true;
+      fence = retirementProvider(current.version, (suffix) => {
+        if (!fenceHeld && suffix === retirementWorkflow) return Response.json({ state: 'active' });
+        if (suffix === `/git/ref/tags/v${predecessor.version}` || suffix.startsWith('/git/tags/'))
+          return api.json('GET', suffix).then((value) => Response.json(value));
+        return undefined;
+      });
+      const retire = (commit = nextSource, rule = '104') =>
+        releaseMain(['--prepare-retired-native-pair', current.operation_id, commit, rule], root);
+      const intentPath = path.join(root, custody, 'preparation.json');
+      await assert.rejects(retire(foreignSource), /does not descend/);
+      assert.equal(existsSync(intentPath), false);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+
+      const custodyEntries = readdirSync(path.join(root, custody)).sort();
+      const competingPointer = Buffer.from(releaseJSON({ ...current, operation_id: 'competing-pending' }));
+      changeJournalDuringRead = () => {
+        changeJournalDuringRead = undefined;
+        writeFileSync(pendingPath, competingPointer);
+      };
+      try {
+        await assert.rejects(retire(), /native pair pending changed during GitHub observation/);
+        assert.equal(existsSync(intentPath), false);
+        assert.deepEqual(readFileSync(pendingPath), competingPointer);
+        assert.deepEqual(readdirSync(path.join(root, custody)).sort(), custodyEntries);
+      } finally {
+        changeJournalDuringRead = undefined;
+        writeFileSync(pendingPath, pendingAfterIssue);
+      }
+
+      assert.ok(isRecord(requests.windows) && typeof requests.windows.request_id === 'string');
+      const issuedRoot = path.join(root, custody, current.operation_id);
+      const issuedImages = [
+        'committed-source.json',
+        'disposition.json',
+        'preparation.json',
+        'release.json',
+        'native-pair.json',
+        `ci/${requests.linux.request_id}/request.json`,
+        `ci/${requests.windows.request_id}/request.json`,
+      ].map((name) => [name, readFileSync(path.join(issuedRoot, name))] as const);
+      const actualSave = releaseArtifacts.saveReleaseState;
+      const interruptBefore = spyOn(releaseArtifacts, 'saveReleaseState').mockImplementation((file, value) => {
+        if (path.basename(file) === 'committed-source.json')
+          throw new Error('fixture interrupted before target writes');
+        actualSave(file, value);
+      });
+      try {
+        await assert.rejects(retire(), /fixture interrupted before target writes/);
+      } finally {
+        interruptBefore.mockRestore();
+      }
+      const plan = readFileSync(intentPath);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+      await assert.rejects(
+        withReleaseAdmission(root, () => resumeReleasePreparation(root), true),
+        /requires fresh GitHub observation/,
+      );
+      const fenceCallsBeforeMismatch = fence.calls.length;
+      await assert.rejects(retire(nextSource, '105'), /recorded transition/);
+      assert.equal(fence.calls.length, fenceCallsBeforeMismatch);
+      assert.deepEqual(readFileSync(intentPath), plan);
+      assert.deepEqual(readFileSync(pendingPath), pendingAfterIssue);
+
+      const interruptAfter = spyOn(releaseArtifacts, 'saveReleaseState').mockImplementation((file, value) => {
+        actualSave(file, value);
+        if (file === pendingPath) throw new Error('fixture interrupted after pointer write');
+      });
+      try {
+        await assert.rejects(retire(), /fixture interrupted after pointer write/);
+      } finally {
+        interruptAfter.mockRestore();
+      }
+      const advancedPointer = readFileSync(pendingPath);
+      const advanced = releaseState(pendingPath);
+      assert.equal(advanced.version, nextVersion);
+      assert.notEqual(advanced.operation_id, current.operation_id);
+      await assert.rejects(
+        withReleaseAdmission(root, () => resumeReleasePreparation(root), true),
+        /requires fresh GitHub observation/,
+      );
+      fenceHeld = false;
+      await assert.rejects(retire(), /workflow must be manually disabled/);
+      fenceHeld = true;
+      assert.deepEqual(readFileSync(intentPath), plan);
+      assert.deepEqual(readFileSync(pendingPath), advancedPointer);
+      assert.deepEqual(await retire(), advanced);
+      const advancedReceipt = path.join(root, custody, advanced.operation_id, 'preparation.json');
+      assert.equal(existsSync(intentPath), false);
+      assert.deepEqual(readFileSync(advancedReceipt), plan);
+      assert.deepEqual(await retire(), advanced);
+      assert.deepEqual(readFileSync(advancedReceipt), plan);
+      assert.deepEqual(readFileSync(pendingPath), advancedPointer);
+
+      write(manifestFile, nextManifest);
+      write('packages/agent/patch.txt', 'same-version correction after retirement\n');
+      git('add', '--', manifestFile, 'packages/agent/patch.txt');
+      const corrected = git('commit-tree', git('write-tree'), '-p', nextSource, '-m', 'same-version correction');
+      git('reset', '-q', '--', manifestFile, 'packages/agent/patch.txt');
+      write(manifestFile, wip);
+      const providerCallsBeforeCorrection = fence.calls.length;
+      const correct = () => releaseMain(['--prepare-independent-successor', advanced.operation_id, corrected], root);
+      const interruptedCorrection = spyOn(releaseArtifacts, 'saveReleaseState').mockImplementation((file, value) => {
+        if (path.basename(file) === 'committed-source.json') throw new Error('fixture interrupted a correction');
+        actualSave(file, value);
+      });
+      try {
+        await assert.rejects(correct(), /fixture interrupted a correction/);
+      } finally {
+        interruptedCorrection.mockRestore();
+      }
+      await withReleaseAdmission(root, () => resumeReleasePreparation(root), true);
+      const correctedPending = releaseState(pendingPath);
+      assert.equal(correctedPending.version, nextVersion);
+      assert.equal(fence.calls.length, providerCallsBeforeCorrection);
+      const retirementWitness = readReleasePreparation(root, correctedPending)?.disposition;
+      assert.ok(isRecord(retirementWitness));
+      assert.deepEqual(retirementWitness.retired_native_pair, {
+        operation_id: current.operation_id,
+        version: current.version,
+        pair_digest: proof.pair_digest,
+        ruleset_id: 104,
+      });
+      for (const [name, bytes] of issuedImages) {
+        assert.deepEqual(readFileSync(path.join(issuedRoot, name)), bytes);
+      }
       for (const [name, bytes] of successorImages) {
         assert.deepEqual(readFileSync(path.join(root, successorRoot, name)), bytes);
       }
@@ -927,7 +1327,7 @@ describe('published version baseline', () => {
           `
 import { mock } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 const root = ${JSON.stringify(repoRoot)};
 const artifactsURL = ${JSON.stringify(moduleURL('packages/agent/bin/local-release-artifacts.ts'))};
@@ -942,11 +1342,14 @@ mock.module(artifactsURL, () => ({ ...artifacts, releaseSourceBinding: observedR
   return { source_binding: binding };
 } }));
 const source = 'a'.repeat(40);
-const request = target => {
+const request = (target, sourceBinding = binding) => {
   const body = { schema: 'VidaCIDeliveryRequest/v1', operation_id: 'publisher-transport-unit', version,
-    repository_id: 'vida-agent', project_ids: ['agent'], target, source_binding: binding };
+    repository_id: 'vida-agent', project_ids: ['agent'], target, source_binding: sourceBinding };
   return JSON.stringify({ ...body, request_id: releaseDigest(releaseJSON(body)) });
 };
+const windows = request('bun-windows-x64');
+const linux = request('bun-linux-x64');
+const admission = (win, lin) => ['publish', source, releaseDigest(win), releaseDigest(lin)].join(':');
 const ownerURL = ${JSON.stringify(moduleURL('tooling/agent/release-github-publication.ts'))};
 const actual = await import(ownerURL);
 const stop = new Error('unit consumer stopped before publication');
@@ -971,15 +1374,28 @@ globalThis.fetch = async (input, init) => {
   return new Response('legacy-full-body', { status: 200 });
 };
 const { main } = await import(${JSON.stringify(moduleURL('tooling/agent/release-ci-publisher.ts'))});
-await assert.rejects(() => main({ CI: 'true', GITHUB_ACTIONS: 'true', VIDA_NATIVE_CI_ENABLED: 'true',
+const publisherEnv = { CI: 'true', GITHUB_ACTIONS: 'true', VIDA_NATIVE_CI_ENABLED: 'false',
+  VIDA_NATIVE_CI_ADMISSION: admission(windows, linux), CI_PUBLICATION: 'true', CI_DIAGNOSE_RUNTIME: 'false',
   GITHUB_JOB: 'publish', GITHUB_REPOSITORY: 'pomazanbohdan/vida-stack-lite', GITHUB_REPOSITORY_ID: '1340911900',
   GITHUB_WORKFLOW_REF: 'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
   GITHUB_REF: 'refs/heads/main', CI_SOURCE_COMMIT: source, GITHUB_SHA: source,
-  CI_WINDOWS_RESULT: 'success', CI_LINUX_RESULT: 'success', CI_REQUEST: request('bun-windows-x64'),
-  CI_REQUEST_LINUX: request('bun-linux-x64'), GITHUB_RUN_ID: ${JSON.stringify(runId)}, GITHUB_RUN_ATTEMPT: '1',
+  CI_WINDOWS_RESULT: 'success', CI_LINUX_RESULT: 'success', CI_REQUEST: windows,
+  CI_REQUEST_LINUX: linux, GITHUB_RUN_ID: ${JSON.stringify(runId)}, GITHUB_RUN_ATTEMPT: '1',
   CI_WINDOWS_PRODUCER_ATTEMPT: '1', CI_LINUX_PRODUCER_ATTEMPT: '1', CI_WINDOWS_ARTIFACT_ID: '1001',
   CI_LINUX_ARTIFACT_ID: '1002', GITHUB_TOKEN: 'fixture-token', GITHUB_OUTPUT: ${JSON.stringify(path.join(fixture, 'github-output'))}
-}), error => error === stop);
+};
+const wrongWindows = request('bun-windows-x64', 'd'.repeat(64));
+const wrongLinux = request('bun-linux-x64', 'd'.repeat(64));
+await assert.rejects(() => main({
+  ...publisherEnv, CI_REQUEST: wrongWindows, CI_REQUEST_LINUX: wrongLinux,
+  VIDA_NATIVE_CI_ADMISSION: admission(wrongWindows, wrongLinux), GITHUB_RUN_ATTEMPT: '2'
+}), /CI request identity differs/);
+assert.equal(existsSync(path.join(root, '.tmp/ci-publication', 'diagnostic-' + publisherEnv.GITHUB_RUN_ID + '-2.ndjson')), false);
+assert.equal(consumed, 0);
+assert.equal(storageCalls, 0);
+assert.equal(sourceReads, 1);
+sourceReads = 0;
+await assert.rejects(() => main(publisherEnv), error => error === stop);
 assert.equal(consumed, 1);
 assert.equal(storageCalls, 1);
 assert.equal(sourceReads, 1);
@@ -1414,8 +1830,28 @@ describe('GitHub release publication owner', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-  test('rejects a local publisher invocation before any publication', async () => {
-    await assert.rejects(() => publisherMain({}), /publisher ingress rejected/);
+  test('rejects an unapproved publisher invocation before diagnostic creation or provider access', async () => {
+    const runId = String(randomInt(1_000_000_000_000, 9_000_000_000_000));
+    const diagnostic = path.resolve(import.meta.dir, '../../../.tmp/ci-publication', `diagnostic-${runId}-1.ndjson`);
+    const fetcher = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected provider access'));
+    try {
+      await assert.rejects(
+        () =>
+          publisherMain({
+            CI: 'true',
+            GITHUB_ACTIONS: 'true',
+            GITHUB_JOB: 'publish',
+            GITHUB_RUN_ID: runId,
+            GITHUB_RUN_ATTEMPT: '1',
+            VIDA_NATIVE_CI_ENABLED: 'true',
+          }),
+        /dispatch approval is inactive/,
+      );
+      assert.equal(existsSync(diagnostic), false);
+      assert.equal(fetcher.mock.calls.length, 0);
+    } finally {
+      fetcher.mockRestore();
+    }
   });
   test('publishes one claim, annotated tag, draft release, and exact assets', async () => {
     const api = new MemoryGitHub();
@@ -1455,8 +1891,24 @@ describe('GitHub release publication owner', () => {
     assert.equal(receipt.release_id, 77);
     assert.equal(api.draftLists, 2);
     assert.equal(api.exactReads, 1);
+    assert.deepEqual(api.draftListingWaits, []);
     assert.equal(api.mutations.filter((mutation) => mutation === 'POST /releases').length, 1);
     assert.equal(api.releases[0]?.assets.length, 2);
+    const snapshot = [...api.mutations];
+    assert.equal((await publish(api)).status, 'already-published');
+    assert.deepEqual(api.mutations, snapshot);
+  });
+
+  test('publishes the same draft when its list entry is delayed beyond the immediate readback', async () => {
+    const api = new DelayedDraftGitHub('visible', 7);
+    const receipt = await publish(api);
+    assert.equal(receipt.status, 'published');
+    assert.equal(receipt.release_id, 77);
+    assert.equal(api.draftLists, 7);
+    assert.equal(api.exactReads, 1);
+    assert.deepEqual(api.draftListingWaits, [1_000, 3_000, 8_000, 16_000, 32_000]);
+    assert.equal(api.mutations.filter((mutation) => mutation === 'POST /releases').length, 1);
+    assert.equal(api.releases[0]?.assets.length, contents.length);
     const snapshot = [...api.mutations];
     assert.equal((await publish(api)).status, 'already-published');
     assert.deepEqual(api.mutations, snapshot);
@@ -1470,12 +1922,15 @@ describe('GitHub release publication owner', () => {
     ['duplicate', 'release_list_ambiguous'],
     ['tag-drift', 'tag_changed_during_draft_readback'],
   ] as const)('refuses %s during delayed draft readback before uploading assets', async (observation, reason) => {
-    const api = new DelayedDraftGitHub(observation);
+    const lateConflict = observation === 'duplicate' || observation === 'tag-drift';
+    const api = new DelayedDraftGitHub(observation, lateConflict ? 7 : 2);
     await assert.rejects(
       () => publish(api),
       (error: unknown) => publicationFailureReason(error) === reason,
     );
     assert.equal(api.exactReads, 1);
+    const mustWait = lateConflict || observation === 'unlisted';
+    assert.deepEqual(api.draftListingWaits, mustWait ? [1_000, 3_000, 8_000, 16_000, 32_000] : []);
     assert.deepEqual(api.mutations, ['POST /git/tags', 'POST /git/refs', 'POST /releases']);
     assert.equal(api.releases.length, 1);
     assert.equal(api.releases[0]?.draft, true);

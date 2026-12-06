@@ -1,4 +1,4 @@
-import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.ts';
+import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
 import {
   runPreparationFixtureInProcess,
   runTaskSynthesisPublicActions,
@@ -21,6 +21,7 @@ import { HostStateStore, openHostStateDatabase } from '../src/host-state.ts';
 import { sessionHandoffDatabaseRelativePath } from '../src/config/project-paths.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
+import { bindRuntimeInitialization } from '../src/runtime-initialization.ts';
 import { admitLocalSessionWork, acquireLocalSourceWriterLease } from '../src/orchestration/local-work-admission.ts';
 import { openAdmittedSessionExecution } from '../src/orchestration/admitted-session-execution.ts';
 import {
@@ -375,6 +376,8 @@ async function prepareFixture({
     const endConfigLedger = beginFixturePhase(tracePhases, 'config-and-ledger-open');
     const config: AgentRuntimeConfig = loadRuntimeConfig(root),
       workspace = deriveWorkspaceId(config.repository.repository_id, root);
+    requireSetupTime('runtime-initialization-receipt');
+    writeControlledRuntimeInitializationReceipt(root, config);
     requireSetupTime('ledger-open');
     const ledger = openConfiguredMastraSessionLedger(root);
     ledgerHandle = ledger;
@@ -576,7 +579,7 @@ async function prepareFixture({
     requireSetupTime('runtime-initialization-binding');
     const endRuntimeBinding = beginFixturePhase(tracePhases, 'runtime-initialization-binding');
     try {
-      await bindControlledRuntimeInitialization(root, config, store);
+      await bindRuntimeInitialization(root, store);
     } finally {
       endRuntimeBinding();
     }

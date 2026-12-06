@@ -3797,6 +3797,12 @@ function publicFailure(error: unknown) {
       'Preserve the current reports and use a supported same-attempt wave disposition; do not repeat lease recovery.',
     ],
     [
+      /expired corrective recovery/i,
+      'corrective lease recovery evidence differs or remains incomplete',
+      'recovery eligibility',
+      'Inspect the validation wave, execution owner and retained writer reports before retrying recovery.',
+    ],
+    [
       /lease.*expired|expired.*lease/i,
       'ownership lease expired',
       'lease recovery',
@@ -6340,13 +6346,22 @@ async function completedSourceOwnerEvidence(
     runtime = digest(Buffer.from(canonicalJson(native)));
   } else {
     const { runtimePackageAccess } = await import('../src/config/runtime-config.ts');
+    const { repositoryReadOnlyObservation, SafeRepositoryLockContentionError } =
+      await import('../src/config/safe-repository-access.ts');
     const { runtimeExecutableInventory } = await import('../tooling/maintained-source-inventory.ts');
     const { snapshotDeclaredSources } = await import('../src/orchestration/scoped-source-snapshot.ts');
     const source = runtimePackageAccess();
-    const snapshot = snapshotDeclaredSources(
-      source,
-      runtimeExecutableInventory(source.repository_root, 'source', source),
-    );
+    const capture = (reader: Pick<typeof source, 'fileExists' | 'listFiles' | 'readBytes' | 'readStableBytes'>) =>
+      snapshotDeclaredSources(reader, runtimeExecutableInventory(source.repository_root, 'source', reader));
+    const observation = repositoryReadOnlyObservation(source);
+    let snapshot: ReturnType<typeof capture>;
+    try {
+      snapshot = capture({ ...observation, readStableBytes: observation.readBytes });
+    } catch (error) {
+      // Leave abandoned-lock recovery and contention refusal to the ordinary CAS owner.
+      if (!(error instanceof SafeRepositoryLockContentionError)) throw error;
+      snapshot = capture(source);
+    }
     if (snapshot.entries.some((entry) => !entry.exists))
       throw Error('Terminal owner executing Source inventory changed');
     runtime = snapshot.digest;
@@ -7740,8 +7755,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
         expectedLedger: host.ledgerVersion,
         expectedJournal: { revision: expectedRevision, digest: expectedDigest },
         expectedMaintenanceGeneration: host.maintenanceGeneration,
+        ...(journal.state.corrective_execution
+          ? { correctiveEngine: { config, selection: { ...selectionBase, project: pathProject.project_id } } }
+          : {}),
         verifyCurrent: (work, state, sourceRoot) => {
           const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
+          const corrective = state.corrective_execution;
           const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
             work,
             state,
@@ -7789,7 +7808,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               const assignment = stage?.assignments[item.request.assignment_index];
               const profile = assignment && currentConfig.agents.profiles[assignment.profile];
               const recoveredSource = initialLineage?.completedSourceReportRecovery;
-              const retainedSourceResult = Boolean(
+              const retainedInitialResult = Boolean(
                 recoveredSource &&
                 item.request.action_id === recoveredSource.action_id &&
                 item.issue_id === recoveredSource.issue_id &&
@@ -7799,11 +7818,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
               if (
                 !assignment ||
                 !profile ||
-                (profile.mutation_scope === 'repository_source' && !retainedSourceResult) ||
+                (profile.mutation_scope === 'repository_source' &&
+                  !retainedInitialResult &&
+                  !(corrective && item.host_reservation)) ||
                 item.request.role !== assignment.role ||
                 item.request.config_digest !== work.binding.config_digest ||
                 (item.request.scope_digest !== sourceScope.digest &&
-                  item.request.scope_digest !== retainedRequestScope) ||
+                  item.request.scope_digest !== retainedRequestScope &&
+                  !(corrective && item.request.scope_digest === work.binding.work_source_revision)) ||
                 !item.observation ||
                 item.observation.status !== 'reported_complete' ||
                 item.observation.output_digest !== canonicalJsonDigest(item.observation.summary)
@@ -7867,18 +7889,25 @@ export async function run(args: string[] = process.argv.slice(2)) {
             runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
             work.binding.repository_id !== values.repository ||
             JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
-            (sourceScope.digest !== values.scope_digest &&
-              !(
-                initialLineage?.completedSourceReportRecovery &&
-                work.binding.work_source_revision === values.scope_digest
-              ))
+            (corrective
+              ? work.binding.work_source_revision !== values.scope_digest
+              : sourceScope.digest !== values.scope_digest &&
+                !(
+                  initialLineage?.completedSourceReportRecovery &&
+                  work.binding.work_source_revision === values.scope_digest
+                ))
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
           const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
-          const source = snapshotDeclaredSources(
-            requireSafeRepositoryAccess(verifiedSourceRoot),
-            sourceScope.entries.map((entry) => entry.path),
-          );
+          const sourcePaths = sourceScope.entries.map((entry) => entry.path);
+          if (corrective) {
+            if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
+            for (const contract of [work.contracts.scope, work.contracts.acceptance])
+              if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
+          }
+          const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
           if (source.digest !== sourceScope.digest)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
           const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
@@ -8248,26 +8277,27 @@ export async function run(args: string[] = process.argv.slice(2)) {
     if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
       try {
         const observation = parseSessionBridgeObservation(reportValue);
-        let recorded: ReturnType<typeof ledger.retrieveReportedObservation> = null;
+        const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+        let retrieved: ReturnType<typeof ledger.retrieveReportedObservation>;
         try {
-          recorded = ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
+          retrieved = ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
         } catch (error) {
           // Attached post-commit processing can fail after the observation is
           // already persisted; retrieval still owes the caller that state.
           const persisted = ledger.resume(context.work_id, context.attempt);
-          const committed = persisted
-            ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].some(
+          const item = persisted
+            ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].find(
                 (item) =>
                   item.request.action_id === observation.action_id &&
                   item.observation !== null &&
                   canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
               )
-            : false;
-          if (!persisted || !committed) throw error;
-          recorded = persisted;
+            : undefined;
+          if (!persisted || !item) throw error;
+          retrieved = { snapshot: persisted, item };
         }
-        if (recorded) {
-          const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+        if (retrieved) {
+          const { snapshot: recorded, item } = retrieved;
           const project = loadProjectSetContext(
             values.project_root,
             config,
@@ -8280,10 +8310,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
             integrations_digest: project.integrations_digest,
             work_id: context.work_id,
           });
-          const item =
-            [...recorded.state.items, ...recorded.state.completed.flatMap((wave) => wave.items)].find(
-              (item) => item.request.action_id === observation.action_id,
-            ) ?? ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observation);
           if (
             !host.work ||
             host.work.binding.workflow_id !== values.workflow ||
@@ -8291,7 +8317,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
             host.work.binding.work_source_revision !== context.scope_digest ||
             host.work.execution.run_id !==
               (recorded.state.corrective_execution?.base_run_id ?? recorded.state.run_id) ||
-            !item ||
             item.request.workflow_id !== values.workflow ||
             item.request.scope_digest !== context.scope_digest ||
             item.request.config_digest !== configDigest
@@ -10000,19 +10025,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
           canonicalJsonDigest(capturedWriterSource.source.entries.map((entry) => entry.path))
       )
         fail('GAP-VIDA-RUN-EXECUTION-001', 'TaskSource writer report differs from the issued Source scope.');
-      const scopeHost = scopePaths.length > 0 ? workflowHost : null;
       const sourceSnapshot =
         capturedWriterSource?.source ??
         (scopePaths.length > 0
-          ? scopeHost?.work
-            ? snapshotAdmittedTaskSources({
-                store: ledger.hostState,
-                host: scopeHost,
-                canonicalHostRoot: values.project_root,
-                paths: scopePaths,
-                attempt: context.attempt,
-              })
-            : snapshotDeclaredSources(requireSafeRepositoryAccess(values.project_root), scopePaths)
+          ? snapshotAdmittedTaskSources({
+              store: ledger.hostState,
+              host: workflowHost,
+              canonicalHostRoot: values.project_root,
+              paths: scopePaths,
+              attempt: context.attempt,
+            })
           : null);
       if (admittedSource && sourceSnapshot?.digest !== admittedSource.digest)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Accepted source scope changed before workflow start.');
@@ -10036,8 +10058,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Multiple Host producer continuation receipts are ambiguous.');
       const pendingInitialSourceWriteReport = (() => {
         if (!initialSourceContinuation || !values.report || !storedScope || !sourceSnapshot) return false;
-        const currentWork = workflowHost.work;
-        if (!currentWork) return false;
         try {
           const observed = requireRunData(reportObservation, 'Current writer observation is unavailable.');
           const pending =
@@ -10055,14 +10075,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
             item.issue_id === observed.issue_id &&
             item.host_reservation.receipt.attempt.attempt_id === observed.host_attempt_id &&
             item.request.workflow_id === values.workflow &&
-            item.request.run_id === currentWork.execution.run_id &&
+            item.request.run_id === workflowWork.execution.run_id &&
             item.request.config_digest === configDigest &&
             item.request.scope_digest === initialSourceContinuation.request.currentSourceScope.digest &&
             storedScope.digest === initialSourceContinuation.request.currentSourceScope.digest &&
             changedPaths.length > 0 &&
             Array.isArray(observed.changed_paths) &&
             canonicalJsonDigest(changedPaths) === canonicalJsonDigest([...observed.changed_paths].sort()) &&
-            changedPaths.every((file) => currentWork.lifecycle.scope.implementation_paths.includes(file))
+            changedPaths.every((file) => workflowWork.lifecycle.scope.implementation_paths.includes(file))
           );
         } catch {
           return false;
@@ -10078,7 +10098,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'GAP-VIDA-RUN-CONTEXT-001',
           'Initial Source continuation does not match the current scoped Source snapshot.',
         );
-      const bridgeCorrection = ledger.resume(context.work_id, context.attempt)?.state.corrective_execution;
+      const bridgeCorrection = currentJournal?.state.corrective_execution;
       if (configuredContinuation && !configuredView)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured frontier recovery view is unavailable.');
       const bridgeArgs = {

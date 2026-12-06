@@ -1,38 +1,34 @@
 import { test, expect, mock, spyOn } from 'bun:test';
-import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
   mkdtempSync,
   readFileSync,
-  writeFileSync,
   existsSync,
   rmSync,
   renameSync,
   symlinkSync,
   linkSync,
   unlinkSync,
-  statSync,
   truncateSync,
 } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import * as fs from 'node:fs';
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
-import { configure } from '../bin/configure.ts';
 import {
   cooperativeReadonlyAssignments,
   currentState,
   isExactProfileRebindDelta,
   inspectHistoricalOwnerContext,
+  readClosedSourceConfigTransition,
   runConfigureProfileRebind,
 } from '../bin/runtime-config-rebind.ts';
-import { readAppliedRuntimeConfigRebind } from '../bin/runtime-config-rebind.ts';
 import { inspectHistoricalOwnerWork, suspendHistoricalOwnerWork } from '../src/orchestration/suspend-local-work.ts';
 import * as runtimeConfig from '../src/config/runtime-config.ts';
 import { loadRuntimeConfig, parseRuntimeConfigYaml, runtimeConfigDigest } from '../src/config/runtime-config.ts';
-import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { validateCoordinationLedgerV1, type CoordinationLedger } from '../src/contracts/envelopes.ts';
 import {
   HostStateStore,
@@ -56,15 +52,15 @@ import {
   configuredContextForStage,
 } from '../src/orchestration/mastra-session-bridge.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import * as scopedSourceSnapshots from '../src/orchestration/scoped-source-snapshot.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
-import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
-import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
+import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { SessionBridgeRequest } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   advanceFixtureHostSnapshot,
-  applySourceCorrectionBatch,
-  checkedBoolean,
+  approveProfilePlan,
   checkedCliObject,
   checkedFixtureInitializationReceipt,
   checkedFixtureLedger,
@@ -72,11 +68,10 @@ import {
   checkedMutableFixtureLedger,
   checkedRecord,
   checkedResearchChangelogEvent,
-  checkedSourceCorrectionReportRequest,
   checkedSqliteInteger,
   checkedString,
-  checkedStringArray,
   cliChildDiagnostic,
+  configureProfile,
   databaseState,
   deliveryFixture,
   expectMissingFixtureContextRead,
@@ -95,7 +90,9 @@ import {
   parseFixtureJson,
   parseSessionJournalPayload,
   persistedEffectDenialCases,
-  prepareSourceCorrectionRepair,
+  profileEffectArgs,
+  profileOperation,
+  profilePlanArgs,
   querySqliteRow,
   readSessionLedgerSqlRow,
   readonlyJournalMutations,
@@ -103,6 +100,7 @@ import {
   withRuntimeConfigFixtureCase,
   readonlySnapshotMutations,
   recoveryFixture,
+  retainedSourceCorrectionFixture,
   requiredCliObject,
   requiredCliString,
   requiredElement,
@@ -128,11 +126,7 @@ import {
   seedState,
   sha,
   source,
-  sourceCorrectionExternalReport,
-  sourceCorrectionFixture,
-  sourceCorrectionNativeFixture,
   sourceCorrectionNativeRuntime,
-  sourceCorrectionPriorVersion,
   sourceCorrectionRebindWithNative,
   withAgentProfileChange,
   withDatabase,
@@ -144,7 +138,6 @@ import {
 } from './helpers/runtime-config-rebind-fixture.ts';
 import { registerRuntimeConfigFixtureCleanup } from './helpers/runtime-config-rebind-fixture.ts';
 import type {
-  CliObject,
   FixtureDatabaseState,
   FixtureJournal,
   FixtureOriginalContext,
@@ -153,7 +146,6 @@ import type {
   HostStateRowIdPayload,
   MaintenanceFenceAcquisition,
   MutableFixture,
-  ReconcileOptions,
   RuntimeWorkflowAssignments,
   SessionLedgerPayloadRow,
 } from './helpers/runtime-config-rebind-fixture.ts';
@@ -218,31 +210,79 @@ test('profile rebind preserves optional architect profile presence', () => {
   expect(isExactProfileRebindDelta(withArchitect, executor)).toBe(false);
 });
 
-const profileOperation = 'profile-config-fixture';
 const profileIntegrationTimeout = 45_000;
 
-function profilePlanArgs(root: string, target: string): string[] {
-  return [
-    'plan',
-    '--project-root',
-    root,
-    '--profile-target',
-    target,
-    '--operation',
-    profileOperation,
-    '--actor',
-    'fixture-operator',
-    '--instruction-ref',
-    'fixture:profiles',
-  ];
+test('closed Source transition inspection validates the retained operation', async () => {
+  const f = fixture();
+  const operationPath = '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json';
+  const invalidOperation = json({ schema: 'SourceDeliveryConfigRebindOperation/v1' });
+  f.put(operationPath, invalidOperation);
+  const before = databaseState(f);
+  const config = loadRuntimeConfig(f.root);
+  const database = new Database(sessionHandoffDatabasePath(f.root, config), { readonly: true, strict: true });
+  try {
+    const store = new HostStateStore(database, f.workspace);
+    await expectRejection(
+      readClosedSourceConfigTransition(f.root, config, 'fixture-rebind', store),
+      /frozen operation invalid or foreign/,
+    );
+  } finally {
+    database.close();
+  }
+  expect(readFileSync(path.join(f.root, operationPath), 'utf8')).toBe(invalidOperation);
+  expect(databaseState(f)).toEqual(before);
+});
+
+function testProfile(name: string, body: () => Promise<void>): void {
+  test(name, () => withRuntimeConfigFixtureCase(body, profileIntegrationTimeout), profileIntegrationTimeout);
 }
 
-function profileEffectArgs(root: string, mode: 'apply' | 'resume', approval: string): string[] {
-  return [mode, '--project-root', root, '--profile-operation', profileOperation, '--approve-plan', approval];
+testProfile('closed Source transition verifies retained beforeimages without repeating the snapshot', async () => {
+  const fixture = await retainedSourceCorrectionFixture();
+  const before = databaseState(fixture.f);
+  const readSnapshot = spyOn(scopedSourceSnapshots, 'snapshotDeclaredSources');
+  try {
+    expect(await fixture.read()).toMatchObject({
+      status: 'closed_config_transition_proven',
+      caller_owner_cas_required: true,
+      writes_host_state: false,
+      runtime_accepted: false,
+      transition: fixture.completion,
+      transition_digest: canonicalJsonDigest(fixture.completion),
+    });
+    expect(readSnapshot.mock.calls.map(([, paths]) => paths)).toEqual([
+      fixture.request.new_source.entries.map((entry) => entry.path),
+      ['.agent/active-runtime-selector.v1.json', 'package.json'],
+    ]);
+  } finally {
+    readSnapshot.mockRestore();
+  }
+  expect(databaseState(fixture.f)).toEqual(before);
+});
+
+async function expectProfilePlanRefusal(root: string, diagnostic: string | RegExp, operation = profileOperation) {
+  await expectRejection(configureProfile(profilePlanArgs(root, 'proposed.yaml', operation)), diagnostic);
+  expect(existsSync(path.join(root, '.agent/work', operation))).toBe(false);
 }
 
-function configureProfile(args: string[]): Promise<unknown> {
-  return fixtureCall((input) => configure(input), args);
+function interruptProfileEffect(
+  root: string,
+  mode: 'apply' | 'resume',
+  approval: string,
+  stop: string,
+): Promise<unknown> {
+  return fixtureCall(
+    () =>
+      runConfigureProfileRebind(
+        { mode, projectRoot: root, operationId: profileOperation, approval },
+        {
+          onPhase: (phase) => {
+            if (phase === stop) throw Error(`fixture interruption at ${stop}`);
+          },
+        },
+      ),
+    profileEffectArgs(root, mode, approval),
+  );
 }
 
 test(
@@ -338,24 +378,17 @@ test(
       expect(fence(f)).toBeNull();
       expect(readFileSync(receiptFile)).toEqual(receipt);
 
-      const interrupt = (mode: 'apply' | 'resume', stop: string) =>
-        fixtureCall(
-          () =>
-            runConfigureProfileRebind(
-              { mode, projectRoot: f.root, operationId: profileOperation, approval },
-              {
-                onPhase: (phase) => {
-                  if (phase === stop) throw Error(`fixture interruption at ${stop}`);
-                },
-              },
-            ),
-          profileEffectArgs(f.root, mode, approval),
-        );
-      await expectRejection(interrupt('apply', 'yaml_published'), /fixture interruption at yaml_published/);
+      await expectRejection(
+        interruptProfileEffect(f.root, 'apply', approval, 'yaml_published'),
+        /fixture interruption at yaml_published/,
+      );
       expect(readFileSync(configFile, 'utf8')).toBe(yaml);
       expect(readFileSync(receiptFile)).toEqual(receipt);
       expect(fence(f)?.status).toBe('held');
-      await expectRejection(interrupt('resume', 'released'), /fixture interruption at released/);
+      await expectRejection(
+        interruptProfileEffect(f.root, 'resume', approval, 'released'),
+        /fixture interruption at released/,
+      );
       expect(fence(f)?.status).toBe('released');
       const adopted = databaseState(f);
       expect(adopted.agent_host_state).toEqual(before.agent_host_state);
@@ -428,18 +461,15 @@ test(
   profileIntegrationTimeout,
 );
 
-test.each(['lease', 'unknown'] as const)(
+test.each(persistedEffectDenialCases)(
   'profile configure plan refuses a retained %s without effects',
-  async (blocked) => {
+  async (_effect, setup, diagnostic) => {
     await withRuntimeConfigFixtureCase(async () => {
       const f = fixture();
-      seedState(f, blocked === 'lease' ? { lease: true } : { native: true, issued: true });
+      seedState(f, setup);
       const before = databaseState(f);
       const receipt = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
-      await expectRejection(
-        configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
-        blocked === 'lease' ? /queued\/active ownership blocks rebind/ : /issued native outcome is pending\/unknown/,
-      );
+      await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), diagnostic);
       expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
       expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
       expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(receipt);
@@ -460,8 +490,7 @@ type CloseRegressionOutcome =
   | { readonly kind: 'threw'; readonly error: unknown };
 
 async function runWithReadAndCloseErrors(
-  args: string[],
-  nativeRuntime: ReturnType<typeof sourceCorrectionNativeFixture>['runtime'],
+  fixture: Awaited<ReturnType<typeof retainedSourceCorrectionFixture>>,
   targetPath: string,
   bodyError: unknown,
 ): Promise<{
@@ -505,12 +534,12 @@ async function runWithReadAndCloseErrors(
         }) as typeof fs.closeSync,
       };
       await mock.module('node:fs', () => replacement);
-      const runner = await sourceCorrectionRebindWithNative(nativeRuntime);
+      const runner = await sourceCorrectionRebindWithNative(fixture.native.runtime);
       setup = { kind: 'succeeded' };
       try {
         operation = {
           kind: 'returned',
-          value: await fixtureCall((fixtureArgs) => runner.runRuntimeConfigRebind(fixtureArgs), args),
+          value: await fixture.read(runner),
         };
       } catch (error) {
         operation = { kind: 'threw', error };
@@ -676,682 +705,187 @@ test('source correction native mock falls back to the original runtime declarati
   }
 });
 
-const sourceRepairCaseTimeoutMs = 30_000;
-const sourceRepairExtendedTimeoutMs = 60_000;
+testProfile('retired artifact configuration commands refuse before recording effects', async () => {
+  const f = fixture();
+  const before = databaseState(f);
+  for (const [kind, mode] of [
+    ['project-upgrade', 'plan'],
+    ['runtime-config', 'plan'],
+    ['runtime-config-delivery', 'repair-plan'],
+    ['runtime-config-delivery', 'repair-withdraw'],
+  ] as const) {
+    await expectRejection(
+      runReconcileArtifacts(['--kind', kind, '--mode', mode, '--project-root', f.root]),
+      /unsupported artifact repair kind/,
+    );
+  }
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8')).toBe(json(f.receipt));
+});
+
+const retainedAssetTimeout = 60_000;
 test(
-  'public source repair freezes original beforeimages, prior update and held-fence scope without Host writes',
+  'retained native asset streams above the generic read cap and denies changed bytes, size and links',
   () =>
     withRuntimeConfigFixtureCase(async () => {
-      const { f, deliveryArgs, repairArgs, changedPath, sourceManifestPath, authorizedPaths } =
-        sourceCorrectionFixture();
-      const originalPlan = await runReconcileArtifacts(deliveryArgs('plan')),
-        packageRoot = path.join(f.root, 'packages/agent'),
-        inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot)),
-        access = requireSafeRepositoryAccess(f.root),
-        capturedSource = captureSourceBeforeimages(
-          access,
-          inventory.map((file) => `packages/agent/${file}`),
-        ),
-        priorUpdate = {
-          status: 'CURRENT_SYSTEM_BOOKKEEPING_UNKNOWN_UPDATED',
-          operation_id: 'local-46c2f01d-8541-46ce-8e31-30e467799538',
-          version: sourceCorrectionPriorVersion,
-          entry: path.join(tmpdir(), 'vida-agent.exe'),
-          run_id: '37579199535',
-          artifact_id: '11463399267',
-          installed_bytes: 133342720,
-          prior_bytes: 133338624,
-          delta_bytes: 4096,
-          configuration_inspection: 'inspect_ready_unauthorized',
-          tests_invoked: false,
-          reinstallation: false,
-          runtime_accepted: false,
-          developer_unblocked: false,
-        };
-      f.put('.tmp/prior-system-update.json', json(priorUpdate));
-      expect((await runReconcileArtifacts(deliveryArgs('apply'))).status).toBe('receipt_rebind_ready');
-      const operationPath = requiredCliString(originalPlan, 'operation_path', 'planned operation path'),
-        operationBytes = readFileSync(path.join(f.root, operationPath)),
-        beforeimage = {
-          purpose: 'inactive custody only; not an active repair artifact or admission',
-          operation_id: 'fixture-rebind',
-          operation_ref: operationPath,
-          operation_bytes_base64: operationBytes.toString('base64'),
-          source: capturedSource.source,
-          beforeimages: capturedSource.beforeimages,
-          recorded_at: '2026-10-07T00:00:00.000Z',
-          effects_issued: false,
-        };
-      f.put('.tmp/original-source-beforeimages.json', json(beforeimage));
-      applySourceCorrectionBatch(f, changedPath, sourceManifestPath, priorUpdate.version);
+      const assetBytes = Buffer.alloc(64 * 1024 * 1024 + 1, 0x5a);
+      const retained = await retainedSourceCorrectionFixture(assetBytes);
+      const { f, assetPath, custodyPath, archivedBytes, read, completion } = retained;
+      const before = databaseState(f);
+      const absoluteAsset = path.join(f.root, assetPath);
+      const linkedAsset = absoluteAsset + '.link';
+      expect(readFileSync(path.join(f.root, custodyPath))).toEqual(archivedBytes);
+      expect((await read()).transition).toEqual(completion);
 
-      const sourceManifest = checkedRecord(
-        parseFixtureJson(readFileSync(path.join(f.root, sourceManifestPath), 'utf8')),
-        'source package manifest',
-      );
-      f.put(sourceManifestPath, json({ ...sourceManifest, version: '0.0.0' }));
-      const beforeStaleVersionInspect = databaseState(f);
-      await Promise.resolve(
-        expect(runReconcileArtifacts(repairArgs('repair-inspect'))).rejects.toThrow(
-          /at or after the prior installed version/,
-        ),
-      );
-      expect(databaseState(f)).toEqual(beforeStaleVersionInspect);
-      f.put(sourceManifestPath, json(sourceManifest));
-
-      const custodyParent = path.join(f.root, '.tmp');
-      const outside = mkdtempSync(path.join(tmpdir(), 'vida-source-admission-outside-'));
-      const relocated = path.join(outside, 'retained');
-      const beforeAdmission = databaseState(f);
-      const custodyBytes = readFileSync(path.join(custodyParent, 'original-source-beforeimages.json'));
-      renameSync(custodyParent, relocated);
+      linkSync(absoluteAsset, linkedAsset);
       try {
-        symlinkSync(relocated, custodyParent, process.platform === 'win32' ? 'junction' : 'dir');
-        await expectRejection(
-          runReconcileArtifacts(repairArgs('repair-inspect')),
-          /ENOTDIR|ELOOP|unsafe|link|reparse/i,
-        );
-        expect(databaseState(f)).toEqual(beforeAdmission);
-        expect(readFileSync(path.join(relocated, 'original-source-beforeimages.json'))).toEqual(custodyBytes);
-        expect(
-          existsSync(path.join(f.root, '.agent/work/fixture-rebind/runtime-config-source-correction-repair.v1.json')),
-        ).toBe(false);
+        await expectRejection(read(), /asset.*(unsafe|regular file|hardlink)|hard link/i);
       } finally {
-        if (existsSync(custodyParent)) unlinkSync(custodyParent);
-        renameSync(relocated, custodyParent);
-        rmSync(outside, { recursive: true });
+        unlinkSync(linkedAsset);
       }
+      f.put(assetPath, Buffer.from([1, 2, 3]));
+      await expectRejection(read(), /source asset.*(unsafe|changed)/);
+      truncateSync(absoluteAsset, assetBytes.length);
+      await expectRejection(read(), /installed receipt, command PATH or native executable differs/);
+      f.put(assetPath, assetBytes);
 
-      const beforeRepair = databaseState(f),
-        inspected = await runReconcileArtifacts(repairArgs('repair-inspect'));
-      expect(inspected.status).toBe('inspect_ready_unauthorized');
-      expect(inspected.authorized_changed_paths).toEqual(authorizedPaths);
-      expect(databaseState(f)).toEqual(beforeRepair);
-
-      const publishedOperation = priorUpdate.operation_id;
-      const planned = await runReconcileArtifacts([
-          ...repairArgs('repair-plan'),
-          '--publish-operation',
-          publishedOperation,
-        ]),
-        sidecar = checkedCliObject(
-          parseFixtureJson(
-            readFileSync(path.join(f.root, requiredCliString(planned, 'sidecar_path', 'planned sidecar path')), 'utf8'),
-          ),
-          'source correction sidecar',
-        ),
-        repairRequest = requiredCliObject(sidecar, 'request', 'source correction request');
-      expect(planned.status).toBe('planned');
-      expect(sidecar.status).toBe('requested');
-      expect(requiredCliObject(repairRequest, 'source_beforeimages', 'source beforeimages').path).toBe(
-        '.tmp/original-source-beforeimages.json',
-      );
-      expect(requiredCliObject(repairRequest, 'source_beforeimages', 'source beforeimages').sha256).toBe(
-        sha(Buffer.from(json(beforeimage))),
-      );
-      expect(requiredCliObject(repairRequest, 'source_beforeimages', 'source beforeimages').snapshot_digest).toBe(
-        requiredCliObject(repairRequest, 'old_source', 'old source').digest,
-      );
-      expect(requiredCliObject(repairRequest, 'prior_system_update', 'prior system update').run_id).toBe(
-        priorUpdate.run_id,
-      );
-      expect(requiredCliObject(repairRequest, 'prior_system_update', 'prior system update').artifact_id).toBe(
-        priorUpdate.artifact_id,
-      );
-      expect(repairRequest.authorized_changed_paths).toEqual(authorizedPaths);
-      const sourceChanges = repairRequest.source_changes;
-      if (!Array.isArray(sourceChanges)) throw Error('source correction changes are malformed');
-      expect(
-        sourceChanges.map((change: unknown) =>
-          checkedString(checkedRecord(change, 'source change').path, 'source change path'),
-        ),
-      ).toEqual(authorizedPaths);
-      expect(requiredCliObject(repairRequest, 'new_source_manifest', 'new source manifest').version).toBe(
-        priorUpdate.version,
-      );
-      const publicationOperationId = requiredCliString(
-        repairRequest,
-        'publish_operation_id',
-        'publication operation id',
-      );
-      expect(publicationOperationId).not.toBe(repairRequest.operation_id);
-      expect(publicationOperationId).toBe(
-        requiredCliString(
-          requiredCliObject(repairRequest, 'prior_system_update', 'prior system update'),
-          'operation_id',
-          'prior system update operation id',
-        ),
-      );
-      expect(publicationOperationId).toBe(publishedOperation);
-      const plannedRequestId = requiredCliString(planned, 'request_id', 'planned request id'),
-        plannedSidecarPath = requiredCliString(planned, 'sidecar_path', 'planned sidecar path'),
-        frozenSidecarBytes = readFileSync(path.join(f.root, plannedSidecarPath));
-      expect(
-        requiredCliString(await runReconcileArtifacts(repairArgs('repair-plan')), 'request_id', 'replayed request id'),
-      ).toBe(plannedRequestId);
-      expect(
-        requiredCliString(
-          await runReconcileArtifacts([...repairArgs('repair-plan'), '--publish-operation', publishedOperation]),
-          'request_id',
-          'published request id',
-        ),
-      ).toBe(plannedRequestId);
-      await Promise.resolve(
-        expect(
-          runReconcileArtifacts([...repairArgs('repair-plan'), '--publish-operation', 'local-different-publication']),
-        ).rejects.toThrow(/repair inputs differ/),
-      );
-      await Promise.resolve(
-        expect(
-          runReconcileArtifacts([...repairArgs('repair-inspect'), '--publish-operation', '../invalid-operation']),
-        ).rejects.toThrow(/published operation identity is invalid/),
-      );
-      expect(readFileSync(path.join(f.root, plannedSidecarPath))).toEqual(frozenSidecarBytes);
-      const newSource = requiredCliObject(repairRequest, 'new_source', 'new source snapshot');
-      const oldSource = requiredCliObject(repairRequest, 'old_source', 'old source snapshot');
-      expect(requiredCliString(newSource, 'digest', 'new source digest')).not.toBe(
-        requiredCliString(oldSource, 'digest', 'old source digest'),
-      );
-      expect(databaseState(f)).toEqual(beforeRepair);
-
-      expect((await runReconcileArtifacts(repairArgs('repair-resume'))).status).toBe('repair_apply_required');
-      await Promise.resolve(
-        expect(runReconcileArtifacts(deliveryArgs('resume'))).rejects.toThrow('source correction is not applied'),
-      );
-      expect(databaseState(f)).toEqual(beforeRepair);
-    }, sourceRepairCaseTimeoutMs),
-  sourceRepairCaseTimeoutMs,
-);
-
-test(
-  'source correction withdrawal archives the exact request, accepts Source drift and confirms exact retry',
-  () =>
-    withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture(),
-        prepared = await prepareSourceCorrectionRepair(
-          { runRuntimeConfigRebind: runReconcileArtifacts },
-          fixtureContext,
-        ),
-        { f, repairArgs, changedPath, sidecarPath } = prepared,
-        sidecarBytes = readFileSync(sidecarPath),
-        request = requiredCliObject(
-          checkedRecord(
-            parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(sidecarBytes)),
-            'source correction sidecar',
-          ),
-          'request',
-          'source correction request',
-        ),
-        requestId = requiredCliString(request, 'request_id', 'source correction request id'),
-        operationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-        historyPath = path.join(
-          f.root,
-          `.agent/work/fixture-rebind/source-correction-request-history/${requestId}.json`,
-        ),
-        baseline = {
-          host: databaseState(f),
-          operation: readFileSync(operationPath),
-          receipt: readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')),
-          yaml: readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')),
-          beforeimages: readFileSync(fixtureContext.sourceBeforeimagesPath),
-          priorUpdate: readFileSync(fixtureContext.priorSystemUpdatePath),
-          fence: fence(f),
-        },
-        withdrawArgs = (expectedRequest: string) => [
-          ...repairArgs('repair-withdraw'),
-          '--expected-request',
-          expectedRequest,
-        ];
-      await Promise.resolve(
-        expect(runReconcileArtifacts(withdrawArgs(randomUUID()))).rejects.toThrow(
-          'source correction request does not bind the original fenced delivery operation',
-        ),
-      );
-      expect(readFileSync(sidecarPath)).toEqual(sidecarBytes);
-      expect(databaseState(f)).toEqual(baseline.host);
-      expect(existsSync(historyPath)).toBe(false);
-
-      f.put(
-        changedPath,
-        readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// Source changed after the request was frozen.\n',
-      );
-      const driftedSource = readFileSync(path.join(f.root, changedPath)),
-        withdrawn = await runReconcileArtifacts(withdrawArgs(requestId));
-      expect(withdrawn).toMatchObject({
-        status: 'withdrawn',
-        operation_id: 'fixture-rebind',
-        request_id: requestId,
-        history_path: `.agent/work/fixture-rebind/source-correction-request-history/${requestId}.json`,
-        writes_host_state: false,
-      });
-      expect(existsSync(sidecarPath)).toBe(false);
-      expect(readFileSync(historyPath)).toEqual(sidecarBytes);
-      expect(databaseState(f)).toEqual(baseline.host);
-      expect(readFileSync(operationPath)).toEqual(baseline.operation);
-      expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(baseline.receipt);
-      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'))).toEqual(baseline.yaml);
-      expect(readFileSync(fixtureContext.sourceBeforeimagesPath)).toEqual(baseline.beforeimages);
-      expect(readFileSync(fixtureContext.priorSystemUpdatePath)).toEqual(baseline.priorUpdate);
-      expect(fence(f)).toEqual(baseline.fence);
-      expect(readFileSync(path.join(f.root, changedPath))).toEqual(driftedSource);
-
-      expect(await runReconcileArtifacts(withdrawArgs(requestId))).toEqual(withdrawn);
-      expect(readFileSync(historyPath)).toEqual(sidecarBytes);
-      expect(databaseState(f)).toEqual(baseline.host);
-      expect(readFileSync(operationPath)).toEqual(baseline.operation);
-      expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(baseline.receipt);
-      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'))).toEqual(baseline.yaml);
-      expect(readFileSync(path.join(f.root, changedPath))).toEqual(driftedSource);
-    }, sourceRepairCaseTimeoutMs),
-  sourceRepairCaseTimeoutMs,
-);
-
-test(
-  'source correction streams inert native assets above the generic read cap and rejects size, digest and hardlink changes',
-  () =>
-    withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture();
-      const changedSourceAbsolute = path.join(fixtureContext.f.root, fixtureContext.changedPath);
-      fixtureContext.f.put(
-        fixtureContext.changedPath,
-        Buffer.concat([
-          readFileSync(changedSourceAbsolute),
-          Buffer.from('\n// retained source-beforeimage fixture ' + 'x'.repeat(1024 * 1024) + '\n'),
-        ]),
-      );
-      const largeAsset = Buffer.alloc(64 * 1024 * 1024 + 1, 0x5a),
-        native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion, largeAsset),
-        rebind = await sourceCorrectionRebindWithNative(native.runtime),
-        prepared = await prepareSourceCorrectionRepair(rebind, fixtureContext),
-        { f, repairArgs, sidecarPath } = prepared,
-        sidecar = checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'Source correction sidecar'),
-        report = sourceCorrectionExternalReport(
-          f,
-          checkedSourceCorrectionReportRequest(requiredCliObject(sidecar, 'request', 'source correction request')),
-          native,
-        ),
-        sourcePath = checkedString(report.installation_receipt.source_path, 'native source path'),
-        sourceAbsolute = path.join(f.root, sourcePath),
-        sourceDirectory = path.dirname(sourceAbsolute),
-        mismatchedPath = path
-          .relative(f.root, path.join(sourceDirectory, 'asset-mismatch.exe'))
-          .split(path.sep)
-          .join('/'),
-        linkedPath = path.relative(f.root, path.join(sourceDirectory, 'asset-hardlink.exe')).split(path.sep).join('/'),
-        mismatchedAbsolute = path.join(f.root, mismatchedPath),
-        linkedAbsolute = path.join(f.root, linkedPath),
-        shortPath = path.relative(f.root, path.join(sourceDirectory, 'asset-short.exe')).split(path.sep).join('/'),
-        reportPath = path.join(f.root, '.tmp/source-correction-report.json'),
-        applyArgs = [...repairArgs('repair-apply'), '--report', reportPath];
-      const firstLargeAssetByte = largeAsset.at(0);
-      if (firstLargeAssetByte === undefined) throw Error('Large native asset fixture is empty');
-      writeFileSync(mismatchedAbsolute, Buffer.from([firstLargeAssetByte ^ 0xff]));
-      truncateSync(mismatchedAbsolute, largeAsset.length);
-      const mismatchedStat = statSync(mismatchedAbsolute);
-      expect(mismatchedStat.isFile()).toBe(true);
-      expect(mismatchedStat.nlink).toBe(1);
-      expect(mismatchedStat.size).toBe(largeAsset.length);
-      linkSync(sourceAbsolute, linkedAbsolute);
-      f.put(shortPath, Buffer.from([1, 2, 3]));
-      const before = databaseState(f),
-        denyAssetPath = async (pathValue: string) => {
-          const candidate = structuredClone(report);
-          candidate.installation_receipt.source_path = pathValue;
-          f.put('.tmp/source-correction-report.json', json(candidate));
-          await Promise.resolve(expect(runReconcileArtifacts(applyArgs)).rejects.toThrow());
-          expect(databaseState(f)).toEqual(before);
-          expect(
-            checkedString(
-              checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-              'sidecar status',
-            ),
-          ).toBe('requested');
-        };
-      await denyAssetPath(linkedPath);
-      unlinkSync(linkedAbsolute);
-      await denyAssetPath(shortPath);
-      await denyAssetPath(mismatchedPath);
-      const custodyParent = path.dirname(fixtureContext.sourceBeforeimagesPath);
       const outside = mkdtempSync(path.join(tmpdir(), 'vida-source-custody-outside-'));
+      const localParent = path.dirname(path.join(f.root, custodyPath));
       const relocated = path.join(outside, 'retained');
-      const custodyBytes = readFileSync(fixtureContext.sourceBeforeimagesPath);
-      expect(custodyBytes.length).toBeGreaterThan(8 * 1024 * 1024);
-      f.put('.tmp/source-correction-report.json', json(report));
-      renameSync(custodyParent, relocated);
+      renameSync(localParent, relocated);
       try {
-        symlinkSync(relocated, custodyParent, process.platform === 'win32' ? 'junction' : 'dir');
-        await expectRejection(runReconcileArtifacts(applyArgs), /ENOTDIR|unsafe|link|symlink/i);
-        expect(databaseState(f)).toEqual(before);
-        expect(readFileSync(path.join(relocated, path.basename(fixtureContext.sourceBeforeimagesPath)))).toEqual(
-          custodyBytes,
-        );
+        symlinkSync(relocated, localParent, process.platform === 'win32' ? 'junction' : 'dir');
+        await expectRejection(read(), /ENOTDIR|unsafe|link|symlink/i);
+        expect(readFileSync(path.join(relocated, path.basename(custodyPath)))).toEqual(archivedBytes);
       } finally {
-        if (existsSync(custodyParent)) unlinkSync(custodyParent);
-        renameSync(relocated, custodyParent);
+        if (existsSync(localParent)) unlinkSync(localParent);
+        renameSync(relocated, localParent);
         rmSync(outside, { recursive: true });
       }
-      f.put('.tmp/source-correction-report.json', json(report));
-      expect((await runReconcileArtifacts(applyArgs)).status).toBe('applied');
+      expect((await read()).transition).toEqual(completion);
       expect(databaseState(f)).toEqual(before);
-    }, sourceRepairExtendedTimeoutMs),
-  sourceRepairExtendedTimeoutMs,
+    }, retainedAssetTimeout),
+  retainedAssetTimeout,
 );
 
 test.each([
-  ['Error', Error('injected retained source read failure')],
+  ['Error', Error('injected read failure')],
   ['undefined', undefined],
 ] as const)(
-  'source correction retained custody read preserves body and close failures (%s)',
+  'retained Source custody preserves read and close failures (%s)',
   async (_label, bodyError) => {
     await withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture();
-      const native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion);
-      const runner = await sourceCorrectionRebindWithNative(native.runtime);
-      const prepared = await prepareSourceCorrectionRepair(runner, fixtureContext);
-      const result = await runWithReadAndCloseErrors(
-        prepared.repairArgs('repair-plan'),
-        native.runtime,
-        fixtureContext.sourceBeforeimagesPath,
-        bodyError,
-      );
-      expectCloseRegression(result, bodyError);
-      const restoredRunner = await sourceCorrectionRebindWithNative(native.runtime);
-      expect(
-        checkedRecord(
-          await fixtureCall((args) => restoredRunner.runRuntimeConfigRebind(args), prepared.repairArgs('repair-plan')),
-          'Source repair plan retry',
-        ).status,
-      ).toBe('planned');
-    }, sourceRepairCaseTimeoutMs);
+      const retained = await retainedSourceCorrectionFixture();
+      const before = databaseState(retained.f);
+      const target = path.join(retained.f.root, retained.custodyPath);
+      expectCloseRegression(await runWithReadAndCloseErrors(retained, target, bodyError), bodyError);
+      expect((await retained.read()).transition).toEqual(retained.completion);
+      expect(databaseState(retained.f)).toEqual(before);
+    });
   },
-  sourceRepairCaseTimeoutMs,
+  profileIntegrationTimeout,
 );
 
 test.each([
-  ['Error', Error('injected native asset read failure')],
+  ['Error', Error('injected read failure')],
   ['undefined', undefined],
 ] as const)(
-  'source correction native asset digest preserves body and close failures (%s)',
+  'retained native asset preserves read and close failures (%s)',
   async (_label, bodyError) => {
     await withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = sourceCorrectionFixture();
-      const native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion);
-      const runner = await sourceCorrectionRebindWithNative(native.runtime);
-      const prepared = await prepareSourceCorrectionRepair(runner, fixtureContext);
-      const sidecar = checkedRecord(
-        parseFixtureJson(readFileSync(prepared.sidecarPath, 'utf8')),
-        'Source correction sidecar',
-      );
-      const request = checkedSourceCorrectionReportRequest(
-        requiredCliObject(sidecar, 'request', 'source correction request'),
-      );
-      const report = sourceCorrectionExternalReport(prepared.f, request, native);
-      const reportPath = path.join(prepared.f.root, '.tmp/source-correction-report.json');
-      prepared.f.put('.tmp/source-correction-report.json', json(report));
-      const targetPath = path.join(
-        prepared.f.root,
-        checkedString(report.installation_receipt.source_path, 'native installation source path'),
-      );
-      const args = [...prepared.repairArgs('repair-apply'), '--report', reportPath];
-      const result = await runWithReadAndCloseErrors(args, native.runtime, targetPath, bodyError);
-      expectCloseRegression(result, bodyError);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(prepared.sidecarPath, 'utf8')), 'Source correction sidecar')
-            .status,
-          'Source correction sidecar status',
-        ),
-      ).toBe('requested');
-      const restoredRunner = await sourceCorrectionRebindWithNative(native.runtime);
-      expect(
-        checkedRecord(
-          await fixtureCall((fixtureArgs) => restoredRunner.runRuntimeConfigRebind(fixtureArgs), args),
-          'Source repair apply retry',
-        ).status,
-      ).toBe('applied');
-    }, sourceRepairCaseTimeoutMs);
+      const retained = await retainedSourceCorrectionFixture();
+      const before = databaseState(retained.f);
+      const target = path.join(retained.f.root, retained.assetPath);
+      expectCloseRegression(await runWithReadAndCloseErrors(retained, target, bodyError), bodyError);
+      expect((await retained.read()).transition).toEqual(retained.completion);
+      expect(databaseState(retained.f)).toEqual(before);
+    });
   },
-  sourceRepairCaseTimeoutMs,
+  profileIntegrationTimeout,
 );
 
-test(
-  'source repair captures a closed config transition and reads it after later owner CAS progress',
-  () =>
-    withRuntimeConfigFixtureCase(async () => {
-      const fixtureContext = Object.assign(sourceCorrectionFixture(), {
-          targetVersion: sourceCorrectionPriorVersion,
-          publicationOperationId: 'local-46c2f01d-8541-46ce-8e31-30e467799538',
-        }),
-        native = sourceCorrectionNativeFixture(fixtureContext.f, fixtureContext.targetVersion),
-        rebind = await sourceCorrectionRebindWithNative(native.runtime),
-        { f, deliveryArgs, repairArgs, changedPath, sidecarPath } = await prepareSourceCorrectionRepair(
-          rebind,
-          fixtureContext,
-        ),
-        run = async (args: string[], options?: ReconcileOptions): Promise<CliObject> =>
-          checkedCliObject(
-            await fixtureCall(
-              (entryArgs, entryOptions) => rebind.runRuntimeConfigRebind(entryArgs, entryOptions),
-              args,
-              options,
-            ),
-            'runtime config rebind fixture',
-          ),
-        sidecar = checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'Source correction sidecar'),
-        reportPath = path.join(f.root, '.tmp/source-correction-report.json');
-      const sidecarRequest = requiredCliObject(sidecar, 'request', 'source correction request');
-      const report = sourceCorrectionExternalReport(f, checkedSourceCorrectionReportRequest(sidecarRequest), native),
-        staleVersionReport = structuredClone(report);
-      staleVersionReport.build_manifest.version = '0.0.0';
-      f.put('.tmp/source-correction-report.json', json(staleVersionReport));
-      const applyArgs = [...repairArgs('repair-apply'), '--report', reportPath],
-        beforeApply = databaseState(f),
-        reusedOperationIdReport = structuredClone(report);
-      reusedOperationIdReport.publish_operation_id = requiredCliString(
-        sidecarRequest,
-        'operation_id',
-        'source correction operation id',
-      );
-      f.put('.tmp/source-correction-report.json', json(reusedOperationIdReport));
-      await Promise.resolve(
-        expect(run(applyArgs)).rejects.toThrow(
-          'source correction report does not bind the current package-native build and CI result',
-        ),
-      );
-      expect(databaseState(f)).toEqual(beforeApply);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-          'sidecar status',
-        ),
-      ).toBe('requested');
-      f.put('.tmp/source-correction-report.json', json(staleVersionReport));
-      await Promise.resolve(
-        expect(run(applyArgs)).rejects.toThrow(
-          'source correction report does not bind the current package-native build and CI result',
-        ),
-      );
-      expect(databaseState(f)).toEqual(beforeApply);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-          'sidecar status',
-        ),
-      ).toBe('requested');
-      for (const field of ['run_id', 'artifact_id'] as const) {
-        const staleCIReport = structuredClone(report);
-        staleCIReport.ci_delivery[field] = requiredCliString(
-          requiredCliObject(sidecarRequest, 'prior_system_update', 'prior system update'),
-          field,
-          `prior system update ${field}`,
-        );
-        if (field === 'run_id') staleCIReport.ci_delivery.result.run_id = staleCIReport.ci_delivery.run_id;
-        f.put('.tmp/source-correction-report.json', json(staleCIReport));
-        await Promise.resolve(
-          expect(run(applyArgs)).rejects.toThrow(
-            'source correction report does not bind the current package-native build and CI result',
-          ),
-        );
-        expect(databaseState(f)).toEqual(beforeApply);
-      }
-      f.put('.tmp/source-correction-report.json', json(report));
-      await Promise.resolve(
-        expect(
-          run(applyArgs, {
-            onPhase: (phase) => {
-              if (phase === 'applied') throw new Error('lost repair apply acknowledgement');
-            },
-          }),
-        ).rejects.toThrow('lost repair apply acknowledgement'),
-      );
-      expect(databaseState(f)).toEqual(beforeApply);
-      expect(
-        checkedString(
-          checkedRecord(parseFixtureJson(readFileSync(sidecarPath, 'utf8')), 'source correction sidecar').status,
-          'sidecar status',
-        ),
-      ).toBe('applied');
-      expect((await run(applyArgs)).status).toBe('applied');
-      expect((await run(repairArgs('repair-resume'))).status).toBe('applied');
-      expect(
-        checkedRecord(
-          parseFixtureJson(
-            readFileSync(
-              path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-              'utf8',
-            ),
-          ),
-          'fenced delivery operation',
-        ),
-      ).toMatchObject({ revision: 2, phase: 'fenced', maintenance_released: false });
-      const heldFence = fence(f),
-        fencedOperation = checkedRecord(
-          parseFixtureJson(
-            readFileSync(
-              path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-              'utf8',
-            ),
-          ),
-          'fenced delivery operation',
-        ),
-        plan = requiredCliObject(fencedOperation, 'plan', 'fenced delivery plan');
-      expect(heldFence?.status).toBe('held');
-      const projectIds = checkedStringArray(plan.project_ids, 'fenced delivery project ids'),
-        planOperationId = requiredCliString(plan, 'operation_id', 'fenced operation id'),
-        planDigest = requiredCliString(fencedOperation, 'plan_digest', 'fenced operation plan digest'),
-        selectorDigest = requiredCliString(plan, 'selector_digest', 'fenced selector digest'),
-        stateDigest = requiredCliString(plan, 'state_digest', 'fenced state digest'),
-        baselineReceipt = requiredCliString(plan, 'baseline_receipt', 'fenced baseline receipt'),
-        targetConfigDigest = requiredCliString(plan, 'target_config_digest', 'fenced target config digest'),
-        bundleDigest = requiredCliString(plan, 'bundle_digest', 'fenced bundle digest');
-      expect(heldFence?.binding).toEqual({
-        schema: 'MaintenanceFenceBinding/v1',
-        project_ids: projectIds,
-        operation_id: planOperationId,
-        manifest_digest: planDigest,
-        request_digest: planDigest,
-        bindings_digest: canonicalJsonDigest({ selector: selectorDigest, state: stateDigest }),
-        closure_digest: canonicalJsonDigest({ old_receipt: baselineReceipt, target: targetConfigDigest }),
-        bundle_digest: bundleDigest,
-      });
+testProfile('closed Source transition denies changed beforeimage bytes under a valid outer digest', async () => {
+  const retained = await retainedSourceCorrectionFixture();
+  const { f, archived, archivedBytes, custodyPath, request, read, writeSidecar } = retained;
+  const before = databaseState(f);
+  const first = requiredElement(archived.beforeimages, 0, 'retained Source beforeimage');
+  const firstBytes = Buffer.from(first.bytes_base64, 'base64');
+  firstBytes[0] = (firstBytes[0] ?? 0) ^ 1;
+  const drifted = Buffer.from(
+    json({
+      ...archived,
+      beforeimages: [{ ...first, bytes_base64: firstBytes.toString('base64') }, ...archived.beforeimages.slice(1)],
+    }),
+  );
+  f.put(custodyPath, drifted);
+  request.source_beforeimages.bytes = drifted.length;
+  request.source_beforeimages.sha256 = sha(drifted);
+  writeSidecar();
+  await expectRejection(read(), /retained source beforeimage bytes differ/);
+  f.put(custodyPath, archivedBytes);
+  request.source_beforeimages.bytes = archivedBytes.length;
+  request.source_beforeimages.sha256 = sha(archivedBytes);
+  const restored = writeSidecar();
+  expect((await read()).transition).toEqual(restored);
+  expect(databaseState(f)).toEqual(before);
+});
 
-      await Promise.resolve(
-        expect(
-          run(deliveryArgs('resume'), {
-            onPhase: (phase: string) => {
-              if (phase === 'transition_captured') throw new Error('lost transition acknowledgement');
-            },
-          }),
-        ).rejects.toThrow('lost transition acknowledgement'),
-      );
-      const completedOperation = checkedRecord(
-          parseFixtureJson(
-            readFileSync(
-              path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json'),
-              'utf8',
-            ),
-          ),
-          'completed delivery operation',
-        ),
-        completedSidecar = checkedRecord(
-          parseFixtureJson(readFileSync(sidecarPath, 'utf8')),
-          'completed source correction sidecar',
-        ),
-        completedReceiptBytes = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
-      expect(completedOperation).toMatchObject({ revision: 4, phase: 'applied', maintenance_released: true });
-      expect(completedSidecar).toMatchObject({ status: 'applied', revision: 3 });
-      expect(checkedRecord(completedSidecar.completion, 'completed sidecar transition')).toMatchObject({
-        schema: 'RuntimeConfigDeliveryTransition/v1',
-        operation_sha256: sha(
-          readFileSync(path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json')),
-        ),
-        receipt_sha256: sha(completedReceiptBytes),
-        runtime_accepted: false,
-      });
-      const appliedSidecarBytes = readFileSync(sidecarPath),
-        beforeAppliedWithdrawal = databaseState(f),
-        appliedHistoryPath = path.join(
-          f.root,
-          `.agent/work/fixture-rebind/source-correction-request-history/${requiredCliString(requiredCliObject(completedSidecar, 'request', 'completed source correction request'), 'request_id', 'completed request id')}.json`,
-        );
-      await Promise.resolve(
-        expect(
-          run([
-            ...repairArgs('repair-withdraw'),
-            '--expected-request',
-            requiredCliString(
-              requiredCliObject(completedSidecar, 'request', 'completed source correction request'),
-              'request_id',
-              'completed request id',
-            ),
-          ]),
-        ).rejects.toThrow('only an unapplied source correction request can be withdrawn'),
-      );
-      expect(readFileSync(sidecarPath)).toEqual(appliedSidecarBytes);
-      expect(existsSync(appliedHistoryPath)).toBe(false);
-      expect(databaseState(f)).toEqual(beforeAppliedWithdrawal);
-      const initialProof = await run(repairArgs('repair-transition'));
-      expect(requiredCliString(initialProof, 'status', 'transition status')).toBe('closed_config_transition_proven');
-      expect(requiredCliString(initialProof, 'baseline_config_digest', 'transition baseline digest')).toBe(
-        requiredCliString(plan, 'old_config_digest', 'baseline config digest'),
-      );
-      expect(checkedBoolean(initialProof.caller_owner_cas_required, 'caller owner CAS required')).toBe(true);
-      expect(checkedBoolean(initialProof.runtime_accepted, 'transition runtime acceptance')).toBe(false);
-      expect(checkedBoolean(initialProof.writes_host_state, 'transition Host write flag')).toBe(false);
+testProfile('closed Source transition survives later Host progress and denies changed receipt and Source', async () => {
+  const {
+    f,
+    read,
+    completion,
+    changedPath,
+    completedReceipt,
+    receiptPath,
+    operationPath,
+    sidecarPath,
+    report,
+    request,
+    writeSidecar,
+  } = await retainedSourceCorrectionFixture();
+  const before = databaseState(f);
+  const operation = readFileSync(path.join(f.root, operationPath));
+  const sidecar = readFileSync(path.join(f.root, sidecarPath));
+  seedState(f);
+  const after = databaseState(f);
+  expect(after.agent_host_state).not.toEqual(before.agent_host_state);
+  expect((await read()).transition).toEqual(completion);
 
-      withDatabase(f, (db) => {
-        const store = new HostStateStore(db, f.workspace),
-          before = store.readHostStateSnapshot(fixtureContext.request.identity);
-        store.compareAndSwapHostState(advanceFixtureHostSnapshot(before));
-      });
-      const afterFreshOwnerCas = await run(repairArgs('repair-transition'));
-      expect(requiredCliString(afterFreshOwnerCas, 'transition_digest', 'fresh transition digest')).toBe(
-        requiredCliString(initialProof, 'transition_digest', 'initial transition digest'),
-      );
+  const retainedReport = structuredClone(report);
+  for (const change of [
+    () => {
+      report.publish_operation_id = request.operation_id;
+    },
+    () => {
+      report.build_manifest.version = '0.0.0';
+    },
+    () => {
+      report.ci_delivery.artifact_id = request.prior_system_update.artifact_id;
+    },
+  ]) {
+    change();
+    writeSidecar();
+    await expectRejection(read(), /report does not bind the current package-native build and CI result/);
+    Object.assign(report, structuredClone(retainedReport));
+  }
+  f.put(sidecarPath, sidecar);
 
-      f.put(
-        '.agent/runtime-initialization.v1.json',
-        json({
-          ...checkedFixtureInitializationReceipt(
-            f,
-            new TextDecoder('utf-8', { fatal: true }).decode(completedReceiptBytes),
-          ),
-          config_digest: sha(Buffer.from('foreign postimage')),
-        }),
-      );
-      await Promise.resolve(
-        expect(run(repairArgs('repair-transition'))).rejects.toThrow('closed source delivery configuration'),
-      );
-      f.put('.agent/runtime-initialization.v1.json', completedReceiptBytes);
-      f.put(changedPath, readFileSync(path.join(f.root, changedPath), 'utf8') + '\n// post-delivery Source drift\n');
-      await Promise.resolve(
-        expect(run(repairArgs('repair-transition'))).rejects.toThrow('closed source delivery current Source differs'),
-      );
-    }, sourceRepairExtendedTimeoutMs),
-  sourceRepairExtendedTimeoutMs,
-);
+  f.put(receiptPath, json({ ...f.receipt, config_digest: sha('foreign postimage') }));
+  await expectRejection(read(), /closed source delivery configuration/);
+  f.put(receiptPath, completedReceipt);
+  const sourceBytes = readFileSync(path.join(f.root, changedPath));
+  f.put(changedPath, Buffer.concat([sourceBytes, Buffer.from('\n// post-delivery drift\n')]));
+  await expectRejection(read(), /closed source delivery current Source differs/);
+  f.put(changedPath, sourceBytes);
+  expect((await read()).transition).toEqual(completion);
+  expect(readFileSync(path.join(f.root, operationPath))).toEqual(operation);
+  expect(readFileSync(path.join(f.root, sidecarPath))).toEqual(sidecar);
+  expect(databaseState(f)).toEqual(after);
+});
 
-test('inspect/plan are read-only for YAML/receipt/database; fenced apply precedes authored edit and resume preserves provenance', async () => {
+testProfile('profile configure CLI plans without changing Host, YAML or receipt and applies once', async () => {
   const f = fixture();
   const before = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
   seedState(f, { native: true });
@@ -1364,40 +898,131 @@ test('inspect/plan are read-only for YAML/receipt/database; fenced apply precede
   };
   const cli = spawnSync(
     process.execPath,
-    [path.join(source, 'bin/reconcile-artifacts.ts'), ...f.args('inspect')],
+    [path.join(source, 'bin/configure.ts'), ...profilePlanArgs(f.root, 'proposed.yaml')],
     cliOptions,
   );
-  expect(cli.status, cliChildDiagnostic('reconcile-artifacts inspect child', cli)).toBe(0);
-  expect(
-    requiredCliString(checkedCliObject(parseFixtureJson(cli.stdout), 'reconcile CLI result'), 'status', 'CLI status'),
-  ).toBe('inspect_ready_unauthorized');
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f)).toEqual(persisted);
-  expect(existsSync(path.join(f.root, '.agent/work/fixture-rebind'))).toBe(false);
-  expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
+  expect(cli.status, cliChildDiagnostic('configure profile plan child', cli)).toBe(0);
+  const plan = checkedCliObject(parseFixtureJson(cli.stdout), 'configure profile plan result');
+  expect(plan.status).toBe('planned');
+  const approval = requiredCliString(plan, 'plan_digest', 'approved profile plan');
   expect(databaseState(f)).toEqual(persisted);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json')).equals(before)).toBe(true);
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(before);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
   const after = parseFixtureJson(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'));
   expect(after).toEqual({ ...f.receipt, config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)) });
   const appliedState = databaseState(f);
   expect(appliedState.agent_host_state).toEqual(persisted.agent_host_state);
   expect(appliedState.agent_host_mastra_session_ledger).toEqual(persisted.agent_host_mastra_session_ledger);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-}, 30_000);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
+  expect(databaseState(f)).toEqual(appliedState);
+});
 
-test('Source without selector rebinds Luna under the same fence and preserves work state', async () => {
+for (const adoption of [false, true]) {
+  testProfile(
+    `profile configure refuses active YAML byte drift during ${adoption ? 'adoption' : 'standard'} planning`,
+    async () => {
+      const f = fixture();
+      const activePath = 'agent-runtime.config.v1.yaml';
+      const active = adoption ? f.target : f.oldYaml;
+      if (adoption) {
+        f.put(activePath, active);
+        f.put('accepted.yaml', f.oldYaml);
+      }
+      const args = profilePlanArgs(f.root, adoption ? activePath : 'proposed.yaml');
+      if (adoption) args.push('--profile-baseline', 'accepted.yaml');
+      const edited = active + '\n# drift after active configuration load\n';
+      const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+      const receipt = readFileSync(receiptPath);
+      const before = databaseState(f);
+      const originalLoad = runtimeConfig.loadRuntimeConfig;
+      let captured = false;
+      const load = spyOn(runtimeConfig, 'loadRuntimeConfig').mockImplementation((root) => {
+        const config = originalLoad(root);
+        if (root === f.root && !captured) {
+          captured = true;
+          f.put(activePath, edited);
+        }
+        return config;
+      });
+      try {
+        await expectRejection(configureProfile(args), /active profile YAML changed during planning/);
+      } finally {
+        load.mockRestore();
+      }
+      expect(captured).toBe(true);
+      expect(readFileSync(path.join(f.root, activePath), 'utf8')).toBe(edited);
+      expect(readFileSync(receiptPath)).toEqual(receipt);
+      expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+      expect(databaseState(f)).toEqual(before);
+    },
+  );
+}
+
+testProfile('profile configure refuses baseline YAML that cannot be stored byte-exactly', async () => {
+  const f = fixture();
+  const activePath = 'agent-runtime.config.v1.yaml';
+  const invalidBytes = Buffer.concat([Buffer.from(f.oldYaml + '\n# malformed UTF-8 '), Buffer.from([0xff, 0x0a])]);
+  f.put(activePath, invalidBytes);
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receipt = readFileSync(receiptPath);
+  const before = databaseState(f);
+  await expectRejection(
+    configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
+    /profile baseline YAML is not canonical UTF-8/,
+  );
+  expect(readFileSync(path.join(f.root, activePath))).toEqual(invalidBytes);
+  expect(readFileSync(receiptPath)).toEqual(receipt);
+  expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+  expect(databaseState(f)).toEqual(before);
+});
+
+testProfile('profile configure refuses byte drift after publishing the approved YAML', async () => {
+  const f = fixture();
+  const activePath = 'agent-runtime.config.v1.yaml';
+  const prefix = f.target + '\n# approved comment ';
+  const target = prefix + '\uFFFD\n';
+  const drift = Buffer.concat([Buffer.from(prefix), Buffer.from([0xff, 0x0a])]);
+  f.put('proposed.yaml', target);
+  const approval = await approveProfilePlan(f.root);
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receipt = readFileSync(receiptPath);
+
+  await expectRejection(
+    runConfigureProfileRebind(
+      { mode: 'apply', projectRoot: f.root, operationId: profileOperation, approval },
+      {
+        onPhase(phase) {
+          if (phase === 'yaml_published') f.put(activePath, drift);
+        },
+      },
+    ),
+    /authored YAML bytes differ/,
+  );
+  expect(fence(f)?.status).toBe('held');
+  expect(readFileSync(path.join(f.root, activePath))).toEqual(drift);
+  expect(readFileSync(receiptPath)).toEqual(receipt);
+
+  f.put(activePath, target);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toMatchObject({ status: 'applied' });
+  expect(fence(f)?.status).toBe('released');
+});
+
+testProfile('profile configure rebinds Source without a selector and preserves work state', async () => {
   const f = fixture({ sourceMode: true });
   const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
+  const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(before);
-  await runReconcileArtifacts(f.args('plan'));
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
   const adoptedConfig = loadRuntimeConfig(f.root),
     executor = requiredRuntimeAgentProfile(adoptedConfig, 'executor');
   expect(executor.model).toBe('gpt-6-luna');
@@ -1408,358 +1033,287 @@ test('Source without selector rebinds Luna under the same fence and preserves wo
     ...f.receipt,
     config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)),
   });
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-}, 30_000);
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
+});
 
-test('Source inventory rejects linked directories before traversal and bounds enumeration', async () => {
+testProfile('profile configure rejects linked Source directories and bounds enumeration', async () => {
   const f = fixture({ sourceMode: true });
   const directory = path.join(f.root, f.bundle, 'src');
   renameSync(directory, directory + '-original');
   f.put('external/file.ts', '// outside Source');
   symlinkSync(path.join(f.root, 'external'), directory, process.platform === 'win32' ? 'junction' : 'dir');
   const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/symlink|reparse|boundary|link/),
-  );
+  await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), /symlink|reparse|boundary|link/);
   expect(databaseState(f)).toEqual(before);
   const g = fixture({ sourceMode: true });
   for (let i = 0; i < 513; i++) g.put(g.bundle + '/src/config/entry-' + i + '.ts', '// bounded fixture');
   const otherBefore = databaseState(g);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(g.args('inspect'))).rejects.toThrow(/inventory exceeds the path bound/),
-  );
+  await expectRejection(configureProfile(profilePlanArgs(g.root, 'proposed.yaml')), /inventory exceeds the path bound/);
   expect(databaseState(g)).toEqual(otherBefore);
-}, 30_000);
-
-test('reasoning-only targets are accepted while invalid reasoning and unrelated profiles are denied', async () => {
-  const f = fixture();
-  f.put('proposed.yaml', f.oldYaml.replace(/(model: gpt-6-sol\r?\n      reasoning:) high/, '$1 max'));
-  const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f)).toEqual(before);
-  const invalidReasoning = f.target.replace(
-    /(    executor:\r?\n      model: [^\r\n]+\r?\n      reasoning:) medium/,
-    '$1 123',
-  );
-  expect(invalidReasoning).not.toBe(f.target);
-  f.put('proposed.yaml', invalidReasoning);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/validation failed/));
-  const invalidModel = f.target.replace(/(    executor:\r?\n      model:) [^\r\n]+/, '$1 123');
-  expect(invalidModel).not.toBe(f.target);
-  f.put('proposed.yaml', invalidModel);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/validation failed/));
-  f.put('proposed.yaml', f.target.replace(/(architect:\r?\n      model:) [^\r\n]+/, '$1 another-model'));
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/only requested executor/));
-  expect(databaseState(f)).toEqual(before);
 });
 
-test('prewriter template adoption preserves a multi-project registry and rejects unrelated changes', async () => {
+testProfile(
+  'profile configure accepts reasoning-only targets and denies invalid and unrelated profile changes',
+  async () => {
+    const f = fixture();
+    const args = profilePlanArgs(f.root, 'proposed.yaml');
+    const before = databaseState(f);
+    const invalidReasoning = f.target.replace(
+      /(    executor:\r?\n      model: [^\r\n]+\r?\n      reasoning:) medium/,
+      '$1 123',
+    );
+    expect(invalidReasoning).not.toBe(f.target);
+    f.put('proposed.yaml', invalidReasoning);
+    await expectRejection(configureProfile(args), /validation failed/);
+    const invalidModel = f.target.replace(/(    executor:\r?\n      model:) [^\r\n]+/, '$1 123');
+    expect(invalidModel).not.toBe(f.target);
+    f.put('proposed.yaml', invalidModel);
+    await expectRejection(configureProfile(args), /validation failed/);
+    f.put('proposed.yaml', f.target.replace(/(architect:\r?\n      model:) [^\r\n]+/, '$1 another-model'));
+    await expectRejection(configureProfile(args), /only executor and reviewer model and reasoning/);
+    expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+    expect(databaseState(f)).toEqual(before);
+    const reasoningOnly = f.oldYaml.replace(/(model: gpt-6-sol\r?\n      reasoning:) high/, '$1 max');
+    expect(reasoningOnly).not.toBe(f.oldYaml);
+    f.put('proposed.yaml', reasoningOnly);
+    await approveProfilePlan(f.root);
+    expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+    expect(databaseState(f)).toEqual(before);
+  },
+);
+
+test('profile planning preserves the multi-project registry and uses one verified initialization schema capture', async () => {
   const f = fixture({ sourceMode: true, extraProject: true });
-  const target = parseRuntimeConfigYaml(f.oldYaml);
-  const baseline = withoutPrewriterTemplateDelta(target);
-  f.put('agent-runtime.config.v1.yaml', json(baseline));
-  f.put('.agent/runtime-initialization.v1.json', json({ ...f.receipt, config_digest: runtimeConfigDigest(baseline) }));
-  f.put('proposed.yaml', json(target));
+  const baseline = parseRuntimeConfigYaml(f.oldYaml);
+  const target = parseRuntimeConfigYaml(f.target);
   const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f)).toEqual(before);
-  const mutateCandidates: readonly ((value: AgentRuntimeConfig) => AgentRuntimeConfig)[] = [
-    (value) => withProjectTitle(value, 1, 'foreign project change'),
-    withoutLastProject,
-    (value) => withAgentProfileChange(value, 'architect', { reasoning: 'low' }),
-  ];
-  for (const mutate of mutateCandidates) {
-    const changed = mutate(target);
+  for (const changed of [
+    withProjectTitle(target, 1, 'foreign project change'),
+    withoutPrewriterTemplateDelta(target),
+    withAgentProfileChange(target, 'architect', { model: 'gpt-6.1-sol' }),
+  ]) {
     f.put('proposed.yaml', json(changed));
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow());
+    await expectProfilePlanRefusal(f.root, /only executor and reviewer model and reasoning/);
     expect(databaseState(f)).toEqual(before);
   }
-  f.put('proposed.yaml', json(target));
-  const nativeAccess = runtimeConfig.runtimePackageAccess(),
-    nativeVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
-  if (nativeAccess.provider === 'linux-proc-fd') {
-    if (!nativeVerifiedRead) throw new Error('Native package reader has no verified capture method');
-    const observed: { target: string; label: string; bytes: Buffer }[] = [],
-      rawReads: string[] = [],
-      accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
-        ...nativeAccess,
-        readBytes(target: string, label: string): Buffer {
-          if (
-            target === 'templates/agent-runtime.config.template.v1.yaml' ||
-            target === 'schemas/runtime-initialization.v1.schema.json'
-          )
-            rawReads.push(`${target}:${label}`);
-          return nativeAccess.readBytes.call(nativeAccess, target, label);
-        },
-        readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
-          const bytes = nativeVerifiedRead.call(nativeAccess, target, label, maxBytes);
-          observed.push({ target, label, bytes: Buffer.from(bytes) });
+  const withRemovedProject = withoutLastProject(target);
+  f.put('proposed.yaml', json(withRemovedProject));
+  await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')));
+  expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+  expect(databaseState(f)).toEqual(before);
+  f.put('proposed.yaml', f.target);
+
+  const schemaPath = 'schemas/runtime-initialization.v1.schema.json';
+  const native = runtimeConfig.runtimePackageAccess();
+  const verifiedRead = native.readVerifiedCaptureBytes;
+  const captures: Buffer[] = [];
+  const accessSpy = verifiedRead
+    ? spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
+        ...native,
+        readVerifiedCaptureBytes(name: string, label: string, maxBytes?: number) {
+          const bytes = verifiedRead.call(native, name, label, maxBytes);
+          if (name === schemaPath && label === 'initialization schema') captures.push(Buffer.from(bytes));
           return bytes;
         },
-      }));
-    try {
-      expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
-    } finally {
-      accessSpy.mockRestore();
-    }
-    expect(
-      observed.filter(
-        ({ target, label }) =>
-          target === 'templates/agent-runtime.config.template.v1.yaml' &&
-          label === 'maintained prewriter workflow template',
-      ),
-    ).toHaveLength(1);
-    const schemaReads = observed.filter(
-      ({ target, label }) =>
-        target === 'schemas/runtime-initialization.v1.schema.json' && label === 'initialization schema',
-    );
-    expect(schemaReads).toHaveLength(2);
-    const schemaRead = requiredElement(schemaReads, 0, 'verified initialization schema');
-    expect(requiredElement(schemaReads, 1, 'verified plan initialization schema').bytes).toEqual(schemaRead.bytes);
-    expect(rawReads).toEqual([]);
-    const operationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json'),
-      operation = checkedRecord(parseFixtureJson(readFileSync(operationPath, 'utf8')), 'planned prewriter operation'),
-      plan = requiredCliObject(operation, 'plan', 'planned prewriter operation plan');
-    expect(plan.initialization_schema_digest).toBe(sha(schemaRead.bytes));
-  } else {
-    console.warn(
-      'Native verified package-resource caller qualification unavailable; retaining semantic case assertions',
-    );
-    expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
+      }))
+    : undefined;
+  let approval: string;
+  try {
+    approval = await approveProfilePlan(f.root);
+  } finally {
+    accessSpy?.mockRestore();
   }
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(target));
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-  const adopted = loadRuntimeConfig(f.root);
-  expect(adopted.projects).toEqual(baseline.projects);
-  expect(adopted.integrations).toEqual(baseline.integrations);
-  for (const id of ['implementation_new', 'implementation_change', 'bug_fix', 'task_execution'])
-    expect(requiredRuntimeWorkflow(adopted, id).stages.some((stage) => stage.id === 'review_source_prewrite')).toBe(
-      true,
-    );
+  if (verifiedRead) {
+    expect(captures).toHaveLength(1);
+    const operationPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
+    const operationBytes = readFileSync(operationPath);
+    const operation = checkedRecord(parseFixtureJson(operationBytes.toString('utf8')), 'profile operation');
+    const plan = requiredCliObject(operation, 'plan', 'profile operation plan');
+    expect(plan.initialization_schema_digest).toBe(sha(requiredElement(captures, 0, 'verified schema bytes')));
+
+    const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const receipt = readFileSync(receiptPath);
+    let freshReads = 0;
+    const changedSchema = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
+      ...native,
+      readVerifiedCaptureBytes(name: string, label: string, maxBytes?: number) {
+        const bytes = verifiedRead.call(native, name, label, maxBytes);
+        if (name !== schemaPath || label !== 'initialization schema') return bytes;
+        freshReads++;
+        return Buffer.concat([bytes, Buffer.from('\n')]);
+      },
+    }));
+    try {
+      await expectRejection(
+        configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+        'current selector/schema/global state differs from plan',
+      );
+    } finally {
+      changedSchema.mockRestore();
+    }
+    expect(freshReads).toBe(1);
+    expect(readFileSync(receiptPath)).toEqual(receipt);
+    expect(readFileSync(operationPath)).toEqual(operationBytes);
+  }
+  expect(databaseState(f)).toEqual(before);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
+  const observed = loadRuntimeConfig(f.root);
+  expect(observed.projects).toEqual(baseline.projects);
+  expect(observed.integrations).toEqual(baseline.integrations);
+  expect(observed.workflows).toEqual(baseline.workflows);
+  expect(runtimeConfigDigest(observed)).toBe(runtimeConfigDigest(target));
 }, 120_000);
 
-test('a new normal config operation adopts only the approved prewriter delta after delivery closes', async () => {
-  const f = deliveryFixture(),
-    baseline = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.oldYaml)),
-    deliveryTarget = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.target)),
-    prewriterTarget = parseRuntimeConfigYaml(f.target),
-    receipt = checkedFixtureInitializationReceipt(
-      f,
-      readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'),
-    ),
-    deliveryOperationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-delivery-operation.v1.json');
+test('a normal profile rebind follows receipt-only adoption and rejects workflow changes', async () => {
+  const f = deliveryFixture();
+  const baseline = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.oldYaml));
+  const target = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.target));
+  const template = parseRuntimeConfigYaml(f.target);
+  const targetYaml = json(target);
+  const deliveryId = 'profile-config-prior-delivery';
+  const deliveryPath = path.join(f.root, '.agent/work', deliveryId, 'runtime-config-delivery-operation.v1.json');
+  const normalPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
   f.put('accepted-baseline.yaml', json(baseline));
-  f.put('agent-runtime.config.v1.yaml', json(deliveryTarget));
-  f.put('.agent/runtime-initialization.v1.json', json({ ...receipt, config_digest: runtimeConfigDigest(baseline) }));
-
-  expect((await runReconcileArtifacts(f.deliveryArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(f.deliveryArgs('apply'))).status).toBe('receipt_rebind_ready');
-  expect((await runReconcileArtifacts(f.deliveryArgs('resume'))).status).toBe('applied');
-  const frozenDeliveryOperation = readFileSync(deliveryOperationPath),
-    frozenDeliveryValue = checkedRecord(
-      parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(frozenDeliveryOperation)),
-      'completed delivery operation',
-    ),
-    normalOperationPath = path.join(f.root, '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json'),
-    normalArgs = (mode: string) => {
-      const args = f.args(mode);
-      const instructionRefIndex = args.indexOf('--instruction-ref');
-      if (instructionRefIndex >= 0)
-        args[instructionRefIndex + 1] =
-          'TEST SETUP: adopt approved prewriter workflow template after prior delivery closure';
-      return args;
-    },
-    beforeRejectedTarget = databaseState(f),
-    authoredBaseline = readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'));
-  expect(frozenDeliveryValue.phase).toBe('applied');
-  expect(frozenDeliveryValue.maintenance_released).toBe(true);
-
-  const unrelatedTarget = withAgentProfileChange(prewriterTarget, 'architect', { reasoning: 'high' });
-  f.put('proposed.yaml', json(unrelatedTarget));
-  await Promise.resolve(
-    expect(runReconcileArtifacts(normalArgs('inspect'))).rejects.toThrow(/approved prewriter workflow template delta/),
+  f.put('agent-runtime.config.v1.yaml', targetYaml);
+  f.put('.agent/runtime-initialization.v1.json', json({ ...f.receipt, config_digest: runtimeConfigDigest(baseline) }));
+  const planned = checkedCliObject(
+    await configureProfile([
+      ...profilePlanArgs(f.root, 'agent-runtime.config.v1.yaml', deliveryId),
+      '--profile-baseline',
+      'accepted-baseline.yaml',
+    ]),
+    'receipt adoption plan',
   );
-  expect(databaseState(f)).toEqual(beforeRejectedTarget);
-  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'))).toEqual(authoredBaseline);
-  expect(readFileSync(deliveryOperationPath)).toEqual(frozenDeliveryOperation);
-  expect(existsSync(normalOperationPath)).toBe(false);
-
-  f.put('proposed.yaml', json(prewriterTarget));
-  expect((await runReconcileArtifacts(normalArgs('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect((await runReconcileArtifacts(normalArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(normalArgs('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(prewriterTarget));
-  expect((await runReconcileArtifacts(normalArgs('resume'))).status).toBe('applied');
-
-  const adopted = loadRuntimeConfig(f.root),
-    completedNormalOperation = checkedRecord(
-      parseFixtureJson(readFileSync(normalOperationPath, 'utf8')),
-      'completed normal operation',
-    );
-  for (const role of ['source-planner', 'security-prewriter']) {
-    const adoptedInstruction = adopted.agents.role_instructions[role],
-      expectedInstruction = prewriterTarget.agents.role_instructions[role],
-      adoptedTeam = adopted.teams['default-development'],
-      expectedTeam = prewriterTarget.teams['default-development'];
-    if (
-      adoptedInstruction === undefined ||
-      expectedInstruction === undefined ||
-      adoptedTeam === undefined ||
-      expectedTeam === undefined
-    )
-      throw Error(`Fixture config is missing role ${role}`);
-    const adoptedRole = adoptedTeam.roles[role],
-      expectedRole = expectedTeam.roles[role];
-    if (adoptedRole === undefined || expectedRole === undefined) throw Error(`Fixture team is missing role ${role}`);
-    expect(adoptedInstruction).toEqual(expectedInstruction);
-    expect(adoptedRole).toBe(expectedRole);
-  }
-  const lifecycleContract = adopted.artifact_contracts['LifecyclePreparationObservation/v1'];
-  if (lifecycleContract === undefined) throw Error('Fixture lifecycle preparation contract is missing');
-  expect(lifecycleContract.required_fields).toEqual([
-    'schema',
-    'record_id',
-    'kind',
-    'work_id',
-    'attempt',
-    'source_revision',
-    'scope_id',
-    'config_digest',
-    'ac_ids',
-    'observed_at',
-    'observer_id',
-    'status',
-    'evidence_refs',
-    'observations',
-    'gaps',
-  ]);
-  const requiredStageIds: readonly [string, string][] = [
-    ['implementation_new', 'develop_change'],
-    ['implementation_change', 'develop_change'],
-    ['bug_fix', 'develop_fix'],
-    ['task_execution', 'develop_task'],
-  ];
-  for (const [workflowId, developerId] of requiredStageIds) {
-    const workflow = requiredWorkflow(adopted, workflowId),
-      expectedWorkflow = requiredWorkflow(prewriterTarget, workflowId),
-      review = workflow.stages.find((stage) => stage.id === 'review_source_prewrite');
-    expect(review).toEqual(expectedWorkflow.stages.find((stage) => stage.id === 'review_source_prewrite'));
-    if (!review) throw Error(`Fixture workflow ${workflowId} has no source review stage`);
-    expect(review.required_after).toEqual(['synthesize_task']);
-    const developerStage = workflow.stages.find((stage) => stage.id === developerId);
-    if (!developerStage) throw Error(`Fixture workflow ${workflowId} has no developer stage`);
-    expect(developerStage.required_after).toEqual(['review_source_prewrite']);
-  }
-  expect(completedNormalOperation.schema).toBe('ConfigRebindOperation/v1');
-  expect(completedNormalOperation.phase).toBe('applied');
-  expect(completedNormalOperation.maintenance_released).toBe(true);
-  const normalOperationPlan = requiredCliObject(completedNormalOperation, 'plan', 'completed normal operation plan'),
-    normalOperationId = requiredCliString(normalOperationPlan, 'operation_id', 'normal operation id'),
-    normalEdge = readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId);
-  expect(canonicalJson(normalEdge.value)).toBe(canonicalJson(completedNormalOperation));
-  expect(normalEdge.receipt.value.config_digest).toBe(runtimeConfigDigest(adopted));
-  const savedNormal = readFileSync(normalOperationPath);
-  for (const patch of [{ maintenance_released: false }, { phase: 'fenced' }, { plan_digest: '0'.repeat(64) }]) {
-    writeFileSync(normalOperationPath, json({ ...completedNormalOperation, ...patch }));
-    expect(() => readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId)).toThrow();
-  }
-  writeFileSync(normalOperationPath, savedNormal);
-  expect(readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId).bytes).toEqual(savedNormal);
-  const forgedPlan = { ...normalOperationPlan, actor: 'forged-controller' };
-  writeFileSync(
-    normalOperationPath,
-    json({ ...completedNormalOperation, plan: forgedPlan, plan_digest: canonicalJsonDigest(forgedPlan) }),
+  expect(planned.status).toBe('planned');
+  const approval = requiredCliString(planned, 'plan_digest', 'receipt adoption approval');
+  const adopted = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval, deliveryId)),
+    'applied receipt adoption',
   );
-  expect(() => readAppliedRuntimeConfigRebind(f.root, adopted, normalOperationId)).toThrow(
-    /typed Host maintenance release/,
+  expect(adopted.status).toBe('applied');
+  const deliveryBytes = readFileSync(deliveryPath);
+  expect(parseFixtureJson(deliveryBytes.toString('utf8'))).toMatchObject({
+    phase: 'applied',
+    maintenance_released: true,
+  });
+  const before = databaseState(f);
+  const receipt = readFileSync(receiptPath);
+
+  for (const incompatible of [template, withAgentProfileChange(template, 'architect', { reasoning: 'high' })]) {
+    f.put('proposed.yaml', json(incompatible));
+    await expectProfilePlanRefusal(f.root, /only executor and reviewer model and reasoning/);
+    expect(databaseState(f)).toEqual(before);
+    expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(targetYaml);
+    expect(readFileSync(receiptPath)).toEqual(receipt);
+    expect(readFileSync(deliveryPath)).toEqual(deliveryBytes);
+  }
+
+  const next = withAgentProfileChange(target, 'executor', { reasoning: 'high' });
+  f.put('proposed.yaml', json(next));
+  const nextApproval = await approveProfilePlan(f.root);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval)),
+    'applied normal profile',
   );
-  writeFileSync(normalOperationPath, savedNormal);
-  expect(readFileSync(deliveryOperationPath)).toEqual(frozenDeliveryOperation);
-  expect(JSON.parse(readFileSync(deliveryOperationPath, 'utf8'))).toEqual(frozenDeliveryValue);
+  expect(applied.status).toBe('applied');
+  expect(parseFixtureJson(readFileSync(normalPath, 'utf8'))).toMatchObject({
+    phase: 'applied',
+    maintenance_released: true,
+  });
+  expect(readFileSync(deliveryPath)).toEqual(deliveryBytes);
+  expect(runtimeConfigDigest(loadRuntimeConfig(f.root))).toBe(runtimeConfigDigest(next));
+  expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
 }, 120_000);
 
 test.each(['source bytes', 'selector appearance'])(
-  'Source rebind preserves its fence after post-authoring %s drift',
+  'profile configure keeps the Source fence after %s drifts',
   async (change) => {
-    const f = fixture({ sourceMode: true });
-    await runReconcileArtifacts(f.args('plan'));
-    await runReconcileArtifacts(f.args('apply'));
-    const held = fence(f);
-    f.put('agent-runtime.config.v1.yaml', f.target);
-    if (change === 'source bytes') f.put(f.bundle + '/bin/run.ts', '// changed Source');
-    else f.put('.agent/active-runtime-selector.v1.json', json({ schema: 'ActiveRuntimeSelector/v1' }));
-    const expectedDenial =
-      change === 'source bytes'
-        ? 'vida runtime-config rebind: Source drift requires the applied same-operation source correction under its original fence'
-        : /differs|differ|rejects an active selector/;
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('resume'))).rejects.toThrow(expectedDenial));
-    expect(fence(f)).toEqual(held);
-    expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-      f.receipt,
-    );
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture({ sourceMode: true });
+      const approval = await approveProfilePlan(f.root);
+      await expectRejection(
+        interruptProfileEffect(f.root, 'apply', approval, 'yaml_published'),
+        /fixture interruption at yaml_published/,
+      );
+      const held = fence(f);
+      expect(held?.status).toBe('held');
+      const before = databaseState(f);
+      if (change === 'source bytes') f.put(f.bundle + '/bin/run.ts', '// changed Source');
+      else f.put('.agent/active-runtime-selector.v1.json', json({ schema: 'ActiveRuntimeSelector/v1' }));
+      const expectedDenial =
+        change === 'source bytes'
+          ? /current runtime bundle differs from the approved profile plan/
+          : /Source configuration rejects an active selector/;
+      await expectRejection(configureProfile(profileEffectArgs(f.root, 'resume', approval)), expectedDenial);
+      expect(fence(f)).toEqual(held);
+      expect(databaseState(f)).toEqual(before);
+      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
+      expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
+        f.receipt,
+      );
+    }, profileIntegrationTimeout);
   },
-  30_000,
+  profileIntegrationTimeout,
 );
 
-test('no-effect abandonment releases its own fence; receipt-applied rollback is always denied', async () => {
+test('ordinary profile recovery rejects rollback and resumes the exact fenced operation', async () => {
   const f = fixture();
-  await runReconcileArtifacts(f.args('plan'));
-  await runReconcileArtifacts(f.args('apply'));
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receipt = readFileSync(receiptPath);
+  const approval = await approveProfilePlan(f.root);
+  await expectRejection(interruptProfileEffect(f.root, 'apply', approval, 'fenced'), 'fixture interruption at fenced');
   const held = fence(f);
-  if (held === null) throw Error('Applied fixture operation did not retain its maintenance fence');
-  expect(held.status).toBe('held');
-  expect(held.binding.operation_id).toBe('fixture-rebind');
-  const result = await runReconcileArtifacts(f.args('restore'));
-  expect(result.status).toBe('abandoned_no_effect');
-  expect(result.rollback_performed).toBe(false);
+  expect(held).toMatchObject({ status: 'held', binding: { operation_id: profileOperation } });
+  const before = databaseState(f);
+  const rollback = () => configureProfile(['restore', ...profileEffectArgs(f.root, 'resume', approval).slice(1)]);
+  await expectRejection(rollback());
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(receiptPath)).toEqual(receipt);
   expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-    f.receipt,
+  const resumed = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
+    'resumed ordinary profile',
   );
-  const released = fence(f);
-  expect(released).toEqual({ ...held, revision: held.revision + 1, status: 'released' });
-  expect((await runReconcileArtifacts(f.args('restore'))).status).toBe('abandoned_no_effect');
-  expect(fence(f)).toEqual(released);
-  const g = fixture();
-  await runReconcileArtifacts(g.args('plan'));
-  await runReconcileArtifacts(g.args('apply'));
-  g.put('agent-runtime.config.v1.yaml', g.target);
-  await runReconcileArtifacts(g.args('resume'));
-  await Promise.resolve(expect(runReconcileArtifacts(g.args('restore'))).rejects.toThrow(/rollback/));
+  expect(resumed.status).toBe('applied');
+  expect(fence(f)).toMatchObject({ status: 'released', binding: held?.binding });
+  const appliedReceipt = readFileSync(receiptPath);
+  const after = databaseState(f);
+  await expectRejection(rollback());
+  expect(readFileSync(receiptPath)).toEqual(appliedReceipt);
+  expect(databaseState(f)).toEqual(after);
 }, 30_000);
 
-test.each(persistedEffectDenialCases)(
-  '%s denies inspect and plan without changing persisted state',
-  async (_name, setup, message) => {
-    const f = fixture();
-    seedState(f, setup);
-    const persisted = databaseState(f);
-    for (const mode of ['inspect', 'plan'])
-      await Promise.resolve(expect(runReconcileArtifacts(f.args(mode))).rejects.toThrow(message));
-    expect(databaseState(f)).toEqual(persisted);
-    expect(existsSync(path.join(f.root, '.agent/work/fixture-rebind'))).toBe(false);
-  },
-);
-
-test('target cannot move operational/path fields or edit YAML before held fence', async () => {
+testProfile('profile configure denies changes to operational fields and YAML edits before its fence', async () => {
   const f = fixture();
-  f.put(
-    'proposed.yaml',
-    f.target.replace(/^config_revision: (\d+)$/m, (_, n) => `config_revision: ${Number(n) + 1}`),
+  const invalidTarget = f.target.replace(/^config_revision: (\d+)$/m, (_, n) => `config_revision: ${Number(n) + 1}`);
+  expect(invalidTarget).not.toBe(f.target);
+  const before = databaseState(f);
+  const receipt = readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'));
+  f.put('proposed.yaml', invalidTarget);
+  await expectRejection(
+    configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
+    /only executor and reviewer model and reasoning/,
   );
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('plan'))).rejects.toThrow(/only requested/));
-  const g = fixture();
-  await runReconcileArtifacts(g.args('plan'));
-  g.put('agent-runtime.config.v1.yaml', g.target);
-  await Promise.resolve(expect(runReconcileArtifacts(g.args('apply'))).rejects.toThrow(/wait for held/));
+  expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+  f.put('proposed.yaml', f.target);
+  const approval = await approveProfilePlan(f.root);
+  f.put('agent-runtime.config.v1.yaml', f.target);
+  await expectRejection(configureProfile(profileEffectArgs(f.root, 'apply', approval)), /wait for held/);
+  expect(fence(f)).toBeNull();
+  expect(databaseState(f)).toEqual(before);
+  expect(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'))).toEqual(receipt);
 });
 
 test.each(['queued ownership', 'work', 'journal', 'governance'])(
-  '%s arriving after preflight aborts acquisition without a new maintenance fence',
+  'profile configure refuses %s arriving before maintenance acquisition',
   async (change) => {
     const f = fixture();
-    await runReconcileArtifacts(f.args('plan'));
+    const approval = await approveProfilePlan(f.root);
     const original: MaintenanceFenceAcquisition = HostStateStore.prototype['acquireMaintenanceFenceWithRecordedToken'];
     let injected: FixtureDatabaseState | undefined;
     HostStateStore.prototype.acquireMaintenanceFenceWithRecordedToken = function (
@@ -1780,14 +1334,14 @@ test.each(['queued ownership', 'work', 'journal', 'governance'])(
       return Reflect.apply(original, this, [binding, token]);
     };
     try {
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(
-          /ownership|global state differs|governance effect pending\/unknown/,
-        ),
+      await expectRejection(
+        configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+        /ownership|global state differs|governance effect pending\/unknown/,
       );
       expect(fence(f)).toBeNull();
       if (injected === undefined) throw Error('Fixture state injection was not recorded');
       expect(databaseState(f)).toEqual(injected);
+      expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
       expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
         f.receipt,
       );
@@ -1795,9 +1349,10 @@ test.each(['queued ownership', 'work', 'journal', 'governance'])(
       HostStateStore.prototype.acquireMaintenanceFenceWithRecordedToken = original;
     }
   },
+  profileIntegrationTimeout,
 );
 
-test('rebind preserves settled governance envelopes and refuses pending effects by outcome', async () => {
+testProfile('profile configure preserves settled governance envelopes', async () => {
   const f = fixture();
   withDatabase(f, (db) => {
     const store = new HostStateStore(db, f.workspace);
@@ -1811,16 +1366,18 @@ test('rebind preserves settled governance envelopes and refuses pending effects 
     store.transitionOperation(operation, 'applied', canonicalJsonDigest('result'));
   });
   const before = databaseState(f);
-  expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const approval = await approveProfilePlan(f.root);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile apply',
+  );
+  expect(applied.status).toBe('applied');
   expect(databaseState(f).agent_host_governance).toEqual(before.agent_host_governance);
 });
 
-test('a foreign maintenance fence acquired after preflight is preserved without conversion or phase effects', async () => {
+testProfile('profile configure preserves a foreign maintenance fence acquired after preflight', async () => {
   const f = fixture();
-  await runReconcileArtifacts(f.args('plan'));
+  const approval = await approveProfilePlan(f.root);
   const original: MaintenanceFenceAcquisition = HostStateStore.prototype['acquireMaintenanceFenceWithRecordedToken'];
   let foreign: ReturnType<MaintenanceFenceAcquisition>['fence'] | undefined, before: FixtureDatabaseState | undefined;
   HostStateStore.prototype.acquireMaintenanceFenceWithRecordedToken = function (
@@ -1840,8 +1397,9 @@ test('a foreign maintenance fence acquired after preflight is preserved without 
     return Reflect.apply(original, this, [binding, token]);
   };
   try {
-    await Promise.resolve(
-      expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(/maintenance\/global state differs/),
+    await expectRejection(
+      configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+      /maintenance\/global state differs/,
     );
     if (foreign === undefined || before === undefined) throw Error('Foreign maintenance fixture was not recorded');
     expect(fence(f)).toEqual(foreign);
@@ -1852,28 +1410,37 @@ test('a foreign maintenance fence acquired after preflight is preserved without 
 });
 
 test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released'])(
-  'interrupted %s resumes one current operation without duplicate receipt effects',
-  async (phase: string) => {
+  'profile configure resumes after %s without duplicate effects',
+  async (phase) => {
     const f = fixture();
-    await runReconcileArtifacts(f.args('plan'));
-    const interrupt = (_phase: string) => {
-      if (_phase === phase) throw Error('injected interruption');
-    };
-    if (['fence_acquired', 'fenced'].includes(phase)) {
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.args('apply'), { onPhase: interrupt })).rejects.toThrow(/injected/),
-      );
-      expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('author_config_required');
-    } else await runReconcileArtifacts(f.args('apply'));
-    f.put('agent-runtime.config.v1.yaml', f.target);
-    if (!['fence_acquired', 'fenced'].includes(phase))
-      await Promise.resolve(
-        expect(runReconcileArtifacts(f.args('resume'), { onPhase: interrupt })).rejects.toThrow(/injected/),
-      );
-    expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+    const before = databaseState(f);
+    const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const receipt = readFileSync(receiptPath);
+    const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
+    const approval = await approveProfilePlan(f.root);
+    await expectRejection(interruptProfileEffect(f.root, 'apply', approval, phase), /fixture interruption at/);
+    const beforeConfigWrite = phase === 'fence_acquired' || phase === 'fenced';
+    expect(readFileSync(configPath, 'utf8')).toBe(beforeConfigWrite ? f.oldYaml : f.target);
+    if (beforeConfigWrite) expect(readFileSync(receiptPath)).toEqual(receipt);
+    expect(fence(f)?.status).toBe(phase === 'released' ? 'released' : 'held');
+    const resume = () => configureProfile(profileEffectArgs(f.root, 'resume', approval));
+    const applied = checkedCliObject(await resume(), 'resumed profile operation');
+    expect(applied.status).toBe('applied');
+    expect(readFileSync(configPath, 'utf8')).toBe(f.target);
+    expect(fence(f)?.status).toBe('released');
+    const after = databaseState(f);
+    expect(after.agent_host_state).toEqual(before.agent_host_state);
+    expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+    expect(after.agent_host_governance).toEqual(before.agent_host_governance);
+    const appliedReceipt = readFileSync(receiptPath);
+    expect(checkedFixtureInitializationReceipt(f, appliedReceipt.toString('utf8')).config_digest).toBe(
+      runtimeConfigDigest(loadRuntimeConfig(f.root)),
+    );
+    expect(await resume()).toEqual(applied);
+    expect(databaseState(f)).toEqual(after);
+    expect(readFileSync(receiptPath)).toEqual(appliedReceipt);
   },
-  // The serial lifecycle wrapper must settle before fixture teardown.
-  0,
+  profileIntegrationTimeout,
 );
 
 test('historical owner inspection preserves the default when context history is omitted and denies an empty export', () =>
@@ -2093,7 +1660,7 @@ test('historical owner release rejects maintenance drift between predicate and w
   expect(databaseState(f)).toEqual(before);
 });
 
-test('known terminal synthesis custody is accepted by read-only config rebind with the original Journal still pending', async () => {
+test('profile planning accepts known terminal synthesis custody with the original Journal still pending', async () => {
   const { f, request, state } = historicalFixture('terminal_synthesis_unaccepted'),
     completedResearch = state.completed.flatMap((wave) => wave.items),
     pendingSynthesisIndex = completedResearch.length;
@@ -2111,11 +1678,12 @@ test('known terminal synthesis custody is accepted by read-only config rebind wi
   const captured = databaseState(f);
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
-  const inspected = await runReconcileArtifacts(f.args('inspect'));
-  expect(inspected.status).toBe('inspect_ready_unauthorized');
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const receiptBefore = readFileSync(receiptPath);
+  await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(captured);
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  expect(planned.status).toBe('planned');
+  expect(readFileSync(receiptPath)).toEqual(receiptBefore);
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
   const journal = parseSessionJournalPayload(
     checkedString(
       requiredElement(captured.agent_host_mastra_session_ledger, 0, 'captured session ledger').payload,
@@ -2155,21 +1723,21 @@ test('terminal synthesis custody survives unrelated ledger progress and subseque
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
   const before = databaseState(f);
-  await runReconcileArtifacts(f.args('plan'));
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const approval = await approveProfilePlan(f.root);
+  const first = checkedCliObject(await configureProfile(profileEffectArgs(f.root, 'apply', approval)), 'first rebind');
+  expect(first.status).toBe('applied');
+  expect(databaseState(f).agent_host_historical_terminal_synthesis_capture).toEqual(
+    before.agent_host_historical_terminal_synthesis_capture,
+  );
   const next = withAgentProfileChange(parseRuntimeConfigYaml(f.target), 'executor', { reasoning: 'high' });
   f.put('proposed.yaml', json(next));
-  const nextArgs = (mode: string) => {
-    const values = f.args(mode);
-    values[values.indexOf('--repair-id') + 1] = 'fixture-terminal-next';
-    return values;
-  };
-  expect((await runReconcileArtifacts(nextArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(nextArgs('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(next));
-  expect((await runReconcileArtifacts(nextArgs('resume'))).status).toBe('applied');
+  const nextOperation = 'profile-config-terminal-next';
+  const nextApproval = await approveProfilePlan(f.root, nextOperation);
+  const second = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval, nextOperation)),
+    'second rebind',
+  );
+  expect(second.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -2579,9 +2147,7 @@ test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid 
     f.put('agent-runtime.config.v1.yaml', f.oldYaml);
     f.put('proposed.yaml', f.target);
     const beforeInspect = databaseState(f);
-    await Promise.resolve(
-      expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/pending\/unknown|custody|denial|UTF-8|digest/i),
-    );
+    await expectProfilePlanRefusal(f.root, /pending\/unknown|custody|denial|UTF-8|digest/i);
     expect(databaseState(f)).toEqual(beforeInspect);
   },
   30000,
@@ -2948,16 +2514,14 @@ test('released readonly bookkeeping UNKNOWN remains frozen through config rebind
 
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
-  const inspected = await runReconcileArtifacts(f.args('inspect'));
-  expect(inspected.status).toBe('inspect_ready_unauthorized');
-  expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(releasedState.agent_host_mastra_session_ledger);
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  expect(planned.status).toBe('planned');
-  expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(releasedState.agent_host_mastra_session_ledger);
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const approval = await approveProfilePlan(f.root);
+  expect(databaseState(f)).toEqual(releasedState);
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'first rebind',
+  );
+  expect(applied.status).toBe('applied');
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
   const after = databaseState(f),
     afterJournal = parseSessionJournalPayload(
       checkedString(
@@ -2982,19 +2546,14 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   await run(args('apply'));
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
-  await runReconcileArtifacts(f.args('plan'));
-  await runReconcileArtifacts(f.args('apply'));
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  await runReconcileArtifacts(f.args('resume'));
+  const approval = await approveProfilePlan(f.root);
+  const first = checkedCliObject(await configureProfile(profileEffectArgs(f.root, 'apply', approval)), 'first rebind');
+  expect(first.status).toBe('applied');
   const before = databaseState(f);
   const target = withAgentProfileChange(parseRuntimeConfigYaml(f.target), 'executor', { reasoning: 'high' });
   f.put('proposed.yaml', json(target));
-  const nextArgs = (mode: string) => {
-    const values = f.args(mode);
-    values[values.indexOf('--repair-id') + 1] = 'fixture-rebind-next';
-    return values;
-  };
-  const priorPath = '.agent/work/fixture-rebind/runtime-config-rebind-operation.v1.json';
+  const nextOperation = 'profile-config-fixture-next';
+  const priorPath = `.agent/work/${profileOperation}/runtime-config-rebind-operation.v1.json`;
   const priorBytes = readFileSync(path.join(f.root, priorPath));
   const unclosed = checkedRecord(
     parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(priorBytes)),
@@ -3003,9 +2562,7 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   unclosed.phase = 'planned';
   unclosed.maintenance_released = false;
   f.put(priorPath, json(unclosed));
-  await Promise.resolve(
-    expect(runReconcileArtifacts(nextArgs('inspect'))).rejects.toThrow(/original configuration is unavailable/),
-  );
+  await expectProfilePlanRefusal(f.root, /original configuration is unavailable/, nextOperation);
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
   const tampered = checkedRecord(
@@ -3022,16 +2579,15 @@ test('released UNKNOWN uses its bound historical config through a second repair 
   tampered.plan = tamperedPlan;
   tampered.plan_digest = canonicalJsonDigest(tamperedPlan);
   f.put(priorPath, json(tampered));
-  await Promise.resolve(
-    expect(runReconcileArtifacts(nextArgs('inspect'))).rejects.toThrow(/historical config bytes differ/),
-  );
+  await expectProfilePlanRefusal(f.root, /historical config bytes differ/, nextOperation);
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
-  expect((await runReconcileArtifacts(nextArgs('inspect'))).status).toBe('inspect_ready_unauthorized');
-  expect((await runReconcileArtifacts(nextArgs('plan'))).status).toBe('planned');
-  expect((await runReconcileArtifacts(nextArgs('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', json(target));
-  expect((await runReconcileArtifacts(nextArgs('resume'))).status).toBe('applied');
+  const nextApproval = await approveProfilePlan(f.root, nextOperation);
+  const second = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', nextApproval, nextOperation)),
+    'second rebind',
+  );
+  expect(second.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -3073,7 +2629,7 @@ test('readonly bookkeeping config rebind rejects a changed retained release oper
     );
   });
   const before = databaseState(f);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/pending\/unknown/));
+  await expectProfilePlanRefusal(f.root, /pending\/unknown/);
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
@@ -3091,9 +2647,17 @@ test('readonly bookkeeping config rebind rejects retained release source revisio
         'fixture ledger',
       ),
       ledger = checkedMutableFixtureLedger(parseFixtureJson(row.payload)),
-      release = ledger.operations.find((operation) => operation.work_id === request.identity.work_id);
+      release = ledger.operations.find(
+        (operation) => operation.kind === 'release' && operation.work_id === request.identity.work_id,
+      );
     if (!release) throw Error('Fixture release operation is missing');
-    release.source_revision = 'fixture:foreign-source-revision';
+    const ticket = ledger.tickets.find((entry) => entry.ticket_id === release.ticket_id);
+    if (!ticket) throw Error('Fixture released ticket is missing');
+    // Keep the ledger internally consistent so planning reaches the original Source binding check.
+    const foreignSourceRevision = 'fixture:foreign-source-revision';
+    release.source_revision = foreignSourceRevision;
+    ticket.source_revision = foreignSourceRevision;
+    expect(validateCoordinationLedgerV1(ledger).ok).toBe(true);
     const payload = json(ledger);
     db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(
       payload,
@@ -3103,7 +2667,7 @@ test('readonly bookkeeping config rebind rejects retained release source revisio
     expect(canonicalJsonDigest(parseFixtureJson(payload))).toBe(canonicalJsonDigest(ledger));
   });
   const before = databaseState(f);
-  await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/pending\/unknown/));
+  await expectProfilePlanRefusal(f.root, /pending\/unknown/);
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
@@ -3412,18 +2976,25 @@ test('readonly bookkeeping proof drift after config plan denies apply without ch
   f.put('release.json', json(inspection.request));
   await run(args('apply'));
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
-  const planned = await runReconcileArtifacts(f.args('plan'));
-  expect(planned.status).toBe('planned');
+  const approval = await approveProfilePlan(f.root);
   const activation = pending.research_activation;
   if (!activation) throw Error('Fixture pending item has no activation');
   const activationPath = activation.plan.history_path,
     activationBytes = readFileSync(path.join(f.root, activationPath), 'utf8');
+  const operationPath = path.join(f.root, '.agent/work', profileOperation, 'runtime-config-rebind-operation.v1.json');
+  const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+  const operationBefore = readFileSync(operationPath);
+  const receiptBefore = readFileSync(receiptPath);
   f.put(activationPath, activationBytes + '{}\n');
   const beforeDeniedApply = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(/pending\/unknown|activation|history/i),
+  await expectRejection(
+    configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    /pending\/unknown|activation|history/i,
   );
   expect(databaseState(f)).toEqual(beforeDeniedApply);
+  expect(readFileSync(operationPath)).toEqual(operationBefore);
+  expect(readFileSync(receiptPath)).toEqual(receiptBefore);
+  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
   expect(readFileSync(path.join(f.root, activationPath), 'utf8')).toBe(activationBytes + '{}\n');
 }, 30000);
 
@@ -4365,12 +3936,13 @@ test('three original readonly unknowns remain unchanged across config rebind wit
   seedReadonlyUnknown(f);
   const before = databaseState(f),
     nativeBefore = readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'));
-  expect((await runReconcileArtifacts(f.args('inspect'))).status).toBe('inspect_ready_unauthorized');
+  const approval = await approveProfilePlan(f.root);
   expect(databaseState(f)).toEqual(before);
-  await runReconcileArtifacts(f.args('plan'));
-  expect((await runReconcileArtifacts(f.args('apply'))).status).toBe('author_config_required');
-  f.put('agent-runtime.config.v1.yaml', f.target);
-  expect((await runReconcileArtifacts(f.args('resume'))).status).toBe('applied');
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'profile rebind',
+  );
+  expect(applied.status).toBe('applied');
   const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
@@ -4401,11 +3973,7 @@ test('readonly unknown denies a genuine owner project integration binding mismat
     );
   });
   const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(
-      'readonly owner project integration binding differs',
-    ),
-  );
+  await expectProfilePlanRefusal(f.root, 'readonly owner project integration binding differs');
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 
@@ -4414,9 +3982,7 @@ for (const [name, mutation] of readonlySnapshotMutations) {
     const f = fixture();
     seedReadonlyUnknown(f, mutation);
     const before = databaseState(f);
-    await Promise.resolve(
-      expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow('issued native outcome is pending/unknown'),
-    );
+    await expectProfilePlanRefusal(f.root, 'issued native outcome is pending/unknown');
     expect(databaseState(f)).toEqual(before);
   }, 30000);
 }
@@ -4426,7 +3992,7 @@ for (const [name, mutation, validateFixture, hostReservation, expectedError] of 
     const f = fixture();
     seedReadonlyUnknown(f, mutation, { validateFixture, hostReservation });
     const before = databaseState(f);
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(expectedError));
+    await expectProfilePlanRefusal(f.root, expectedError);
     expect(databaseState(f)).toEqual(before);
   }, 5000);
 }
@@ -4435,9 +4001,7 @@ test('readonly unknown denies original configured source writer despite lease-nu
   const f = fixture();
   seedReadonlyUnknown(f, null, { writer: true });
   const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow('capability is not cooperative readonly'),
-  );
+  await expectProfilePlanRefusal(f.root, 'capability is not cooperative readonly');
   expect(databaseState(f)).toEqual(before);
 }, 30000);
 

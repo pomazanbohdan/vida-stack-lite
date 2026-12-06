@@ -291,6 +291,7 @@ function attachObservedImplementationPolicyPreparation(input: {
   };
   const host = input.hostState.readHostStateSnapshot(identity);
   const work = host.work;
+  const hostMismatch = 'prewriter attachment Host owner, phase, risk or configuration differs';
   requireCurrent(
     work &&
       host.ledger &&
@@ -302,10 +303,14 @@ function attachObservedImplementationPolicyPreparation(input: {
       work.execution.run_id === journal.state.run_id &&
       work.lifecycle.phase === 'PLAN' &&
       work.lease !== null &&
-      work.lifecycle.assurance.correction_count === 0 &&
-      work.binding.config_digest === runtimeConfigDigest(loadRuntimeConfig(input.repositoryRoot)) &&
+      work.lifecycle.assurance.correction_count === 0,
+    hostMismatch,
+  );
+  const config = loadRuntimeConfig(input.repositoryRoot);
+  requireCurrent(
+    work.binding.config_digest === runtimeConfigDigest(config) &&
       work.lifecycle.config_binding.config_digest === work.binding.config_digest,
-    'prewriter attachment Host owner, phase, risk or configuration differs',
+    hostMismatch,
   );
   requireCurrent(
     journal.state.workspace_id === work.workspace_id &&
@@ -341,7 +346,6 @@ function attachObservedImplementationPolicyPreparation(input: {
     'prewriter attachment scope or owning thread differs from Host',
   );
 
-  const config = loadRuntimeConfig(input.repositoryRoot);
   const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
   requireCurrent(projectId !== null, 'prewriter attachment requires one admitted project');
   const admitted = readAdmittedSessionExecutionContext(input.repositoryRoot, input.hostState, projectId, input.workId);
@@ -804,7 +808,7 @@ export function attachObservedSourcePreparation(input: {
   readonly attempt: number;
   readonly journal: MastraSessionLedgerSnapshot;
   readonly observation: SessionBridgeObservation;
-}): HostStateSnapshot {
+}): HostStateSnapshot | null {
   requireCurrent(
     input !== null &&
       typeof input === 'object' &&
@@ -824,6 +828,10 @@ export function attachObservedSourcePreparation(input: {
       HostStateStore.isHostStateStore(input.hostState),
     'prewriter attachment input is invalid',
   );
+  const workspace = input.hostState.readWorkspaceSnapshot();
+  const ownerRows = workspace.work.filter((entry) => entry.work?.binding.lifecycle_work_id === input.workId);
+  if (ownerRows.length === 0) return null;
+  requireCurrent(ownerRows.length === 1, 'prewriter attachment requires one current Host Work');
   const journal = input.journal;
   requireCurrent(
     journal?.state?.schema === 'MastraSessionLedger/v1' &&
@@ -841,9 +849,6 @@ export function attachObservedSourcePreparation(input: {
       suppliedObservation.output_digest === canonicalJsonDigest(suppliedObservation.summary),
     'prewriter attachment requires an accepted complete observation',
   );
-  const workspace = input.hostState.readWorkspaceSnapshot();
-  const ownerRows = workspace.work.filter((entry) => entry.work?.binding.lifecycle_work_id === input.workId);
-  requireCurrent(ownerRows.length === 1, 'prewriter attachment requires one current Host Work');
   const owner = ownerRows[0]!.work!;
   const identity: WorkIdentity = {
     repository_id: owner.binding.repository_id,
@@ -853,6 +858,7 @@ export function attachObservedSourcePreparation(input: {
   };
   let host = input.hostState.readHostStateSnapshot(identity);
   let work = host.work;
+  const hostMismatch = 'prewriter attachment Host owner, phase or configuration differs';
   requireCurrent(
     work &&
       host.ledger &&
@@ -863,10 +869,14 @@ export function attachObservedSourcePreparation(input: {
       work.execution.status === 'active' &&
       work.execution.run_id === journal.state.run_id &&
       work.lease !== null &&
-      work.lifecycle.assurance.correction_count === 0 &&
-      work.binding.config_digest === runtimeConfigDigest(loadRuntimeConfig(input.repositoryRoot)) &&
+      work.lifecycle.assurance.correction_count === 0,
+    hostMismatch,
+  );
+  const config = loadRuntimeConfig(input.repositoryRoot);
+  requireCurrent(
+    work.binding.config_digest === runtimeConfigDigest(config) &&
       work.lifecycle.config_binding.config_digest === work.binding.config_digest,
-    'prewriter attachment Host owner, phase or configuration differs',
+    hostMismatch,
   );
   requireCurrent(
     journal.state.workspace_id === work.workspace_id &&
@@ -874,7 +884,6 @@ export function attachObservedSourcePreparation(input: {
       journal.state.run_id === work.execution.run_id,
     'prewriter attachment journal differs from current Host execution',
   );
-  const config = loadRuntimeConfig(input.repositoryRoot);
   const route = configuredSourcePrewriter(config, work.binding.team_id, work.binding.workflow_id);
   requireCurrent(route !== null, 'current workflow lacks the configured read-only source planner/security prewriter');
   const journalItems = [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items];

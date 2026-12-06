@@ -1,4 +1,4 @@
-import { expect, setSystemTime, test } from 'bun:test';
+import { expect, setSystemTime, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
@@ -612,7 +612,13 @@ for (const passing of [true, false]) {
         work: subject.identity.work_id,
         passing,
       });
-      inspectTerminalOwnerWork(input, requestDigest);
+      const standaloneHostRead = spyOn(store, 'readHostStateSnapshot');
+      try {
+        inspectTerminalOwnerWork(input, requestDigest);
+        expect(standaloneHostRead).not.toHaveBeenCalled();
+      } finally {
+        standaloneHostRead.mockRestore();
+      }
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(before);
       suspendTerminalOwnerWork(input, requestDigest);
       const after = store.readWorkSessionSnapshot(subject.identity, 1);

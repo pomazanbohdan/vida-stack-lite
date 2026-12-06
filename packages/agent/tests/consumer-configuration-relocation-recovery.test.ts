@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { captureConsumerConfiguration, captureConsumerConfigurationForRecovery } from '../bin/init-configuration.ts';
-import { initializeProjectFromBundle } from '../bin/init-core.ts';
+import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import {
   freezeConsumerRelocation,
   validateConsumerConfigurationOperation,
@@ -18,8 +17,6 @@ const encoded = (bytes: Uint8Array) => ({
   base64: Buffer.from(bytes).toString('base64'),
   sha256: createHash('sha256').update(bytes).digest('hex'),
 });
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
 test('read-only recovery admits only the original object and qualified directory snapshots', async () => {
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-recovery-')));
@@ -28,8 +25,8 @@ test('read-only recovery admits only the original object and qualified directory
     await mkdir(path.join(root, 'old/nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
     const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
-    await initializeProjectFromBundle(initial, packageRoot);
-    await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
+    writeLegacyConfigurationFixture(initial);
+    await mkdir(path.join(root, '.agent'));
     await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
     const request = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
     const original = captureConsumerConfiguration(request);
@@ -75,7 +72,7 @@ test('read-only recovery admits only the original object and qualified directory
           progress: 'complete',
           relocation: { ...relocation, policy: { ...relocation.policy, state: 'completed' } },
         }),
-      ).rejects.toThrow(/precedes relocation/),
+      ).rejects.toThrow('Relocation policy precedes file completion'),
     );
     await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), original.before[2]!);
     await writeFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), original.before[3]!);

@@ -49,8 +49,7 @@ import {
 import { loadProjectSetContext } from '../config/project-context.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './final-assurance.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
-import { readRuntimeInitializationAuthority } from '../runtime-initialization.js';
-import { PROJECT_INITIALIZATION_PATH, RUNTIME_INITIALIZATION_PATH } from '../config/project-paths.js';
+import { captureRuntimeInitializationAuthority } from '../runtime-initialization.js';
 import {
   advanceSessionWorkflowHandoffFromConfig,
   prepareSessionWorkflowHandoffFromConfig,
@@ -713,11 +712,7 @@ function taskSourceMutationPolicyResolver(
 /** Bind exact selected source and initialization receipt before entering Host admission. */
 export function configuredHostPreOpenValidator(repositoryRoot: string, config: AgentRuntimeConfig): () => undefined {
   const binding = capturedRuntimeConfigurationBinding(config);
-  const authority = readRuntimeInitializationAuthority(repositoryRoot, config);
-  const access = requireSafeRepositoryAccess(repositoryRoot);
-  const receiptPath =
-    authority.format === 'RuntimeInitialization/v1' ? RUNTIME_INITIALIZATION_PATH : PROJECT_INITIALIZATION_PATH;
-  const receiptBytes = access.readBytes(receiptPath, 'runtime initialization receipt');
+  const { authority, bytes: receiptBytes } = captureRuntimeInitializationAuthority(repositoryRoot, config);
   requireState(
     authority.binding.repository_id === config.repository.repository_id &&
       authority.binding.workspace_id === deriveWorkspaceId(config.repository.repository_id, repositoryRoot) &&
@@ -734,9 +729,7 @@ export function configuredHostPreOpenValidator(repositoryRoot: string, config: A
       'runtime configuration source changed before Host open',
     );
     requireState(
-      canonicalJsonDigest(readRuntimeInitializationAuthority(repositoryRoot, current)) ===
-        canonicalJsonDigest(authority) &&
-        access.readBytes(receiptPath, 'runtime initialization receipt').equals(receiptBytes),
+      captureRuntimeInitializationAuthority(repositoryRoot, current).bytes.equals(receiptBytes),
       'runtime initialization receipt changed before Host open',
     );
     return undefined;
@@ -2302,22 +2295,23 @@ export class MastraSessionLedger {
     workId: string,
     attempt: number,
     observation: SessionBridgeObservation,
-  ): MastraSessionLedgerSnapshot | null {
+  ): { readonly snapshot: MastraSessionLedgerSnapshot; readonly item: MastraLedgerItem } | null {
     const current = this.#read(workId, attempt);
-    const recorded =
-      current &&
-      [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
-        (item) => item.request.action_id === observation.action_id && item.observation !== null,
-      );
-    if (!recorded)
-      return current && this.hostState.findArchivedReportedObservation(workId, attempt, observation) ? current : null;
+    if (!current) return null;
+    const recorded = [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
+      (item) => item.request.action_id === observation.action_id && item.observation !== null,
+    );
+    if (!recorded) {
+      const item = this.hostState.findArchivedReportedObservation(workId, attempt, observation);
+      return item ? { snapshot: current, item } : null;
+    }
     requireState(
       recorded.issue_id === observation.issue_id &&
         canonicalJsonDigest(recorded.observation) === canonicalJsonDigest(observation),
       'Mastra session observation retry differs from recorded terminal observation',
     );
-    this.#attachObservedPrewriterPreparation(workId, attempt, current!, observation);
-    return current!;
+    this.#attachObservedPrewriterPreparation(workId, attempt, current, observation);
+    return { snapshot: current, item: recorded };
   }
 
   #attachObservedPrewriterPreparation(
@@ -2331,17 +2325,6 @@ export class MastraSessionLedger {
       (item) => item.request.action_id === observation.action_id,
     );
     if (matches.length !== 1 || matches[0]!.request.stage_id !== 'review_source_prewrite') return;
-    const owners = this.hostState
-      .readWorkspaceSnapshot()
-      .work.filter((entry) => entry.work?.binding.lifecycle_work_id === workId);
-    if (owners.length === 0) return;
-    const item = matches[0]!;
-    requireState(
-      item.issue_id === observation.issue_id &&
-        item.observation !== null &&
-        canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
-      'prewriter preparation must follow the exact accepted journal observation',
-    );
     attachObservedSourcePreparation({
       repositoryRoot: this.#repositoryRoot,
       hostState: this.hostState,

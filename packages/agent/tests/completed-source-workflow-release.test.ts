@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { run } from '../bin/run.ts';
@@ -269,11 +269,14 @@ test('expired successful Source ownership releases exactly once without acceptin
     )?.expires_at;
     if (!expiry) throw new Error('Fixture lease expiry missing');
     const now = Date.now;
+    const standaloneHostRead = spyOn(store, 'readHostStateSnapshot');
     Date.now = () => Date.parse(expiry) + 1;
     try {
       expect(() => suspendLocalWork(input)).toThrow(/expired/);
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(before);
+      standaloneHostRead.mockClear();
       const result = suspendCompletedSourceWorkflowWork(input);
+      expect(standaloneHostRead).not.toHaveBeenCalled();
       expect(result.work?.lease).toBeNull();
       expect(result.work?.execution.status).toBe('suspended');
       expect(result.work?.lifecycle.phase).toBe(before.host.work?.lifecycle.phase);
@@ -287,6 +290,7 @@ test('expired successful Source ownership releases exactly once without acceptin
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(released);
     } finally {
       Date.now = now;
+      standaloneHostRead.mockRestore();
     }
   });
 });
@@ -515,9 +519,11 @@ test('expired declined-delivery owner releases through continuation without acce
     if (!expiry) throw new Error('Fixture lease expiry missing');
     expect(before.journal?.state.source_scope?.digest).not.toBe(before.host.work?.binding.work_source_revision);
     const now = Date.now;
+    const standaloneHostRead = spyOn(store, 'readHostStateSnapshot');
     Date.now = () => Date.parse(expiry) + 1;
     try {
       const result = suspendLocalWork(input);
+      expect(standaloneHostRead).not.toHaveBeenCalled();
       expect(result.work?.lease).toBeNull();
       expect(result.work?.execution.status).toBe('suspended');
       expect(result.work?.lifecycle.phase).toBe(before.host.work?.lifecycle.phase);
@@ -529,6 +535,7 @@ test('expired declined-delivery owner releases through continuation without acce
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(released);
     } finally {
       Date.now = now;
+      standaloneHostRead.mockRestore();
     }
   });
 });
@@ -553,6 +560,42 @@ test('live declined-delivery lease still suspends through ordinary continuation'
       expect(suspendLocalWork(input)).toEqual(result);
     } finally {
       Date.now = now;
+    }
+  });
+});
+
+test('declined-delivery release refuses a journal revision advanced before commit', () => {
+  const subject = declinedDeliveryFixture();
+  withDatabase(subject.f, (database) => {
+    const store = new HostStateStore(database, subject.f.workspace),
+      input = deliveryInput(subject, store),
+      before = store.readWorkSessionSnapshot(subject.identity, 1);
+    const expiry = before.host.ledger?.tickets.find(
+      (ticket) => ticket.ticket_id === before.host.work?.lease?.ticket_id,
+    )?.expires_at;
+    if (!expiry || !before.journal) throw new Error('Fixture owner or journal missing');
+    const apply = store.compareAndSwapHostState.bind(store);
+    const commit = spyOn(store, 'compareAndSwapHostState').mockImplementationOnce((change) => {
+      database
+        .query(
+          'UPDATE agent_host_mastra_session_ledger SET revision=revision+1 WHERE workspace_id=? AND work_id=? AND attempt=1',
+        )
+        .run(subject.f.workspace, subject.identity.work_id);
+      return apply(change);
+    });
+    const now = Date.now;
+    Date.now = () => Date.parse(expiry) + 1;
+    try {
+      expect(() => suspendLocalWork(input)).toThrow('session journal CAS changed');
+      const after = store.readWorkSessionSnapshot(subject.identity, 1);
+      expect(after.host).toEqual(before.host);
+      expect(after.journal).toEqual({
+        ...before.journal,
+        version: { ...before.journal.version, revision: before.journal.version.revision + 1 },
+      });
+    } finally {
+      Date.now = now;
+      commit.mockRestore();
     }
   });
 });

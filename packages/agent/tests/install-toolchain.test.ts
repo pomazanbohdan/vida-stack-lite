@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'bun:test';
 import { install } from '../bin/install.ts';
 import { readPin } from '../bin/bun.ts';
+import agentPackage from '../package.json' with { type: 'json' };
 
 const temporaryRoots = new Set<string>();
 afterEach(() => {
@@ -20,7 +32,14 @@ function fixture(): { root: string; pin: string } {
   writeFileSync(path.join(root, '.bun-version'), `${pin}\n`);
   writeFileSync(
     path.join(root, 'package.json'),
-    JSON.stringify({ packageManager: `bun@${pin}`, engines: { bun: pin }, dependencies: {} }),
+    JSON.stringify({
+      name: 'vida-agent',
+      version: '0.0.0',
+      bin: agentPackage.bin,
+      packageManager: `bun@${pin}`,
+      engines: { bun: pin },
+      dependencies: {},
+    }),
   );
   writeFileSync(path.join(root, 'bun.lock'), '{}\n');
   writeFileSync(path.join(root, 'bunfig.toml'), '');
@@ -42,6 +61,43 @@ test('default Bun installer check qualifies the absolute pinned host without Nod
   assert.equal(result.dependencies, 'not_checked');
   assert.equal(result.bun_executable, process.execPath);
   assert.equal(path.isAbsolute(String(result.bun_executable)), true);
+});
+
+test('embedded public install --check stays in the running dispatcher', () => {
+  const { root, pin } = fixture();
+  const entrypoint = fileURLToPath(new URL('../bin/vida-agent.ts', import.meta.url));
+  const executable = realpathSync.native(process.execPath);
+  const cwd = path.join(root, 'foreign-cwd');
+  mkdirSync(cwd);
+  writeFileSync(path.join(root, 'bin/install.ts'), 'throw new Error("unexpected forwarded installation check");\n');
+  for (const command of ['install', 'vida-agent-install']) {
+    const child = spawnSync(executable, ['--no-env-file', '--no-install', entrypoint, command, '--check'], {
+      cwd,
+      env: {
+        ...process.env,
+        BUN_BE_BUN: '1',
+        VIDA_STANDALONE_ROOT: path.resolve(root),
+        VIDA_STANDALONE_EXECUTABLE: executable,
+      },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5_000,
+    });
+    if (child.error || child.signal || child.status === null) {
+      temporaryRoots.delete(root);
+      console.error('Retained embedded installation check fixture: ' + root);
+    }
+    assert.equal(child.error, undefined);
+    assert.equal(child.signal, null);
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), {
+      status: 'prerequisites_valid',
+      bun_pin: pin,
+      runtime: 'embedded',
+      initialization: 'not_requested',
+    });
+    assert.deepEqual(readdirSync(cwd), []);
+  }
 });
 
 test('default Bun installer resolves a declared local dependency with its pinned executable and no Node PATH', () => {

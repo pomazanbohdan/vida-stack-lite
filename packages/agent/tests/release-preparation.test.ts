@@ -4,8 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spyOn, test } from 'bun:test';
+import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import {
   type CommittedReleaseRecipe,
+  prepareCommittedSourceSuccessor,
   publishCommittedReleasePreparation,
   publishReleasePreparation,
   readCommittedReleaseRecipe,
@@ -801,7 +803,7 @@ test('committed publication binds the recipe without touching the canonical mani
   }
 });
 
-test('unissued committed successor resumes only while the superseded receipt is exact', async () => {
+test('unissued committed successor resumes only while the intent and superseded receipt are exact', async () => {
   const root = ownedRoot();
   try {
     const published = makePrepared('published-predecessor', '0.1.2');
@@ -844,7 +846,35 @@ test('unissued committed successor resumes only while the superseded receipt is 
     assert.equal(existsSync(path.join(root, operationJournalPath(revised))), false);
 
     writeBytes(root, receiptPath, receipt);
-    assert.deepEqual(resumeReleasePreparation(root), revised);
+    const changedIntent = Buffer.concat([intentBytes, Buffer.from(' ')]);
+    const originalRead = releaseArtifacts.readReleaseBytes;
+    let changed = false;
+    const intentRead = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+      const bytes = originalRead(...args);
+      if (!changed && args[0] === root && args[1] === intentPath) {
+        changed = true;
+        writeBytes(root, intentPath, changedIntent);
+      }
+      return bytes;
+    });
+    try {
+      await assert.rejects(
+        () => prepareCommittedSourceSuccessor(root, original.operation_id, newRecipe.commit),
+        /preparation successor intent changed before replay/,
+      );
+    } finally {
+      intentRead.mockRestore();
+    }
+    assert.ok(changed);
+    assert.deepEqual(readFileSync(path.join(root, intentPath)), changedIntent);
+    assert.deepEqual(readFileSync(path.join(root, pendingPath)), originalPointer);
+    assert.deepEqual(readFileSync(path.join(root, revisedRecipePath)), alreadyWritten);
+    assert.equal(existsSync(path.join(root, operationJournalPath(revised))), false);
+    assert.equal(existsSync(path.join(root, `.tmp/releases/${revised.operation_id}`)), false);
+
+    writeBytes(root, intentPath, intentBytes);
+    assert.deepEqual(await prepareCommittedSourceSuccessor(root, original.operation_id, newRecipe.commit), revised);
+    assert.deepEqual(await prepareCommittedSourceSuccessor(root, original.operation_id, newRecipe.commit), revised);
     assert.deepEqual(readCommittedReleaseRecipe(root, revised), newRecipe);
     assert.deepEqual(readFileSync(path.join(root, receiptPath)), receipt);
     assert.deepEqual(readFileSync(path.join(root, operationJournalPath(original))), originalPointer);

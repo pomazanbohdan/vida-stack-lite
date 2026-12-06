@@ -1,4 +1,4 @@
-import { cliCommandContracts } from './cli-command-contracts.ts';
+import { initUsage, parseInitArguments, type InitOptions } from './cli-command-contracts.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeProjectFromBundle } from './init-core.ts';
@@ -14,16 +14,6 @@ import {
 import type { SetupPromptPort } from './init-prompt.ts';
 
 type InitializationRequest = Parameters<typeof initializeProjectFromBundle>[0];
-type InitOption = (typeof cliCommandContracts.init.options)[number];
-type InitScalarOption = Extract<InitOption, { arity: 1 }>['name'];
-interface InitOptions {
-  projects: string[];
-  reconcileExisting?: boolean;
-  '--project-root'?: string;
-  '--repository'?: string;
-  '--product-model'?: string;
-  '--input'?: string;
-}
 interface InitIo {
   log(message: string): unknown;
   error(message: unknown): unknown;
@@ -41,44 +31,6 @@ export async function initializeProject(
   return initializeProjectFromBundle(request, bundleRoot);
 }
 
-const usage = `Usage: ${cliCommandContracts.init.syntax}`;
-const initScalarOptions: ReadonlySet<string> = new Set(
-  cliCommandContracts.init.options.filter((option) => option.arity === 1).map((option) => option.name),
-);
-const initRepeatableOptions: ReadonlySet<string> = new Set(
-  cliCommandContracts.init.options
-    .filter((option: { name: string; repeatable?: boolean }) => option.repeatable)
-    .map((option) => option.name),
-);
-const initHelpOption = cliCommandContracts.init.options.find((option) => option.arity === 0)?.name;
-
-function isValidInitOption(key: string, value: string, values: InitOptions): key is InitScalarOption {
-  const duplicate = !initRepeatableOptions.has(key) && Object.hasOwn(values, key);
-  return initScalarOptions.has(key) && !!value && !duplicate;
-}
-
-function recordOption(values: InitOptions, key: InitScalarOption, value: string): void {
-  if (key === '--project') values.projects.push(value);
-  else values[key] = value;
-}
-
-function parseInitArguments(args: string[]): InitOptions {
-  const values: InitOptions = { projects: [] };
-  for (let index = 0; index < args.length;) {
-    const key = args[index];
-    if (key === initHelpOption) {
-      if (values.reconcileExisting) throw new Error(usage);
-      values.reconcileExisting = true;
-      index += 1;
-      continue;
-    }
-    const pair = initOptionPair(args, index, values);
-    recordOption(values, pair.key, pair.value);
-    index += 2;
-  }
-  return values;
-}
-
 function legacyInitializationRequest(values: InitOptions): InitializationRequest {
   const projectRoot = requiredInitOption(values['--project-root']);
   const repository = requiredInitOption(values['--repository']);
@@ -91,16 +43,8 @@ function legacyInitializationRequest(values: InitOptions): InitializationRequest
   };
 }
 
-function initOptionPair(args: string[], index: number, values: InitOptions): { key: InitScalarOption; value: string } {
-  const key = args[index];
-  const value = args[index + 1];
-  if (typeof key !== 'string' || typeof value !== 'string' || !isValidInitOption(key, value, values))
-    throw new Error(usage);
-  return { key, value };
-}
-
 function requiredInitOption(value: unknown): string {
-  if (typeof value !== 'string') throw new Error(usage);
+  if (typeof value !== 'string') throw new Error(initUsage);
   return value;
 }
 
@@ -143,8 +87,9 @@ function setupFile(values: InitOptions): string | undefined {
 
 async function runBunCli({ args, io, exit, initialize, setupPort }: RunBunCliOptions): Promise<void> {
   try {
-    const values = parseInitArguments(args),
-      file = setupFile(values);
+    const values = parseInitArguments(args);
+    if (!values) throw new Error(initUsage);
+    const file = setupFile(values);
     if (values['--repository'] !== undefined || values.projects.length) {
       if (file !== undefined)
         throw new SetupInputError(

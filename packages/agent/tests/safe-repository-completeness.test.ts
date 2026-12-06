@@ -9,6 +9,7 @@ import {
   writeFileSync,
   unlinkSync,
   readFileSync,
+  statSync,
   symlinkSync,
   linkSync,
   renameSync,
@@ -20,6 +21,8 @@ import path from 'node:path';
 import { FsSafeError } from '@openclaw/fs-safe/errors';
 import { __setFsSafeTestHooksForTest } from '@openclaw/fs-safe/test-hooks';
 import * as realFsSafeAdvanced from '@openclaw/fs-safe/advanced';
+import * as realFsSafeFileLock from '@openclaw/fs-safe/file-lock';
+import type { FileLockAcquireOptions } from '@openclaw/fs-safe/file-lock';
 
 type NativePathArgs = [sourceRootFd: number, sourceRelPath: string, targetRootFd: number, targetRelPath: string];
 type NativeBinding = {
@@ -84,8 +87,10 @@ if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISO
 const roots: string[] = [];
 const require = createRequire(import.meta.url);
 const packageReadGate: { denied: boolean } = { denied: false };
+let lockFault: { target: string; afterAcquisition?: () => () => void; afterRelease?: () => never } | undefined;
 const realOpenRootFileSync = realFsSafeAdvanced.openRootFileSync;
-if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISOLATED === '1')
+const realWithFileLock = realFsSafeFileLock.withFileLock;
+if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISOLATED === '1') {
   void mock.module('@openclaw/fs-safe/advanced', () => {
     return {
       ...realFsSafeAdvanced,
@@ -95,6 +100,27 @@ if (process.platform === 'win32' && process.env.SAFE_REPOSITORY_COMPLETENESS_ISO
       },
     };
   });
+  void mock.module('@openclaw/fs-safe/file-lock', () => ({
+    ...realFsSafeFileLock,
+    withFileLock: async <T, Payload extends Record<string, unknown>>(
+      target: string,
+      options: FileLockAcquireOptions<Payload>,
+      run: () => Promise<T>,
+    ): Promise<T> => {
+      const fault = lockFault?.target === target ? lockFault : undefined;
+      const value = await realWithFileLock(target, options, async () => {
+        const restore = fault?.afterAcquisition?.();
+        try {
+          return await run();
+        } finally {
+          restore?.();
+        }
+      });
+      fault?.afterRelease?.();
+      return value;
+    },
+  }));
+}
 const { detectSafeRepositoryAccess, requireSafeRepositoryAccess, safeRepositoryProviderAvailable } =
   await import('../src/config/safe-repository-access.ts');
 const safeRepositorySuite =
@@ -108,6 +134,7 @@ function root(): string {
 
 afterEach(() => {
   packageReadGate.denied = false;
+  lockFault = undefined;
   __setFsSafeTestHooksForTest(undefined);
   while (roots.length) {
     const ownedRoot = roots.pop();
@@ -187,72 +214,84 @@ safeRepositorySuite('safe repository access completeness', () => {
     },
   );
 
-  test.each(['lock', 'replace'] as const)('Windows cached %s denies attestation drift during await', async (mode) => {
-    if (process.platform !== 'win32') return;
-    const repositoryRoot = root(),
-      access = requireSafeRepositoryAccess(repositoryRoot);
-    await access.prepareExclusiveCreation();
-    writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
-    let calls = 0;
-    const pending =
-      mode === 'lock'
-        ? access.withExclusiveLockAsync('resource', 'owned lock', async () => ++calls)
-        : access.replaceAtomicAsync(
+  test.each(['create', 'lock', 'replace'] as const)(
+    'Windows cached %s denies attestation drift during await',
+    async (mode) => {
+      if (process.platform !== 'win32') return;
+      const repositoryRoot = root(),
+        access = requireSafeRepositoryAccess(repositoryRoot);
+      await access.prepareExclusiveCreation();
+      writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
+      let calls = 0;
+      const pending = {
+        create: () => access.writeExclusiveAtomicAsync('created.txt', 'after', 'owned create'),
+        lock: () => access.withExclusiveLockAsync('resource', 'owned lock', async () => ++calls),
+        replace: () =>
+          access.replaceAtomicAsync(
             'payload.txt',
             createHash('sha256').update('before').digest('hex'),
             'after',
             'owned CAS',
-          );
-    queueMicrotask(() => {
-      packageReadGate.denied = true;
-    });
-    try {
-      await Promise.resolve(
-        expect(pending).rejects.toThrow(/fs-safe package (?:file is unsafe|attestation root boundary rejected)/),
-      );
-      expect(calls).toBe(0);
-      expect(readFileSync(path.join(repositoryRoot, 'payload.txt'), 'utf8')).toBe('before');
-      expect(existsSync(path.join(repositoryRoot, 'resource.lock'))).toBe(false);
-      expect(existsSync(path.join(repositoryRoot, 'payload.txt.cas.lock.lock'))).toBe(false);
-    } finally {
-      packageReadGate.denied = false;
-    }
-  });
+          ),
+      }[mode]();
+      queueMicrotask(() => {
+        packageReadGate.denied = true;
+      });
+      try {
+        await Promise.resolve(
+          expect(pending).rejects.toThrow(/fs-safe package (?:file is unsafe|attestation root boundary rejected)/),
+        );
+        expect(calls).toBe(0);
+        expect(readFileSync(path.join(repositoryRoot, 'payload.txt'), 'utf8')).toBe('before');
+        expect(existsSync(path.join(repositoryRoot, 'created.txt'))).toBe(false);
+        expect(existsSync(path.join(repositoryRoot, 'resource.lock'))).toBe(false);
+        expect(existsSync(path.join(repositoryRoot, 'payload.txt.cas.lock.lock'))).toBe(false);
+      } finally {
+        packageReadGate.denied = false;
+      }
+    },
+  );
 
-  test.each(['lock', 'replace'] as const)('Windows cached %s denies root replacement during await', async (mode) => {
-    if (process.platform !== 'win32') return;
-    const fixture = root(),
-      repositoryRoot = path.join(fixture, 'root'),
-      moved = path.join(fixture, 'moved');
-    mkdirSync(repositoryRoot);
-    writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
-    const access = requireSafeRepositoryAccess(repositoryRoot);
-    await access.prepareExclusiveCreation();
-    let calls = 0;
-    const pending =
-      mode === 'lock'
-        ? access.withExclusiveLockAsync('resource', 'owned root-race lock', async () => ++calls)
-        : access.replaceAtomicAsync(
+  test.each(['create', 'lock', 'replace'] as const)(
+    'Windows cached %s denies root replacement during await',
+    async (mode) => {
+      if (process.platform !== 'win32') return;
+      const fixture = root(),
+        repositoryRoot = path.join(fixture, 'root'),
+        moved = path.join(fixture, 'moved');
+      mkdirSync(repositoryRoot);
+      writeFileSync(path.join(repositoryRoot, 'payload.txt'), 'before');
+      const access = requireSafeRepositoryAccess(repositoryRoot);
+      await access.prepareExclusiveCreation();
+      let calls = 0;
+      const pending = {
+        create: () => access.writeExclusiveAtomicAsync('created.txt', 'after', 'owned root-race create'),
+        lock: () => access.withExclusiveLockAsync('resource', 'owned root-race lock', async () => ++calls),
+        replace: () =>
+          access.replaceAtomicAsync(
             'payload.txt',
             createHash('sha256').update('before').digest('hex'),
             'after',
             'owned root-race CAS',
-          );
-    queueMicrotask(() => {
-      expect(path.dirname(path.resolve(repositoryRoot))).toBe(fixture);
-      expect(path.dirname(path.resolve(moved))).toBe(fixture);
-      renameSync(repositoryRoot, moved);
-      mkdirSync(repositoryRoot);
-    });
-    await Promise.resolve(expect(pending).rejects.toThrow(/root.*(changed|identity)/));
-    expect(calls).toBe(0);
-    expect(readFileSync(path.join(moved, 'payload.txt'), 'utf8')).toBe('before');
-    for (const location of [repositoryRoot, moved]) {
-      expect(existsSync(path.join(location, 'resource.lock'))).toBe(false);
-      expect(existsSync(path.join(location, 'payload.txt.cas.lock.lock'))).toBe(false);
-    }
-    expect(existsSync(path.join(repositoryRoot, 'payload.txt'))).toBe(false);
-  });
+          ),
+      }[mode]();
+      queueMicrotask(() => {
+        expect(path.dirname(path.resolve(repositoryRoot))).toBe(fixture);
+        expect(path.dirname(path.resolve(moved))).toBe(fixture);
+        renameSync(repositoryRoot, moved);
+        mkdirSync(repositoryRoot);
+      });
+      await Promise.resolve(expect(pending).rejects.toThrow(/root.*(changed|identity)/));
+      expect(calls).toBe(0);
+      expect(readFileSync(path.join(moved, 'payload.txt'), 'utf8')).toBe('before');
+      for (const location of [repositoryRoot, moved]) {
+        expect(existsSync(path.join(location, 'created.txt'))).toBe(false);
+        expect(existsSync(path.join(location, 'resource.lock'))).toBe(false);
+        expect(existsSync(path.join(location, 'payload.txt.cas.lock.lock'))).toBe(false);
+      }
+      expect(existsSync(path.join(repositoryRoot, 'payload.txt'))).toBe(false);
+    },
+  );
 
   test.each(['deleted', 'identity'] as const)(
     'Windows missing %s lock is contention before callback entry',
@@ -351,23 +390,23 @@ safeRepositorySuite('safe repository access completeness', () => {
       if (process.platform !== 'win32') return;
       const repositoryRoot = root(),
         access = requireSafeRepositoryAccess(repositoryRoot);
-      const sidecar = path.join(repositoryRoot, 'resource.lock');
+      const target = path.join(repositoryRoot, 'resource');
       const failure = disappearanceError(repositoryRoot, 'deleted');
-      let calls = 0,
-        releasing = false;
-      __setFsSafeTestHooksForTest({
-        afterOpen: (file) => {
-          if (!releasing || path.resolve(file) !== sidecar) return;
-          unlinkSync(sidecar);
-          throw failure;
-        },
-      });
+      let calls = 0;
+      if (stage === 'release') {
+        lockFault = {
+          target,
+          afterRelease: () => {
+            expect(existsSync(target + '.lock')).toBe(false);
+            throw failure;
+          },
+        };
+      }
       await Promise.resolve(
         expect(
           access.withExclusiveLockAsync('resource', 'fixture', async () => {
             calls++;
             if (stage === 'callback') throw failure;
-            releasing = true;
             return 'effect occurred';
           }),
         ).rejects.toBe(failure),
@@ -444,23 +483,27 @@ safeRepositorySuite('safe repository access completeness', () => {
     writeFileSync(path.join(repositoryRoot, 'fault.txt'), 'before');
     const nativeModule: unknown = require(path.resolve('node_modules/@openclaw/fs-safe/dist/native.js'));
     const binding = nativeModuleBinding(nativeModule);
-    if (!binding) return;
+    if (!binding) throw new Error('Native binding is unavailable');
     const original = binding.renameReplace;
-    binding.renameReplace = (...args: NativePathArgs) => {
-      original(...args);
-      throw new Error('injected post-rename fault');
+    lockFault = {
+      target: path.join(repositoryRoot, 'fault.txt.cas.lock'),
+      afterAcquisition: () => {
+        binding.renameReplace = (...args: NativePathArgs) => {
+          original(...args);
+          throw new Error('injected post-rename fault');
+        };
+        return () => {
+          binding.renameReplace = original;
+        };
+      },
     };
-    try {
-      const expected = createHash('sha256').update('before').digest('hex');
-      await Promise.resolve(
-        expect(access.replaceAtomicAsync('fault.txt', expected, 'after', 'fault file')).rejects.toThrow(
-          /outcome unknown.*retry prohibited/,
-        ),
-      );
-      expect(access.readText('fault.txt', 'fault file')).toBe('after');
-    } finally {
-      binding.renameReplace = original;
-    }
+    const expected = createHash('sha256').update('before').digest('hex');
+    await Promise.resolve(
+      expect(access.replaceAtomicAsync('fault.txt', expected, 'after', 'fault file')).rejects.toThrow(
+        /outcome unknown.*retry prohibited.*injected post-rename fault/,
+      ),
+    );
+    expect(access.readText('fault.txt', 'fault file')).toBe('after');
   });
 
   test('Windows replacement rejects a hardlinked target without changing either name', async () => {
@@ -483,58 +526,75 @@ safeRepositorySuite('safe repository access completeness', () => {
     expect(readFileSync(path.join(repositoryRoot, 'alias.txt'), 'utf8')).toBe('before');
   });
 
-  test.each(['target', 'staging', 'result'] as const)(
-    'Windows replacement detects same-byte %s substitution',
-    async (surface) => {
-      if (process.platform !== 'win32') return;
-      const repositoryRoot = root(),
-        access = requireSafeRepositoryAccess(repositoryRoot);
-      const target = path.join(repositoryRoot, 'race.txt');
-      writeFileSync(target, 'before');
-      const nativeModule: unknown = require(path.resolve('node_modules/@openclaw/fs-safe/dist/native.js'));
-      const binding = nativeModuleBinding(nativeModule);
-      if (!binding) throw new Error('Native binding is unavailable');
-      const originalOpen = binding.openBeneath,
-        originalRename = binding.renameReplace;
-      let stageOpens = 0,
-        replaced = false;
-      const substitute = (file: string): void => {
+  test.each([
+    ['target', 'identity'],
+    ['staging', 'identity'],
+    ['result', 'identity'],
+    ['staging', 'content'],
+    ['result', 'content'],
+  ] as const)('Windows replacement rejects %s %s drift', async (surface, fault) => {
+    if (process.platform !== 'win32') return;
+    const repositoryRoot = root(),
+      access = requireSafeRepositoryAccess(repositoryRoot);
+    const target = path.join(repositoryRoot, 'race.txt');
+    writeFileSync(target, 'before');
+    const nativeModule: unknown = require(path.resolve('node_modules/@openclaw/fs-safe/dist/native.js'));
+    const binding = nativeModuleBinding(nativeModule);
+    if (!binding) throw new Error('Native binding is unavailable');
+    const originalOpen = binding.openBeneath,
+      originalRename = binding.renameReplace;
+    let stageOpens = 0,
+      injected = false;
+    const changeFile = (file: string): void => {
+      if (fault === 'identity') {
         const bytes = readFileSync(file);
         renameSync(file, file + '.retained');
         writeFileSync(file, bytes);
-        replaced = true;
-      };
-      binding.openBeneath = (rootFd, relPath, flags) => {
-        if (/^\.race\.txt\.[^.]+\.native\.tmp$/.test(relPath)) {
-          stageOpens++;
-          if (surface === 'target' && stageOpens === 1) substitute(target);
-          if (surface === 'staging' && stageOpens === 2) substitute(path.join(repositoryRoot, relPath));
-        }
-        return originalOpen(rootFd, relPath, flags);
-      };
-      binding.renameReplace = (...args: NativePathArgs) => {
-        originalRename(...args);
-        if (surface === 'result') substitute(target);
-      };
-      try {
-        await Promise.resolve(
-          expect(
-            access.replaceAtomicAsync(
-              'race.txt',
-              createHash('sha256').update('before').digest('hex'),
-              'after',
-              'identity race',
-            ),
-          ).rejects.toThrow(surface === 'result' ? /outcome unknown.*retry prohibited/ : /identity or content changed/),
-        );
-        expect(replaced).toBe(true);
-        expect(readFileSync(target, 'utf8')).toBe(surface === 'result' ? 'after' : 'before');
-      } finally {
-        binding.openBeneath = originalOpen;
-        binding.renameReplace = originalRename;
+      } else {
+        const before = statSync(file, { bigint: true });
+        writeFileSync(file, 'drift');
+        const after = statSync(file, { bigint: true });
+        expect([after.dev, after.ino, after.size]).toEqual([before.dev, before.ino, before.size]);
       }
-    },
-  );
+      injected = true;
+    };
+    lockFault = {
+      target: target + '.cas.lock',
+      afterAcquisition: () => {
+        binding.openBeneath = (rootFd, relPath, flags) => {
+          if (/^\.race\.txt\.[^.]+\.native\.tmp$/.test(relPath)) {
+            stageOpens++;
+            if (surface === 'target' && stageOpens === 1) changeFile(target);
+            if (surface === 'staging' && stageOpens === 2) changeFile(path.join(repositoryRoot, relPath));
+          }
+          return originalOpen(rootFd, relPath, flags);
+        };
+        binding.renameReplace = (...args: NativePathArgs) => {
+          originalRename(...args);
+          if (surface === 'result') changeFile(target);
+        };
+        return () => {
+          binding.openBeneath = originalOpen;
+          binding.renameReplace = originalRename;
+        };
+      },
+    };
+    await Promise.resolve(
+      expect(
+        access.replaceAtomicAsync(
+          'race.txt',
+          createHash('sha256').update('before').digest('hex'),
+          'after',
+          'identity race',
+        ),
+      ).rejects.toThrow(
+        surface === 'result' ? /outcome unknown.*replacement verification failed/ : /identity or content changed/,
+      ),
+    );
+    expect(injected).toBe(true);
+    const expected = fault === 'identity' ? 'after' : 'drift';
+    expect(readFileSync(target, 'utf8')).toBe(surface === 'result' ? expected : 'before');
+  });
 
   test('provider preserves safe reads and rejects unsafe paths', async () => {
     const repositoryRoot = root();

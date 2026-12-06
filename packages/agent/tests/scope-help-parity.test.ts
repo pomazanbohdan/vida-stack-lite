@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import manifest from '../package.json' with { type: 'json' };
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { inspectScope, main as scopeMain } from '../bin/scope.ts';
@@ -190,20 +191,22 @@ test('callable scope preserves non-Error dependency refusals without changing pr
   }
 });
 
-test('public CLI resolves each validated embedded context and rejects unsafe package data', async () => {
-  const packageRoot = path.resolve(import.meta.dirname, '..');
-  const dataRoot = mkdtempSync(path.join(realpathSync(tmpdir()), 'public-cli-data-'));
+type EmbeddedCliInvocation = (
+  args: readonly string[],
+  root?: string,
+) => Promise<{ stdout: string; stderr: string; exitCode: NodeJS.Process['exitCode'] }>;
+
+async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCliInvocation) => Promise<void>) {
+  const parent = realpathSync(tmpdir());
+  const dataRoot = realpathSync(mkdtempSync(path.join(parent, 'public-cli-data-')));
   const variables = ['BUN_BE_BUN', 'VIDA_STANDALONE_ROOT', 'VIDA_STANDALONE_EXECUTABLE'] as const;
   const before = variables.map((key) => process.env[key]);
   const output: string[] = [];
   const errors: string[] = [];
-  let completed = false;
   try {
     writeFileSync(path.join(dataRoot, '.bun-version'), manifest.engines.bun + '\n');
     writeFileSync(path.join(dataRoot, 'package.json'), JSON.stringify(manifest));
-    mkdirSync(path.join(dataRoot, 'instructions/directory.md'), { recursive: true });
-    writeFileSync(path.join(dataRoot, 'outside.md'), 'regular external instruction target');
-    symlinkSync(path.join(dataRoot, 'outside.md'), path.join(dataRoot, 'instructions/linked.md'), 'file');
+    mkdirSync(path.join(dataRoot, 'instructions'));
     const stdout = spyOn(process.stdout, 'write');
     try {
       stdout.mockImplementation((chunk) => {
@@ -218,48 +221,73 @@ test('public CLI resolves each validated embedded context and rejects unsafe pac
         });
         process.env.BUN_BE_BUN = '1';
         process.env.VIDA_STANDALONE_EXECUTABLE = process.execPath;
-        process.env.VIDA_STANDALONE_ROOT = packageRoot;
-        await publicCliMain({ args: ['--help'], exit: {} });
-        expect(JSON.parse(output.join(''))).toEqual(cliMetadataResult(['--help'], manifest));
-        const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
-        await publicCliMain({ args: ['scope', '--project-root', 'relative'], exit });
-        expect(exit.exitCode).toBe(1);
-        process.env.VIDA_STANDALONE_ROOT = dataRoot;
-        output.length = 0;
-        await publicCliMain({ args: ['--help'], exit: {} });
-        expect(JSON.parse(output.join(''))).toEqual(cliMetadataResult(['--help'], manifest));
-        for (const name of ['directory', 'linked']) {
+        await check(dataRoot, async (args, root = dataRoot) => {
           output.length = 0;
           errors.length = 0;
-          const rejected: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
-          await publicCliMain({ args: ['instructions', '--path', name], exit: rejected });
-          expect(rejected.exitCode).toBe(1);
-          expect(output).toEqual([]);
-          expect(JSON.parse(errors.join(''))).toMatchObject({
-            status: 'blocked',
-            message: 'instruction must be a package-owned regular file',
-          });
-        }
-        for (const bin of [null, [], 'invalid-bin']) {
-          writeFileSync(path.join(dataRoot, 'package.json'), JSON.stringify({ ...manifest, bin }));
-          expect(() => publicCliMain({ args: ['--help'], exit: {} })).toThrow('CLI package manifest is invalid');
-        }
+          process.env.VIDA_STANDALONE_ROOT = root;
+          const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
+          await publicCliMain({ args, exit });
+          return { stdout: output.join(''), stderr: errors.join(''), exitCode: exit.exitCode };
+        });
       } finally {
         stderr.mockRestore();
       }
     } finally {
       stdout.mockRestore();
     }
-    completed = true;
+  } catch (error) {
+    console.error('Retained failed embedded CLI data fixture at ' + dataRoot);
+    throw error;
   } finally {
     for (const [index, key] of variables.entries()) {
       const value = before[index];
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    if (completed) rmSync(dataRoot, { recursive: true, force: true });
-    else console.error('Retained failed embedded CLI data fixture at ' + dataRoot);
   }
+  const resolved = realpathSync(dataRoot);
+  if (resolved !== dataRoot || path.dirname(resolved) !== parent)
+    throw new Error('Embedded CLI fixture root changed at ' + dataRoot);
+  rmSync(dataRoot, { recursive: true, force: true });
+}
+
+test('public CLI resolves each validated embedded context and rejects unsafe package data', async () => {
+  await withEmbeddedCliData(async (dataRoot, invoke) => {
+    const packageRoot = path.resolve(import.meta.dirname, '..');
+    const help = cliMetadataResult(['--help'], manifest);
+    expect(JSON.parse((await invoke(['--help'], packageRoot)).stdout)).toEqual(help);
+    expect((await invoke(['scope', '--project-root', 'relative'], packageRoot)).exitCode).toBe(1);
+    expect(JSON.parse((await invoke(['--help'])).stdout)).toEqual(help);
+
+    mkdirSync(path.join(dataRoot, 'instructions/directory.md'));
+    const rejected = await invoke(['instructions', '--path', 'directory']);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stdout).toBe('');
+    expect(JSON.parse(rejected.stderr)).toMatchObject({
+      status: 'blocked',
+      message: 'instruction must be a package-owned regular file',
+    });
+
+    for (const bin of [null, [], 'invalid-bin']) {
+      writeFileSync(path.join(dataRoot, 'package.json'), JSON.stringify({ ...manifest, bin }));
+      await expectRejection(invoke(['--help']), 'CLI package manifest is invalid');
+    }
+  });
+});
+
+test('public CLI refuses an instruction reached through a real file symlink', async () => {
+  await withEmbeddedCliData(async (dataRoot, invoke) => {
+    const target = path.join(dataRoot, 'outside.md');
+    writeFileSync(target, 'regular external instruction target');
+    symlinkSync(target, path.join(dataRoot, 'instructions/linked.md'), 'file');
+    const rejected = await invoke(['instructions', '--path', 'linked']);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stdout).toBe('');
+    expect(JSON.parse(rejected.stderr)).toMatchObject({
+      status: 'blocked',
+      message: 'instruction must be a package-owned regular file',
+    });
+  });
 });
 
 test('public CLI forwarding normalizes absolute roots and preserves native refusal and adapter errors', async () => {
@@ -332,39 +360,50 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
 
 test('materialized CLI import still dispatches instructions when its module is not the direct entry', () => {
   const root = path.resolve(import.meta.dirname, '..');
-  const child = spawnSync(
-    process.execPath,
-    [
-      '--no-env-file',
-      '--no-install',
-      '--config=' + path.join(root, 'bunfig.toml'),
-      '-e',
-      'process.argv=[process.execPath,"private-import-control","instructions","--path","development-lifecycle"]; await import(' +
-        JSON.stringify(pathToFileURL(path.join(root, 'bin/vida-agent.ts')).href) +
-        ');',
-    ],
-    {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000,
-      env: {
-        ...process.env,
-        BUN_BE_BUN: '1',
-        VIDA_STANDALONE_ROOT: root,
-        VIDA_STANDALONE_EXECUTABLE: process.execPath,
-      },
-    },
-  );
+  const entry = pathToFileURL(path.join(root, 'bin/vida-agent.ts')).href;
+  const source = [
+    "import * as fs from 'node:fs'; import { spyOn } from 'bun:test';",
+    'const nativeRead = fs.readFileSync; let manifests = 0; let pins = 0;',
+    'const read = spyOn(fs, "readFileSync").mockImplementation((...args) => {',
+    'if (args[0] === ' + JSON.stringify(path.join(root, 'package.json')) + ') manifests++;',
+    'if (args[0] === ' + JSON.stringify(path.join(root, '.bun-version')) + ') pins++;',
+    'return nativeRead(...args);',
+    '});',
+    'process.argv = [process.execPath, "private-import-control", "instructions", "--path", "development-lifecycle"];',
+    'try { await import(' + JSON.stringify(entry) + '); } finally { read.mockRestore(); }',
+    'if (manifests !== 1 || pins !== 1) throw new Error("Unexpected metadata reads: " + JSON.stringify({ manifests, pins }));',
+  ].join('\n');
+  const invoke = (env: NodeJS.ProcessEnv) =>
+    spawnSync(
+      process.execPath,
+      ['--no-env-file', '--no-install', '--config=' + path.join(root, 'bunfig.toml'), '-e', source],
+      { encoding: 'utf8', windowsHide: true, timeout: 4000, env },
+    );
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    BUN_BE_BUN: '1',
+    VIDA_STANDALONE_ROOT: root,
+    VIDA_STANDALONE_EXECUTABLE: process.execPath,
+  };
+  const child = invoke(env);
   expect(child.error).toBeUndefined();
   expect(child.signal).toBeNull();
-  expect(child.status).toBe(0);
   expect(child.stderr).toBe('');
+  expect(child.status).toBe(0);
   expect(JSON.parse(child.stdout)).toEqual({
     schema: 'VidaAgentInstruction/v1',
     package: manifest.name,
     version: manifest.version,
     path: path.join(root, 'instructions/development-lifecycle.md'),
   });
+
+  delete env.VIDA_STANDALONE_EXECUTABLE;
+  const refused = invoke(env);
+  expect(refused.error).toBeUndefined();
+  expect(refused.signal).toBeNull();
+  expect(refused.status).toBe(1);
+  expect(refused.stdout).toBe('');
+  expect(refused.stderr).toContain('Embedded runtime markers do not match');
 });
 
 test('malformed scope argv reports actual public help syntax before configuration access', async () => {
@@ -533,6 +572,27 @@ test('public help rejects surplus selectors instead of silently accepting them',
     expect(() => cliMetadataResult(['reconcile-artifacts', '--help', protoName, 'inspect', 'basis'], manifest)).toThrow(
       'reconcile-artifacts help accepts no surplus selectors',
     );
+  }
+});
+
+test('clean-init help selects only the arguments its mode accepts', () => {
+  const selection = ['--project-root', '--repository', '--project'];
+  const approval = ['--operation-id', '--approve-plan'];
+  const recovery = ['--project-root', ...approval, '--pending-sha256'];
+  const options = {
+    plan: [...selection, '--executor-model'],
+    inspect: ['--project-root'],
+    apply: [...selection, ...approval, '--executor-model'],
+    resume: recovery,
+    retire: recovery,
+  };
+  const helpDetails = z.object({ options: z.array(z.object({ name: z.string() })), example: z.string() });
+  for (const [mode, names] of Object.entries(options)) {
+    const help = cliMetadataResult(['clean-init', '--help', mode], manifest);
+    expect(help).toMatchObject({ status: 'help', command: 'clean-init', mode });
+    const details = helpDetails.parse(help);
+    expect(details.options.map(({ name }) => name)).toEqual(names);
+    expect(details.example).toStartWith(`vida-agent clean-init ${mode} `);
   }
 });
 

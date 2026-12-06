@@ -1,4 +1,6 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { nextReleasePatch, type NativePairRetirement } from '../../packages/agent/bin/release-preparation.ts';
 import type { CIDeliveryRequest } from './release-ci-evidence.ts';
 import { validateCIDeliveryRequest } from './release-ci-evidence.ts';
 
@@ -33,6 +35,11 @@ export interface PublicationReadAPI {
   download(assetId: number): Promise<Buffer>;
 }
 
+export interface NativePairFenceReadAPI {
+  json: PublicationReadAPI['json'];
+  page(suffix: string): Promise<{ value: unknown; hasNext: boolean }>;
+}
+
 type Release = {
   id: number;
   tag_name: string;
@@ -48,6 +55,7 @@ const sha64 = /^[a-f0-9]{64}$/;
 const safeOperation = /^[a-z0-9][a-z0-9-]{0,95}$/;
 const safeFile = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const maxAssetBytes = 256 * 1024 * 1024;
+const draftListingRetryDelaysMs = [1_000, 3_000, 8_000, 16_000, 32_000];
 type PublicationFailureReason =
   | 'release_list_invalid'
   | 'release_list_ambiguous'
@@ -268,6 +276,147 @@ async function findListedRelease(api: PublicationReadAPI, tag: string): Promise<
   return match;
 }
 
+const deliveryWorkflowId = 374583166;
+const deliveryWorkflowPath = '.github/workflows/agent-native-delivery.yml';
+const censusPageSize = 100;
+const censusPageLimit = 100;
+
+async function assertNativePairDispatchDisabled(api: NativePairFenceReadAPI): Promise<void> {
+  const workflow = record(await api.json('GET', `/actions/workflows/${deliveryWorkflowId}`));
+  if (
+    workflow.id !== deliveryWorkflowId ||
+    workflow.path !== deliveryWorkflowPath ||
+    workflow.state !== 'disabled_manually'
+  )
+    fail('native delivery workflow must be manually disabled');
+  const [legacy, admission] = await Promise.all([
+    api.json('GET', '/actions/variables/VIDA_NATIVE_CI_ENABLED'),
+    api.json('GET', '/actions/variables/VIDA_NATIVE_CI_ADMISSION', undefined, true),
+  ]);
+  const flag = record(legacy);
+  if (flag.name !== 'VIDA_NATIVE_CI_ENABLED' || flag.value !== 'false') fail('legacy native delivery must be disabled');
+  if (admission !== null) fail('native delivery dispatch admission must be cleared');
+}
+
+async function countClosedNativeDeliveryRuns(api: NativePairFenceReadAPI): Promise<number> {
+  const ids = new Set<number>();
+  let expected: number | undefined;
+  for (let page = 1; page <= censusPageLimit; page++) {
+    const suffix = `/actions/workflows/${deliveryWorkflowId}/runs?per_page=${censusPageSize}&page=${page}`;
+    const response = await api.page(suffix);
+    const { total_count: total, workflow_runs: runs } = record(response.value);
+    if (
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      total > censusPageSize * censusPageLimit ||
+      (expected !== undefined && total !== expected) ||
+      !Array.isArray(runs) ||
+      runs.length !== Math.min(censusPageSize, total - ids.size)
+    )
+      fail('native delivery run census is incomplete');
+    expected = total;
+    for (const item of runs) {
+      const run = record(item);
+      const id = numberField(run.id, 'workflow run id');
+      if (
+        ids.has(id) ||
+        run.workflow_id !== deliveryWorkflowId ||
+        typeof run.head_sha !== 'string' ||
+        !sha40.test(run.head_sha)
+      )
+        fail('native delivery run census differs');
+      if (run.status !== 'completed') fail('native delivery has unfinished runs');
+      ids.add(id);
+    }
+    if (response.hasNext !== ids.size < expected) fail('native delivery run pagination differs');
+    if (!response.hasNext) return ids.size;
+  }
+  return fail('native delivery run census exceeds its bound');
+}
+
+async function countReleasesWithoutTags(api: NativePairFenceReadAPI, tags: readonly string[]): Promise<number> {
+  const ids = new Set<number>();
+  for (let page = 1; page <= censusPageLimit; page++) {
+    const response = await api.page(`/releases?per_page=${censusPageSize}&page=${page}`);
+    if (!Array.isArray(response.value) || response.value.length > censusPageSize) fail('release census invalid');
+    for (const item of response.value) {
+      const release = record(item);
+      const id = numberField(release.id, 'release id');
+      if (ids.has(id) || typeof release.tag_name !== 'string' || typeof release.draft !== 'boolean')
+        fail('release census differs');
+      if (tags.includes(release.tag_name)) fail('native pair retirement tag has a GitHub release or draft');
+      ids.add(id);
+    }
+    if (!response.hasNext) return ids.size;
+    if (response.value.length !== censusPageSize) fail('release census is incomplete');
+  }
+  return fail('release census exceeds its bound');
+}
+
+async function assertRetiredTagProtected(api: NativePairFenceReadAPI, tag: string, rulesetId: number): Promise<void> {
+  const rule = record(await api.json('GET', `/rulesets/${rulesetId}`));
+  const selector = record(record(rule.conditions).ref_name);
+  if (
+    rule.id !== rulesetId ||
+    rule.source_type !== 'Repository' ||
+    rule.source !== 'pomazanbohdan/vida-stack-lite' ||
+    rule.target !== 'tag' ||
+    rule.enforcement !== 'active' ||
+    !Array.isArray(rule.bypass_actors) ||
+    rule.bypass_actors.length !== 0 ||
+    !Array.isArray(selector.include) ||
+    selector.include.length !== 1 ||
+    selector.include[0] !== `refs/tags/${tag}` ||
+    !Array.isArray(selector.exclude) ||
+    selector.exclude.length !== 0 ||
+    !Array.isArray(rule.rules) ||
+    !rule.rules.some((entry: unknown) => isRecord(entry) && entry.type === 'creation')
+  )
+    fail('retired tag must have an active creation restriction without bypass');
+}
+
+/** Check current publication exclusion while preserving the predecessor's historical outcome. */
+export async function observeNativePairReplacementFence(
+  api: NativePairFenceReadAPI,
+  retirement: NativePairRetirement,
+  successorVersion: string,
+): Promise<{ workflow_id: number; run_count: number; release_count: number }> {
+  const { operation_id, version, pair_digest, ruleset_id } = retirement;
+  const next = nextReleasePatch(version);
+  if (
+    !safeOperation.test(operation_id) ||
+    !sha64.test(pair_digest) ||
+    !next ||
+    successorVersion !== next ||
+    !Number.isSafeInteger(ruleset_id) ||
+    ruleset_id < 1
+  )
+    fail('native pair retirement requires the next patch version and exact tag ruleset');
+  const repository = record(await api.json('GET', ''));
+  if (
+    repository.id !== 1340911900 ||
+    repository.full_name !== 'pomazanbohdan/vida-stack-lite' ||
+    repository.default_branch !== 'main' ||
+    record(repository.permissions).push !== true
+  )
+    fail('native delivery repository or draft visibility differs');
+  await assertNativePairDispatchDisabled(api);
+  const oldTag = `v${version}`;
+  const newTag = `v${successorVersion}`;
+  await assertRetiredTagProtected(api, oldTag, ruleset_id);
+  const [oldRef, newRef, runs, releases] = await Promise.all([
+    api.json('GET', `/git/ref/tags/${oldTag}`, undefined, true),
+    api.json('GET', `/git/ref/tags/${newTag}`, undefined, true),
+    countClosedNativeDeliveryRuns(api),
+    countReleasesWithoutTags(api, [oldTag, newTag]),
+  ]);
+  if (oldRef !== null || newRef !== null) fail('native pair retirement tag exists on GitHub');
+  await assertNativePairDispatchDisabled(api);
+  await assertRetiredTagProtected(api, oldTag, ruleset_id);
+  return { workflow_id: deliveryWorkflowId, run_count: runs, release_count: releases };
+}
+
 function assertRelease(release: Release, id: PublicationIdentity, body: string, draft: boolean): void {
   if (
     release.tag_name !== `v${id.version}` ||
@@ -291,6 +440,64 @@ async function verifyAssetBytes(
     fail(`asset ${expected.file} bytes differ`);
 }
 
+const publicationTagPrefix = 'VIDA-CI-PUBLICATION/v1\n';
+
+async function readOwnedPublicationTag(
+  api: Pick<PublicationReadAPI, 'json'>,
+  expected: Pick<PublicationIdentity, 'operation_id' | 'version'>,
+) {
+  validateIdentity({
+    ...expected,
+    source_commit: '0'.repeat(40),
+    source_binding: '0'.repeat(64),
+  });
+  const ref = record(await api.json('GET', `/git/ref/tags/v${expected.version}`));
+  const object = record(ref.object);
+  if (ref.ref !== `refs/tags/v${expected.version}` || object.type !== 'tag') fail('release tag must be annotated');
+  const tagSha = stringField(object.sha, 'tag object sha');
+  if (!sha40.test(tagSha)) fail('tag object sha invalid');
+  const tag = record(await api.json('GET', `/git/tags/${tagSha}`));
+  const message = stringField(tag.message, 'tag message');
+  if (!message.startsWith(publicationTagPrefix)) fail('existing tag is not owned by this publisher');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(message.slice(publicationTagPrefix.length));
+  } catch {
+    return fail('existing tag claim JSON invalid');
+  }
+  const rawClaim = record(parsed);
+  const identity: PublicationIdentity = {
+    operation_id: expected.operation_id,
+    version: expected.version,
+    source_commit: stringField(record(tag.object).sha, 'tag source'),
+    source_binding: stringField(rawClaim.source_binding, 'claim source binding'),
+  };
+  validateIdentity(identity);
+  const claim = validateClaim(parsed, identity);
+  if (message !== publicationTagPrefix + releaseJSON(claim)) fail('tag claim is not canonical');
+  parseTag(tag, identity.version, identity.source_commit, message);
+  return { identity, claim, message, tagSha };
+}
+
+/** Identify the Source of an already verified publication from its exact retained claim. */
+export async function observeRetirementBaselineSource(
+  api: Pick<PublicationReadAPI, 'json'>,
+  witness: Record<string, unknown>,
+): Promise<string> {
+  const { claim, tagSha } = await readOwnedPublicationTag(api, {
+    version: stringField(witness.version, 'published baseline version'),
+    operation_id: stringField(witness.operation_id, 'published baseline operation'),
+  });
+  if (
+    tagSha !== witness.tag_sha ||
+    releaseDigest(releaseJSON(claim)) !== witness.claim_digest ||
+    releaseDigest(releaseJSON(claim.assets)) !== witness.assets_digest ||
+    claim.source_binding !== witness.historical_source_binding
+  )
+    fail('published baseline tag or claim differs from retained evidence');
+  return claim.source_commit;
+}
+
 /** Read-only publication evidence. This alone does not authorize a successor. */
 export async function observePublishedRelease(args: {
   api: PublicationReadAPI;
@@ -306,38 +513,10 @@ export async function observePublishedRelease(args: {
   releaseId: number;
 }> {
   const { api } = args;
-  validateIdentity({
+  const { identity, claim, message, tagSha } = await readOwnedPublicationTag(api, {
     operation_id: args.operation_id,
     version: args.version,
-    source_commit: '0'.repeat(40),
-    source_binding: '0'.repeat(64),
   });
-  const ref = record(await api.json('GET', `/git/ref/tags/v${args.version}`));
-  const object = record(ref.object);
-  if (ref.ref !== `refs/tags/v${args.version}` || object.type !== 'tag') fail('release tag must be annotated');
-  const tagSha = stringField(object.sha, 'tag object sha');
-  if (!sha40.test(tagSha)) fail('tag object sha invalid');
-  const tag = record(await api.json('GET', `/git/tags/${tagSha}`));
-  const message = stringField(tag.message, 'tag message');
-  const prefix = 'VIDA-CI-PUBLICATION/v1\n';
-  if (!message.startsWith(prefix)) fail('existing tag is not owned by this publisher');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(message.slice(prefix.length));
-  } catch {
-    return fail('existing tag claim JSON invalid');
-  }
-  const rawClaim = record(parsed);
-  const identity: PublicationIdentity = {
-    operation_id: args.operation_id,
-    version: args.version,
-    source_commit: stringField(record(tag.object).sha, 'tag source'),
-    source_binding: stringField(rawClaim.source_binding, 'claim source binding'),
-  };
-  validateIdentity(identity);
-  const claim = validateClaim(parsed, identity);
-  if (message !== prefix + releaseJSON(claim)) fail('tag claim is not canonical');
-  parseTag(tag, identity.version, identity.source_commit, message);
   for (const producer of claim.producers) {
     const request = args.requests.get(producer.request.request_id);
     if (!request) fail('stored producer request missing');
@@ -358,7 +537,7 @@ export async function observePublishedRelease(args: {
   ].sort();
   if (!sameJSON(claim.assets.map((asset) => asset.file).sort(), names)) fail('publication asset inventory differs');
   const claim_sha256 = releaseDigest(releaseJSON(claim));
-  const body = `${prefix}${claim_sha256}\n`;
+  const body = `${publicationTagPrefix}${claim_sha256}\n`;
   const releaseTag = `v${identity.version}`;
   const release = await findListedRelease(api, releaseTag);
   if (!release) fail('published release missing or ambiguous', 'release_readback_mismatch');
@@ -428,6 +607,7 @@ export async function publishGitHubRelease(args: {
   api: PublicationAPI;
   identity: PublicationIdentity;
   tagger_date: string;
+  waitForDraftListing?: (delayMs: number) => Promise<void>;
   formAssets: (existing: PublicationClaim | null) => Promise<{
     producers: PublicationProducer[];
     assets: PublicationAsset[];
@@ -522,6 +702,11 @@ export async function publishGitHubRelease(args: {
       if (exact.id !== created.id) fail('created draft id differs', 'created_draft_id_mismatch');
       assertRelease(exact, identity, body, true);
       release = await findListedRelease(api, tag);
+      for (const delayMs of draftListingRetryDelaysMs) {
+        if (release !== null) break;
+        await (args.waitForDraftListing ?? sleep)(delayMs);
+        release = await findListedRelease(api, tag);
+      }
     }
     if (!release) fail('created draft missing from release list', 'created_draft_missing_from_list');
     if (release.id !== created.id) fail('created draft list id differs', 'created_draft_id_mismatch');

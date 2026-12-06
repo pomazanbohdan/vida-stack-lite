@@ -85,6 +85,7 @@ interface BunOptions {
   cwd?: string;
   timeoutMs?: number;
   diagnostics?: boolean;
+  inheritProcessGroup?: boolean;
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -106,8 +107,12 @@ function parseManifest(bytes: string): Record<string, unknown> {
   return manifestRecord(value);
 }
 
+type StandaloneRuntime = { root: string; executable: string };
+
 // These markers select an already materialized executable payload, never authority.
-export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): { root: string; executable: string } | null {
+export function readStandalonePackage(
+  env: NodeJS.ProcessEnv = process.env,
+): (StandaloneRuntime & { manifest: Record<string, unknown> }) | null {
   const root = env.VIDA_STANDALONE_ROOT;
   const executable = env.VIDA_STANDALONE_EXECUTABLE;
   if (root === undefined && executable === undefined) return null;
@@ -133,15 +138,23 @@ export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): { root:
   const manifest = parseManifest(readFileSync(path.join(root, 'package.json'), 'utf8'));
   if (manifest.name !== 'vida-agent') throw new Error('Embedded package identity differs.');
   const pin = readPin(root);
-  checkManifest(root, pin);
+  assertManifestPin(manifest, pin);
   if (pin !== process.versions.bun) throw new Error('Embedded runtime pin differs.');
-  return { root, executable: executing };
+  return { root, executable: executing, manifest };
+}
+
+export function standaloneRuntime(env: NodeJS.ProcessEnv = process.env): StandaloneRuntime | null {
+  const selected = readStandalonePackage(env);
+  return selected && { root: selected.root, executable: selected.executable };
 }
 
 export function standaloneEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const runtime = standaloneRuntime(env);
-  if (!runtime) return { ...env };
+  return copyRuntimeEnvironment(env, standaloneRuntime(env) !== null);
+}
+
+function copyRuntimeEnvironment(env: NodeJS.ProcessEnv, embedded: boolean): NodeJS.ProcessEnv {
   const next = { ...env };
+  if (!embedded) return next;
   for (const key of Object.keys(next))
     if (['NODE_OPTIONS', 'BUN_OPTIONS'].includes(key.toUpperCase())) delete next[key];
   next.BUN_BE_BUN = '1';
@@ -164,7 +177,10 @@ function manifestEngines(manifest: Record<string, unknown>): Record<string, unkn
 }
 
 export function checkManifest(root: string, pin: string): void {
-  const manifest = parseManifest(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assertManifestPin(parseManifest(readFileSync(path.join(root, 'package.json'), 'utf8')), pin);
+}
+
+function assertManifestPin(manifest: Record<string, unknown>, pin: string): void {
   if (manifest.packageManager !== `bun@${pin}` || manifestEngines(manifest).bun !== pin) {
     throw new Error(
       'Bun manifest mirrors differ from .bun-version; run bun bin/bun.ts --sync-pin from packages/agent.',
@@ -415,11 +431,13 @@ export function boundedSpawnSync(
   const childDeadline = Math.min(ceiling.expiry, inherited.expiry, issuedAt + timeoutMs);
   const started = performance.now();
   const childEnvironment: NodeJS.ProcessEnv = { ...environment, VIDA_COVERAGE_REVIEW_CLOCK_POLICY: undefined };
+  // A finite launch needs a separate group for its own timeout cleanup.
+  const inheritProcessGroup = process.platform === 'linux' && timeoutMs === Infinity && spawnOptions.detached === false;
   const childOptions: PinnedSpawnOptions = {
     ...spawnOptions,
     env: childEnvironment,
     killSignal: 'SIGKILL',
-    detached: process.platform !== 'win32',
+    detached: process.platform !== 'win32' && !inheritProcessGroup,
   };
   if (Number.isFinite(timeoutMs)) {
     childOptions.timeout = timeoutMs;
@@ -441,7 +459,7 @@ export function boundedSpawnSync(
     result.cleanupTimeoutMs = budget ? Math.min(30_000, budget.cleanupTimeout()) : 30_000;
     const cleanupStarted = performance.now();
     const observation =
-      result.cleanupTimeoutMs > 0
+      result.cleanupTimeoutMs > 0 && !inheritProcessGroup
         ? cleanupTimedOutProcessTree(result, cleanup)
         : { attempted: false, outcome: 'unknown', status: undefined, error_code: undefined };
     result.cleanupAttempted = observation.attempted;
@@ -520,25 +538,27 @@ export function pinnedEnvironment(
   env: NodeJS.ProcessEnv = process.env,
   root: string = bundleRoot,
 ): NodeJS.ProcessEnv {
-  const next = standaloneEnvironment(env);
+  const embedded = standaloneRuntime(env);
+  const next = copyRuntimeEnvironment(env, embedded !== null);
   const canonical = realpathSync(root);
-  const pin = readPin(canonical);
+  const observedPin = embedded?.root === canonical ? process.versions.bun : undefined;
+  const pin = observedPin ?? readPin(canonical);
   const inheritedCache = env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
   // Derived namespaces follow the actual copy. Explicit custom paths and Bun's
   // supported empty and "0" disable settings remain caller-selected; no cache is cleared.
   const inheritedDefault =
     typeof inheritedCache === 'string' &&
     /[\\/]\.tmp[\\/]vida-bun-cache[\\/][^\\/]+[\\/]\d+\.\d+\.\d+$/.test(inheritedCache);
-  if (inheritedCache === undefined || inheritedDefault)
+  if (inheritedCache === undefined || inheritedDefault) {
+    const installedPackage = canonical.split(path.sep).includes('node_modules');
     next.BUN_RUNTIME_TRANSPILER_CACHE_PATH = path.join(
-      canonical.split(path.sep).includes('node_modules') ? homedir() : path.dirname(canonical),
+      installedPackage ? homedir() : path.dirname(canonical),
       '.tmp',
       'vida-bun-cache',
-      canonical.split(path.sep).includes('node_modules')
-        ? createHash('sha256').update(canonical).digest('hex')
-        : path.basename(canonical),
+      installedPackage ? createHash('sha256').update(canonical).digest('hex') : path.basename(canonical),
       pin,
     );
+  }
   const keys = Object.keys(env).filter((name) =>
     process.platform === 'win32' ? name.toUpperCase() === 'PATH' : name === 'PATH',
   );
@@ -622,15 +642,17 @@ function resolveSelectedBunExecutable(options: BunOptions, context: BunResolutio
   return executable;
 }
 
+function resolveEmbeddedBun(embedded: StandaloneRuntime, options: BunOptions): string {
+  if (options.root && realpathSync(options.root) !== embedded.root)
+    throw new Error('Embedded runtime package root differs.');
+  if (options.executable && realpathSync(options.executable) !== embedded.executable)
+    throw new Error('Embedded runtime executable differs.');
+  return embedded.executable;
+}
+
 export function resolvePinnedBun(options: BunOptions = {}): string {
   const embedded = standaloneRuntime(options.env ?? process.env);
-  if (embedded) {
-    if (options.root && realpathSync(options.root) !== embedded.root)
-      throw new Error('Embedded runtime package root differs.');
-    if (options.executable && realpathSync(options.executable) !== embedded.executable)
-      throw new Error('Embedded runtime executable differs.');
-    return embedded.executable;
-  }
+  if (embedded) return resolveEmbeddedBun(embedded, options);
   const root = options.root ?? bundleRoot;
   const pin = readPin(root);
   checkManifest(root, pin);
@@ -753,8 +775,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   const env = options.env ?? process.env;
   const embedded = standaloneRuntime(env);
   const root = options.root ?? embedded?.root ?? bundleRoot;
-  const pin = readPin(root);
-  checkManifest(root, pin);
+  if (embedded?.root !== root) checkManifest(root, readPin(root));
   const spawn = options.spawn ?? spawnSync;
   const cleanup = options.cleanup ?? defaultTimeoutCleanup;
   const maximum = coverageProfile.maximum;
@@ -762,7 +783,8 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   // never converts malformed input into an unlimited command.
   const commandBudget = executionBudget(maximum, 0);
   const budget = coverageProfile.budget ?? options.budget ?? commandBudget;
-  const executable = resolvePinnedBun({ ...options, root, spawn, env, cleanup, budget });
+  const resolution = { ...options, root, spawn, env, cleanup, budget };
+  const executable = embedded ? resolveEmbeddedBun(embedded, resolution) : resolvePinnedBun(resolution);
   const timeoutMs = budget.remaining(maximum);
   const result = boundedSpawnSync(
     spawn,
@@ -775,6 +797,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
     {
       cwd: options.cwd ?? process.cwd(),
       env: { ...pinnedEnvironment(executable, env, root), VIDA_PIPELINE_DIAGNOSTICS: undefined },
+      ...(embedded && options.inheritProcessGroup ? { detached: false } : {}),
       stdio: 'inherit',
       windowsHide: true,
       timeout: timeoutMs,

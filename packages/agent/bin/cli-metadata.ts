@@ -18,10 +18,13 @@ import {
   reconcileCommandHelp,
 } from './reconcile-cli-contracts.ts';
 import {
+  cleanInitializationModes,
   cliCommandContracts,
   cliCommandNames,
   cliCommandSet,
   cliHelpSelectorLimits,
+  cliOptionsForMode,
+  configureModes,
   developmentControllerContract,
 } from './cli-command-contracts.ts';
 
@@ -38,12 +41,13 @@ interface CliCommandDetail {
   conflicts?: string[];
   constraints?: string[];
   example?: string;
+  modeExamples?: Readonly<Record<string, string>>;
 }
 
-interface DevelopmentMode {
+interface ModeHelp {
   syntax: string;
   example: string;
-  optionDetails: Array<{ name: string; arity: number | string; type: string; required?: boolean }>;
+  optionDetails?: Array<{ name: string; arity: number | string; type: string; required?: boolean }>;
 }
 
 interface HelpRequest {
@@ -73,21 +77,32 @@ export function cliCommandEntrypoint(command: string): string {
   return command + (typescriptCommands.has(command) ? '.ts' : '.mjs');
 }
 
+export function isInstallCheckCommand(command: string, args: readonly string[]): boolean {
+  return command === 'install' && args.length === 1 && args[0] === '--check';
+}
+
 const commandDetailsByName: Readonly<Record<string, CliCommandDetail>> = cliCommandContracts;
-const developmentModes: Readonly<Record<string, DevelopmentMode>> = developmentControllerContract.modes;
+const developmentModes: Readonly<Record<string, Required<ModeHelp>>> = developmentControllerContract.modes;
+const commandModes = new Map<string, readonly string[]>([
+  ['reconcile-artifacts', Object.keys(reconcileCliContracts)],
+  ['development-controller', Object.keys(developmentModes)],
+  ['run', ['task-source', ...runSpecialSelectors]],
+  ['clean-init', cleanInitializationModes],
+  ['configure', configureModes],
+]);
+const entrypointCommand = (target: string) => path.basename(target, path.extname(target));
 const aliasesFor = (manifest: CliManifest) =>
   Object.entries(manifest?.bin ?? {}).map(([name, target]) => ({
     name,
     target,
-    command: name === manifest.name ? 'root' : path.basename(target, path.extname(target)),
+    command: name === manifest.name ? 'root' : entrypointCommand(target),
     primary: name === manifest.name,
   }));
-const commandAliasMap = (manifest: CliManifest) =>
-  new Map(
-    aliasesFor(manifest)
-      .filter((alias) => !alias.primary)
-      .map((alias) => [alias.name, alias.command]),
-  );
+
+export function resolveCliCommand(command: string, { name, bin }: CliManifest): string {
+  const target = bin && Object.hasOwn(bin, command) ? bin[command] : undefined;
+  return target !== undefined && command !== name ? entrypointCommand(target) : command;
+}
 
 function rootHelp(manifest: CliManifest) {
   return {
@@ -125,22 +140,15 @@ function rootHelp(manifest: CliManifest) {
 }
 
 function availableModesFor(canonical: string, nested: string | undefined) {
-  const modes =
-    canonical === 'reconcile-artifacts'
-      ? Object.keys(reconcileCliContracts)
-      : canonical === 'development-controller'
-        ? Object.keys(developmentModes)
-        : canonical === 'run'
-          ? ['task-source', ...runSpecialSelectors]
-          : canonical === 'clean-init'
-            ? ['plan', 'inspect']
-            : [];
+  const modes = commandModes.get(canonical) ?? [];
   if (nested && !modes.includes(nested)) throw Error(`unsupported ${canonical} help mode`);
-  return modes;
+  return [...modes];
 }
 
 function commandOptions(canonical: string, nested: string | undefined) {
   if (canonical === 'run') return runOptionDetails();
+  if (nested && canonical === 'configure') return cliOptionsForMode(cliCommandContracts.configure.options, nested);
+  if (nested && canonical === 'clean-init') return cliOptionsForMode(cliCommandContracts['clean-init'].options, nested);
   if (canonical !== 'development-controller') return commandDetailsByName[canonical]?.options ?? [];
   if (nested) return developmentModes[nested]?.optionDetails;
   return [
@@ -269,7 +277,7 @@ function runHelpFields() {
 function commandHelpDetails(
   canonical: string,
   details: CliCommandDetail,
-  modeContract: DevelopmentMode | undefined,
+  modeContract: ModeHelp | undefined,
   modes: string[],
 ) {
   const example = modeContract?.example ?? details.example;
@@ -285,7 +293,13 @@ function commandHelpDetails(
 
 function standardCommandHelp(canonical: string, command: string, nested: string | undefined, modes: string[]) {
   const details = commandDetailsByName[canonical] ?? {};
-  const modeContract = canonical === 'development-controller' && nested ? developmentModes[nested] : undefined;
+  const modeExample = nested && details.modeExamples?.[nested];
+  const modeContract =
+    canonical === 'development-controller' && nested
+      ? developmentModes[nested]
+      : modeExample
+        ? { syntax: `vida-agent ${canonical} ${nested} <mode options>`, example: modeExample }
+        : undefined;
   return {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
@@ -310,8 +324,7 @@ function rootHelpResult(argv: string[], manifest: CliManifest) {
 function resolveHelpRequest(argv: string[], manifest: CliManifest) {
   const [command = '', ...args] = argv;
   if (args[0] !== '--help') return undefined;
-  const commandAliases = commandAliasMap(manifest);
-  const canonical = commandAliases.get(command) ?? command;
+  const canonical = resolveCliCommand(command, manifest);
   if (!(cliCommandSet.has(canonical) || canonical === 'instructions' || canonical === 'version')) return undefined;
   if (args.length > 4) throw Error('help accepts at most three nested selectors');
   const selectorLimit =
@@ -341,9 +354,10 @@ function helpResult(argv: string[], manifest: CliManifest) {
 }
 
 export function cliMetadataResult(argv: string[], manifest: CliManifest) {
-  const [command = '', ...args] = argv;
   const help = helpResult(argv, manifest);
   if (help !== undefined) return help;
+  const [suppliedCommand = '', ...args] = argv;
+  const command = resolveCliCommand(suppliedCommand, manifest);
   if (command === 'version') {
     if (args.length) throw Error('version accepts no arguments');
     return { schema: 'VidaAgentPackage/v1', name: manifest.name, version: manifest.version };

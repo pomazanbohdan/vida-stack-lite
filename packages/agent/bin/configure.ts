@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { cliCommandContracts, cliOptionsForMode, configureModes } from './cli-command-contracts.ts';
 import { parseConsumerProjectMoves } from './consumer-project-relocation.ts';
 import {
   consumerConfigurationExecutorModelRequest,
@@ -48,49 +49,20 @@ type Parsed =
       projectMoves?: string[];
     };
 type Mode = Parsed['mode'];
-const repeatableOptions = new Set(['--project', '--allow-project', '--move-project']);
-const modeOptions: Record<Mode, readonly string[]> = {
-  inspect: ['--project-root'],
-  apply: ['--project-root', '--plan', '--executor-model', '--profile-operation', '--approve-plan'],
-  plan: [
-    '--project-root',
-    '--repository',
-    '--project',
-    '--allow-project',
-    '--move-project',
-    '--product-model',
-    '--input',
-    '--executor-model',
-    '--profile-target',
-    '--profile-baseline',
-    '--operation',
-    '--actor',
-    '--instruction-ref',
-  ],
-  resume: [
-    '--project-root',
-    '--repository',
-    '--project',
-    '--allow-project',
-    '--move-project',
-    '--product-model',
-    '--input',
-    '--operation',
-    '--executor-model',
-    '--profile-operation',
-    '--approve-plan',
-  ],
-};
+const configureModeSchema = z.enum(configureModes);
 
 function optionValues(args: readonly string[], mode: Mode): Map<string, string[]> {
   const values = new Map<string, string[]>();
+  const allowed = cliOptionsForMode(cliCommandContracts.configure.options, mode);
   for (let index = 1; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
-    if (!key || !modeOptions[mode].includes(key) || !value || value.startsWith('--'))
-      throw Error('Invalid configure option');
-    if (values.has(key) && !repeatableOptions.has(key)) throw Error('Duplicate configure option');
-    values.set(key, [...(values.get(key) ?? []), value]);
+    const option = allowed.find(({ name }) => name === key);
+    if (!option || !value || value.startsWith('--')) throw Error('Invalid configure option');
+    const prior = values.get(option.name);
+    if (!prior) values.set(option.name, [value]);
+    else if ('repeatable' in option && option.repeatable) prior.push(value);
+    else throw Error('Duplicate configure option');
   }
   return values;
 }
@@ -138,7 +110,7 @@ function profileArguments(
 }
 
 export function configureArguments(args: readonly string[]): Parsed {
-  const mode = z.enum(['plan', 'inspect', 'apply', 'resume']).parse(args[0]);
+  const mode = configureModeSchema.parse(args[0]);
   const values = optionValues(args, mode);
   const projectRoot = values.get('--project-root')?.[0];
   if (projectRoot !== undefined && !path.isAbsolute(projectRoot)) throw Error('Project root must be absolute');
@@ -204,9 +176,7 @@ function configurationRequestArguments(
         'Do not mix legacy repository/project flags with a model input file.',
       );
     const request = { ...legacyConfigurationRequest(values, projects), ...common };
-    return mode === 'plan'
-      ? { mode, ...request }
-      : { mode, ...request, operation: requiredOption(values, '--operation') };
+    return operation === undefined ? { mode: 'plan', ...request } : { mode: 'resume', ...request, operation };
   }
   return {
     mode,
@@ -351,11 +321,9 @@ function readPlan(file: string): unknown {
   const bytes = requireSafeRepositoryAccess(path.dirname(absolute)).readCapturedBytes(
     path.basename(absolute),
     'configuration plan',
-    8 * 1024 * 1024,
+    32 * 1024,
   );
-  const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  if (bytes.length > 32768) throw Error('Configuration plan exceeds 32 KiB');
-  return value;
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
 async function requestForParsed(

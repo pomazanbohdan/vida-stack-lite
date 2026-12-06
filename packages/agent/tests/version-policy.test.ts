@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,6 +21,7 @@ import {
   classifyReleaseDispositionCensus,
   confirmedVersionBaseline,
   joinReleaseDispatchIntents,
+  main as releaseMain,
   normalizeLegacyReleaseDispatchIntent,
   parseDispositionPreparationArgs,
   parseVersionSelection,
@@ -55,13 +58,17 @@ function writeFixture(root: string, relative: string, value: unknown): void {
   writeFileSync(file, Buffer.isBuffer(value) ? value : json(value));
 }
 
-test('native delivery cache isolates fenced entries while allowing later reuse and retaining receipts', () => {
+test('native delivery isolates tracked Source and binds reuse to the exact package dependency cache', () => {
+  const sourceRoot = path.resolve(here, '../../..');
   const workflow = Bun.YAML.parse(
-    readFileSync(path.resolve(here, '../../../.github/workflows/agent-native-delivery.yml'), 'utf8'),
+    readFileSync(path.join(sourceRoot, '.github/workflows/agent-native-delivery.yml'), 'utf8'),
   ) as {
+    env: Record<string, string>;
     jobs: Record<
       string,
       {
+        if: string;
+        env?: Record<string, string>;
         steps: Array<{
           id?: string;
           name?: string;
@@ -72,6 +79,32 @@ test('native delivery cache isolates fenced entries while allowing later reuse a
       }
     >;
   };
+  for (const stem of ['tooling/agent/release-assurance', 'tooling/agent/controllers/forward-review-proof']) {
+    assert.ok(lstatSync(path.join(sourceRoot, stem + '.ts')).isFile());
+    assert.ok(!existsSync(path.join(sourceRoot, stem + '.mjs')));
+  }
+  for (const [key, input] of [
+    ['CI_REQUEST', 'request'],
+    ['CI_REQUEST_LINUX', 'request_linux'],
+    ['CI_SOURCE_COMMIT', 'source_commit'],
+    ['CI_PUBLICATION', 'publish'],
+    ['CI_DIAGNOSE_RUNTIME', 'diagnose_runtime'],
+  ]) {
+    assert.equal(workflow.env[key!], '${{ inputs.' + input + ' }}');
+    for (const job of Object.values(workflow.jobs)) assert.equal(job.env?.[key!], undefined);
+  }
+  assert.equal(workflow.env.VIDA_NATIVE_CI_ADMISSION, '${{ vars.VIDA_NATIVE_CI_ADMISSION }}');
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name === 'external-linux-install') {
+      assert.match(job.if, /needs\.publish\.result == 'success'/);
+      continue;
+    }
+    assert.match(job.if, /vars\.VIDA_NATIVE_CI_ENABLED == 'false'/);
+    assert.match(job.if, /vars\.VIDA_NATIVE_CI_ADMISSION != ''/);
+    const selection = job.steps.find((step) => step.name === 'selected-source')?.run ?? '';
+    const approval = selection.indexOf("throw 'Dispatch approval differs'");
+    assert.ok(approval >= 0 && approval < selection.indexOf('Out-File'));
+  }
   for (const job of ['native-windows-x64', 'native-linux-x64']) {
     const steps = workflow.jobs[job]!.steps;
     const cache = steps.find((step) => step.id === 'bun-dependency-cache')!;
@@ -91,7 +124,21 @@ test('native delivery cache isolates fenced entries while allowing later reuse a
     assert.equal(install.env!.CACHE_MATCHED_KEY, '${{ steps.bun-dependency-cache.outputs.cache-matched-key }}');
     assert.equal(install.env!.CACHE_HIT, '${{ steps.bun-dependency-cache.outputs.cache-hit }}');
     const guard = install.run!.indexOf("throw 'Restored dependency cache key is invalid'");
-    assert.ok(guard >= 0 && guard < install.run!.indexOf('bun install --frozen-lockfile'));
+    const lockInstall = install.run!.indexOf('bun install --frozen-lockfile');
+    const trackedSource = install.run!.indexOf('git -C $env:GITHUB_WORKSPACE ls-files -z');
+    assert.ok(guard >= 0 && guard < lockInstall && lockInstall < trackedSource);
+    const copy = install.run!.slice(trackedSource);
+    assert.match(copy, /foreach \(\$file in \$tracked\.Split\(\[char\[\]\]@\(\[char\]0\)/u);
+    const copyFile = copy.indexOf('[IO.File]::Copy($source, $target, $false)');
+    for (const refusal of [
+      'Tracked Source inventory unavailable',
+      'Unsafe tracked Source path',
+      'Non-regular declared Source',
+    ]) {
+      const refusalIndex = copy.indexOf(`throw '${refusal}'`);
+      assert.ok(refusalIndex >= 0 && refusalIndex < copyFile);
+    }
+    assert.doesNotMatch(install.run!, /(?:release-assurance|forward-review-proof)\.mjs/u);
     assert.match(install.run!, /\$env:CACHE_PRIMARY_KEY -cnotmatch \$cacheKeyPattern/);
     assert.match(install.run!, /\$env:CACHE_MATCHED_KEY -cnotmatch \$cacheKeyPattern/);
     assert.ok(
@@ -237,6 +284,37 @@ test('disposition proposal reads stay inside the repository and require a bounde
       flag: 'wx',
     });
     assert.throws(() => readDispositionProposal(root, '.tmp/oversized.json'), /unsafe/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('release status reads the selected journal without provisioning scratch', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-release-status-'));
+  try {
+    const operation = 'status-pending';
+    const journal = {
+      schema: 'VidaLocalReleaseState/v1',
+      operation_id: operation,
+      version: '0.1.29',
+      status: 'awaiting_assurance',
+    };
+    const relative = `.agent/work/agent-local-release/${operation}/release.json`;
+    const scratch = path.join(root, '.tmp');
+    writeFixture(root, relative, journal);
+    const status: unknown = await releaseMain(['--status', operation], root);
+    assert.ok(isRecord(status));
+    const { custody_prerequisite, ...journalStatus } = status;
+    assert.deepEqual(journalStatus, journal);
+    assert.ok(isRecord(custody_prerequisite));
+    assert.equal(typeof custody_prerequisite.prerequisite, 'string');
+    await assert.rejects(releaseMain(['--status', 'status-missing'], root), /ENOENT/);
+    assert.equal(existsSync(scratch), false);
+
+    writeFileSync(scratch, 'unrelated scratch entry', { flag: 'wx' });
+    assert.deepEqual(await releaseMain(['--status', operation], root), status);
+    assert.equal(readFileSync(scratch, 'utf8'), 'unrelated scratch entry');
+    assert.equal(readFileSync(path.join(root, relative), 'utf8'), json(journal));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import {
 import { captureConsumerConfiguration, planConsumerConfiguration } from '../bin/init-configuration.ts';
 import { configure } from '../bin/configure.ts';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
+import * as runtimeConfig from '../src/config/runtime-config.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
@@ -215,9 +216,30 @@ test('pending receipt derivation preserves provenance and binds derived target w
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
     const before = await readFile(receiptPath, 'utf8');
     const workspace = deriveWorkspaceId(desired.repository, root);
-    const result = await withExclusiveInitConfigAdmission(root, workspace, ({ assertActive }) =>
-      derivePendingConfigurationReceipt(desired, assertActive),
-    );
+    const result = await withExclusiveInitConfigAdmission(root, workspace, async ({ assertActive }) => {
+      const capture = captureConsumerConfiguration(desired);
+      const readText = spyOn(runtimeConfig, 'readRuntimePackageResourceText');
+      const readBytes = spyOn(runtimeConfig, 'readRuntimePackageResourceBytes');
+      try {
+        const derived = await derivePendingConfigurationReceipt(desired, capture, assertActive);
+        expect(
+          readText.mock.calls.filter(
+            ([, target, purpose]) =>
+              target === 'schemas/runtime-initialization.v1.schema.json' && purpose === 'initialization schema',
+          ),
+        ).toHaveLength(1);
+        expect(
+          readBytes.mock.calls.filter(
+            ([, target, purpose]) =>
+              purpose === 'initialization template' && target !== 'templates/agent-runtime.config.template.v1.yaml',
+          ),
+        ).toHaveLength(0);
+        return derived;
+      } finally {
+        readBytes.mockRestore();
+        readText.mockRestore();
+      }
+    });
     const previous = await parseReceipt(before);
     const target = await parseReceipt(result.targetReceipt);
     expect(result.beforeReceipt.toString()).toBe(before);
@@ -231,6 +253,31 @@ test('pending receipt derivation preserves provenance and binds derived target w
     const config = parseRuntimeConfigYaml(await readFile(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
     const policy = await readFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), 'utf8');
     expect(ctx.describePolicy(config, policy)).toMatchObject({ canonical_roots: [], map_paths: [] });
+  } finally {
+    console.info('Retained consumer fixture: ' + root);
+  }
+}, 30000);
+
+test('pending receipt derivation refuses byte drift after capturing the plan', async () => {
+  const { root, desired } = await fixture();
+  try {
+    const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
+    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+    const before = await readFile(configPath);
+    const changedReceipt = (await readFile(receiptPath, 'utf8')) + '\n';
+    const workspace = deriveWorkspaceId(desired.repository, root);
+    await withExclusiveInitConfigAdmission(root, workspace, async ({ assertActive }) => {
+      const capture = captureConsumerConfiguration(desired);
+      await writeFile(receiptPath, changedReceipt);
+      await Promise.resolve(
+        expect(derivePendingConfigurationReceipt(desired, capture, assertActive)).rejects.toThrow(
+          'Receipt inputs changed during derivation',
+        ),
+      );
+    });
+    expect(await readFile(receiptPath, 'utf8')).toBe(changedReceipt);
+    expect(await readFile(configPath)).toEqual(before);
+    expect(await Bun.file(path.join(root, '.agent/runtime-initialization.pending.v1.json')).exists()).toBe(false);
   } finally {
     console.info('Retained consumer fixture: ' + root);
   }

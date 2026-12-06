@@ -10,7 +10,7 @@ import {
   type MutationProcessResult,
 } from '../../packages/agent/tooling/mutation-evidence.ts';
 import { ensureSdkCoverageInputsForTests } from './sdk-coverage-readiness.ts';
-import { validateCIDeliveryRequest } from './release-ci-evidence.ts';
+import { readAuthorizedNativeCIDispatch } from './release-ci-evidence.ts';
 
 const testFile = 'tests/run-entrypoint.test.ts';
 const caseName = 'binds admission to the released journal and released maintenance proof';
@@ -70,28 +70,15 @@ function profileInventory(root: string): { path: string; bytes: number; sha256: 
 async function runDiagnostic(): Promise<void> {
   requireDiagnostic(process.platform === 'linux' && process.arch === 'x64', 'native Linux x64 required');
   const env = process.env;
+  const dispatch = readAuthorizedNativeCIDispatch(env);
   requireDiagnostic(
-    env.GITHUB_ACTIONS === 'true' &&
-      env.GITHUB_JOB === 'diagnose-public-cli-runtime' &&
-      env.CI_DIAGNOSE_RUNTIME === 'true' &&
-      env.CI_PUBLICATION === 'false' &&
-      env.VIDA_NATIVE_CI_ENABLED === 'true',
+    env.GITHUB_JOB === 'diagnose-public-cli-runtime' && dispatch.mode === 'diagnostic',
     'explicit diagnostic-only CI context required',
-  );
-  requireDiagnostic(
-    env.GITHUB_REPOSITORY === 'pomazanbohdan/vida-stack-lite' && env.GITHUB_REPOSITORY_ID === '1340911900',
-    'repository differs',
   );
   requireDiagnostic(
     !env.BUN_OPTIONS &&
       !Object.keys(env).some((key) => key.startsWith('AGENT_RUNTIME_') || key.startsWith('BUN_CPU_PROFILE')),
     'ambient runtime or profiler configuration denied',
-  );
-  requireDiagnostic(
-    typeof env.CI_SOURCE_COMMIT === 'string' &&
-      /^[a-f0-9]{40}$/u.test(env.CI_SOURCE_COMMIT) &&
-      env.CI_SOURCE_COMMIT === env.GITHUB_SHA,
-    'selected Source commit differs',
   );
   requireDiagnostic(
     typeof env.GITHUB_RUN_ID === 'string' &&
@@ -100,13 +87,8 @@ async function runDiagnostic(): Promise<void> {
       /^[1-9]\d*$/u.test(env.GITHUB_RUN_ATTEMPT),
     'run identity unavailable',
   );
-  requireDiagnostic(
-    typeof env.CI_REQUEST === 'string' && env.CI_REQUEST === env.CI_REQUEST_LINUX,
-    'Linux request differs',
-  );
-  const request: unknown = JSON.parse(env.CI_REQUEST);
-  validateCIDeliveryRequest(request);
-  requireDiagnostic(request.target === 'bun-linux-x64', 'Linux request required');
+  const request = dispatch.linux;
+  requireDiagnostic(request, 'Linux request required');
   requireDiagnostic(
     typeof env.GITHUB_WORKSPACE === 'string' && typeof env.VIDA_CI_SOURCE_ROOT === 'string',
     'Source paths unavailable',
@@ -142,7 +124,7 @@ async function runDiagnostic(): Promise<void> {
   const binding = {
     run_id: env.GITHUB_RUN_ID,
     run_attempt: env.GITHUB_RUN_ATTEMPT,
-    source_commit: env.CI_SOURCE_COMMIT,
+    source_commit: dispatch.commit,
     request_id: request.request_id,
     operation_id: request.operation_id,
     version: request.version,

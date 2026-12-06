@@ -93,9 +93,11 @@ for (const scenario of [
       if (!read) throw new Error('Linux stable read capability is unavailable');
       const originalOpen = fs.openSync;
       let rootOpens = 0;
+      let targetOpens = 0;
       let replaced = false;
       const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
         if (args[0] === root) rootOpens++;
+        if (typeof args[0] === 'string' && args[0].endsWith('/' + target)) targetOpens++;
         const fd = originalOpen(...args);
         if (!replaced && typeof args[0] === 'string' && args[0].endsWith('/.' + target + '.cas.lock')) {
           replaced = true;
@@ -120,6 +122,7 @@ for (const scenario of [
                 : null,
         );
         expect(rootOpens).toBe(1);
+        expect(targetOpens).toBe(method === 'readStableBytes' ? 2 : 1);
         expect(fs.readFileSync(path.join(root, target))).toEqual(replacementBytes);
         expect(fs.readdirSync(root)).toEqual([target]);
         expect(fs.readdirSync(retainedRoot)).toEqual(present ? [target] : []);
@@ -174,7 +177,7 @@ function interceptTargetRead(
   );
 }
 
-for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error'] as const) {
+for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error', 'read-enoent'] as const) {
   test.skipIf(process.platform !== 'linux')(
     `stable read rejects same-parent ${scenario} without losing custody`,
     () => {
@@ -182,7 +185,10 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error'] as c
       const target = path.join(root, 'drift.bin');
       const initial = Buffer.from('protected');
       const changed = Buffer.from('changed!!');
-      const failure = Object.assign(new Error('stable target read failed'), { code: 'EIO' });
+      const readFailed = scenario === 'read-error' || scenario === 'read-enoent';
+      const failure = Object.assign(new Error('stable target read failed'), {
+        code: scenario === 'read-enoent' ? 'ENOENT' : 'EIO',
+      });
       if (scenario !== 'appeared') writeFileSync(target, initial);
       const originalOpen = fs.openSync;
       let rootOpens = 0;
@@ -230,7 +236,7 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error'] as c
           caught = error;
         }
         expect(faulted).toBe(true);
-        if (scenario === 'read-error') expect(caught).toBe(failure);
+        if (readFailed) expect(caught).toBe(failure);
         else {
           expect(caught).toBeInstanceOf(Error);
           if (!(caught instanceof Error)) throw new Error('stable read did not reject the drift');
@@ -238,8 +244,7 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error'] as c
         }
         expect(rootOpens).toBe(1);
         expect(fs.readdirSync(root)).toEqual(scenario === 'disappeared' ? [] : ['drift.bin']);
-        if (scenario !== 'disappeared')
-          expect(fs.readFileSync(target)).toEqual(scenario === 'read-error' ? initial : changed);
+        if (scenario !== 'disappeared') expect(fs.readFileSync(target)).toEqual(readFailed ? initial : changed);
         passed = true;
       } finally {
         reads?.mockRestore();

@@ -607,6 +607,7 @@ export function readSelectedTarball(
   metadata: unknown,
   folder: string,
   version: string,
+  { root, limit }: { root: string; limit: number } = { root: folder, limit: 512 * 1024 * 1024 },
 ): { path: string; bytes: Buffer } {
   requireRelease(isArchiveMetadata(metadata), 'exact one archive required');
   const item = metadata[0];
@@ -622,9 +623,10 @@ export function readSelectedTarball(
     'archive identity differs',
   );
   for (const file of item.files) releaseRelative(file.path);
-  const filename = item.filename;
-  const file = releasePath(folder, filename);
-  const bytes = readReleaseFileBytes(file, 512 * 1024 * 1024, () => observeReleasePath(folder, filename).stat);
+  requireRelease(path.isAbsolute(folder), 'absolute root required');
+  const relative = path.relative(root, path.join(folder, item.filename)).split(path.sep).join('/');
+  const file = releasePath(root, relative);
+  const bytes = readReleaseFileBytes(file, limit, () => observeReleasePath(root, relative).stat);
   assertReleaseArchiveIntegrity(metadata, bytes);
   return { path: file, bytes };
 }

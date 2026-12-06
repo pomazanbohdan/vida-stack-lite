@@ -174,6 +174,9 @@ Apply derives the plan again before effects. Resume uses the same setup/model,
 grants/moves and `--operation OPERATION_ID`. Existing pre-Host eligibility,
 consent, receipt, journal/CAS, UNKNOWN and recovery rules below still apply.
 
+Use `vida-agent configure --help plan` or `vida-agent clean-init --help inspect`
+to list the options for a specific mode.
+
 ## Update execution profiles on an initialized Host
 
 Check the [current delivered version](next-actions.md#current-delivery-state) and
@@ -463,6 +466,47 @@ successful `native-build` step. Dispatch the Windows request as `request` and
 the Linux request as `request_linux`, both for the same operation, version and
 Source.
 
+The repository owner sets `VIDA_NATIVE_CI_ENABLED` to the literal `false` and
+sets `VIDA_NATIVE_CI_ADMISSION` to the returned `publication_admission` for the
+exact publish dispatch. The admission binds the mode, Source commit and the
+exact primary and Linux request JSON, including their request IDs. Build and
+diagnostic authorization use the same fields with mode `build` or `diagnostic`.
+A Windows-only build uses `-` in the Linux position. A Linux-only build puts the
+same Linux request in both positions. Producers, Source assurance, diagnostics
+and the publisher check admission before their effects. Preserve the selected
+request bytes on retry.
+
+Before replacing an issued predecessor, the release owner separately disables
+old workflow dispatch, reconciles existing runs and publication objects, and
+maintains the provider fence while changing the pending operation. GitHub
+disabling stops new runs and leaves existing runs to settle. A rerun retains its
+original commit and ref. [Disable a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) ·
+[Rerun identity](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
+Inspect the prerequisites for retiring an issued native pair with
+`bun run release:local -- --inspect-native-pair-retirement PENDING_OPERATION RULESET_ID`.
+Use the active repository ruleset that restricts creation of the exact old
+release tag and has an empty bypass list. Keep that restriction in force
+through later publication. [GitHub ruleset creation restriction](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#restrict-creations)
+
+The read-only inspection checks the pending preparation and both requests,
+verifies that the workflow is manually disabled and
+`VIDA_NATIVE_CI_ADMISSION` is absent, and checks every visible run for terminal
+status. The provider must expose drafts to the authenticated reader. The old and proposed tags
+must be absent from both refs and releases. The result gives the next patch
+version and retains the predecessor outcome as `UNKNOWN`.
+
+With that protection held, prepare the next version using
+`bun run release:local -- --prepare-retired-native-pair PENDING_OPERATION VERSIONED_COMMIT RULESET_ID`.
+Use the reviewed commit whose manifest pins the next patch above the issued
+version. The commit must descend from the Source bound to the retained
+published tag. The command records the old pair digest and rule in the
+preparation intent, then publishes the new local pending pointer under release
+admission. Repeat the exact command after interruption to obtain fresh GitHub
+evidence and resume the same preparation. Keep the old tag restriction in
+force through successor publication. The prepared operation issues its own
+two requests through the usual native delivery command.
+
 For a PATCH successor to a verified publication, prepare the reviewed
 pre-version commit descended from the published release commit with
 `bun run release:local -- --prepare-after-publication OP BASE_COMMIT`.
@@ -478,9 +522,10 @@ in custody. Use the returned operation with the same commit to issue the pair.
 
 Produce the native requests with
 `bun run release:local -- --issue-native-pair OPERATION COMMIT`.
-Use the returned `windows` and `linux` JSON objects for the workflow inputs. Pass
-the same full 40-character commit SHA as `source_commit` when you select the
-published commit with `workflow_dispatch` on `main`. It must equal that run's
+Submit the returned `publication_inputs` JSON object as the workflow inputs.
+Use `publication_admission` for the repository admission setting. Select the
+published commit with `workflow_dispatch` on `main`. The input `source_commit`
+must equal that run's
 `GITHUB_SHA`. The command validates the repository identity and the commit's
 package version, then records the selected commit, Source digest and both
 request identities in the release operation. Exact retry uses the same commit
@@ -621,7 +666,10 @@ When `-Source` is omitted, the installer selects the latest published release
 once, then downloads the Windows executable, manifest and
 `SHA256SUMS-windows-x64` for that exact tag. Those assets must exist in the
 selected GitHub release. It verifies both checksums and the manifest version
-before replacing the command. An explicit `-Source` continues to select the
+before replacing the command. It parses the manifest from the same bounded
+bytes used to check its SHA-256 before downloading the executable. It then
+rechecks the file before replacement.
+An explicit `-Source` continues to select the
 specified file or direct URL; uninstall does not download a release.
 
 Use an actual selected package address in place of the examples. URL downloads
@@ -635,7 +683,10 @@ PowerShell/.NET. It targets the current user and requires no elevation.
 
 Installation adds the user PATH entry if absent. Update preserves an existing
 entry. New terminals inherit User PATH; an existing terminal may need refresh.
-Uninstall requires a matching installer receipt. It preserves project data,
+Uninstall requires a matching installer receipt. The installer reads PATH
+ownership and the prior receipt digest from the same bytes. Uninstall rechecks
+it before modifying the installation and checks the moved receipt before
+committing. It preserves project data,
 configuration, lifecycle history and npm shims. No permanent previous binary is
 created. Incomplete pending/previous files block retry until inspected. A known
 legacy installed payload requires exact-owner cleanup after verified delivery.

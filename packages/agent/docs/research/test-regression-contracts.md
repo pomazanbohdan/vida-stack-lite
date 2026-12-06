@@ -1516,7 +1516,25 @@ request builder cannot also serve as the expected-value oracle.
 
 Use actual SQLite JSONB fixtures. Cover unrelated valid state, matching run ID, same-work alias, malformed BLOB, NULL and JSON5. A record within the 8 MiB storage bound whose decoded JSON exceeds 8 MiB must deny before projected payload fetch. Preserve physical/count preflight and bounded decoding. Text-only records do not prove store-codec behavior.
 
-Configuration rebind uses `runtime-config` and `ConfigRebindOperation/v1`. Keep YAML and initialization schemas unchanged. Check the exact executor-only target, read-only inspect/plan, maintenance before owner YAML authoring and receipt-only CAS. Preserve provenance and stale work. Deny queued/active ownership and issued/uncertain effects. Check own-fence release, interruption, no-effect abandonment and forbidden rollback. Verify exact two-file ownership retirement and deny partial or unrelated omissions. Keep parent proof and the current changelog path valid.
+Initialized-Host profile rebind uses `configure plan/apply/resume` with exact
+plan approval. Check the allowed profile fields, ownership and maintenance
+fence, exact YAML and receipt bytes, and preserved Work and Journal history.
+Receipt-only adoption validates the accepted baseline and current authored YAML.
+Test each interrupted phase, wrong-approval refusal, exact resume, forbidden
+rollback, and rejection of an ambiguous or retagged operation. Each synchronous
+check validates receipts and computes the schema digest from one verified
+executing-package capture. Refuse schema drift at apply before taking the fence.
+Verify exact two-file ownership retirement and deny partial or unrelated
+omissions. Keep parent proof and the current changelog path valid.
+
+Exercise the historical Source transition through the active retained-record
+reader. Seed exact beforeimages, a released fixture fence and a bound installed
+report. Check the byte and descriptor failures through this reader, including
+combined read and close failures. Verify the exact proof after later Host
+progress and refuse changed current Source or receipt bytes. The archived
+member hashes must be checked once per read. Current Source still requires its
+own observed snapshot. Retired configuration repair commands refuse before
+recording effects.
 
 Correction-generation repair must use an actual isolated admitted Source attempt with an issued action, started Host state, `commit_unknown` approval and null observation. Remove only the coupled correction fields from the Host and mirrored receipts. Check inspect/plan/apply/resume/restore. All other semantic fields must stay unchanged. Deny partial fields, conflicting history, foreign receipts, competing ownership and dependency drift. Inject a transaction failure. Strict readers reject the unrepaired shape. Repair grants no replay, outcome or ownership transition.
 
@@ -2061,17 +2079,20 @@ A root pathname replacement after lock acquisition must not move observations
 to a different namespace. Text decoding retains the existing UTF-8 replacement
 behavior; strict text-image validation stays with its existing reader.
 
-Stable capture retains its two existence probes and two byte reads in order.
-Twice-observed absence returns null; appearance, disappearance, byte drift and
-read failure reject while closing owned descriptors and releasing the exact
-lock. The missing-parent pre-lock fallback still probes the safe pathname twice.
+Stable capture makes two ordered observations under the same CAS lock. Each
+successful open also supplies the descriptor for its byte read. Only ENOENT
+from the open counts as absence. Twice-observed absence returns null;
+appearance, disappearance, byte drift and read failure reject while closing
+owned descriptors and releasing the exact lock. The missing-parent pre-lock
+fallback still probes the safe pathname twice.
 Regular single-link/no-follow/nonblocking/bounded EOF checks, orphan backups,
 lock/reclaim flushes and the advisory canonical root .git probe remain in force.
 
 Regression fixtures replace the root only after an actual CAS descriptor open.
 They assert original bytes or absence through the moved parent, unchanged
 replacement bytes, one root traversal and cleanup in the original namespace.
-Same-parent faults assert appearance/disappearance/byte drift and original EIO.
+The fixtures count target opens. Same-parent faults assert appearance,
+disappearance, byte drift and propagation of EIO or ENOENT from the byte read.
 Failed fixture roots retain custody and are not reused as later test inputs.
 
 ### Release consent and no-effect recovery custody

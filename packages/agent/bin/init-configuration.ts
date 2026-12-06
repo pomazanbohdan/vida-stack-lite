@@ -214,76 +214,59 @@ function capture(
           frozen.receipt?.target?.base64 !== recovery.targetReceipt?.toString('base64'))
     )
       throw new Error('Recovery overlay differs from journal');
+    const policy = journal.relocation?.policy;
+    const targetPolicy = policy ? Buffer.from(policy.target.base64, 'base64') : null;
+    let configAtTarget = false;
+    let policyAtTarget = false;
     for (const [i, [, output]] of outputs.entries()) {
       const actual = physical.readBytes(output, 'existing integration output');
-      const policy = journal.relocation?.policy;
-      const targetPolicy = policy && Buffer.from(policy.target.base64, 'base64');
-      if (
-        !actual.equals(recovery.before[i] ?? Buffer.alloc(0)) &&
-        !(i === 2 && actual.equals(recovery.target)) &&
-        !(i === 3 && targetPolicy && actual.equals(targetPolicy))
-      )
+      const atConfigTarget = i === 2 && actual.equals(recovery.target);
+      const atPolicyTarget = i === 3 && targetPolicy !== null && actual.equals(targetPolicy);
+      if (!actual.equals(recovery.before[i] ?? Buffer.alloc(0)) && !atConfigTarget && !atPolicyTarget)
         throw new Error('Recovery outputs differ');
       if (
         i === 3 &&
         policy &&
         ((policy.state === 'not-started' && !actual.equals(recovery.before[3]!)) ||
-          (policy.state === 'completed' && !actual.equals(targetPolicy!)) ||
-          (journal.progress !== 'intent' && !actual.equals(targetPolicy!)))
+          ((policy.state === 'completed' || journal.progress !== 'intent') && !atPolicyTarget))
       )
         throw new Error('Recovery policy progress differs');
+      configAtTarget ||= atConfigTarget;
+      policyAtTarget ||= atPolicyTarget;
     }
-    if (
-      journal.relocation &&
-      !recovery.before[2]!.equals(recovery.target) &&
-      physical.readBytes(outputs[2][1], 'configuration output').equals(recovery.target) &&
-      !physical
-        .readBytes(outputs[3][1], 'documentation policy')
-        .equals(Buffer.from(journal.relocation.policy.target.base64, 'base64'))
-    )
+    if (journal.relocation && !recovery.before[2]!.equals(recovery.target) && configAtTarget && !policyAtTarget)
       throw new Error('Recovery configuration precedes policy');
     if (
       journal.relocation &&
-      (journal.progress !== 'intent' ||
-        physical.readBytes(outputs[2][1], 'configuration output').equals(recovery.target)) &&
+      (journal.progress !== 'intent' || configAtTarget) &&
       journal.relocation.inventory.some((item) => item.files.some((file) => file.state === 'not-started'))
     )
       throw new Error('Recovery configuration precedes relocation');
     const receiptExists = physical.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
-    if (
-      receiptExists !== (recovery.beforeReceipt !== null) ||
-      (receiptExists &&
-        (!recovery.beforeReceipt ||
-          !recovery.targetReceipt ||
-          ![recovery.beforeReceipt, recovery.targetReceipt].some((candidate) =>
-            physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt').equals(candidate),
-          )))
-    )
+    const { beforeReceipt, targetReceipt } = recovery;
+    if (receiptExists !== (beforeReceipt !== null) || (receiptExists && targetReceipt === null))
       throw new Error('Recovery receipt differs');
+    const actualReceipt = receiptExists
+      ? physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')
+      : null;
+    const receiptAtBefore = beforeReceipt !== null && actualReceipt?.equals(beforeReceipt) === true;
+    const receiptAtTarget = targetReceipt !== null && actualReceipt?.equals(targetReceipt) === true;
+    if (receiptExists && !receiptAtBefore && !receiptAtTarget) throw new Error('Recovery receipt differs');
     if (
-      receiptExists &&
-      recovery.beforeReceipt &&
-      recovery.targetReceipt &&
-      !recovery.beforeReceipt.equals(recovery.targetReceipt) &&
-      physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt').equals(recovery.targetReceipt) &&
-      !physical.readBytes(outputs[2][1], 'configuration output').equals(recovery.target)
+      receiptAtTarget &&
+      beforeReceipt !== null &&
+      targetReceipt !== null &&
+      !beforeReceipt.equals(targetReceipt) &&
+      !configAtTarget
     )
       throw new Error('Recovery receipt precedes configuration');
-    if (
-      journal.progress !== 'intent' &&
-      !physical.readBytes(outputs[2][1], 'configuration output').equals(recovery.target)
-    )
-      throw new Error('Recovery configuration progress differs');
-    if (
-      journal.progress === 'intent' &&
-      recovery.beforeReceipt &&
-      !physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt').equals(recovery.beforeReceipt)
-    )
+    if (journal.progress !== 'intent' && !configAtTarget) throw new Error('Recovery configuration progress differs');
+    if (journal.progress === 'intent' && beforeReceipt !== null && !receiptAtBefore)
       throw new Error('Recovery receipt progress differs');
     if (
       (journal.progress === 'receipt_applied' || journal.progress === 'complete') &&
-      recovery.targetReceipt &&
-      !physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt').equals(recovery.targetReceipt)
+      targetReceipt !== null &&
+      !receiptAtTarget
     )
       throw new Error('Recovery receipt progress differs');
     return journal;
@@ -417,7 +400,7 @@ function capture(
     )
       throw new Error('Initialization receipt differs or workspace is bound');
   }
-  const defaults = ctx.defaultConfig();
+  const defaults = executorModel === undefined ? ctx.defaultConfig() : null;
   const mappedCurrent = new Set([...current.keys()].map(mappedId));
   const added = ctx.selectedProjects.filter((project) => !mappedCurrent.has(project.id));
   const configSource = text(configBytes);
@@ -497,8 +480,8 @@ function capture(
       }
   }
   for (const project of added) {
-    const defaultProject = defaults.projects.find((entry) => entry.project_id === project.id);
-    const defaultProvider = defaults.integrations.providers.find((entry) => entry.project_id === project.id);
+    const defaultProject = defaults?.projects.find((entry) => entry.project_id === project.id);
+    const defaultProvider = defaults?.integrations.providers.find((entry) => entry.project_id === project.id);
     if (!defaultProject || !defaultProvider) throw new Error('Executing template lacks project defaults');
     if (config.integrations.providers.some((entry) => entry.id === defaultProvider.id))
       throw new Error('Default integration conflicts with an existing provider');
@@ -510,7 +493,7 @@ function capture(
     if (!isSeq(allowed)) throw new Error('Team project allowlist is invalid');
     allowed.add(project);
   }
-  if (executorModel === undefined) {
+  if (defaults) {
     const oldBundlePrefix = config.runtime.bundle + '/';
     if (config.runtime.bundle !== defaults.runtime.bundle) {
       for (const [index, source] of config.knowledge.sources.entries()) {
@@ -581,7 +564,7 @@ function capture(
         : []),
     ]),
   ].sort();
-  const packageBinding = packagePaths.map((entry) => [entry, digest(ctx.readPackageBytes(entry))]);
+  const packageBinding = ctx.readPackageBinding(packagePaths);
   if (
     view.fileExists('.agent/runtime-initialization.pending.v1.json', 'pending initialization') ||
     outputs.some(

@@ -73,8 +73,10 @@ count. Root R8, prepared, publication/refusal, CLI, formatter/lint/four
 typechecks, AST and help/inventory checks closed successfully. The
 [Task3 record](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner)
 binds exact receipts and independent review. Earlier four full-path timeouts
-remain UNKNOWN; closed failures retain their status. Native Code closeout,
-delivery, installation and Runtime acceptance remain open.
+remain UNKNOWN; closed failures retain their status. The
+[delivery record](next-actions.md#current-delivery-state) binds the installed
+Windows archive-recovery proof. Full qualification and attributable user
+Runtime acceptance remain open.
 The [clean journal schema](../schemas/consumer-clean-initialization-operation.v1.schema.json)
 and [data validator](../bin/consumer-clean-initialization.ts) define one closed
 operation record. Its frozen plan binds the request, declared root/runtime
@@ -399,6 +401,11 @@ state without creating reader sidecars. They grant neither a multi-file snapshot
 nor write authority. The operation lock, maintenance fence and actual writer CAS
 remain required; capture errors preserve the existing failure/UNKNOWN handling.
 The Windows provider retains its declared best-effort capture profile.
+Provider checks require own data descriptors for the module binding getter
+and its pinned native methods. They refuse substituted accessors without
+invoking them. Once the provider records its module cache identities, both
+capture and mutation refuse missing or replaced entries before loading.
+Mutation rechecks the resolved native path and attests current package bytes.
 The optional Windows large-file custody capability observes one regular,
 single-link file up to 64 MiB as its identity, exact size and SHA-256. Its
 no-replace move snapshots and validates the caller's expected tuple before
@@ -585,6 +592,11 @@ Compatibility aliases route to the same help. A development gate checks public
 command/option parity and behavior; an undocumented public option or a help
 option rejected by its parser fails that gate. Isolated native help checks
 provide behavior evidence, not installation or Runtime acceptance.
+
+Standalone `init` and `vida-agent-init` reject invalid option syntax with the
+same usage diagnostic as the init entrypoint, before accessing the runtime
+cache. With syntactically valid arguments, the standalone verifies the full
+resource inventory before initialization.
 
 Recognized `GAP-VIDA-RUN-CLI-*` failures retain their code-defined public message
 before phase/reason inference from parser text. This keeps unsupported-argument
@@ -792,6 +804,12 @@ asset, or invents no-effect proof. Foreign, mismatched, starter or uncertain
 objects remain fenced for explicit reconciliation. A fully matching published
 retry performs no remote writes.
 
+If a newly created draft passes direct ID and metadata checks while its list
+entry is absent, the publisher repeats the list read with up to 60 seconds
+of cumulative delay. It requires a unique match and rechecks the annotated
+tag before uploading assets. A missing entry after the final read or a
+conflicting observation stops before uploads.
+
 Public assets are the native executable and unchanged target-qualified manifest
 for each platform, the installer's exact platform checksum file, the maintained
 PowerShell and Bash installers, and producer provenance. Publication requires an
@@ -951,7 +969,10 @@ target that changes only `model` and `reasoning` on the executor and focused
 correctness and requirements reviewer profiles, and `reasoning` on the architect
 profile. The plan writes an operation
 record with the exact target and accepted baseline, initialization receipt,
-runtime identity, and quiescent Host snapshot. The returned `plan_digest`
+runtime identity, and quiescent Host snapshot. The active YAML bytes captured
+for the plan must match the validated configuration's source digest. A
+baseline that cannot round-trip through UTF-8 is refused before a plan is
+stored. The returned `plan_digest`
 binds approval. With `--profile-baseline REL` and `--profile-target
 agent-runtime.config.v1.yaml`, the plan binds already authored root YAML to
 the retained accepted baseline and authorizes a receipt-only adoption.
@@ -1283,6 +1304,37 @@ pointer. The successor has a new operation identity and retains the prior
 journal and recipe byte for byte. An exact retry returns the same successor.
 Both native requests still require selection and qualification of the new
 Source through the existing delivery owner.
+
+GitHub native delivery admits the selected dispatch on `main` only when the
+legacy repository switch is the literal `false` and the current approval binds
+the dispatch mode, committed Source and exact request bytes. The CI owners
+validate the request identities against those captured bytes before release effects.
+Each CI entry point enforces its authorized role. A matching dispatch can be
+retried under the existing producer and publisher custody checks. Replacement
+of an issued predecessor still requires independently verified provider fencing
+and reconciliation of earlier runs and publication objects.
+
+Read-only retirement inspection for an issued committed native pair binds
+its preparation and request digests to a current GitHub observation. The
+observation requires an active, no-bypass creation restriction on the
+predecessor's exact tag, disabled legacy and current dispatch, a terminal
+workflow census, and absent tag and release objects for the predecessor and
+the proposed next patch. Its historical outcome remains `UNKNOWN`.
+Explicit retirement prepares the next patch above the issued version. It
+uses the reviewed, already-versioned commit descended from the verified
+published Source. The release owner reuses the retained publication proof
+and confirms the annotated tag and claim. It captures the exact old journal
+and requests, observes the current GitHub fence, and rechecks the local
+capture under release admission before advancing the pending pointer.
+
+The preparation intent binds the retired operation, pair digest, ruleset,
+and exact beforeimages. Initial apply and interrupted resume use the same
+command with fresh GitHub observation. The protected path supports exact
+acknowledgement retry after the pointer advances. Ordinary resume refuses a
+direct retirement intent without current authority. Later unissued
+corrections retain the version floor and use ordinary exact resume. Preserve
+the predecessor's journal and request bytes, and keep the old tag
+restriction in force through successor publication.
 
 The pending, per-operation and successful receipts use the strict current
 `VidaLocalReleaseState/v1` contract: package version, operation identity and
@@ -2258,47 +2310,28 @@ atomic CAS after checking the frozen target and dependencies again. Resume
 continues that exact operation from its observed phase. Pending acceptance and
 historical FAIL/UNKNOWN remain retained.
 
-The historical `reconcile-artifacts` runtime-config-delivery flow recorded a
-Source correction in a `RuntimeConfigSourceCorrectionRepair/v1` sidecar.
-Its repair inspect and plan freeze
-the original operation and fence, Source beforeimages and exact authorized
-changed paths. Repair apply accepts a bounded report of the new whole package's
-formation, native integrity and actual installed observations. The trusted
-session owns those observations; report JSON supplies consistency and CAS only.
-Planning may use `--publish-operation` to bind an existing qualified publication.
-This is correlation only; its CI, Source and installed-native proof still must
-match during apply. A frozen request retains that ID, and a different explicit
-ID denies retry. Do not form or install another package solely to align IDs.
-An engineering checkpoint may keep the current semantic version and pending
-publication operation. Version rollback denies. Apply still requires a fresh
-CI run and artifact, exact Source/native inputs and the actual prior installation
-bytes. The original fenced configuration operation stays distinct.
-The installer performs one version/byte postcheck and returns its structured
-result. The caller reuses it and confirms PATH once. Project recovery and
-admission are separate from installation; their failure does not repeat it.
-The formation owner may advance that operation's current pointer only for a
-different Source request, Source binding, run and artifact at the same version.
-It retains the prior validated pointer with its immutable request/result before
-atomic advancement. A conflicting result for the same request still denies.
-Native installation evidence uses a separate root-confined, descriptor-pinned
-streaming checksum bounded by the manifest asset size. It rejects links and
-identity, size or timestamp drift. Ordinary Source-read limits stay unchanged.
+Historical Source correction is retained as a
+`RuntimeConfigSourceCorrectionRepair/v1` sidecar and its exact companion records.
+The configured continuation owner reads a finite closed transition. It checks
+the original fenced operation bytes, each retained Source beforeimage, the
+request and report digests, exact changed-path scope and the recorded released
+fence. The current YAML, initialization receipt and Source must match the
+retained delivery. Runtime admission applies fresh owner CAS independently.
 
-`repair-withdraw --expected-request` may withdraw only the exact revision-1
-requested sidecar with no report or completion. It validates the original
-fenced operation, fence, state CAS and immutable custody, then archives exact
-sidecar bytes before removing that sidecar under the existing owner locks.
-An exact absent retry confirms the archive; a different active request denies.
-This permits corrected Source to be planned again under the original operation.
-It changes no Host, YAML, initialization, original operation, fence or UNKNOWN
-outcome and grants no execution or acceptance rights.
-The repair writes only its sidecar. It neither rewrites the original plan nor
-releases maintenance, changes historical work or grants execution rights.
+The retained publication operation binds its Source, CI run/result, manifest
+and effective installed native executable. A retained same-version report may
+prove the transition if the Source, run and artifact differ from the original
+installation. Version rollback, foreign fences, changed custody and stale
+native evidence deny. The source asset checksum streams through a root-confined
+descriptor with the manifest's byte bound and fresh link and identity checks.
 
-The applied bridge is checked again during normal resume and its supported
-postconditions. Lost acknowledgements continue the exact operation. Foreign
-fences, intervening maintenance generations, changed custody or stale package
-proof deny. A historical terminal capture may cross its own maintenance
+The ordinary `reconcile-artifacts` CLI rejects the retired configuration repair
+kinds. Preserve historical requests, sidecars and archives, including incomplete
+or uncertain outcomes. Closed-transition inspection returns proof while the
+original writer effects stay in custody. The current `configure` route creates
+profile-only operations and denies recovery through a historical operation.
+
+A historical terminal capture may cross its own maintenance
 acquisition only when the verified held receipt binds capture generation plus
 one to the held and current generation. Unfenced checks retain exact equality.
 
@@ -2651,6 +2684,21 @@ outcome or writer assignment history, unchanged source/configuration/schema/
 scope/acceptance, and verified retained source authorization and research
 lineage. Expiry alone never proves quiescence or absence of effects.
 
+An unsealed corrective EXECUTE attempt may recover its expired same-owner
+execution-only lease after the current configured validation wave has all
+issued PASS observations. The suspended corrective engine must hold the same
+requests and completed observation prefix. Host matches the consumed corrective
+authority and every accepted writer result against the current Journal or the
+generation-bound recovery archives. The original admitted scope and acceptance
+remain bound, and the current Source must match the Journal's post-write
+fingerprint. Recovery grants execution only. A subsequent ordinary resume
+consumes the accepted validation wave and advances the configured workflow.
+Historical planning keeps its original package binding. Packet construction
+checks the protected Work and contracts against that archive while admitted
+execution checks the current package binding. The lease transaction records a
+runtime binding change in the retained Work history so completed assignments
+still validate against the package that issued them after restart.
+
 One shared HostState/coordination/journal SQLite transaction checks exact current
 versions, active claims and FIFO waiters, terminalizes the expired claim, makes
 the old ticket read-only with no rights, and allocates a fresh ticket and claim
@@ -2663,7 +2711,8 @@ research outputs require their bound normalization and artifact provenance;
 task-only synthesis is checked as a task-packet prerequisite rather than
 requiring an unrelated research result.
 The separate Mastra workflow store is preserved; no cross-database atomicity is
-claimed. Old ticket capabilities and stale caller versions fail. Overlapping
+claimed. Recovery advances the Journal revision and preserves its digest and
+payload. Old ticket capabilities and stale caller versions fail. Overlapping
 active owners and earlier queued overlapping writers block recovery.
 
 
@@ -3660,6 +3709,12 @@ and synthesis normalization path. Undeclared `research_mode`, `answer_only`,
 fields. Strict schema validation rejects these fields; the ordinary typed normalization
 path remains the single supported contract.
 
+## Configure plan input
+
+Public `configure apply` captures plan files with a 32 KiB limit before UTF-8
+and JSON decoding. It validates the supported plan schema and re-plans from
+current state before target effects. Setup input is also capped at 32 KiB.
+
 ## Executor model configuration
 
 For an existing `AgentRuntimeConfig/v1` project, `configure plan --project-root ROOT --executor-model MODEL`
@@ -3679,9 +3734,11 @@ model used by that action require observed launch evidence.
 
 ## Host-present pending-receipt configuration adoption
 
-The existing configure owner exposes explicit strict Request/Plan/Operation v3 for
-`host_present_pending_receipt` adoption. It accepts the complete approved model
-and explicit local identity map for a legacy Host with a valid pending receipt.
+The `host_present_pending_receipt` route used strict Request, Plan and Operation
+v3 artifacts to adopt an approved model and explicit local identity map for a
+legacy Host with a valid pending receipt. The approved single-version decision
+retired this route. [Runtime configuration decision](decisions/configuration/runtime-config-single-version.md)
+
 Strict v1/v2 meanings and replay remain unchanged. A bound/foreign/missing receipt,
 unsupported storage, relocation, grants or ambiguous attribution refuses. The
 project-upgrade existing-storage refusal and legacy DB layout remain intact.
@@ -3754,8 +3811,3 @@ through the existing atomic owner. Preserve journal, phase, results, history and
 old IDs. Exact original apply bytes return the same recorded suspended result
 without mutation/reacquisition/new rights; changed bindings or a third state refuse.
 Global native maintenance quiescence and fresh adoption consent/CAS remain separate.
-
-Public configure v3 plans use the governed 8 MiB serialized-operation envelope
-for captured transport; setup input and legacy v1/v2 plans retain their 32 KiB
-caps. Fatal UTF-8/JSON, closed version/schema validation and fresh canonical
-re-planning precede target effects; a larger transport grants no authority.

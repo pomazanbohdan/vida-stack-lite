@@ -5,10 +5,12 @@ import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import { canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../src/contracts/public-ingress.ts';
 import { MAX_CANONICAL_DEPTH } from '../src/contracts/canonical-json-core.ts';
 import {
+  approveProfilePlan,
   checkedFixtureWork,
   checkedRecord,
   checkedSqliteInteger,
   checkedString,
+  configureProfile,
   databaseState,
   fence,
   fixture,
@@ -17,7 +19,7 @@ import {
   readHostStateSqlRow,
   requiredElement,
   requiredSqliteRow,
-  runReconcileArtifacts,
+  profileEffectArgs,
   seedManyReadonlyWorks,
   seedState,
   withDatabase,
@@ -35,7 +37,7 @@ test('compact config binding handles over ten thousand readonly row nodes and re
   const config = loadRuntimeConfig(f.root);
   const originalDigest = withDatabase(f, (db) => currentState(db, f.workspace, f.root, config));
   expect(originalDigest).toMatch(/^[a-f0-9]{64}$/);
-  expect((await runReconcileArtifacts(f.args('plan'))).status).toBe('planned');
+  const approval = await approveProfilePlan(f.root);
   const beforeDrift = databaseState(f);
   const changedRow = withDatabase(f, (db) => {
     const identity = requiredElement(identities, 0, 'readonly work identity'),
@@ -63,7 +65,7 @@ test('compact config binding handles over ten thousand readonly row nodes and re
   expect(driftDigest).not.toBe(originalDigest);
   const driftedState = databaseState(f);
   await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(
+    expect(configureProfile(profileEffectArgs(f.root, 'apply', approval))).rejects.toThrow(
       /current selector\/schema\/global state differs from plan/,
     ),
   );
@@ -78,7 +80,7 @@ test('compact config binding includes row metadata and retains per-row digest de
   const metadataDigest = withDatabase(metadataFixture, (db) =>
     currentState(db, metadataFixture.workspace, metadataFixture.root, metadataConfig),
   );
-  await runReconcileArtifacts(metadataFixture.args('plan'));
+  const metadataApproval = await approveProfilePlan(metadataFixture.root);
   withDatabase(metadataFixture, (db) => {
     db.query("UPDATE agent_host_state SET revision=revision+1 WHERE workspace_id=? AND kind='work'").run(
       metadataFixture.workspace,
@@ -90,7 +92,7 @@ test('compact config binding includes row metadata and retains per-row digest de
   expect(metadataDriftDigest).not.toBe(metadataDigest);
   const metadataDrift = databaseState(metadataFixture);
   await Promise.resolve(
-    expect(runReconcileArtifacts(metadataFixture.args('apply'))).rejects.toThrow(
+    expect(configureProfile(profileEffectArgs(metadataFixture.root, 'apply', metadataApproval))).rejects.toThrow(
       /current selector\/schema\/global state differs from plan/,
     ),
   );
@@ -99,7 +101,7 @@ test('compact config binding includes row metadata and retains per-row digest de
 
   const digestFixture = fixture({ sourceMode: true });
   seedState(digestFixture);
-  await runReconcileArtifacts(digestFixture.args('plan'));
+  const digestApproval = await approveProfilePlan(digestFixture.root);
   withDatabase(digestFixture, (db) => {
     db.query("UPDATE agent_host_state SET digest=? WHERE workspace_id=? AND kind='work'").run(
       '0'.repeat(64),
@@ -108,7 +110,7 @@ test('compact config binding includes row metadata and retains per-row digest de
   });
   const digestDrift = databaseState(digestFixture);
   await Promise.resolve(
-    expect(runReconcileArtifacts(digestFixture.args('apply'))).rejects.toThrow(
+    expect(configureProfile(profileEffectArgs(digestFixture.root, 'apply', digestApproval))).rejects.toThrow(
       /agent_host_state row integrity differs/,
     ),
   );

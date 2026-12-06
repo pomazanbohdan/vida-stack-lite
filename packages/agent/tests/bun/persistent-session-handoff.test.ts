@@ -4182,13 +4182,17 @@ test.each(['writer', 'task-source'] as const)(
           items: [],
           completed: [],
         });
-        const archived = [...original.state.completed.flatMap((wave) => wave.items), ...original.state.items].find(
+        const archivedItem = [...original.state.completed.flatMap((wave) => wave.items), ...original.state.items].find(
           (item) => item.observation !== null,
-        )?.observation;
+        );
+        const archived = archivedItem?.observation;
         if (!archived) throw new Error('Corrective fixture has no original reported observation');
         const authorizedHost = current.store.readHostStateSnapshot(current.identity);
         expect(corrected.state.items).toEqual([]);
-        expect(current.ledger.retrieveReportedObservation(current.identity.work_id, 1, archived)).toEqual(corrected);
+        expect(current.ledger.retrieveReportedObservation(current.identity.work_id, 1, archived)).toEqual({
+          snapshot: corrected,
+          item: archivedItem,
+        });
         expect(current.ledger.resume(current.identity.work_id, 1)).toEqual(corrected);
         expect(current.store.readHostStateSnapshot(current.identity)).toEqual(authorizedHost);
         bridge = await MastraSessionBridge.open({
@@ -5222,6 +5226,66 @@ test('readonly replacement rejects a completed-prefix tool reference and preserv
   );
 }, 20_000);
 
+test('exact prewriter replay reads workspace ownership once before rechecking Host Work', async () => {
+  await withAdmittedHandoffFixture(
+    async (fixture) => {
+      const ledger = initialSourceHostLedger(fixture);
+      const host = ledger.hostState;
+      const admitted = host.readHostStateSnapshot(fixture.identity);
+      requireHostState(admitted);
+      await bindControlledRuntimeInitialization(fixture.root, fixture.config, host);
+      const journal = await runPreparationFixtureInProcess(
+        {
+          args: [],
+          publicRun: () => {
+            throw new Error('Prewriter replay fixture must not enter the public CLI');
+          },
+          sync: () => initialSourceJournal(fixture),
+          repositoryRoot: fixture.root,
+          workId: fixture.identity.work_id,
+          attempt: 1,
+          work: admitted.work,
+        },
+        {
+          ledger,
+          bridge: requiredValue(fixture.bridge, 'Native preparation bridge'),
+          source: fixture.originalSource,
+        },
+      );
+      const item = requiredValue(
+        journal.state.completed.flatMap((wave) => wave.items).find((entry) => entry.request.role === 'source-planner'),
+        'Accepted source planner',
+      );
+      const observation = requiredValue(item.observation, 'Accepted source planner observation');
+      const before = host.readHostStateSnapshot(fixture.identity);
+      const readWorkspace = host.readWorkspaceSnapshot.bind(host);
+      const readHost = host.readHostStateSnapshot.bind(host);
+      const reads: string[] = [];
+      const workspace = spyOn(host, 'readWorkspaceSnapshot').mockImplementation(() => {
+        reads.push('workspace');
+        return readWorkspace();
+      });
+      const work = spyOn(host, 'readHostStateSnapshot').mockImplementation((identity) => {
+        reads.push('work');
+        return readHost(identity);
+      });
+      try {
+        expect(ledger.retrieveReportedObservation(fixture.identity.work_id, 1, observation)).toEqual({
+          snapshot: journal,
+          item,
+        });
+        expect(reads.slice(0, 2)).toEqual(['workspace', 'work']);
+      } finally {
+        workspace.mockRestore();
+        work.mockRestore();
+      }
+      expect(host.readHostStateSnapshot(fixture.identity)).toEqual(before);
+    },
+    {},
+    20_000,
+  );
+}, 20_000);
+
 test('cooperative prewriter reports persist without creating a Host work or preparation authority', async () => {
   caseDeadline = performance.now() + 5_000;
   scratch = await mkdtemp(path.join(tmpdir(), 'mastra-ownerless-prewriter-'));
@@ -5242,7 +5306,10 @@ test('cooperative prewriter reports persist without creating a Host work or prep
   const observation = mastraObservation(item.request, item.issue_id, 'fixture:cooperative-prewriter');
   const reported = expectReturned(() => instance.report(workId, 1, journal.version, observation));
   expect(reported.state.items[0]?.observation).toEqual(observation);
-  expect(instance.retrieveReportedObservation(workId, 1, observation)).toEqual(reported);
+  expect(instance.retrieveReportedObservation(workId, 1, observation)).toEqual({
+    snapshot: reported,
+    item: mastraItemAt(reported, 0),
+  });
   expect(instance.hostState.readWorkspaceSnapshot()).toEqual(before);
   expect(instance.resume(workId, 1)).toEqual(reported);
   expect(performance.now()).toBeLessThan(caseDeadline);
@@ -5580,10 +5647,13 @@ describe('Mastra configured-wave ledger projections', () => {
       expect(advanced.state.items.map((item) => item.request)).toEqual(next.requests);
       expect(advanced.state.completed).toEqual([priorCompleted]);
       const firstObservation = observations[0];
-      if (firstObservation === undefined) throw new Error('configured validator wave produced no observation');
-      expect(instance.retrieveReportedObservation(workId, fixture.requestContext.attempt, firstObservation)).toEqual(
-        advanced,
-      );
+      const firstItem = priorCompleted.items[0];
+      if (firstObservation === undefined || firstItem === undefined)
+        throw new Error('configured validator wave produced no observation');
+      expect(instance.retrieveReportedObservation(workId, fixture.requestContext.attempt, firstObservation)).toEqual({
+        snapshot: advanced,
+        item: firstItem,
+      });
       const beforeRetry = persistedRow(database, workId);
       expect(instance.report(workId, fixture.requestContext.attempt, advanced.version, firstObservation)).toEqual(
         advanced,

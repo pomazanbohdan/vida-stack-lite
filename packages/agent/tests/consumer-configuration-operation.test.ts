@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { parseDocument } from 'yaml';
 import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { createHash } from 'node:crypto';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { derivePendingConfigurationReceipt, initializeProjectFromBundle } from '../bin/init-core.ts';
+import * as initializationCore from '../bin/init-core.ts';
 import { captureConsumerConfiguration, planConsumerConfiguration } from '../bin/init-configuration.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
@@ -48,13 +49,15 @@ async function fixture() {
   await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
   return { root, receipt, desired: { ...request, projectMappings: ['one=one', 'two=two'] } };
 }
-async function intent(root: string, desired: Awaited<ReturnType<typeof fixture>>['desired']) {
-  const captured = captureConsumerConfiguration(desired);
-  const derived = captured.receipt
-    ? await withExclusiveInitConfigAdmission(root, deriveWorkspaceId(desired.repository, root), ({ assertActive }) =>
-        derivePendingConfigurationReceipt(desired, assertActive),
-      )
-    : null;
+async function intent(root: string, desired: Awaited<ReturnType<typeof fixture>>['desired'], executorModel?: string) {
+  const workspace = deriveWorkspaceId(desired.repository, root);
+  const { captured, derived } = await withExclusiveInitConfigAdmission(root, workspace, async ({ assertActive }) => {
+    const captured = captureConsumerConfiguration(desired, executorModel);
+    const derived = captured.receipt
+      ? await derivePendingConfigurationReceipt(desired, captured, assertActive, undefined, executorModel)
+      : null;
+    return { captured, derived };
+  });
   const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
   const journal = {
     schema: 'ConsumerConfigurationOperation/v1',
@@ -62,7 +65,7 @@ async function intent(root: string, desired: Awaited<ReturnType<typeof fixture>>
     operation_id: captured.plan.operation_id,
     root,
     root_identity: identity,
-    workspace_id: deriveWorkspaceId(desired.repository, root),
+    workspace_id: workspace,
     request: desired,
     binding: captured.plan.binding,
     before: captured.before.map((b) => ({
@@ -168,6 +171,27 @@ test('applies a bound plan and archives the completed intent', async () => {
         ),
       ).progress,
     ).toBe('complete');
+    const originalContext = initializationCore.initializationObservationContext;
+    let packageBindings = 0;
+    const observer = spyOn(initializationCore, 'initializationObservationContext').mockImplementation((input) => {
+      const context = originalContext(input);
+      return {
+        ...context,
+        readPackageBinding(paths) {
+          packageBindings++;
+          return context.readPackageBinding(paths);
+        },
+      };
+    });
+    try {
+      expect(await resumeConsumerConfiguration(desired, captured.plan.operation_id)).toEqual({
+        operation_id: captured.plan.operation_id,
+        status: 'completed',
+      });
+      expect(packageBindings).toBe(1);
+    } finally {
+      observer.mockRestore();
+    }
   } finally {
     console.info('Retained consumer fixture: ' + root);
   }
@@ -326,40 +350,6 @@ function executorModelRequest(root: string) {
   return { projectRoot: root, repository: 'example', projectMappings: ['one=one'] };
 }
 
-async function modelIntent(root: string, request: ReturnType<typeof executorModelRequest>, model: string) {
-  const captured = captureConsumerConfiguration(request, model);
-  const derived = captured.receipt
-    ? await withExclusiveInitConfigAdmission(root, deriveWorkspaceId(request.repository, root), ({ assertActive }) =>
-        derivePendingConfigurationReceipt(request, assertActive, undefined, model),
-      )
-    : null;
-  const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
-  const journal = {
-    schema: 'ConsumerConfigurationOperation/v1',
-    version: 1,
-    operation_id: captured.plan.operation_id,
-    root,
-    root_identity: identity,
-    workspace_id: deriveWorkspaceId(request.repository, root),
-    request,
-    binding: captured.plan.binding,
-    before: captured.before.map((b) => ({
-      base64: b.toString('base64'),
-      sha256: createHash('sha256').update(b).digest('hex'),
-    })),
-    target: encoded(captured.targetConfig),
-    receipt: derived
-      ? {
-          before: encoded(derived.beforeReceipt.toString('utf8')),
-          target: encoded(derived.targetReceipt),
-        }
-      : null,
-    progress: 'intent',
-  };
-  await writeFile(path.join(root, slot), JSON.stringify(journal) + '\n');
-  return { journal, captured };
-}
-
 function onlyExecutorModelDiffers(before: string, after: string, model: string): void {
   const beforeDoc = parseDocument(before);
   const afterDoc = parseDocument(after);
@@ -434,7 +424,7 @@ test('interrupted executor model operation resumes only with the exact model', a
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
     await writeFile(receiptPath, receipt);
     const request = executorModelRequest(root);
-    const { journal, captured } = await modelIntent(root, request, EXECUTOR_MODEL);
+    const { journal, captured } = await intent(root, request, EXECUTOR_MODEL);
     if (!journal.receipt) throw new Error('Expected receipt intent');
     const intentBytes = await readFile(path.join(root, slot));
     const configBefore = await readFile(path.join(root, config));

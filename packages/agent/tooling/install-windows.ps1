@@ -30,27 +30,32 @@ $writtenUserPath = $null
 function Assert-SafePath([string] $Path) {
     $cursor = [IO.Path]::GetFullPath($Path)
     while ($cursor) {
-        if (Test-Path -LiteralPath $cursor) {
-            $item = Get-Item -LiteralPath $cursor -Force
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType) {
-                throw 'Input or installation path is linked.'
-            }
+        $item = $null
+        try { $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { }
+        if ($item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType)) {
+            throw 'Input or installation path is linked.'
         }
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
 }
-function Get-FileDigest([string] $Path, [switch] $AllowMissing) {
+function Get-InstallFileItem([string] $Path, [switch] $AllowMissing) {
     $absolute = [IO.Path]::GetFullPath($Path)
     $parent = [IO.Path]::GetDirectoryName($absolute)
     if ($parent) { Assert-SafePath $parent }
     try { $item = Get-Item -LiteralPath $absolute -Force -ErrorAction Stop }
     catch [Management.Automation.ItemNotFoundException] {
-        if ($AllowMissing) { return '' }
+        if ($AllowMissing) { return }
         throw
     }
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType) { throw 'Input or installation path is linked.' }
     if ($item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 268435456) { throw 'Invalid input or installation file.' }
-    return (Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash
+    return $item
+}
+function Get-FileDigest([string] $Path, [switch] $AllowMissing) {
+    $item = Get-InstallFileItem $Path -AllowMissing:$AllowMissing
+    if (-not $item) { return '' }
+    return (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
 }
 function Restore-InstallReplacement([string] $Target, [string] $Staged, [string] $Previous, [string] $CandidateHash, [string] $OriginalHash) {
     $targetHash = Get-FileDigest $Target -AllowMissing
@@ -82,6 +87,49 @@ function Copy-Limited([IO.Stream] $InputStream, [IO.Stream] $OutputStream, [long
         $OutputStream.Write($buffer,0,$count)
     }
     return $total
+}
+function Read-InstallFileCapture([IO.FileInfo] $Item, [long] $MaximumBytes, [switch] $Digest) {
+    $buffer = [IO.MemoryStream]::new()
+    $fileStream = $null
+    try {
+        $fileStream = [IO.File]::OpenRead($Item.FullName)
+        [void](Copy-Limited $fileStream $buffer $MaximumBytes)
+        $sha256 = ''
+        if ($Digest) {
+            $buffer.Position = 0
+            $sha256 = (Get-FileHash -InputStream $buffer -Algorithm SHA256).Hash
+        }
+        return @{ Bytes = $buffer.ToArray(); Sha256 = $sha256 }
+    } finally {
+        if ($fileStream) { $fileStream.Dispose() }
+        $buffer.Dispose()
+    }
+}
+function Read-InstallManifestBytes([string] $Path, [string] $ExpectedHash) {
+    $maximumBytes = 1048576
+    $item = Get-InstallFileItem $Path
+    if ($item.Length -gt $maximumBytes) { throw 'Manifest exceeds 1 MiB.' }
+    $capture = Read-InstallFileCapture $item $maximumBytes -Digest:([bool]$ExpectedHash)
+    if ($ExpectedHash -and $capture.Sha256 -ine $ExpectedHash) { throw 'Release bytes differ from their checksums.' }
+    return ,($capture.Bytes)
+}
+function Read-InstallReceipt([string] $Path, [string] $ExpectedCommand) {
+    $item = Get-InstallFileItem $Path -AllowMissing
+    if (-not $item) { return }
+    $capture = Read-InstallFileCapture $item 268435456 -Digest
+    $stream = [IO.MemoryStream]::new($capture.Bytes, $false)
+    $reader = $null
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+        $receipt = $reader.ReadToEnd() | ConvertFrom-Json
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        else { $stream.Dispose() }
+    }
+    if ($receipt.path -cne $ExpectedCommand -or $receipt.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $receipt.path_added -isnot [bool]) {
+        throw 'Invalid installation receipt.'
+    }
+    return @{ Receipt = $receipt; Sha256 = $capture.Sha256 }
 }
 function New-HttpsRequest([Uri] $Uri) {
     return [Net.HttpWebRequest]::Create($Uri)
@@ -153,16 +201,20 @@ function Get-LatestNativeRelease([string] $Stage) {
     $manifest = Join-Path $Stage 'manifest.json'
     $inputPath = Join-Path $Stage 'download'
     Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.manifest.json')) $manifest 1048576 5 'github.com'
-    Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.exe')) $inputPath 268435456 5 'github.com'
-    if ((Get-FileDigest $manifest) -ine $manifestHash -or (Get-FileDigest $inputPath) -ine $nativeHash) { throw 'Release bytes differ from their checksums.' }
-    $manifestValue = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    $manifestBytes = Read-InstallManifestBytes $manifest $manifestHash
+    $manifestValue = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
     if ($manifestValue -isnot [pscustomobject] -or $manifestValue.asset -isnot [pscustomobject] -or
         $manifestValue.schema -cne 'VidaStandaloneBuild/v1' -or $manifestValue.version -cne $version -or
         $manifestValue.target -cne 'bun-windows-x64' -or $manifestValue.asset.file -cne 'vida-agent-bun-windows-x64.exe' -or
-        $manifestValue.asset.sha256 -ine $nativeHash -or $manifestValue.asset.bytes -ne (Get-Item -LiteralPath $inputPath).Length) {
+        $manifestValue.asset.sha256 -ine $nativeHash) {
         throw 'Manifest differs from the selected release.'
     }
-    return @{ Version = $version; InputPath = $inputPath; InputHash = $nativeHash; ManifestHash = $manifestHash }
+    Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.exe')) $inputPath 268435456 5 'github.com'
+    if ((Get-FileDigest $inputPath) -ine $nativeHash) { throw 'Release bytes differ from their checksums.' }
+    if ($manifestValue.asset.bytes -ne (Get-Item -LiteralPath $inputPath).Length) {
+        throw 'Manifest differs from the selected release.'
+    }
+    return @{ Version = $version; InputPath = $inputPath; InputHash = $nativeHash; ManifestHash = $manifestHash; Manifest = $manifestValue }
 }
 # Validate the small release ZIP directory before .NET allocates its entries.
 # Layout: https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT sections 4.3.12/4.3.16.
@@ -229,10 +281,10 @@ try {
         if (Test-Path -LiteralPath $path) { throw 'Earlier installation is incomplete. Inspect recovery files before retry.' }
     }
     $priorReceipt = $null
-    if (Test-Path -LiteralPath $receiptPath) {
-        $priorReceiptHash = Get-FileDigest $receiptPath
-        $priorReceipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-        if ($priorReceipt.path -cne $command -or $priorReceipt.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $priorReceipt.path_added -isnot [bool]) { throw 'Invalid installation receipt.' }
+    $receiptCapture = Read-InstallReceipt $receiptPath $command
+    if ($receiptCapture) {
+        $priorReceiptHash = $receiptCapture.Sha256
+        $priorReceipt = $receiptCapture.Receipt
     }
     $exists = Test-Path -LiteralPath $command
     if ($Action -eq 'install' -and $exists) { throw 'Already installed. Use -Action update.' }
@@ -248,6 +300,7 @@ try {
         if (-not $priorReceipt) { throw 'No installer ownership receipt. Update with this installer before uninstall.' }
         $oldUserPath = [Environment]::GetEnvironmentVariable('Path','User')
         if ($priorReceipt.path_added -and @($oldUserPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $binRoot }).Count -gt 1) { throw 'Duplicate user PATH entries make ownership ambiguous. No uninstall performed.' }
+        if ((Get-FileDigest $receiptPath -AllowMissing) -ine $priorReceiptHash) { throw 'Installation receipt changed before uninstall.' }
         [IO.File]::Move($command, $backup)
         $uninstallStaged = $true
         if ((Get-FileDigest $backup) -ine $priorHash) { throw 'Moved executable differs from the installer-owned bytes.' }
@@ -262,6 +315,7 @@ try {
             [Environment]::SetEnvironmentVariable('Path', $writtenUserPath, 'User')
         }
         [IO.File]::Move($receiptPath, $receiptPrevious)
+        if ((Get-FileDigest $receiptPrevious) -ine $priorReceiptHash) { throw 'Moved receipt differs from the installer-owned bytes.' }
         $committed = $true
         Remove-Item -LiteralPath $backup
         Assert-SafePath $stage
@@ -272,6 +326,8 @@ try {
     }
     $latestVersion = $null
     $latestManifestHash = $null
+    $manifest = $null
+    $hasManifest = $false
     if (-not $Source) {
         $latest = Get-LatestNativeRelease $stage
         $inputPath = $latest.InputPath
@@ -279,6 +335,8 @@ try {
         $inputHash = $latest.InputHash
         $latestVersion = $latest.Version
         $latestManifestHash = $latest.ManifestHash
+        $manifest = $latest.Manifest
+        $hasManifest = $true
     } else {
         $uri = $null
         if ([Uri]::TryCreate($Source, [UriKind]::Absolute, [ref] $uri) -and $uri.Scheme -in @('http','https')) {
@@ -290,8 +348,6 @@ try {
     }
     $header = [IO.File]::OpenRead($inputPath)
     try { $isZip = $header.ReadByte() -eq 80 -and $header.ReadByte() -eq 75 } finally { $header.Dispose() }
-    $manifest = $null
-    $hasManifest = $false
     if ($isZip) {
         if ($latestVersion) { throw 'Selected release requires a native executable.' }
         Assert-BuildZip $inputPath
@@ -328,17 +384,12 @@ try {
         $localOutput = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None')
         try { [void](Copy-Limited $localInput $localOutput 268435456) }
         finally { $localOutput.Dispose(); $localInput.Dispose() }
-        $adjacent = Join-Path ([IO.Path]::GetDirectoryName($inputPath)) 'manifest.json'
-        if (Test-Path -LiteralPath $adjacent) {
-            $hasManifest = $true
-            [void](Get-FileDigest $adjacent)
-            if ((Get-Item -LiteralPath $adjacent).Length -gt 1048576) { throw 'Manifest exceeds 1 MiB.' }
-            $localManifest = [IO.File]::OpenRead($adjacent)
-            $manifestBuffer = New-Object IO.MemoryStream
-            try {
-                [void](Copy-Limited $localManifest $manifestBuffer 1048576)
-                $manifest = [Text.Encoding]::UTF8.GetString($manifestBuffer.ToArray()) | ConvertFrom-Json
-            } finally { $manifestBuffer.Dispose(); $localManifest.Dispose() }
+        if (-not $latestVersion) {
+            $adjacent = Join-Path ([IO.Path]::GetDirectoryName($inputPath)) 'manifest.json'
+            if (Test-Path -LiteralPath $adjacent) {
+                $hasManifest = $true
+                $manifest = [Text.Encoding]::UTF8.GetString((Read-InstallManifestBytes $adjacent)) | ConvertFrom-Json
+            }
         }
     }
     if ((Get-FileDigest $inputPath) -ine $inputHash) { throw 'Input changed during preparation.' }

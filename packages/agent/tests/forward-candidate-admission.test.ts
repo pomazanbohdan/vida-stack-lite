@@ -418,6 +418,32 @@ const nativeDenials: readonly [string, string, string, number][] = [
     "false || process.platform !== 'win32'",
     1,
   ],
+  [
+    'Windows native methods read through accessors',
+    'Object.getOwnPropertyDescriptor(binding, key)?.value',
+    'binding[key]',
+    1,
+  ],
+  ['changed source of the qualified Windows binding getter', 'modules?.getter ??', '', 1],
+  [
+    'missing Windows cache check before mutation',
+    'if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;',
+    '',
+    1,
+  ],
+  ['unconditional Windows JS module loading', 'modules?.exports ??', '', 1],
+  [
+    'unverified resolved Windows native path',
+    "path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey",
+    'true',
+    1,
+  ],
+  [
+    'unsealed Windows method list reference',
+    'let qualifiedWindowsBinding: WindowsNativeBinding | undefined;',
+    'windowsNativeMethods.reverse();\nlet qualifiedWindowsBinding: WindowsNativeBinding | undefined;',
+    1,
+  ],
   ['foreign digest map', "} from './fs-safe-attestation.js';", "} from './foreign-attestation.js';", 1],
   [
     'reassigned loader',

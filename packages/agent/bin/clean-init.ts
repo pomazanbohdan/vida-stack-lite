@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import path from 'node:path';
+import { cleanInitializationModes, cliCommandContracts, cliOptionsForMode } from './cli-command-contracts.ts';
 import { projectMappings as validateProjectMappings } from './project-mapping-contract.ts';
 
 type Parsed =
@@ -29,30 +30,16 @@ type Parsed =
     };
 
 export function cleanInitializationArguments(args: readonly string[]): Parsed {
-  const candidate = args[0];
-  if (
-    candidate !== 'plan' &&
-    candidate !== 'inspect' &&
-    candidate !== 'apply' &&
-    candidate !== 'resume' &&
-    candidate !== 'retire'
-  )
-    throw Error('Invalid clean-init mode');
-  const mode = candidate;
+  const mode = cleanInitializationModes.find((candidate) => candidate === args[0]);
+  if (!mode) throw Error('Invalid clean-init mode');
   const scalar = new Map<string, string>();
   const mappings: string[] = [];
-  const allowed =
-    mode === 'inspect'
-      ? ['--project-root']
-      : mode === 'plan'
-        ? ['--project-root', '--repository', '--project', '--executor-model']
-        : mode === 'apply'
-          ? ['--project-root', '--repository', '--project', '--operation-id', '--approve-plan', '--executor-model']
-          : ['--project-root', '--operation-id', '--approve-plan', '--pending-sha256'];
+  const allowed = cliOptionsForMode(cliCommandContracts['clean-init'].options, mode);
   for (let index = 1; index < args.length;) {
     const key = args[index];
-    if (!key || !allowed.includes(key)) throw Error('Invalid clean-init option');
-    if (key === '--project') {
+    const option = allowed.find(({ name }) => name === key);
+    if (!option) throw Error('Invalid clean-init option');
+    if (option.name === '--project') {
       const value = args[index + 1];
       if (!value || value.startsWith('--') || !/^[a-z0-9][a-z0-9-]{0,63}=[^=]+$/u.test(value))
         throw Error('Invalid --project mapping');
@@ -61,17 +48,14 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
       continue;
     }
     const value = args[index + 1];
-    if (!value || value.startsWith('--') || scalar.has(key)) throw Error(`Invalid or duplicate ${key}`);
-    scalar.set(key, value);
+    if (!value || value.startsWith('--') || scalar.has(option.name)) throw Error(`Invalid or duplicate ${option.name}`);
+    scalar.set(option.name, value);
     index += 2;
   }
   const projectRoot = scalar.get('--project-root');
   if (!projectRoot || !path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
     throw Error('--project-root must be canonical and absolute');
-  if (mode === 'inspect') {
-    if (mappings.length || scalar.size !== 1) throw Error('inspect accepts only --project-root');
-    return { mode, projectRoot };
-  }
+  if (mode === 'inspect') return { mode, projectRoot };
   if (mode === 'resume' || mode === 'retire') {
     const operationId = scalar.get('--operation-id');
     const planBinding = scalar.get('--approve-plan');

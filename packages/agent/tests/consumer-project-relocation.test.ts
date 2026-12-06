@@ -134,10 +134,9 @@ test('pending receipt planning preserves provenance and binds target config', as
   try {
     const before = await readFile(path.join(root, '.agent/runtime-initialization.v1.json'));
     const previous = await parseReceipt(before.toString('utf8'));
-    const derived = await withExclusiveInitConfigAdmission(
-      root,
-      deriveWorkspaceId(desired.repository, root),
-      ({ assertActive }) => derivePendingConfigurationReceipt(desired, assertActive),
+    const workspace = deriveWorkspaceId(desired.repository, root);
+    const derived = await withExclusiveInitConfigAdmission(root, workspace, ({ assertActive }) =>
+      derivePendingConfigurationReceipt(desired, captureConsumerConfiguration(desired), assertActive),
     );
     const receipt = await parseReceipt(derived.targetReceipt);
     expect(receipt.created_at).toBe(previous.created_at);
@@ -165,17 +164,19 @@ test('derived pending receipt binds the projected policy bytes', async () => {
       ),
     };
     await writeFile(receiptPath, JSON.stringify(amended) + '\n');
-    const capture = captureConsumerConfiguration(desired);
-    const result = await withExclusiveInitConfigAdmission(
+    const workspace = deriveWorkspaceId(desired.repository, root);
+    const { targetPolicy, targetReceipt } = await withExclusiveInitConfigAdmission(
       root,
-      deriveWorkspaceId(desired.repository, root),
-      ({ assertActive }) => derivePendingConfigurationReceipt(desired, assertActive),
+      workspace,
+      async ({ assertActive }) => {
+        const capture = captureConsumerConfiguration(desired);
+        const { targetReceipt } = await derivePendingConfigurationReceipt(desired, capture, assertActive);
+        return { targetPolicy: capture.targetPolicy, targetReceipt };
+      },
     );
-    const targetReceipt = await parseReceipt(result.targetReceipt);
-    expect(targetReceipt.templates[3]?.output_sha256).toBe(
-      createHash('sha256').update(capture.targetPolicy).digest('hex'),
-    );
-    expect(targetReceipt.created_at).toBe(original.created_at);
+    const receipt = await parseReceipt(targetReceipt);
+    expect(receipt.templates[3]?.output_sha256).toBe(createHash('sha256').update(targetPolicy).digest('hex'));
+    expect(receipt.created_at).toBe(original.created_at);
   } finally {
     console.info('Retained consumer fixture: ' + root);
   }

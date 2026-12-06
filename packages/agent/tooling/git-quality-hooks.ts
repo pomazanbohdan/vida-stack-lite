@@ -19,9 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { functionInventory as sharedFunctionInventory } from './function-inventory.js';
 import { rejectFocusedTests } from './focused-test-guard.js';
 import { environmentPath, prependEnvironmentPath } from './environment-path.js';
-import { runReleaseSourceAssurance, runWindowsPushProfile } from './windows-push-profile.ts';
 export { rejectFocusedTests };
-export { runReleaseSourceAssurance };
 
 type SyncResult = SpawnSyncReturns<string>;
 type Environment = Record<string, string | undefined>;
@@ -539,6 +537,7 @@ async function main(mode: string | undefined): Promise<void> {
   const lock = path.join(gitDirectory, 'vida-quality-run.lock');
   mkdirSync(lock);
   try {
+    const { runReleaseSourceAssurance, runWindowsPushProfile } = await import('./windows-push-profile.ts');
     if (process.platform === 'win32') {
       const summary = await runWindowsPushProfile({
         packageRoot: pkg,

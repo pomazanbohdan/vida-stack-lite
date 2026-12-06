@@ -49,7 +49,9 @@ import {
 } from '../../packages/agent/bin/repair-release-retarget.ts';
 import {
   assertUnsealedReleaseSourceAllowed,
+  inspectIssuedNativePairPreparation,
   readCommittedReleaseRecipe,
+  type NativePairRetirementTarget,
 } from '../../packages/agent/bin/release-preparation.ts';
 
 const hex = /^[a-f0-9]{64}$/;
@@ -635,6 +637,86 @@ export function validateCIDeliveryRequest(value: unknown): asserts value is CIDe
     'request binding invalid',
   );
 }
+
+type NativeCIDispatchMode = 'build' | 'publish' | 'diagnostic';
+
+export function nativeCIDispatchAdmission(
+  mode: NativeCIDispatchMode,
+  commit: string,
+  primary: string,
+  linux: string,
+): string {
+  return `${mode}:${commit}:${digest(primary)}:${linux ? digest(linux) : '-'}`;
+}
+
+function readDispatchRequest(raw: string): CIDeliveryRequest {
+  const request: unknown = parseJSON(raw);
+  validateCIDeliveryRequest(request);
+  check(
+    request.repository_id === 'vida-agent' && request.project_ids.length === 1 && request.project_ids[0] === 'agent',
+    'CI request project differs',
+  );
+  return request;
+}
+
+/** Interpret the provider-supplied queue authorization before any CI effects. */
+export function readAuthorizedNativeCIDispatch(env: NodeJS.ProcessEnv) {
+  check(
+    env.CI === 'true' &&
+      env.GITHUB_ACTIONS === 'true' &&
+      env.VIDA_NATIVE_CI_ENABLED === 'false' &&
+      Boolean(env.VIDA_NATIVE_CI_ADMISSION),
+    'CI dispatch approval is inactive',
+  );
+  const commit = env.CI_SOURCE_COMMIT;
+  check(
+    typeof commit === 'string' &&
+      nativePairCommit.test(commit) &&
+      commit === env.GITHUB_SHA &&
+      env.GITHUB_REPOSITORY === 'pomazanbohdan/vida-stack-lite' &&
+      env.GITHUB_REPOSITORY_ID === '1340911900' &&
+      env.GITHUB_REF === 'refs/heads/main' &&
+      env.GITHUB_WORKFLOW_REF ===
+        'pomazanbohdan/vida-stack-lite/.github/workflows/agent-native-delivery.yml@refs/heads/main',
+    'CI repository/workflow/commit differs',
+  );
+  const { CI_PUBLICATION: publish, CI_DIAGNOSE_RUNTIME: diagnose } = env;
+  check(
+    (publish === 'true' || publish === 'false') &&
+      (diagnose === 'true' || diagnose === 'false') &&
+      !(publish === 'true' && diagnose === 'true'),
+    'CI dispatch mode differs',
+  );
+  const mode = publish === 'true' ? 'publish' : diagnose === 'true' ? 'diagnostic' : 'build';
+  const primaryInput = env.CI_REQUEST;
+  const linuxInput = env.CI_REQUEST_LINUX ?? '';
+  check(
+    typeof primaryInput === 'string' &&
+      primaryInput.length > 0 &&
+      Buffer.byteLength(primaryInput) <= 65536 &&
+      Buffer.byteLength(linuxInput) <= 65536,
+    'CI request missing or oversized',
+  );
+  check(
+    env.VIDA_NATIVE_CI_ADMISSION === nativeCIDispatchAdmission(mode, commit, primaryInput, linuxInput),
+    'CI dispatch approval differs from the selected request bytes',
+  );
+  const primary = readDispatchRequest(primaryInput);
+  const linux = linuxInput ? readDispatchRequest(linuxInput) : null;
+  check(
+    (primary.target === 'bun-windows-x64' ||
+      (mode !== 'publish' && primary.target === 'bun-linux-x64' && linux?.request_id === primary.request_id)) &&
+      (mode === 'build' || linux) &&
+      (!linux ||
+        (linux.target === 'bun-linux-x64' &&
+          linux.operation_id === primary.operation_id &&
+          linux.version === primary.version &&
+          linux.source_binding === primary.source_binding)),
+    'CI dispatch request pair differs',
+  );
+  return { mode, commit, primary, linux };
+}
+
 export function recordCIDeliveryRequest(args: {
   root: string;
   operation: string;
@@ -686,21 +768,31 @@ function nativePairSelection(args: {
   return { ...body, digest: digest(canonicalJSON(body)) };
 }
 
-function assertNativePairRequestCustody(
+function nativePairRequestDirectories(root: string, operation: string, requestIds: readonly string[]): string[] {
+  const ci = releasePath(root, `.agent/work/agent-local-release/${operation}/ci`, true);
+  if (!existsSync(ci)) return [];
+  const entries = readdirSync(ci, { withFileTypes: true });
+  check(
+    entries.every((entry) => entry.isDirectory() && requestIds.includes(entry.name)),
+    requestIds.length === 0
+      ? 'existing CI requests have no native pair selection; preserve issued evidence'
+      : 'native pair CI namespace differs; preserve issued evidence',
+  );
+  return entries.map((entry) => entry.name);
+}
+
+function assertNativePairIssuanceCustody(
   root: string,
   operation: string,
-  requests: readonly CIDeliveryRequest[] | null,
+  requests: readonly CIDeliveryRequest[],
 ): void {
-  const ci = releasePath(root, `.agent/work/agent-local-release/${operation}/ci`, true);
-  if (!existsSync(ci)) return;
-  const entries = readdirSync(ci, { withFileTypes: true });
-  if (requests === null) {
-    check(entries.length === 0, 'existing CI requests have no native pair selection; preserve issued evidence');
-    return;
-  }
-  for (const entry of entries) {
-    const request = requests.find(({ request_id }) => request_id === entry.name);
-    check(entry.isDirectory() && request, 'native pair CI namespace differs; preserve issued evidence');
+  const directories = nativePairRequestDirectories(
+    root,
+    operation,
+    requests.map((request) => request.request_id),
+  );
+  for (const request of requests) {
+    if (!directories.includes(request.request_id)) continue;
     const relative = requestPath(operation, request.request_id);
     const file = releasePath(root, relative, true);
     if (existsSync(file))
@@ -732,7 +824,7 @@ export async function issueApprovedNativePair(args: { root: string; operation: s
     const relative = nativePairSelectionPath(args.operation);
     const file = releasePath(args.root, relative, true);
     const sealed = existsSync(file);
-    if (!sealed) assertNativePairRequestCustody(args.root, args.operation, null);
+    if (!sealed) nativePairRequestDirectories(args.root, args.operation, []);
     const journalPath = `.agent/work/agent-local-release/${args.operation}/release.json`;
     const pendingPath = '.agent/work/agent-local-release/pending.json';
     const journalBytes = readReleaseBytes(args.root, journalPath);
@@ -807,7 +899,7 @@ export async function issueApprovedNativePair(args: { root: string; operation: s
         readReleaseBytes(args.root, relative).equals(Buffer.from(canonicalJSON(selection))),
         'native pair selection differs; preserve issued evidence',
       );
-      assertNativePairRequestCustody(args.root, args.operation, [linuxRequest, windowsRequest]);
+      assertNativePairIssuanceCustody(args.root, args.operation, [linuxRequest, windowsRequest]);
     } else {
       releaseDirectory(args.root, path.posix.dirname(relative));
       saveReceipt(file, selection);
@@ -835,6 +927,8 @@ export interface NativePairSelectionContext {
   windows: CIDeliveryRequest;
   recipe: ReturnType<typeof readCommittedReleaseRecipe>;
 }
+
+type NativePairRetirementPreparation = ReturnType<typeof inspectIssuedNativePairPreparation>;
 const nativePairSelectionFields = [
   'schema',
   'operation_id',
@@ -886,26 +980,33 @@ function assertNativePairJournals(root: string, operation: string, version: stri
     'native pair selection differs from the current journals',
   );
 }
+function assertCompleteNativePairRequestNamespace(root: string, selection: NativePairSelection): void {
+  const requestIds = [selection.linux_request_id, selection.windows_request_id];
+  check(
+    nativePairRequestDirectories(root, selection.operation_id, requestIds).length === requestIds.length,
+    'native pair request custody is incomplete; preserve UNKNOWN',
+  );
+}
 function nativePairRequest(
   root: string,
-  operation: string,
-  requestId: string,
-  target: 'bun-linux-x64' | 'bun-windows-x64',
   selection: NativePairSelection,
-  repositoryId: string,
+  platform: 'linux' | 'windows',
 ): CIDeliveryRequest {
-  const value = parseJSON(readReleaseBytes(root, requestPath(operation, requestId)).toString('utf8'));
+  const requestId = selection[`${platform}_request_id`];
+  const bytes = readReleaseBytes(root, requestPath(selection.operation_id, requestId));
+  const value = parseJSON(bytes.toString('utf8'));
   validateCIDeliveryRequest(value);
   check(
     value.request_id === requestId &&
-      value.operation_id === operation &&
+      value.operation_id === selection.operation_id &&
       value.version === selection.version &&
-      value.target === target &&
+      value.target === `bun-${platform}-x64` &&
       value.source_binding === selection.source_binding &&
-      value.repository_id === repositoryId &&
+      value.repository_id === 'vida-agent' &&
       equal(value.project_ids, ['agent']),
     'native pair request bytes differ from the selection',
   );
+  check(bytes.equals(Buffer.from(canonicalJSON(value))), 'partial or changed native pair request; preserve UNKNOWN');
   return value;
 }
 /**
@@ -916,8 +1017,20 @@ function nativePairRequest(
 export function readNativePairSelection(
   root: string,
   operation: string,
-  purpose: 'intake' | 'historical' = 'intake',
-): NativePairSelectionContext | null {
+  purpose: 'retirement',
+  successor?: NativePairRetirementTarget,
+): (NativePairSelectionContext & { preparation: NativePairRetirementPreparation }) | null;
+export function readNativePairSelection(
+  root: string,
+  operation: string,
+  purpose?: 'intake' | 'historical',
+): NativePairSelectionContext | null;
+export function readNativePairSelection(
+  root: string,
+  operation: string,
+  purpose: 'intake' | 'historical' | 'retirement' = 'intake',
+  successor?: NativePairRetirementTarget,
+): (NativePairSelectionContext & { preparation?: NativePairRetirementPreparation }) | null {
   const bytes = nativePairSelectionBytes(root, operation);
   if (bytes === null) {
     assertUnsealedReleaseSourceAllowed(root, operation);
@@ -925,8 +1038,8 @@ export function readNativePairSelection(
   }
   const selection = parseNativePairSelectionValue(parseJSON(bytes.toString('utf8')), operation);
   check(bytes.equals(Buffer.from(canonicalJSON(selection))), 'native pair selection bytes differ');
-  if (purpose === 'intake') {
-    assertNativePairJournals(root, operation, selection.version);
+  if (purpose === 'intake') assertNativePairJournals(root, operation, selection.version);
+  if (purpose !== 'historical') {
     const identity = readRuntimeConfigIdentityForObservation(root);
     check(
       identity.repository_id === 'vida-agent' &&
@@ -935,29 +1048,45 @@ export function readNativePairSelection(
       'approved repository project identity differs',
     );
   }
-  assertNativePairOperation(root, operation, selection.version);
-  const recipe = readCommittedReleaseRecipe(root, {
-    operation_id: operation,
-    version: selection.version,
-  });
-  const linux = nativePairRequest(
-    root,
-    operation,
-    selection.linux_request_id,
-    'bun-linux-x64',
-    selection,
-    'vida-agent',
+  const preparation =
+    purpose === 'retirement'
+      ? inspectIssuedNativePairPreparation(
+          root,
+          operation,
+          selection.version,
+          successor && { ...successor, pairDigest: selection.digest },
+        )
+      : null;
+  if (!preparation) assertNativePairOperation(root, operation, selection.version);
+  const recipe =
+    preparation?.recipe ??
+    readCommittedReleaseRecipe(root, {
+      operation_id: operation,
+      version: selection.version,
+    });
+  assertCompleteNativePairRequestNamespace(root, selection);
+  const linux = nativePairRequest(root, selection, 'linux');
+  const windows = nativePairRequest(root, selection, 'windows');
+  const result = { selection, linux, windows, recipe };
+  if (!preparation) return result;
+  assertNativePairOnlyIssuedRequests(root, result);
+  return { ...result, preparation };
+}
+
+function assertNativePairOnlyIssuedRequests(root: string, context: NativePairSelectionContext): void {
+  const { selection, recipe } = context;
+  check(
+    recipe !== null && recipe.expected_source_binding === selection.source_binding,
+    'native pair retirement requires a committed preparation',
   );
-  const windows = nativePairRequest(
-    root,
-    operation,
-    selection.windows_request_id,
-    'bun-windows-x64',
-    selection,
-    'vida-agent',
-  );
-  assertNativePairRequestCustody(root, operation, [linux, windows]);
-  return { selection, linux, windows, recipe };
+  for (const id of [selection.linux_request_id, selection.windows_request_id]) {
+    const relative = path.posix.dirname(requestPath(selection.operation_id, id));
+    const entries = readdirSync(releasePath(root, relative), { withFileTypes: true });
+    check(
+      entries.length === 1 && entries[0]?.name === 'request.json' && entries[0].isFile(),
+      'native pair retirement has existing CI result or foreign request custody',
+    );
+  }
 }
 
 function assertNativePairCommittedManifest(
@@ -1038,6 +1167,7 @@ export function recheckNativePairSelection(
     version: selection.version,
   });
   check(equal(recipe, context.recipe), 'native pair preparation recipe changed');
+  assertCompleteNativePairRequestNamespace(root, selection);
   check(
     readReleaseBytes(root, requestPath(operation, selection.linux_request_id)).equals(
       Buffer.from(canonicalJSON(context.linux)),
@@ -1047,7 +1177,6 @@ export function recheckNativePairSelection(
       ),
     'native pair request bytes changed',
   );
-  assertNativePairRequestCustody(root, operation, [context.linux, context.windows]);
 }
 function assertNativePairOperation(root: string, operation: string, version: string): void {
   const state = releaseState(releasePath(root, `.agent/work/agent-local-release/${operation}/release.json`));

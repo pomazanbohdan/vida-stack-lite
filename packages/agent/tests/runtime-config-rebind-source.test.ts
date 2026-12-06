@@ -1,78 +1,155 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { configure } from '../bin/configure.ts';
+import * as repositoryAccess from '../src/config/safe-repository-access.ts';
+import { expectRejection } from './helpers/expect-rejection.ts';
 import {
+  checkedCliObject,
   databaseState,
   fixture,
+  fixtureCall,
   json,
+  profileEffectArgs,
+  profileOperation,
+  profilePlanArgs,
   registerRuntimeConfigFixtureCleanup,
-  runReconcileArtifacts,
+  requiredCliString,
   sha,
+  withRuntimeConfigFixtureCase,
 } from './helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
-test.each(['source bytes', 'inventory addition', 'selector appearance', 'workspace identity'])(
-  'Source rebind rejects %s drift before acquiring maintenance',
-  async (change) => {
-    const f = fixture({ sourceMode: true });
-    await runReconcileArtifacts(f.args('plan'));
-    const before = databaseState(f);
-    if (change === 'source bytes') f.put(f.bundle + '/bin/run.ts', '// changed Source');
-    if (change === 'inventory addition') f.put(f.bundle + '/src/config/new-feature.ts', '// added Source');
-    if (change === 'workspace identity') f.put('package.json', json({ private: false, workspaces: [f.bundle] }));
-    if (change === 'selector appearance')
-      f.put(
-        '.agent/active-runtime-selector.v1.json',
-        json({
-          schema: 'ActiveRuntimeSelector/v1',
-          generation: 'foreign-selector',
-          runtime: 'vida-agent',
-          bundle_root: 'vida-agent',
-          config_path: 'agent-runtime.config.v1.yaml',
-          payload_manifest_sha256: sha('foreign'),
-        }),
+const configPath = 'agent-runtime.config.v1.yaml';
+const receiptPath = '.agent/runtime-initialization.v1.json';
+const selectorPath = '.agent/active-runtime-selector.v1.json';
+const foreignSelector = json({
+  schema: 'ActiveRuntimeSelector/v1',
+  generation: 'foreign-selector',
+  runtime: 'vida-agent',
+  bundle_root: 'vida-agent',
+  config_path: configPath,
+  payload_manifest_sha256: sha('foreign'),
+});
+const timeout = 30_000;
+
+const runConfigure = (args: string[]) => fixtureCall((input) => configure(input), args);
+
+test.each([
+  ['source bytes', 'packages/agent/bin/run.ts', '// changed Source', /bundle differs from the approved profile plan/],
+  [
+    'inventory addition',
+    'packages/agent/src/config/new-feature.ts',
+    '// added Source',
+    /bundle differs from the approved profile plan/,
+  ],
+  ['selector appearance', selectorPath, foreignSelector, /Source configuration rejects an active selector/],
+  [
+    'workspace identity',
+    'package.json',
+    json({ private: false, workspaces: ['packages/agent'] }),
+    /Source workspace or package identity differs/,
+  ],
+] as const)(
+  'Source profile apply rejects %s drift before acquiring maintenance',
+  async (_change, relative, replacement, diagnostic) => {
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture({ sourceMode: true });
+      const plan = checkedCliObject(
+        await runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
+        'Source profile plan',
       );
-    const expectedDenial = ['source bytes', 'inventory addition'].includes(change)
-      ? 'vida runtime-config rebind: Source drift requires the applied same-operation source correction under its original fence'
-      : /differs|differ|rejects an active selector/;
-    await Promise.resolve(expect(runReconcileArtifacts(f.args('apply'))).rejects.toThrow(expectedDenial));
-    expect(databaseState(f)).toEqual(before);
-    expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
+      const approval = requiredCliString(plan, 'plan_digest', 'Source profile approval');
+      const operationPath = path.join(f.root, requiredCliString(plan, 'operation_path', 'Source profile operation'));
+      const operation = readFileSync(operationPath);
+      const receipt = readFileSync(path.join(f.root, receiptPath));
+      const before = databaseState(f);
+      f.put(relative, replacement);
+      await expectRejection(runConfigure(profileEffectArgs(f.root, 'apply', approval)), diagnostic);
+      expect(databaseState(f)).toEqual(before);
+      expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
+      expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+      expect(readFileSync(operationPath)).toEqual(operation);
+    }, timeout);
   },
-  30_000,
+  timeout,
 );
 
-test('a consumer without selector cannot use Source rebind', async () => {
-  const f = fixture();
-  rmSync(path.join(f.root, '.agent/active-runtime-selector.v1.json'));
-  const before = databaseState(f);
-  await Promise.resolve(
-    expect(runReconcileArtifacts(f.args('inspect'))).rejects.toThrow(/only for the Source project/),
-  );
-  expect(databaseState(f)).toEqual(before);
-});
+test.each(['package.json', 'packages/agent/package.json'])(
+  'Source profile plan rejects %s drift during capture',
+  async (relative) => {
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture({ sourceMode: true });
+      const packageRoot = path.join(f.root, f.bundle);
+      const file = path.join(f.root, relative);
+      const changed = readFileSync(file, 'utf8') + '\n';
+      const receipt = readFileSync(path.join(f.root, receiptPath));
+      const before = databaseState(f);
+      const open = repositoryAccess.requireSafeRepositoryAccess;
+      let injected = false;
+      const hook = spyOn(repositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+        if (
+          !injected &&
+          root === packageRoot &&
+          /\b(?:captureSourceRuntimeBinding|runtimeBinding)\b/.test(new Error().stack ?? '')
+        ) {
+          injected = true;
+          f.put(relative, changed);
+        }
+        return open(root);
+      });
+      try {
+        await expectRejection(
+          runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
+          /Source workspace or package manifest changed during capture/,
+        );
+      } finally {
+        hook.mockRestore();
+      }
+      expect(injected).toBe(true);
+      expect(readFileSync(file, 'utf8')).toBe(changed);
+      expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
+      expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+      expect(databaseState(f)).toEqual(before);
+      expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+    }, timeout);
+  },
+  timeout,
+);
 
-test('Source rejects a preexisting consumer-shaped selector without state changes', async () => {
-  const f = fixture({ sourceMode: true });
-  f.put(
-    '.agent/active-runtime-selector.v1.json',
-    json({
-      schema: 'ActiveRuntimeSelector/v1',
-      generation: 'foreign-selector',
-      runtime: 'vida-agent',
-      bundle_root: 'vida-agent',
-      config_path: 'agent-runtime.config.v1.yaml',
-      payload_manifest_sha256: sha('foreign'),
-    }),
-  );
-  const before = databaseState(f);
-  for (const mode of ['inspect', 'plan'])
-    await Promise.resolve(expect(runReconcileArtifacts(f.args(mode))).rejects.toThrow(/Source configuration rejects/));
-  expect(databaseState(f)).toEqual(before);
-  expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.oldYaml);
-  expect(JSON.parse(readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'))).toEqual(
-    f.receipt,
-  );
-  expect(existsSync(path.join(f.root, '.agent/work/fixture-rebind'))).toBe(false);
-}, 30_000);
+test(
+  'a consumer without a selector needs native attestation for profile configure',
+  async () => {
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture();
+      rmSync(path.join(f.root, selectorPath));
+      const before = databaseState(f);
+      await expectRejection(
+        runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
+        /initialized consumer profile rebind requires the executing standalone runtime/,
+      );
+      expect(databaseState(f)).toEqual(before);
+      expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+    }, timeout);
+  },
+  timeout,
+);
+
+test(
+  'Source profile planning rejects a preexisting selector without state changes',
+  async () => {
+    await withRuntimeConfigFixtureCase(async () => {
+      const f = fixture({ sourceMode: true });
+      f.put(selectorPath, foreignSelector);
+      const before = databaseState(f);
+      const receipt = readFileSync(path.join(f.root, receiptPath));
+      await expectRejection(runConfigure(profilePlanArgs(f.root, 'proposed.yaml')), /Source configuration rejects/);
+      expect(databaseState(f)).toEqual(before);
+      expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
+      expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+      expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
+    }, timeout);
+  },
+  timeout,
+);

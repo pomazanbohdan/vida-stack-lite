@@ -151,6 +151,14 @@ const assuranceExtraTests = [
 ];
 const assuranceHash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 
+export function releaseSourceProfileFiles(platform: 'win32-x64' | 'linux-x64'): string[] {
+  return [
+    ...selectedTests.filter((file) => platform === 'win32-x64' || file !== 'tests/windows-owned-process.test.ts'),
+    ...assuranceExtraTests,
+    platform === 'win32-x64' ? 'tests/release-source-assurance.test.ts' : 'tests/linux-release-install.test.ts',
+  ];
+}
+
 export function releaseSourceProfileHash(platform: 'win32-x64' | 'linux-x64', files: string[]): string {
   const staticArgs = ['bin/bun.ts', 'run', 'quality:static:pinned'];
   const testArgs = [
@@ -237,11 +245,7 @@ export async function runReleaseSourceAssurance(input: {
   if (!path.isAbsolute(input.packageRoot) || !path.isAbsolute(input.bunExecutable))
     throw new Error('Release source assurance requires absolute package and Bun paths.');
   const platform = process.platform === 'win32' ? 'win32-x64' : 'linux-x64';
-  const files = [
-    ...selectedTests.filter((file) => platform === 'win32-x64' || file !== 'tests/windows-owned-process.test.ts'),
-    ...assuranceExtraTests,
-    platform === 'win32-x64' ? 'tests/release-source-assurance.test.ts' : 'tests/linux-release-install.test.ts',
-  ];
+  const files = releaseSourceProfileFiles(platform);
   input.assertStableInputs();
   const { releaseAssuranceEnvironment } = await import('./git-quality-hooks.ts');
   const env = releaseAssuranceEnvironment(input.packageRoot, input.bunExecutable);

@@ -1,19 +1,346 @@
 # Runtime next actions
 
-Owner: runtime maintainers. Updated: 2026-12-04.
-Class: derived task queue. The [system specification](system-specification.md),
+Owner: repository maintainers. Updated: 2026-12-06.
+Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
 
+## Active task list
+
+| Контур | Записів | Перша робота |
+| --- | ---: | --- |
+| [Agent](#agent) | 18 | Перевірити звичайний і коригувальний флоу у WSL, потім поставити й прийняти Runtime Task 6 |
+| [Powers](#powers) | 14 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
+| [Plugin](#plugin) | 0 | Перевіряти Codex у контурі, який змінює його інтеграцію або поставку |
+| Разом | 32 | Кожен заголовок задачі рахується один раз |
+
+Для Agent діє один активний цикл поставки. Чинний план ставить причинні дефекти (P0) перед оптимізаціями (P1) і роботами з каталогом (P2). Незалежні борги якості мають власні умови запуску. Підготовку доказів для інших задач можна вести окремо. [Рішення про цикл](decisions/work-items/runtime-first-development.md) · [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites)
+
+До кожної задачі застосовуються її посилання на план або AC. Перед дією прохід від джерела до критерію перевірки йде через [requirement routing](../instructions/requirement-routing.md), для виданих дій діє [development lifecycle](../instructions/development-lifecycle.md), для результатів тестів — [TESTING](../TESTING.md). Powers використовує власні [AGENTS](../../powers/AGENTS.md) і [acceptance ledger](../../powers/docs/acceptance.md).
+
+| Дія | Застосована інструкція vp-mode | Перевірний результат |
+| --- | --- | --- |
+| Інвентаризація | `dispose-of-a-research-finding-by-what-the-source-settles` | Звірений фактичний стан за планом, AC, commit або квитанцією |
+| Зведення | `keep-each-fact-in-one-place` | Один запис на результат і посилання на власника вимоги |
+| Декомпозиція | `break-down-tasks-that-are-too-large`, `check-the-task-breakdown-is-mece-at-the-requirement-level` | Кроки з окремими виходами, залежностями й перевірками |
+| Валідація | `a-self-reported-table-is-not-the-evidence`, `a-skipped-gap-is-an-unverified-requirement-not-a-resolved-one` | Звірка всіх записів із джерелами, перевірка структури та збережені відкриті GAP |
+| Поставка | `build-once-and-promote-the-same-artifact` | Звірений артефакт CI, встановлення й post-install readback |
+
+### Agent
+
+#### Runtime Task 6 — профілі, поставка і звичайна задача
+
+**P0 · v0.1.29 поставлено, v0.1.31 готується, звичайний цикл Task 6 відкритий.** Для `1d9ff933` підтверджено release assurance, обидві нативні збірки й установку. Окремо у WSL пройшли 22 виклики встановленого Runtime для WorkItem з відновленням після переривання. [Стан поставки](#current-delivery-state) · [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+
+1. **Зафіксувати перевірений кандидат у WSL.** Власник Source перевіряє зміни, виконує `bun bin/bun.ts run build` і профіль `release-source-assurance/v1`. Записує коміт, результати перевірок, версію та SHA-256 нативного файла. [Команди перевірки](../TESTING.md#completion-commands)
+2. **Перевірити флоу на свіжих фікстурах.** На тому самому Source провести штатний звіт виконавця, відмову валідації, повернення на доопрацювання, повторну валідацію й тестування. Для перерваного запису перевірити відновлення та точний повтор зі збереженими Work, Ledger і Journal. Зафіксувати результати обох маршрутів. [Життєвий цикл](../instructions/development-lifecycle.md)
+3. **Підготувати захищену заміну виданої пари v0.1.30.** Передумови можна звіряти паралельно з WSL-перевірками. До інспекції пари власник релізу вимикає старий workflow, виставляє `VIDA_NATIVE_CI_ENABLED=false`, підтверджує завершення попередніх запусків і активує захист від створення тега v0.1.30 без винятків. Захист діє до завершення публікації наступної версії. Зберегти попередню операцію та її невідомий результат. [Порядок заміни пари](installation.md#quick-windows-build-and-system-command-reference)
+4. **Поставити і встановити точний v0.1.31.** Після перевірок і захищеної заміни сформувати Windows та Linux артефакти з одного коміту. Звірити опубліковані файли, встановити реліз через штатний маршрут і записати версію, SHA-256 та перевірку готовності. Вимірювати окремо завантаження з перевіркою, установку й перевірку готовності. [Поставка й установка](installation.md) · [Час Windows-збірки](installation.md#windows-build-timing)
+5. **Пройти звичайний цикл у встановленому Runtime.** Після перевірки готовності видати свіжу обмежену задачу в погоджених профілях. Зберегти фактичні запуски налаштованих ролей, виправлення після відмови, повторні висновки валідаторів, результат тестувальника й поставку. Окремо завершити раніше перерваний пілот через штатне відновлення. [План Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+6. **Закрити решту доказів і приймання.** Звірити повну матрицю конфігурації, робочих операцій, помилкових входів, перерваного відновлення та числових перевірок якості. Після встановлення і звичайного циклу записати приймання користувачем за його перевіркою поставленої версії. [Критерії Task 6](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery)
+
+Ізольовані перевірки вже підтвердили читання історичної квитанції після зміни CAS та відновлення простроченої оренди після коригувальної валідації. Перерваний пілот очікує встановленого виправлення. [Перевірки переходу](../tests/delivered-work-continuation.test.ts) · [Перевірки відновлення](../tests/automatic-work-absorption.test.ts)
+
+#### Host maintenance — Work-read і recovery guards
+
+**P1 · повторні читання прибрано в Source.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
+
+1. Прив’язати перевірений Source до нативної поставки через чинного власника.
+2. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення. У трьох Linux-повторах для кожного розміру після завершення звільнення й GC проба не виявила живих декодованих Work у кандидата.
+3. На Source `032814cd` Linux відхилив прострочений повтор за 2,58 с при ліміті 5 с. Усі 17 тверджень і чотири суміжні сценарії пройшли. Робочі каталоги фікстур розміщено в tmpfs. [Відмова](../../../.agent/work/t6-stale-retry-r57/vida-stale-retry-r57-9txgblos/stock-verification.json) · [Суміжні сценарії](../../../.agent/work/t6-stale-retry-r57/vida-no-effect-r57-9g1m3nhi/neighbor-verification.json)
+4. На 100 Work у перевіреному Source кількість читань переліку таблиць історії скоротилася зі 100 до одного за транзакційний обхід. Звільнення fence робить окремі читання до й після перевірки дозволу. Повтор відхиляє пошкоджений запис у новій таблиці зі збереженням fence. [Контролі](../../../.agent/work/t6-stale-retry-r57/history-windows.stderr)
+5. Узгодження Host читає maintenance fence один раз за транзакцію імпорту, відкриття або відновлення. Контролі підтвердили скорочення з двох SQL-запитів до одного, порядок відмов, відкат імпорту й точний повтор. Два Windows-тести TaskSource звіряють канонічні ключі ресурсів за спільним контрактом. [Host](../tests/bun/host-state.test.ts) · [TaskSource](../tests/bun/task-source-resource-transition.test.ts)
+6. Звільнення власника завершеного Source та відхиленої поставки використовує спільний знімок Work, Ledger і Journal. Транзакція відхиляє зміну версії Journal після знімка. Перевірено точний повтор і збереження чужих прав. [Перевірки](../../../.agent/work/t6-owner-release-r78/WORK.md)
+
+#### Agent–Powers runtime — AC-37, AC-39 і .vida
+
+**P1 · окремий Agent-owned scope.** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
+
+1. Визначити owner і точну scope для UI/human acceptance, похідного індексу та `.vida` cutover. Звірити залежності кожної зміни окремо.
+2. Для AC-37 перевірити стан очікування відповіді користувача. Для AC-39 — відновлення з нормативних source та external references.
+3. Для storage cutover підготувати inventory, backup і recovery через чинний owner до окремого дозволу. Записати виконані докази в їхніх AC.
+
+#### Execution Catalog Task 1 — YAML і завершення кваліфікації
+
+**P2 · кандидат, залишкові перевірки відкриті.** Структурна частина поставлена у v0.1.23. На `f9bf852c` зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Поточний цикл поставки — Runtime Task 6. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [План Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations)
+
+1. Звірити фінальний кандидат із поточним Source та зберегти докази точного контуру, зокрема Killed для 276 і Survived для 210.
+2. Долучити збережену регресію `decision_equals` під час інтеграції YAML-кандидата з `transitions`. Ізольований прогін прийняв валідний вхід за схемою та відхилив паралельного producer, нащадка й producer, доступного лише через correction. Поточна інтеграція використовує `edges` і `required_after`. Окремо оцінити мутанти діагностичних рядків проти контракту. [Контроль](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/decision-producer-reachability/run-20261130T012645171472Z/result.json) · [Тестовий патч](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/forward-ancestry-test.patch)
+3. Виконати три цільові набори з чинним лімітом і перевірити точне покриття та frozen CRAP на нових байтах.
+4. Після окремого дозволу на точну нову ревізію перевірити mutation contour. Зафіксувати фактичний результат кожного мутанта.
+5. Прийняти незалежні Code/Static докази і провести власний цикл інтеграції та доставки.
+
+#### Execution Catalog Task 2 — merge, provenance та enablement
+
+**P2 · чекає поставки Task 1.** Підготовлені випадки disabled update, provenance conflict і custom rebind. [План Task 2](plans/execution-catalog-and-teams.md#task-2--local-catalog-merge-provenance-and-enable-semantics)
+
+1. Виконати [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites) як передумову. Зафіксувати доставлений parser, schema, fixtures і належних callers.
+2. Підтвердити RED для disabled update, конфліктів ключа/походження й вибіркового full-fork rebind.
+3. Реалізувати чистий merge і точний provenance без ефекту при редагуванні чернетки.
+4. Перевірити байти компонентів, негативні сценарії, детермінізм і focused suites.
+
+#### Execution Catalog Task 3 — layout і фізичне storage
+
+**P2 · заплановано після Task 2.** [План Task 3](plans/execution-catalog-and-teams.md#task-3--decouple-document-layout-from-physical-storage-without-db-relocation)
+
+1. Зафіксувати ідентичність DB та байти Work/Journal до compose/split.
+2. Підготувати випадки traversal, чужого root, ambiguous DB і забороненої релокації.
+3. Перевірити чистий codec і явне storage binding. Оформити результати у disposable proof для Task 4.
+
+#### Execution Catalog Task 4 — atomic repair і config activation
+
+**P2 · чекає Task 3.** [План Task 4](plans/execution-catalog-and-teams.md#task-4--temporary-atomic-repair-checkpoint-and-exact-config-activation)
+
+1. Прив’язати plan до bytes, DB/root identity, consent, bundle, CAS і maintenance generation.
+2. Перевірити втрату відповіді й переривання на кожній межі publication. Невідому комбінацію залишити у її recovery owner.
+3. Перевірити відмови для pending/UNKNOWN, чужого token і застарілого плану.
+4. Підготувати qualified checkpoint, exact replay і `no_pending` як вхід Task 9.
+
+#### Execution Catalog Task 5 — actor classes і immutable work bindings
+
+**P2 · заплановано.** Перед зміною `host-state.ts` звірити активний writer Doc/Host та свіжу lease. [План Task 5](plans/execution-catalog-and-teams.md#task-5--authenticated-actor-classes-and-immutable-workplan-bindings)
+
+1. Зафіксувати actor/route/Cedar контракт, єдиного writer і boundaries конфігурованих профілів.
+2. Підготувати відмови для чужої identity, stale policy, disabled role, різного route/level та спроби другого writer.
+3. Звірити digest bindings на issue/report/restart із scoped Host тестами. Live enforcement переходить до Task 9.
+
+#### Execution Catalog Task 6 — teams, граф і deterministic restart
+
+**P2 · заплановано після потрібних contracts Task 5.** [План Task 6](plans/execution-catalog-and-teams.md#task-6--three-executable-teams-fixed-graph-and-deterministic-restart)
+
+1. Зафіксувати generic Compact/Standard/Extended та fixed VIDA графи й expected roster для кожного рівня.
+2. Перевірити гілки, join, correction limits, UNKNOWN і незалежність writer/review/test.
+3. Закрити й відкрити Mastra та Host. Звірити digest, відмову при drift і відсутність повторного issue після lost ack.
+4. Передати перевірений prospective граф Task 9 для live wiring.
+
+#### Execution Catalog Task 7 — actual delivery і target verification
+
+**P2 · заплановано після Task 6.** [План Task 7](plans/execution-catalog-and-teams.md#task-7--registered-actual-delivery-and-target-verification)
+
+1. Зафіксувати registered adapter, identity target, consent і підставу кожного terminal outcome.
+2. Виконати delivered-but-ack-lost fixture з єдиним effect і незалежним readback exact operation.
+3. Перевірити failed, UNKNOWN, foreign readback і unauthorized restore. Передати proof Task 9.
+
+#### Execution Catalog Task 8 — CLI, init і package closure
+
+**P2 · заплановано після чистих contracts.** [План Task 8](plans/execution-catalog-and-teams.md#task-8--public-configinspecthelp-and-package-closure)
+
+1. Перевірити typed list/inspect/fork/rebind/update/enable та схеми strict CLI. Вихід plan має показати target, roster і graph.
+2. Кваліфікувати fresh і repeat init з усіма 13 документами, коректним default route та збереженням custom/disabled.
+3. Звірити наявність schemas/templates/raw helpers у SDK і standalone. Підготувати live wiring для Task 9.
+
+#### Execution Catalog Task 9 — cutover і вилучення legacy
+
+**P2 · після Task 4–8 і terminal/no_pending у всьому cohort.** [План Task 9](plans/execution-catalog-and-teams.md#task-9--final-cutover-caller-migration-and-removal-of-temporary-legacy-paths)
+
+1. Звірити весь cohort, beforeimages, фізичне storage та qualified bridge. Простежити фактичних callers за frozen map.
+2. Перевести callers і live routing на один final format у межах погодженої активації.
+3. Вилучити переведені legacy paths і тимчасовий repair після перевіреного cutover. Зберегти докази старих операцій.
+4. Перевірити AST, package exports, resource inventory, старі формати як негативні сценарії та збереження історії.
+
+#### Execution Catalog Task 10 — незалежна full-chain кваліфікація
+
+**P2 · після Task 9.** [План Task 10](plans/execution-catalog-and-teams.md#task-10--independent-proof-native-delivery-and-full-chain-acceptance)
+
+1. Прив’язати незалежні Code/Security/Requirements review і tester до фінальних байтів.
+2. Перевірити disposable full-chain для трьох рівнів і fixed VIDA, disjoint Work і shared-path contention.
+3. Провести штатні Source assurance, native release і перевірку встановленого артефакта через власників.
+4. Кваліфікувати погоджений cohort. Записати користувацьке acceptance за фактичним тестуванням.
+
+#### Runtime Task 3 — залишкова кваліфікація clean-init
+
+**P2 · поставлено, кваліфікація часткова.** [План Task 3](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) · [Нативні докази](#current-delivery-cycle)
+
+1. Розкласти невиконані fault/recovery сценарії по наявних archive, retire і receipt owners.
+2. Linux підтвердив відмову при зайнятому Host fence, точний CAS до захоплення fence та чотири сценарії C3. Повторне приймання Windows залежить від завершення в межах чинних 45 с і 120 с відповідно.
+3. Закрити тільки доведений причинний GAP цільовими native перевірками й журналом. Зберегти старі FAIL/UNKNOWN.
+
+#### Runtime Task 4 — залишкова кваліфікація config і context
+
+**P2 · v1 активний, докази часткові.** [План Task 4](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity)
+
+1. Зібрати точні докази прийнятого product mapping і збереження фізичного storage.
+2. Відпрацювати ширші recovery та refusal випадки на bound fixture.
+3. Звірити решту full-suite і numeric доказів з актуальними inputs та повернути невизначеності відповідному owner.
+
+#### Runtime Task 5 — залишкова CLI/native parity
+
+**P2 · поставлено, підтверджені Linux PTY і Windows ConPTY.** [План Task 5](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity)
+
+1. Звірити матрицю інтерактивного й explicit init, cancel та repeat з native receipts v0.1.23.
+2. Позначити невиконані сценарії help/argument handling, package parity і recovery.
+3. Запустити лише потрібні перевірки на чинному артефакті та записати платформу, args і фактичний exit.
+
+Windows v0.1.29 відхиляє `configure --help plan` з `GAP-VIDA-CLI-001`.
+Source використовує спільні декларації опцій у парсерах і довідці режимів
+`configure` та `clean-init`. У WSL пройшли 37 тестів, зокрема матриця
+публічних викликів довідки та відмова для файлового symlink. Повторити
+довідку режимів на наступному поставленому артефакті.
+[Результати](../../../.agent/work/runtime-cli-parity-r95/WORK.md)
+
+Windows v0.1.29 не повернув діагностику дубльованого `--repository`
+за 120 с. У Source `init` і `vida-agent-init` відхиляють некоректний
+синтаксис до доступу до кешу. Коректний виклик зберігає повну перевірку
+байтів. [Контролі запуску](../../../.agent/work/runtime-init-syntax-r96/WORK.md)
+
+#### Installer — Windows rollback та offline isolation
+
+**P2 · offline discovery v0.1.29 підтверджено, native rollback відкритий.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
+
+1. Підготувати disposable Windows identity, exact pin інсталятора й ліміти процесів.
+2. Викликати post-replacement fault та порівняти before/after binary, receipt і tree inventory.
+3. Повторити `install --check` на поставленому артефакті з виправленням диспетчера. Для опублікованого v0.1.29 вже є ізольовані cold і warm перевірки `instructions` та відмова після підміни кешу.
+
+#### Agent quality — whole-product докази
+
+**P2 · кваліфікація на актуальних байтах відкрита.** [Відкриті сценарії](#close-whole-product-development-quality-debt) · [Правила доказів](../TESTING.md)
+
+1. Звірити Source з поточними reports coverage і frozen CRAP та перелічити зміни inputs.
+2. Відпрацювати Windows symlink/EPERM, фізичні filesystem races і native close/failure injection у scoped fixtures.
+3. Підтвердити process closure і SDK lock custody зі своїми receipts.
+4. Відтворити pre-push у linked worktree. Ізолювати Git-середовище fixture та перевірити збереження конфігурації основного репозиторію. Два запуски зафіксовано у `.agent/work/p0-task6-profile-rebind-20261126/push-and-merge.readback.json`.
+5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
+
+### Powers
+
+#### vp-mode — поточний кандидат і retrieval
+
+**P2 · робоче дерево має поточний кандидат.** Для додаткових замірів діють точні profile, catalog і input bindings. [Поточний retrieval контекст](../../powers/docs/next-actions.md#owner-requested-retrieval-workflow-refinement) · [Процедура vp-mode](../../powers/skills/vp-mode/SKILL.md)
+
+1. Звірити чинні зміни CLI/library/skill з acceptance і відокремити їх від кандидата AC-44.
+2. На точних байтах перевірити strict search, exact selectors, профіль, exclusions, composition та receipt checker.
+3. Для cross-group substitution спочатку зафіксувати погоджену семантику. Окремо перевірити checker/profile integration на реальному зв’язаному вході.
+4. Після focused tests зафіксувати package-wide результат. Залишити matched comparison у його власній задачі D16.
+
+#### H1 — пакет доказів і sign-off AC-47 та AC-57
+
+**P1 · дозволена підготовка, рішення власника відкрито.** AC-59 прийнято окремо. Значення 421 file entries, 56 split/749 IDs, 365 rejected і 0 pending selection належать зафіксованому аудиту pin. [Step H](../../powers/docs/task-plan-step-h.md) · [AC-47 і AC-57](../../powers/docs/acceptance.md)
+
+1. Звірити актуальний Wondelai pin, map і призначений exact packet.
+2. Зібрати per-source line SHA/locator, attribution, spec/packet і D18 три протоколи та aggregation для SR-81/89/90/100.
+3. Назвати кожен недостатній доказ і подати пакет власнику.
+4. Записати exact sign-off або конкретний GAP в acceptance ledger.
+
+#### AC-50 — bounded D57/H2 sign-off
+
+**P2 · рішення власника.** H2 має окремі AC-82/83 acceptance. [AC-50](../../powers/docs/acceptance.md) · [Step H](../../powers/docs/task-plan-step-h.md)
+
+1. Звірити H2-D receipt, D57 review і точні cell-level bindings.
+2. Виділити claim AC-50, який реально підтримує цей scope, та явно подати залишкові GAP.
+3. Зафіксувати рішення власника щодо цього exact subset.
+
+#### UUPM — шість unmapped CSV і support JSON
+
+**P2 · read-only inventory, admission за рішенням власника.** `charts.csv` 25, `google-fonts.csv` 1934, `landing.csv` 34, `motion.csv` 17, `products.csv` 192, `ui-reasoning.csv` 192. Разом 2394 data rows і чотири companion JSON за зафіксованим pin. [Інвентар і рішення H](../../powers/docs/next-actions.md#owner-gated-scope--step-h-content-extension)
+
+1. Звірити donor pin, SHA кожного джерела, map і розділити normative rows та support files.
+2. Для кожної сім’ї підготувати fit, attribution, точну кількість і причини виключень.
+3. Подати per-family варіанти власникові. Для схваленого subset пройти packet, review, apply і readback.
+4. Зберегти причини rejection/defer та точні receipts у map.
+
+#### Powers delivery — host qualification і D-S8-3
+
+**P2 · потрібні рішення власника й фактичні native receipts.** Шість D-S8-1 target outputs сформовано. D-S8-4 лишається відкладеним за окремим рішенням. [Delivery/E5](../../powers/docs/next-actions.md#delivery-target-status-e5ae5b) · [AC-27 і AC-28](../../powers/docs/acceptance.md)
+
+1. Звірити outputs з manifest profile. Відмітити наявні capability receipts і відсутні проби для AC-27.
+2. Звірити наявне Node evidence AC-28 з дозволеним способом перевірки. Записати точний залишковий GAP.
+3. Отримати значення публічних metadata, channel decision D-S8-3 і scope host qualification.
+4. Після цього перевірити install/run обраного артефакта та attributable Runtime evidence. Native Codex, OpenCode й Pi розглядати в погодженому host scope.
+
+#### poteto-plugins — рішення щодо donor pin
+
+**P2 · окреме рішення власника.** [Donor scope](../../powers/docs/next-actions.md)
+
+1. Звірити джерело, attribution, придатність та кандидат revision.
+2. Подати варіанти pin/admit/reject з конкретним дозволеним обсягом.
+3. Зафіксувати рішення. Для схваленого джерела пройти чинну процедуру corpus admission.
+
+#### D19 / AC-81 — live offer, dispatch і authority
+
+**P2 · one-off H1 gate на local `main` у `d2848186`.** Живий ingress, authenticated dispatch, notification і чинне джерело revocation залишаються відкритими. [AC-81](../../powers/docs/acceptance.md) · [D19](../../powers/docs/decisions/D19-algorithm-delegation-for-human-loops.md)
+
+1. Знайти й погодити host-owned entry point для offer і attributable human answer.
+2. Зафіксувати exact decision/scope/source SHA/limits та refusal без відповіді перед dispatch.
+3. Додати authenticated execution, per-decision evidence і notification через визначених owners.
+4. Окремо погодити standing-preference authority та revocation. Перевірити stale answer, wrong scope і evidence drift.
+5. Прив’язати реальний результат до AC-81.
+
+#### F / AC-22 — findings і семантичні дублікати
+
+**P2 · частково.** Scratch evidence підтверджує два спостереження, explicit merge, exact replay і відмову conflicting ID. [AC-22](../../powers/docs/acceptance.md) · [Findings contract](../../powers/skills/vp-mode/references/findings.md)
+
+1. Закріпити реальні observation/merge receipts з первинними посиланнями.
+2. Підготувати positive і negative semantic candidates. Перевірити equivalence та explicit confirmation.
+3. Узгодити canonical store і перевірити replay, append-only custody та Runtime scope.
+
+#### AC-34 — ризик змін інструкцій
+
+**P2 · declared-risk audit готовий, recompute/provenance відкриті.** [AC-34](../../powers/docs/acceptance.md)
+
+1. Зафіксувати bounded before/after inputs і допустимі risk/acceptance bindings.
+2. Відтворити digest з фактичних bytes та підтвердити джерело класифікації.
+3. Перевірити stale digest, semantic change під тим самим ID і належну вимогу нової acceptance.
+
+#### AC-44 — канонічні рівні finding severity
+
+**P2 · bounded candidate пройшов 158 focused tests.** Пакетний Windows результат має три таймаути, відтворені на базі. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [AC-44](../../powers/docs/acceptance.md)
+
+1. Звірити точні bytes скоригованої таблиці severity та scoped review.
+2. Перевірити donor-backed критерії, fences, інші шкали й inherited property labels у негативних controls.
+3. Визначити інші донорські формати й перевірити кожен погоджений додатковий випадок.
+4. Прив’язати package result та залишок форм і fidelity до AC-44.
+
+#### Donor source updates — read-only triage
+
+**P3 · за потреби при зміні revisions.** [Поточний порядок донорів](../../powers/docs/next-actions.md)
+
+1. Зафіксувати перелік чинних donor pins і доступність джерел.
+2. Виконати `check-source-updates` / `triage-donor-updates` та перевірити derived статус кожного джерела.
+3. Адресувати підтверджений drift власникові pin із доказом та окремим proposed scope.
+
+#### D16 — порівняння frozen 40-ID trial
+
+**P3 · умовно перед новим matched-comparison claim.** [D16 і retrieval evidence](../../powers/docs/next-actions.md#d16-instruction-organization)
+
+1. Зберегти v1.1 trial та зафіксувати новий v1.2 input, profile і exact ID selection.
+2. Провести matched baseline і treatment на рівнозначних входах.
+3. Опублікувати порівняння тільки після звірки artifact bindings і фактичних показників.
+
+#### D59 — можливе розширення на 468 CSV atoms
+
+**P3 · окреме рішення власника.** [D59](../../powers/docs/decisions/D59-lossless-instruction-modules.md)
+
+1. Звірити чинний D59 scope і перелічити exact CSV candidates та їхні locators.
+2. Підготувати lossless перевірки, bounded batching, rollback і proof без пропусків.
+3. Після окремого підтвердження виконати лише погоджений batch і звірити before/after payloads.
+
+#### CAT-D6 і setup policy choices
+
+**P3 · умовні рішення власника.** [Deferred decisions](../../powers/docs/traceability.md)
+
+1. Звірити ledger CAT-D1/D2/D5/D6/D7 з чинним профілем і залишити в черзі фактичні відкриті вибори.
+2. Визначити scope CAT-D6 та outstanding setup approval/context рішення за їхніми SR/AC.
+3. Записати attributable рішення у відповідних документах. Mutation evidence прив’язати до окремо дозволених inputs.
+
+### Plugin
+
+Окремої черги або підтвердженого standalone delivery item для `packages/codex` немає. Codex identity перевіряється в Runtime Task 4. Підтримувані host targets входять до Powers delivery, а live CLI/package closure — до відповідного Agent завдання. [Оголошення workspace](../../codex/package.json)
+
+### Queue reconciliation
+
+- Рядки підготовки і sign-off H1, а також inventory й admission UUPM зведені в один результат на кожне джерело.
+- Agent-owned AC-37/39 і `.vida` мають один запис у Agent. Powers зберігає власний acceptance ledger.
+- AC-22, AC-34 і AC-44 розділені за різними умовами завершення. Catalog Task 0 залишається кроком, а catalog Task 6 та Runtime Task 6 мають різні результати.
+- H0, H2, H3-A–R, D58 AC-84/85 і вже поставлений Runtime Tasks 1–2 мають історичні записи. Відкладений за рішенням власника D-S8-4 зберігає свою межу.
+- Прибрано дві старі таблиці Powers, які повторювали задачі. Стан попередніх спроб і дати приймання можна звірити за Git, Work/Ledger/Journal та документацією Powers. [Докази Powers](../../powers/docs/next-actions.md#retained-powers-evidence-2026-11-19)
+
 ## Current delivery cycle
 
-Active work covers Task 6 work operations and interrupted recovery. The
-[delivery state](#current-delivery-state) records the published release and
-effective Windows installation. The WorkItem tests exercise the current
-Source checkout.
+The [active task list](#active-task-list) owns current actions and dependencies.
+
 Follow [one task per runtime-first delivery cycle](decisions/work-items/runtime-first-development.md).
 
-### Bun 1.4.5 expired-owner repair
+### Retained Bun 1.4.5 delivery evidence
 
 On installed runtime 0.1.21, inspection of
 `agent-bun-145-20261120-r2`, attempt 1, returned Work 8, Ledger 146 and
@@ -98,6 +425,8 @@ in the repair record's `next-steps.retrieval.json`.
 
 ## Active implementation
 
+Retained runtime-model status and evidence. The [active task list](#active-task-list) owns the remaining work and its order.
+
 The approved full model is active in this repository. Delivered runtime
 0.1.20 completed the historical Host-present adoption and public
 init reconciliation. The repository prefix is VIDA. Products are agent/AGENT,
@@ -110,7 +439,7 @@ The filename remains stable for existing references.
 | --- | --- | --- |
 | [Task 3, clean-init effect owner](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) | Delivered; C3 and R17/R18/R19 corrections included in current runtime | Retained local release-journal closeout and wider fault/recovery qualification; no repeat implementation. |
 | [Task 4, config/context adoption and Codex identity](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity) | Delivered; approved product model is active in the real repository as unified `AgentRuntimeConfig/v1` | Numeric, full-suite and wider recovery qualification remain open. |
-| [Task 5, interactive init/config/help and package parity](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity) | Delivered; fresh native init/configure/refusal/resume consumer passes | Physical TTY/SIGINT and wider qualification remain open. |
+| [Task 5, interactive init/config/help and package parity](plans/runtime-project-model.md#task-5--interactive-initconfighelp-and-package-parity) | Delivered. Private v0.1.29 artifacts passed interactive `init` and `configure plan` on Linux PTY and Windows ConPTY, including Ctrl+C and no-TTY refusal. | Wider qualification on the delivered release remains open. |
 | [Task 6, full-model qualification and repository adoption](plans/runtime-project-model.md#task-6--temporary-end-to-end-acceptance-and-delivery) | Repository adoption and public init reconciliation completed on 0.1.20. The paired candidate passed SDK build, replay, adoption, configuration and staging checks on both platforms. Initialized handoff passed on Source commit `94fc1c03` with Bun 1.4.5. The Linux test took 26.3 s and the Windows supervisor recorded 105.1 s within the 120 s watchdog. The [Windows build timing record](installation.md#windows-build-timing) covers standalone compilation. | Continue functional qualification on the exact delivery commit. Qualify and install the paired native release, finish the work-operation, interrupted-recovery and numeric checks, and record attributable user acceptance. |
 
 The [implementation plan](plans/runtime-project-model.md) describes these same
@@ -119,7 +448,12 @@ fresh admission and current configuration bindings; old ownership disposal
 grants no successor rights. Do not repeat completed implementation or init.
 
 LocalWorkItem creation refuses a missing owned items directory before
-reserving a journal. Recovery requires the persisted store owner to match.
+reserving a journal. An owned store with no operation journals requires
+reconciliation before inspection reports readiness or a new operation reserves
+a journal. Inspection and reservation check that every record has a creation
+journal, including the current pending creation during counter recovery. A
+lost journal fences exact create retry even when other history remains.
+Recovery requires the persisted store owner to match.
 Only a pending create in the reserved phase can advance an exact counter
 reservation. A completed or publishing create refuses an equal or lower
 counter before writing it. Before advancing a pending reservation, recovery
@@ -179,8 +513,9 @@ On Bun 1.4.5, Linux passed 20 recovery cases and 12 store cases. Windows
 passed the three refusal cases and the reserved-create recovery case.
 
 WorkItem history retry derives the index from one inventory that matches
-the verified record bytes. Recovery rereads the operation record after
-index and journal publication before reporting success.
+the verified record bytes. Pending operations recheck the record after
+index publication before marking the journal applied. Recovery checks
+the record again after journal publication before reporting success.
 On Bun 1.4.5, Linux passed 21 recovery cases and 12 store cases. Windows
 passed controls for record drift, completed history retry and recovery
 after derived index publication.
@@ -290,6 +625,8 @@ and atomic repair/removal precede effectful activation.
 
 ## Proposed next contour
 
+Retained P0 scenarios and observations. The [active task list](#active-task-list) supersedes the order recorded here.
+
 The next proposed increment is one ordinary Agent TASK through the existing
 flow on the active unified v1 config: synthesis → prewrite → implementation →
 focused validation → tests → delivery proposal, followed by the applicable
@@ -358,29 +695,245 @@ local vertical slice and its own decision.
 
 ## Current delivery state
 
-GitHub lists v0.1.28 as the current published release with nine assets.
-The tag resolves to `555bb9f5e3d900901266f906d946c9e4fa8892d9`.
-[GitHub release](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.28) ·
-[Source commit](https://github.com/pomazanbohdan/vida-stack-lite/commit/555bb9f5e3d900901266f906d946c9e4fa8892d9)
+GitHub published [v0.1.29](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.29)
+from `1d9ff9337a46de4153382f41c16f45d5ef13c8d0` with nine assets. The first
+[CI attempt](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/47502351499/attempts/1)
+passed Linux release assurance and both native builds. Its publisher left a
+matching empty draft before the release list returned it. The
+[publisher retry](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/47502351499/attempts/2)
+reused both original artifacts and passed publication and external Linux
+installation. The Windows producer took 132 s, including 53 s in `native-build`.
 
-The effective Windows executable reports runtime 0.1.28 and matches the
-published Windows asset SHA-256
-`b77104e5cdda7a4275077c839f8b21791431513abfca8e026282abf29d94fcf6`.
-The current WorkItem changes follow the published Source commit and still
-require qualification and attributable user acceptance on the delivered
-candidate. The readback is recorded in
-`.agent/work/task6-workitem-counter-20261203/task6-current-delivery-readback-20261204.json`.
+The maintained installer updated the effective Windows command to v0.1.29 in
+20.436 s. It verified the executable against the published SHA-256
+`76e739fca0dcb5ff7ece6c446ecfba6f004380f0457534850ddfba65535893f2`
+and recorded completed cleanup. [Publication readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-verified.json) ·
+[Windows receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/install-verified.json)
 
-The WorkItem candidate checks the target's captured record bytes again before
-journal creation. If the record changed during planning, the operation leaves
-the edit in place. A fresh retry uses the new record. Linux passed 22 recovery
-cases and 12 store cases. Windows passed both record-drift checks and the
-completed-history retry.
+The public Linux installer installed v0.1.29 in an isolated AlmaLinux WSL
+profile and matched the published executable digest. `install --check` found
+valid prerequisites and embedded Bun 1.4.5. The lifecycle instruction resolved
+from an unrelated directory with an empty PATH and no network.
+[Installation receipt](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-native-install.stdout) ·
+[Offline checks](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-native-check.stdout)
 
-Current Source exposes the [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
-over the existing product store. Public `init` supplies the repository
-and product binding. The command uses the existing journal for changes
-and recovery. This Source increment still needs native delivery.
+The fixed Linux Source assurance profile passed 245 cases with two skips on
+the v0.1.31 candidate `c79f9e8b`. On integration Source `216e0339`, six WSL
+cases covered paired handoff, recovery, and both ordinary and paired adoption.
+The initialized handoff completed in 33.8 s within its 60 s Linux limit.
+The v0.1.30 pair owns the pending operation. The GitHub workflow is active.
+The repository has no tag creation ruleset for retiring that pair.
+[Source assurance](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-source-assurance-summary.json) ·
+[Handoff run](../../../.agent/work/task6-wsl-paired-qualification-r100/wsl-initialized-handoff.log) ·
+[Provider readback](../../../.agent/work/task6-wsl-paired-qualification-r100/provider-readback.json)
+
+Current Source `29dd6e35` passed the Linux Source assurance profile with 245
+passes and two skips. The local Linux standalone built offline in WSL in
+5.071 s. Thirteen native invocations in an isolated profile covered mode help,
+initialization, profile apply, receipt-only adoption, exact resume and ordinary
+intake. Inspection matched Work, Ledger and Journal in the fixture. It recorded
+one unissued action and execution-only ownership. Publication, installation and
+attributable Runtime acceptance remain open. The latest provider readback
+confirmed the active workflow, legacy switch and lack of a tag ruleset. The
+v0.1.30 pending pointer retains the same digest.
+[Current native proof](../../../.agent/work/task6-current-native-r108/WORK.md)
+
+The installed [WorkItem CLI](decisions/work-items/identity-and-types.md#локальні-команди-workitem)
+inspected the Agent store. The installed command resolved all six lifecycle
+instruction paths. [Installed readback](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/work-item-live-result.json)
+`VIDA-AGENT-BUG-1` covers the release-list delay reproduced in the first
+publication attempt. The Source correction passed all 90 publisher tests
+and awaits delivery. [WorkItem receipt](../../../.agent/work/task6-workitem-counter-20261203/delivery-r54-20261205T090146864Z/publication-recovery-work-item-relative.stdout) ·
+[Publisher checks](../../../.agent/work/task6-workitem-counter-20261203/publisher-list-recovery-r55/publication-suite.stderr)
+
+The installed Windows v0.1.29 executable passed 20 native calls on a freshly
+initialized, isolated three-product project with an empty PATH. The WorkItem
+checks covered all six public commands, stable IDs and numbering, alias
+resolution, parent changes, exact retries, and six expected refusals. Final
+inspection found two records and zero pending operations. All processes exited;
+the fixture was removed. [Verification](../../../.agent/work/t6-installed-work-item-r59/verification.json)
+
+A separate warm `work-item inspect` diagnostic started `verify-cache` for
+13,241 resources and reached the 45 s observation limit. A 110 s diagnostic and
+an early-refusal control also stopped without a CLI result. The supervisors
+recorded zero active processes after cleanup.
+[45 s receipt](../../../.agent/work/t6-installed-work-item-r59/warm-profile.terminal.json) ·
+[110 s receipt](../../../.agent/work/t6-resource-warm-r60/windows-warm.terminal.json) ·
+[Refusal control](../../../.agent/work/t6-resource-warm-r60/warm-refusal.terminal.json)
+
+The installed Windows v0.1.29 later returned `ready` from `work-item inspect`
+in 16.51 s with the default warm cache. Cache verification took 14.16 s.
+The store reported one item and zero pending operations. The executable
+stayed identical and the process group exited.
+[Native receipt](../../../.agent/work/t6-warm-resource-breakdown-r63/native-warm.terminal.json) ·
+[Phase log](../../../.agent/work/t6-warm-resource-breakdown-r63/native-warm.stderr)
+
+A fresh Windows v0.1.29 consumer recovered a WorkItem after an index write
+failed. An empty directory at the index path caused `needs_reconciliation`
+after the record and number were persisted. With the prior index restored,
+`resume` published the same UUID and number. Exact retry returned
+`already_applied` with the same store hashes. Final inspection found two items
+and zero pending operations. All eight CLI process groups terminated.
+[Recovery evidence](../../../.agent/work/t6-installed-work-item-recovery-r67/summary.json) ·
+[Interrupted journal](../../../.agent/work/t6-installed-work-item-recovery-r67/interrupted-state.json)
+
+The installed Linux v0.1.29 executable passed all six WorkItem commands in an
+isolated WSL consumer with an empty PATH and no network. The 22 native calls
+covered configuration, identity, parent changes, exact retries and expected
+refusals. After an index publication failure, `resume` restored the index for
+the same UUID and number. Exact retry preserved the store hashes. Final
+inspection found three items and zero pending operations. All CLI process
+groups terminated. [Verification](../../../.agent/work/task6-installed-work-item-wsl-r102/summary.json) ·
+[Interrupted journal](../../../.agent/work/task6-installed-work-item-wsl-r102/interrupted-state.json)
+
+An isolated Windows v0.1.29 consumer recovered `clean-init` after a file-sharing
+violation blocked the legacy YAML archive move. The journal recorded an issued
+move. A stale `resume` was refused, and resume with the current hash completed
+the initialization with the planned executor model. Exact resume and retire
+retries preserved the archive, new configuration, protected Source and terminal
+journal. Final inspection reported no pending journal. All ten verified commands
+terminated. The separate Source lost-acknowledgement test reached its 120 s
+limit with the initializer issued.
+[Installed recovery proof](../../../.agent/work/t6-installed-clean-init-r73/WORK.md)
+
+Source commit `1b9f0617` preserves the planned executor model during prepared
+initialization recovery. It reuses the checked templates and receipt for the
+exact pending operation. The Linux Source case recovered the archive,
+initializer and retirement after lost acknowledgements. All 29 assertions
+passed in 20.95 s. Seven Windows prepared initialization and binding controls
+passed. The full Windows case reached its 120 s limit with initialization
+issued. Delivery of the correction and the full Windows case remain open.
+[Recovery evidence](../../../.agent/work/t6-init-executor-resume-r74/WORK.md)
+
+Ordinary initialization recovery now validates legacy references against
+the missing outputs bound to the exact pending receipt. Source commit
+`4f4c855c` restores the generated `AGENTS.md` and documentation policy byte
+for byte. Linux passed three ordinary cases and the combined prepared case
+with 75 assertions. A Windows Source control passed the missing-output
+recovery and archived the exact intent. Unplanned references and unactivated
+project configuration still cause refusal. Delivery remains open.
+[Recovery proof](../../../.agent/work/t6-ordinary-init-recovery-r75/WORK.md) ·
+[Prior refusal](../../../.agent/work/t6-init-executor-resume-r74/linux-ordinary-baseline.stderr)
+
+The installed Windows v0.1.29 ordinary pilot recorded both corrective
+validator PASS results at Journal revision 21. The correctness validator
+completed before the lease expired. The native readback reports no pending
+actions and an expired lease. The same-owner lease recovery refused this
+corrective wave. A second inspection reproduced the Work, Ledger, Journal and
+ticket bindings. The pilot test, delivery and user Runtime acceptance remain
+open. [Pilot evidence](../../../.agent/work/t6-pilot-terminal-result-r86/WORK.md)
+
+The installed `clean-init --help resume` returned `GAP-VIDA-CLI-001`.
+Source commit `e94862b2` shares the five mode declarations across parsing and
+help. The eight clean-init CLI tests and the 123-invocation help matrix passed.
+Delivery of the help correction remains open.
+
+The Windows WorkItem Source group at `51dbed7b` recorded 36 passes and
+11 failures after the missing-items case exceeded its test deadline. Six
+fixture custody checks passed in a fresh process. The missing-items and
+foreign-entry cases now write their synthetic inputs inside owned test
+roots. Both passed in one fresh run within their 15 s per-case limits.
+Timing qualification for the full group remains open.
+[Grouped result](../../../.agent/work/t6-installed-work-item-recovery-r67/source-aggregate-result.json) ·
+[Focused result](../../../.agent/work/t6-installed-work-item-recovery-r67/source-fixtures-simplified.stderr)
+
+The instrumented Source verifier completed in 40.23 s on the Windows cache
+whose full index matches the installed v0.1.29 executable. It verified 13,241
+files and 136,614,597 bytes. Opening files took 23.90 s, ancestor checks took
+10.17 s across 161,842 calls, and reading bytes took 0.80 s. Opens account for
+one call per file. Each file requires fresh observations of its ancestors.
+[Verifier trace](../../../.agent/work/t6-warm-resource-breakdown-r63/profile.stdout) ·
+[Process receipt](../../../.agent/work/t6-warm-resource-breakdown-r63/profile.terminal.json)
+
+The installed Windows v0.1.29 reported `prerequisites_valid` from
+`install --check` in 0.34 s. Native help exposed a separate compatibility gap.
+Root help omitted the package command aliases, and an alias help invocation
+returned `GAP-VIDA-CLI-001`. The sealed v0.1.30 candidate at `032814cd`
+has the same omission. Source now passes the bin entries captured during
+formation to the standalone dispatcher. Alias help and execution use the
+same command resolution. The aliased installation check uses the discovery
+view and runs in the current dispatcher. The generated Source entry passed
+the alias control with an inert archive. Native delivery remains open.
+[Installed check](../../../.agent/work/t6-runtime-preflight-r64/install-check.terminal.json) ·
+[Alias failure](../../../.agent/work/t6-runtime-preflight-r64/help.stderr) ·
+[Generated entry](../../../.agent/work/t6-runtime-preflight-r64/generated-help.terminal.json)
+
+The corrected v0.1.30 Source at `c4337ad8` descends from the sealed candidate.
+It passed 27 focused Windows tests and 10 Linux tests. The local pending operation
+still binds the two native requests for `032814cd`. The committed successor
+route requires an unissued preparation, and the disposition route applies to a
+pending SDK operation on the same installed baseline. The issued native pair
+requires a release-owner disposition before a fresh formation. The GitHub
+readback reported the delivery workflow as `active` and zero visible runs for
+`032814cd`. The commit, v0.1.30 tag and release lookups returned HTTP 404.
+The replacement needs a verified provider fence against late dispatch and
+publication at the pending pointer change and each resume. The pending
+pointer and both requests still select `032814cd`.
+[Candidate verification](../../../.agent/work/t6-v0130-alias-successor-r65/candidate-source-verified.json) ·
+[Predecessor status](../../../.agent/work/t6-v0130-alias-successor-r65/predecessor-readback.json)
+
+Integration commit `721de393` passed local Linux release Source assurance
+with 237 passes and two skips across eight files. The Windows pre-push
+profile passed 142 cases across five files. Both profiles passed static
+checks and closed their owned processes. A fresh provider readback found 230
+completed workflow runs, zero for the sealed commit. It found zero v0.1.30 tag
+refs, v0.1.30 releases or draft releases. Both local v0.1.30 requests and their
+selection remain valid. Replacement requires a supported release-owner
+disposition with a provider fence against late dispatch and publication.
+[Local assurance and provider readback](../../../.agent/work/t6-source-assurance-r76/WORK.md)
+· [Full workflow and release readback](../../../.agent/work/t6-preparation-retry-r77/WORK.md)
+
+The committed preparation retry validates one intent and compares its bytes
+again before writing any target. The regression covers byte drift before
+writes and the same operation returned by exact retry.
+[Retry control](../tests/release-preparation.test.ts)
+
+Source now reads each retained request once during pair intake and once during
+each separate recheck. The validation requires both request directories and
+exact request bytes. The controls exercise changed bytes, missing and foreign
+directories, and recovery of the original request through exact issuance
+retry. [Pair controls](../tests/release-retarget-state.test.ts)
+
+In Source, embedded Bun dispatch reads the package manifest and pin once during
+selection and once before launch. The maintained test counts 7 → 2 manifest
+reads and 5 → 2 pin reads. A changed manifest at the launch boundary blocks the
+child. [Toolchain controls](../tests/bun-toolchain.test.ts)
+
+The imported CLI shares its validated manifest with the dispatcher. The import
+test reduces manifest reads from three to one and pin reads from two to one.
+Partial standalone markers still block dispatch. In a warm Windows Source
+fixture, the cache completion message arrived while the child was held for acknowledgement.
+[CLI control](../tests/scope-help-parity.test.ts) ·
+[Phase receipt](../../../.agent/work/t6-standalone-phase-r61/phase-handshake.json)
+
+Later WorkItem and Host maintenance fixes are verified in local Source and await
+their own delivery. [Source evidence](../../../.agent/work/task6-workitem-counter-20261203/WORK.md)
+Numeric qualification, the ordinary Task 6 cycle and attributable user Runtime
+acceptance remain open.
+
+### Retained v0.1.24 delivery and profile evidence
+
+[Release v0.1.24](https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v0.1.24)
+binds Source `085f570426c219f6b5222b943009fc0b5799a8be`. CI attempt 2 passed assurance,
+both native builds, publication and external Linux installation. Attempt 1 left
+a matching empty draft that was reconciled before retry. The Windows installer
+receipt confirms SHA-256 `d97ca04fc9128194766d3255738dbdc93a04e9d3a50e2fbbc2e2d33f3589c59a`,
+the effective PATH, complete cleanup and preservation of the YAML during update.
+The [merged Agent Source](https://github.com/pomazanbohdan/vida-stack-lite/pull/17)
+at `3fc287fa` contained 15 checked files. Windows pre-push passed 123 checks.
+Linux assurance passed 219 checks with one skip.
+
+The expired YAML owner was released through CAS. Work advanced from 8 to 9,
+Ledger advanced from 256 to 257, and Journal 20 retained its digest. Exact
+retry returned the same result. A separate configuration apply bound the
+receipt and selected Terra 6.1 `xhigh` for the writer and Devin SWE-2 Flash
+Medium for two validators. Exact resume returned `applied` with the same hash.
+Local receipts are in `.agent/work/p0-task6-profile-rebind-20261126/`.
+[Delivery CI](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45796454909/attempts/2)
+
+### Retained v0.1.23 delivery evidence
+
+The v0.1.23 tag resolves to [Source `7a1b67a7`](https://github.com/pomazanbohdan/vida-stack-lite/commit/7a1b67a7eea38cdcc00f842845818c95e81a17fb). [Delivery CI attempt 2](https://github.com/pomazanbohdan/vida-stack-lite/actions/runs/45381773728/attempts/2) completed successfully on that commit. The source-only Babel audit merge landed later. Windows rollback and whole-product qualification remain open.
 
 ### Retained v0.1.21 delivery evidence
 
@@ -473,6 +1026,8 @@ Technical initialization is complete; attributable user Runtime acceptance is fa
 
 ## Remaining work outside the implementation plan
 
+Retained technical-debt evidence. The [active task list](#active-task-list) owns the executable steps.
+
 ### Qualify installation recovery and offline resource discovery
 
 Verified v0.1.20 artifact digests (exe sha256 `90739face0…`, installer
@@ -488,7 +1043,31 @@ passed cold and warm offline instruction lookup and rejected a same-length
 cache change using the verified executable's pinned Bun. See
 `.agent/work/task6-windows-native-20261203/WORK.md#offline-windows-resource-discovery`.
 
-Repeat offline discovery with a native package that includes the correction.
+The private v0.1.29 Windows x64 executable from `8a9f0661` resolved instructions
+on a cold cache and on warm reuse in a zero-capability AppContainer. It used an
+empty PATH and an unrelated working directory. A same-length cache change was
+refused and preserved. The same executable's `install --check` stopped while
+preparing a child Bun process. Source commit `4ec5f915` runs the read-only
+check inside the dispatcher and passed in the AppContainer. Repeat that check
+on the next qualified Windows executable. The published v0.1.29 Source predates
+the fix. The prepared v0.1.30 Source contains it. The receipts are recorded in
+`.agent/work/task6-workitem-counter-20261203/WORK.md#qualify-offline-windows-discovery-and-repair-install-check`.
+
+The published Windows v0.1.29 executable from `1d9ff933` resolved the matching
+instruction on cold and warm cache in a zero-capability AppContainer. The
+fixture confirmed loopback isolation, 27 discovery resources, and refusal
+after a same-length byte change. [Native receipt](../../../.agent/work/runtime-win-manifest-r97/offline-appcontainer-hiqzczwr/result.json)
+
+The Windows installer now parses the selected manifest from its
+checksum-verified capture. PowerShell 5.1 and 7 passed the substituted-manifest
+refusal, local manifest bounds and nine replacement states.
+[Source verification](../../../.agent/work/runtime-win-manifest-r97/WORK.md)
+
+The installer now binds PATH ownership to the same receipt bytes used for its
+digest. Uninstall checks receipt freshness before modification and verifies
+the moved receipt before committing. Parent paths use one metadata lookup per
+component. [Receipt verification](../../../.agent/work/runtime-win-rollback-r98/WORK.md)
+
 The Windows rollback correction restores hash-matching originals after a
 partial executable or receipt replacement. Source checks on PowerShell 5.1
 and 7 verified replacement states and preserved conflicts for reconciliation.
@@ -505,6 +1084,24 @@ Source under the existing policies and budgets. Preserve the distinction between
 focused implementation checks and whole-product qualification. Retain the
 unwaived Windows file-symlink EPERM and unresolved timeout/closure and SDK-lock
 custody until their applicable evidence closes them.
+
+The embedded CLI context, directory refusal and manifest checks use a fixture
+independent of the real file-symlink refusal. On a Windows host without the
+required privilege, EPERM is attributed to creation of the link in that dedicated
+case. [CLI fixture controls](../tests/scope-help-parity.test.ts)
+
+The prepared WSL recovery run passed all 46 read-only dispatch, terminal owner
+and completed Source cases.
+[Recovery fixture qualification](../../../.agent/work/t6-recovery-fixtures-r79/WORK.md)
+The configuration, recovery and repair suites passed 290 cases in WSL.
+Public profile planning, approval, apply and resume exercise retained Host
+and Journal records, interrupted phases and refusal of changed proof before
+effects. Each plan binds the initialization schema digest to its verified
+receipt validation. Apply checks the current schema again. Tests of the
+retired Source correction writer now exercise the retained transition reader
+and public refusal. The reader checks each archived member hash once and
+captures current Source independently.
+[Profile and retained Source checks](../../../.agent/work/task6-retained-source-r107/WORK.md)
 
 Qualify outstanding Windows filesystem physical races, adversarial scheduling
 and native failure/close injection. Establish isolated producer evidence before
