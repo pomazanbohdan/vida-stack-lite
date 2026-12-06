@@ -1015,17 +1015,22 @@ function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-bef
         f.identity.work_id,
         'initial-source-writer-report.json',
       );
+      const scopeMismatch = /Initial Source continuation does not match the current scoped Source snapshot/;
+      const issuanceMismatch = /task source writer report differs from the open authorized issuance/;
       const invalidReports = [
-        { ...writerObservation, action_id: canonicalJsonDigest('foreign initial-source action') },
-        { ...writerObservation, issue_id: randomUUID() },
-        { ...writerObservation, host_attempt_id: canonicalJsonDigest('foreign initial-source attempt') },
-        { ...writerObservation, changed_paths: [...changedPaths, 'docs/outside-scope.md'].sort() },
-      ];
-      for (const invalid of invalidReports) {
+        [{ ...writerObservation, action_id: canonicalJsonDigest('foreign initial-source action') }, scopeMismatch],
+        [{ ...writerObservation, issue_id: randomUUID() }, issuanceMismatch],
+        [
+          { ...writerObservation, host_attempt_id: canonicalJsonDigest('foreign initial-source attempt') },
+          issuanceMismatch,
+        ],
+        [{ ...writerObservation, changed_paths: [...changedPaths, 'docs/outside-scope.md'].sort() }, scopeMismatch],
+      ] as const;
+      for (const [invalid, diagnostic] of invalidReports) {
         writeFileSync(writerReportPath, record(invalid));
         await expectRejectedMessage(
           runAgent([...args, ...expectedRunVersion(writerStateVersion), '--report', writerReportPath]),
-          /Initial Source continuation does not match the current scoped Source snapshot/,
+          diagnostic,
         );
         expect(continuationState(f)).toEqual(beforeDrift);
       }

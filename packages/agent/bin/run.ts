@@ -10025,19 +10025,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
           canonicalJsonDigest(capturedWriterSource.source.entries.map((entry) => entry.path))
       )
         fail('GAP-VIDA-RUN-EXECUTION-001', 'TaskSource writer report differs from the issued Source scope.');
-      const scopeHost = scopePaths.length > 0 ? workflowHost : null;
       const sourceSnapshot =
         capturedWriterSource?.source ??
         (scopePaths.length > 0
-          ? scopeHost?.work
-            ? snapshotAdmittedTaskSources({
-                store: ledger.hostState,
-                host: scopeHost,
-                canonicalHostRoot: values.project_root,
-                paths: scopePaths,
-                attempt: context.attempt,
-              })
-            : snapshotDeclaredSources(requireSafeRepositoryAccess(values.project_root), scopePaths)
+          ? snapshotAdmittedTaskSources({
+              store: ledger.hostState,
+              host: workflowHost,
+              canonicalHostRoot: values.project_root,
+              paths: scopePaths,
+              attempt: context.attempt,
+            })
           : null);
       if (admittedSource && sourceSnapshot?.digest !== admittedSource.digest)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Accepted source scope changed before workflow start.');
@@ -10061,8 +10058,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Multiple Host producer continuation receipts are ambiguous.');
       const pendingInitialSourceWriteReport = (() => {
         if (!initialSourceContinuation || !values.report || !storedScope || !sourceSnapshot) return false;
-        const currentWork = workflowHost.work;
-        if (!currentWork) return false;
         try {
           const observed = requireRunData(reportObservation, 'Current writer observation is unavailable.');
           const pending =
@@ -10080,14 +10075,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
             item.issue_id === observed.issue_id &&
             item.host_reservation.receipt.attempt.attempt_id === observed.host_attempt_id &&
             item.request.workflow_id === values.workflow &&
-            item.request.run_id === currentWork.execution.run_id &&
+            item.request.run_id === workflowWork.execution.run_id &&
             item.request.config_digest === configDigest &&
             item.request.scope_digest === initialSourceContinuation.request.currentSourceScope.digest &&
             storedScope.digest === initialSourceContinuation.request.currentSourceScope.digest &&
             changedPaths.length > 0 &&
             Array.isArray(observed.changed_paths) &&
             canonicalJsonDigest(changedPaths) === canonicalJsonDigest([...observed.changed_paths].sort()) &&
-            changedPaths.every((file) => currentWork.lifecycle.scope.implementation_paths.includes(file))
+            changedPaths.every((file) => workflowWork.lifecycle.scope.implementation_paths.includes(file))
           );
         } catch {
           return false;
@@ -10103,7 +10098,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           'GAP-VIDA-RUN-CONTEXT-001',
           'Initial Source continuation does not match the current scoped Source snapshot.',
         );
-      const bridgeCorrection = ledger.resume(context.work_id, context.attempt)?.state.corrective_execution;
+      const bridgeCorrection = currentJournal?.state.corrective_execution;
       if (configuredContinuation && !configuredView)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured frontier recovery view is unavailable.');
       const bridgeArgs = {
