@@ -2,6 +2,7 @@ import { recordContourReport } from './contour-progress-cli.ts';
 import {
   mutationPartitionSources as partitionSources,
   mutationPartitions,
+  requireRunnableMutationPartition,
   type MutationPartition,
 } from './mutation-partitions.ts';
 import { randomUUID } from 'node:crypto';
@@ -79,18 +80,7 @@ export function selectMutationPartitions(args: readonly string[], partitions: Mu
     throw new Error(
       'Expected no arguments, --inventory, --map-inventory, --pilot-partition <exact-name>, or --pilot-per-test-capture <exact-name>.',
     );
-  const matches = partitions.filter((partition) => partition.name === args[1]);
-  const partition = matches[0];
-  if (
-    matches.length !== 1 ||
-    !partition ||
-    partition.environment === 'static' ||
-    partition.environment === 'pending' ||
-    !partition.report ||
-    !partition.tests?.length ||
-    !partitionSources(partition).length
-  )
-    throw new Error('Mutation pilot requires exactly one declared runnable partition.');
+  const partition = requireRunnableMutationPartition(args[1], partitions);
   return {
     scope: 'partition-pilot',
     inventory: false,

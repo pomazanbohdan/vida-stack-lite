@@ -31,9 +31,8 @@ import {
   writeContourOutput,
 } from './contour-progress-cli.ts';
 import { trustedQualityRoots } from './quality-image-mounts.ts';
-import { executeMutationCommand } from './mutation-evidence.ts';
-import { mutationPartitions } from './mutation-partitions.ts';
-import { mutationToolInputs } from './mutation-evidence.ts';
+import { executeMutationCommand, mutationToolInputs } from './mutation-evidence.ts';
+import { mutationPartitions, selectMutationBatchPilot } from './mutation-partitions.ts';
 import { retainQualityGitSnapshot } from './quality-git-snapshot.ts';
 import {
   assertTrustedQualityExecutionImage,
@@ -577,18 +576,14 @@ async function main(): Promise<void> {
   const { lane } = values;
   if (Boolean(values['runtime-root-manifest']) !== Boolean(values['runtime-root-sha256']))
     throw new Error('Runtime root requires an explicit manifest and digest together.');
-  const runtimeRoot =
-    values['runtime-root-manifest'] && values['runtime-root-sha256']
-      ? await readQualityRuntimeRoot(values['runtime-root-manifest'], values['runtime-root-sha256'])
-      : undefined;
   if (
     !values.output ||
     !path.isAbsolute(values.output) ||
     !['coverage', 'frozen-crap', 'crap-applicability', 'mutation'].includes(lane ?? '')
   )
     throw new Error('Stage requires an explicit lane and absolute canonical output directory.');
-  if (values.snapshot && !existsSync(values.snapshot)) throw new Error('Missing explicit contour snapshot.');
-  const declared = mutationPartitions().find((row) => row.name === values.contour);
+  const partitions = mutationPartitions();
+  const declared = partitions.find((row) => row.name === values.contour);
   if (!declared || declared.environment === 'static' || declared.environment === 'retired')
     throw new Error('Stage requires an active declared executable contour.');
   const partition = campaignPartition(declared);
@@ -600,32 +595,12 @@ async function main(): Promise<void> {
   if (
     (frozen && (!values['coverage-run'] || !values['budget-ref'])) ||
     (!frozen && (values['coverage-run'] || values['budget-ref'])) ||
-    (values['isolated-workers'] && lane !== 'mutation') ||
-    (values.workers !== undefined && (!values['isolated-workers'] || !['2', '4'].includes(values.workers))) ||
-    (diagnosticIds !== undefined && (lane !== 'mutation' || values['isolated-workers'])) ||
-    (diagnosticBatchSize !== undefined && (lane !== 'mutation' || diagnosticIds !== undefined))
+    (lane !== 'mutation' && (values['isolated-workers'] || values.workers !== undefined || diagnosticRequested)) ||
+    (diagnosticBatchSize !== undefined && diagnosticIds !== undefined)
   )
     throw new Error('Stage arguments differ from the selected lane contract.');
   const selectedLane: Lane =
     lane === 'coverage' ? 'coverage' : lane === 'crap-applicability' ? lane : frozen ? 'frozen-crap' : 'mutation';
-  const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const repository = realpathSync(path.resolve(packageRoot, '../..'));
-  const canonicalOutput = canonicalStageOutputDirectory(values.output);
-  const snapshots = new Set([path.join(canonicalOutput, 'CONTOUR-STATUS.json')]);
-  if (values.snapshot) {
-    const snapshot = path.resolve(values.snapshot);
-    if (!existsSync(snapshot)) throw new Error('Missing explicit contour snapshot: ' + snapshot);
-    snapshots.add(snapshot);
-  }
-  for (const snapshot of snapshots) if (existsSync(snapshot)) checkContourProgressSnapshot(snapshot);
-  const trustedRequested = selectedLane === 'coverage' && partition.name === 'bun-cli-run' && runtimeRoot === undefined;
-  const { image, capture } = await stageExecutionImage(packageRoot, repository, partition, values, trustedRequested);
-  const output = contourStageOutput(image.repository, canonicalOutput);
-  const commit = image.source_commit;
-  const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-  const directory = mkdtempSync(path.join(path.dirname(repository), 'contour-stage-'));
-  const record = (name: string, value: unknown) =>
-    writeFileSync(path.join(directory, name + '.json'), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
   const args = frozen
     ? [
         'tooling/crap-gate.ts',
@@ -653,6 +628,29 @@ async function main(): Promise<void> {
           ...(values['isolated-workers'] ? ['--isolated-workers'] : []),
           ...(values.workers !== undefined ? ['--workers', values.workers] : []),
         ];
+  if (selectedLane === 'mutation') selectMutationBatchPilot(args.slice(1), partitions);
+  const runtimeRoot =
+    values['runtime-root-manifest'] && values['runtime-root-sha256']
+      ? await readQualityRuntimeRoot(values['runtime-root-manifest'], values['runtime-root-sha256'])
+      : undefined;
+  const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const repository = realpathSync(path.resolve(packageRoot, '../..'));
+  const canonicalOutput = canonicalStageOutputDirectory(values.output);
+  const outputSnapshot = path.join(canonicalOutput, 'CONTOUR-STATUS.json');
+  const explicitSnapshot = values.snapshot ? path.resolve(values.snapshot) : undefined;
+  if (explicitSnapshot !== undefined && !existsSync(explicitSnapshot))
+    throw new Error('Missing explicit contour snapshot: ' + explicitSnapshot);
+  if (explicitSnapshot === outputSnapshot || existsSync(outputSnapshot)) checkContourProgressSnapshot(outputSnapshot);
+  if (explicitSnapshot !== undefined && explicitSnapshot !== outputSnapshot)
+    checkContourProgressSnapshot(explicitSnapshot);
+  const trustedRequested = selectedLane === 'coverage' && partition.name === 'bun-cli-run' && runtimeRoot === undefined;
+  const { image, capture } = await stageExecutionImage(packageRoot, repository, partition, values, trustedRequested);
+  const output = contourStageOutput(image.repository, canonicalOutput);
+  const commit = image.source_commit;
+  const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+  const directory = mkdtempSync(path.join(path.dirname(repository), 'contour-stage-'));
+  const record = (name: string, value: unknown) =>
+    writeFileSync(path.join(directory, name + '.json'), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
   const timeout = lane === 'mutation' ? 930_000 : lane === 'coverage' ? 330_000 : 60_000;
   const request = {
     commit,

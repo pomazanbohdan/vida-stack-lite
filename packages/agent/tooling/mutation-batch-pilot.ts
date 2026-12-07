@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { checkManifest, executionBudget, readPin } from '../bin/bun.ts';
 import {
@@ -14,7 +13,7 @@ import {
 } from './bun-coverage-evidence.ts';
 import { CampaignResourceError, requireCampaignStorage } from './contour-campaign.ts';
 import { generateMutationImage } from './mutation-generation.ts';
-import { confirmRunnerReceipt, selectMutationPartitions } from './mutation-gate.ts';
+import { confirmRunnerReceipt } from './mutation-gate.ts';
 import { mutationPartitionSourceBinding } from './mutation-command-runner.ts';
 import {
   collectExecutionIdentity,
@@ -36,9 +35,16 @@ import {
   type NativeMutationValidationContext,
   type NativeMutationPartitionProofV2,
 } from './mutation-map.ts';
-import { mutationPartitions, mutationPartitionSources, type MutationPartition } from './mutation-partitions.ts';
+import {
+  mutationPartitions,
+  mutationPartitionSources,
+  nativeDiagnosticIdSet,
+  selectMutationBatchPilot,
+} from './mutation-partitions.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { publishNativeMutationOutput } from './native-mutation-output.ts';
+
+export { selectMutationBatchPilot };
 
 type NativeBatchRow = {
   identity: string;
@@ -210,101 +216,6 @@ export async function collectIsolatedNativeMutationBatch(
   outcome.resourceBlocks.sort((left, right) => left.offset - right.offset);
   outcome.failures.sort((left, right) => left.offset - right.offset);
   return outcome;
-}
-
-export function selectMutationBatchPilot(args: readonly string[], partitions: MutationPartition[]) {
-  const { values } = parseArgs({
-    args: [...args],
-    options: {
-      contour: { type: 'string' },
-      'batch-size': { type: 'string', default: '16' },
-      'max-batches': { type: 'string', default: '1' },
-      'admit-complete': { type: 'boolean', default: false },
-      'diagnostic-mutant-id': { type: 'string' },
-      'diagnostic-mutant-ids': { type: 'string' },
-      'capture-per-test-diagnostic': { type: 'boolean', default: false },
-      'isolated-workers': { type: 'boolean', default: false },
-      workers: { type: 'string' },
-    },
-    strict: true,
-    allowPositionals: false,
-  });
-  const finite = (raw: string | undefined) => {
-    const number = Number(raw);
-    if (!Number.isSafeInteger(number) || number < 1 || number > 128 || String(number) !== raw)
-      throw new Error('Mutation batch bounds must be integers from1 through128.');
-    return number;
-  };
-  const selected = selectMutationPartitions(['--pilot-partition', values.contour ?? ''], partitions);
-  if (selected.scope !== 'partition-pilot') throw new Error('Mutation batch pilot requires one exact contour.');
-  if (selected.partitions[0].environment !== 'main' && selected.partitions[0].environment !== 'bun')
-    throw new Error('Native mutation batch pilot currently supports main and Bun contours only.');
-  const batchSize = finite(values['batch-size']);
-  const maxBatches = finite(values['max-batches']);
-  const admitComplete = values['admit-complete'] === true;
-  const diagnosticMutantId = values['diagnostic-mutant-id'];
-  const diagnosticMutantIds = values['diagnostic-mutant-ids']?.split(',');
-  const perTestCapture = values['capture-per-test-diagnostic'] === true ? ('diagnostic-v2' as const) : undefined;
-  const isolatedWorkers = values['isolated-workers'] === true;
-  if (values.workers !== undefined && (!isolatedWorkers || !['2', '4'].includes(values.workers)))
-    throw new Error('Worker count requires isolated workers and must be exactly 2 or 4.');
-  if (
-    isolatedWorkers &&
-    (perTestCapture !== undefined ||
-      diagnosticMutantId !== undefined ||
-      diagnosticMutantIds !== undefined ||
-      ![
-        'bun-project-upgrade-existing-storage-image',
-        'bun-fs-safe-attestation',
-        'main-envelopes',
-        'bun-service-operation-custody',
-        'bun-runtime-initialization',
-        'bun-project-upgrade-storage-admission',
-      ].includes(selected.partitions[0].name))
-  )
-    throw new Error(
-      'Isolated workers require a reviewed contour, without capture or ID selectors. Complete admission still requires the full current universe and unchanged native proof gates.',
-    );
-  if (selected.partitions[0].name === 'bun-project-upgrade-storage-admission' && values.workers === '4')
-    throw new Error('Storage admission isolated workers are bounded to two workers.');
-  if (perTestCapture !== undefined && admitComplete)
-    throw new Error('Per-test diagnostic capture cannot use complete admission.');
-  if (perTestCapture !== undefined && (diagnosticMutantId !== undefined || diagnosticMutantIds !== undefined))
-    throw new Error('Per-test diagnostic capture runs only the complete baseline, without mutant selection.');
-  if (
-    diagnosticMutantId !== undefined &&
-    (!diagnosticMutantId || diagnosticMutantId.length > 200 || batchSize !== 1 || maxBatches !== 1 || admitComplete)
-  )
-    throw new Error('Targeted diagnostics require one mutant, one batch and no complete admission.');
-  if (
-    diagnosticMutantIds !== undefined &&
-    (diagnosticMutantId !== undefined || batchSize !== 1 || maxBatches !== 1 || admitComplete)
-  )
-    throw new Error(
-      'Targeted diagnostic sets require 1 through 32 unique IDs, singleton batches and no complete admission.',
-    );
-  if (diagnosticMutantIds !== undefined) nativeDiagnosticIdSet(diagnosticMutantIds);
-  return {
-    partition: selected.partitions[0],
-    batchSize,
-    maxBatches,
-    admitComplete,
-    diagnosticMutantId,
-    diagnosticMutantIds,
-    perTestCapture,
-    isolatedWorkers,
-    ...(values.workers === undefined ? {} : { maximumWorkers: Number(values.workers) }),
-  };
-}
-
-/** Shared token validation for CLI requests and defensive generated-plan resolution. */
-function nativeDiagnosticIdSet(diagnosticMutantIds: readonly string[]): Set<string> {
-  if (diagnosticMutantIds.length < 1 || diagnosticMutantIds.length > 32)
-    throw new Error('Targeted diagnostic sets require 1 through 32 IDs.');
-  const wanted = new Set(diagnosticMutantIds);
-  if (wanted.size !== diagnosticMutantIds.length || diagnosticMutantIds.some((id) => !id || id.length > 200))
-    throw new Error('Targeted diagnostic set IDs must be unique nonempty tokens up to 200 characters.');
-  return wanted;
 }
 
 /** Resolve a bounded diagnostic set against the complete original singleton plan. */

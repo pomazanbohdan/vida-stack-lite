@@ -312,6 +312,65 @@ test('trusted coverage candidate binds the declared contour and refuses altered 
     expect(classify(invalid)).toMatchObject({ kind: 'refused', qualified: false });
 });
 
+test.each([
+  ['installer isolated workers', 'bun-cli-installer', ['--isolated-workers'], 'require a reviewed contour'],
+  ['empty diagnostic ID', 'bun-cli-installer', ['--diagnostic-mutant-ids', ''], 'unique nonempty tokens'],
+  ['duplicate diagnostic IDs', 'bun-cli-installer', ['--diagnostic-mutant-ids', '1,1'], 'unique nonempty tokens'],
+  ['oversized diagnostic batch', 'bun-cli-installer', ['--diagnostic-batch-size', '129'], 'bounds must be integers'],
+  ['serial installer', 'bun-cli-installer', [], 'missing-image.json'],
+  [
+    'reviewed two workers',
+    'bun-runtime-initialization',
+    ['--isolated-workers', '--workers', '2'],
+    'missing-image.json',
+  ],
+] as const)('mutation stage validates %s before opening an image', async (_case, contour, flags, diagnostic) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'contour-mutation-preflight-'));
+  const output = path.join(root, 'output');
+  const manifest = path.join(root, 'missing-image.json');
+  const snapshot = path.join(output, 'CONTOUR-STATUS.json');
+  const bytes = JSON.stringify({ schema: 'VidaContourProgress/v1', attempts: [] });
+  mkdirSync(output);
+  writeFileSync(snapshot, bytes);
+  let completed = false;
+  try {
+    const stderr = path.join(root, 'stderr.log');
+    const stdout = path.join(root, 'stdout.log');
+    const result = await executeMutationCommand(
+      [
+        process.execPath,
+        'tooling/contour-stage.ts',
+        '--contour',
+        contour,
+        '--lane',
+        'mutation',
+        '--output',
+        output,
+        '--image-manifest',
+        manifest,
+        '--image-sha256',
+        'a'.repeat(64),
+        ...flags,
+      ],
+      path.resolve(import.meta.dir, '..'),
+      5_000,
+      { ownedProcessGroup: true, stdoutFile: stdout, stderrFile: stderr },
+    );
+    expect(result).toMatchObject({ exitCode: 1, timedOut: false, signal: null, spawnError: null });
+    expect(result.output_capture?.complete).toBe(true);
+    expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
+    const message = readFileSync(stderr, 'utf8');
+    expect(message).toContain(diagnostic);
+    if (diagnostic !== 'missing-image.json') expect(message).not.toContain(manifest);
+    expect(readFileSync(stdout, 'utf8')).toBe('');
+    expect(readFileSync(snapshot, 'utf8')).toBe(bytes);
+    expect(existsSync(path.join(output, 'CONTOUR-STATUS.md'))).toBe(false);
+    completed = true;
+  } finally {
+    if (completed) rmSync(root, { recursive: true });
+  }
+});
+
 test('trusted stage rejects an explicit image manifest before reading or launching it', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'contour-trusted-reuse-'));
   const output = path.join(root, 'output');
