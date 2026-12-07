@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { executionBudget } from '../bin/bun.ts';
 import { executeMutationCommand, junitOutcome, type MutationProcessResult } from './mutation-evidence.ts';
-import { isolatedToolEnvironment } from './staged-git-snapshot.ts';
+import { isolatedToolEnvironment } from './environment-path.ts';
 
 const selectedTests = [
   'tests/windows-owned-process.test.ts',

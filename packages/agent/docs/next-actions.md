@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-06.
+Owner: repository maintainers. Updated: 2026-12-07.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -60,6 +60,17 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 11. Історичний читач TaskSource перевіряє збережений `request_id` дії через спільний обмежений SQLite-читач. Два сценарії до правки приймали незбіжний ID, після правки обидва відхиляють його. Прибрано повторне декодування підготовки та повторну валідацію вже перевіреної відповіді. Вимір `52e0da09` дав 440/440, 1 280/1 280 входів у функції та 6 223/6 256 гілок. [Статус контуру](../../../.agent/work/core-runtime-reactivation/CONTOUR-STATUS.md#bun-host-state)
 12. Файловий AST-аудит розв’язує реекспорти за складом пакета. Звіт `--source=bin/install.ts` містить 33 функції, загальний — 9 119. Обидва пройшли без діагностик. Регресії перевіряють неоднозначні реекспорти та пріоритет явного експорту. [AST-аудит](../tooling/test-function-audit.ts)
 13. Fuzz використовує вибірки чинного реєстру й штатний захищений запуск Bun. П’ять контурів підтвердили 15 000 входів fast-check, із них 5 000 для інсталятора. Файловий перегляд показує AST-прив’язані fuzz-сценарії, їхні результати й відповідність спільних входів. Імпорт звіряє первинний JUnit, маніфест і лічильники. [Fuzz-виконавець](../tooling/run-bun-fuzz.ts)
+14. У перевірці історичної квитанції Host повторно використано результат перевірки того самого Journal і декодовані байти capture. У точній фікстурі перевірки скоротилися з 36 до 22, декодування — з 30 до 15. Пройшли 10 цільових тестів, зокрема відмова при дубльованому ID. Прямий вимір і два шарди зупинились за лімітом після 354 і 426 зафіксованих проходжень відповідно. Три результати внесено до реєстру зі статусами BLOCKED/UNKNOWN. Докази у кореневому робочому записі `.agent/work/task6-testing-contour-r121/host-history-r158-proof.json`.
+15. Файловий перегляд читає явно вказаний `snapshot` зі стандартного шляху реєстру за одну перевірку існування й одне відкриття. Читач мутацій перевіряє кожен унікальний артефакт із чинними межами розміру та SHA-256. Сирі потоки тепер утримуються лише під час перевірки відповідного запуску. Пройшла 261 перевірка. [Власник перегляду](../tooling/contour-progress-cli.ts)
+16. Повна вибірка Host `dc54c14b` пройшла 440/440 за 217 с у двох шардах із чинним бюджетом 300 с. Для `host-state.ts` підтверджено 5 507/5 507 рядків, 1 283/1 283 функцій, 5 902/5 905 операторів і 6 224/6 256 гілок. Наступні сценарії для трьох непокритих операторів охоплюють застарілі TaskSource-прив’язки в поточному й історичному читачах і прийнятий readonly-результат у corrective recovery. Точні координати 32 гілок збережено у кореневому `.agent/work/task6-testing-contour-r121/host-current-census-r163-proof.json`. Локальний реєстр доповнено двома квитанціями. [Контур Host](../../../.agent/work/core-runtime-reactivation/CONTOUR-STATUS.md#bun-host-state)
+
+17. Вимір Host `83db26b9` пройшов 440/440 за 244 с із бюджету 300 с. Регресії охоплюють попередню спробу TaskSource в обох читачах і відновлення після двох хвиль валідації. Для `host-state.ts` підтверджено 5 507/5 507 рядків, 1 283/1 283 функцій, 5 905/5 905 операторів і 6 227/6 256 гілок. Залишилося 29 гілок. [Доказ прогону](../../../../.agent/work/task6-testing-contour-r121/host-history-recovery-r164-proof.json)
+
+18. Компілятор відхиляє повтор активної ролі, яка формує `ValidationReceipt/v1`, до запуску графа. Враховано фільтри ризику. Регресія відтворила пізню відмову тестувальника, а після виправлення пройшли 91 тест конфігурації й коригувальний цикл із двома різними хвилями. [Доказ перевірки](../../../../.agent/work/task6-testing-contour-r121/validator-roles-r164-proof.json)
+
+19. **P0 · Цільові повернення на доопрацювання.** У штатному CLI той самий Work пройшов два послідовні повернення з окремою авторизацією. Перше повторило перевірку валідаторами й тестувальником. Друге видало лише тестувальника, використало дві попередні PASS-квитанції та зберегло одну прийняту спробу writer. Підміна Source або архіву відхиляється. Після прийнятого PASS відновлено прострочену оренду та підготовлено фінальну перевірку. Окремий Work зі scope на один тестовий файл видав право лише на цей шлях, прийняв дописаний тест і звільнив право запису після звіту. У ширшому Work перша корекція видала право лише на тестовий файл. Runtime відхилив звіт про зміну поза допуском і спробу розширити допуск під час повтору. Дописаний тест дав один FAIL. Друга корекція тієї самої роботи видала право лише на продуктовий файл та зберегла обидві попередні спроби. Після виправлення пройшли 2/2 тести, звільнено право запису й підготовлено фінальну перевірку повного Source. На поставленій версії ці маршрути ще належить перевірити. Докази збережено в кореневому робочому записі `.agent/work/task6-testing-contour-r121/consecutive-corrections-r168-proof.json`. [Контракт](system-specification.md#final-assurance-preparation-for-an-expired-terminal-attempt)
+
+20. Пакет повторної корекції бере FAIL із безпосереднього попередника. Первинний план зберігає своє походження. Другий цикл після FAIL тестувальника відтворює його діагностику; підміна архіву блокує пакет. Пройшли 41 перевірка assurance/preflight, чотири коригувальні сценарії і дев’ять перевірок локального SDK. [Доказ](../../../../.agent/work/task6-testing-contour-r121/corrective-feedback-r165-proof.json)
 
 #### P0 — Повна тестова й мутаційна кваліфікація install.ts
 
@@ -68,7 +79,10 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 1. Інтегровано перевірену правку, що скорочує читання `package.json` з чотирьох до трьох у Bun, embedded і Node. Хеш інтегрованого файла збігся з квитанцією. У WSL пройшли 19 перевірок і п’ять детермінованих fuzz-сценаріїв.
 2. Поточний зріз пройшов 52 тести у WSL. Вимір `64f0809a` підтвердив 193/193 рядків, 212/212 операторів, 33/33 функцій і 172/172 гілок. Максимум entry-CRAP становить 24. Штатна fuzz-команда пройшла 16 тестів, зокрема п’ять сценаріїв інсталятора з 5 000 входів. Для попереднього зрізу збережено 52 проходження Windows.
 3. Мутаційний пілот `bun-cli-installer` `aca0a46a` підтвердив 481 `Killed` із 481 (100%). Підсумок `pilot-pass`, без таймаутів і `UNKNOWN`. Source, тести й маніфест звірено з прогоном покриття. [Мутаційний контур](../tooling/mutation-partitions.ts)
-4. Початкова база `b549951` містить `bin/install.mjs`. Незалежно звірене зіставлення 14 початкових і 33 поточних функцій внесено до [плану бюджетів](../../../.agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json). CC `snapshot` скорочено з 3 до замороженої межі 1. Локальний коміт `96b84a35` містить один погоджений файл бюджету. На ізольованому pin вимір `8c10d74d` підтвердив 36 рішень бюджету й повне покриття 33 функцій. Після публікації review його коміт має бути закріплений у [CRAP-gate](../tooling/crap-gate.ts). Штатний gate очікує цю прив’язку. Після неї запустити scoped CRAP та звірити повну кваліфікацію з [правилами доказів](../TESTING.md#evidence-and-quality-gates).
+4. Початкова база `b549951` містить `bin/install.mjs`. Незалежно звірене зіставлення 14 початкових і 33 поточних функцій внесено до [плану бюджетів](../../../.agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json). CC `snapshot` скорочено з 3 до замороженої межі 1. Погоджений файл бюджету опубліковано комітом `96b84a35` і закріплено в `crap-gate.ts`. Свіжий WSL-прогін `a1cc20d8` дав 52/52, повне покриття рядків, операторів, функцій і гілок та 36 рішень бюджету PASS із максимумом CRAP 24. Файловий перегляд звірив із цим зрізом наявні докази 5 000 fuzz-входів і 481/481 мутацій. Докази збережено в кореневому робочому записі `.agent/work/task6-testing-contour-r121/installer-budget-r167-proof.json`. [CRAP-gate](../tooling/crap-gate.ts) · [Правила доказів](../TESTING.md#evidence-and-quality-gates)
+5. Нативна серія до оновлення спільного Host підтвердила 481/481 мутацій. Усі 52 базові тести пройшли. Вижилих, незапущених і невизначених мутацій немає. Файловий перегляд звірив доказ із поточним покриттям і 5 000 fuzz-входів. Реєстр зберіг 1 628 попередніх записів і додав чотири результати. Для штатної звірки CRAP залишилось опублікувати й закріпити бюджет. Квитанція у кореневому робочому записі `.agent/work/task6-testing-contour-r121/native-installer-r157-proof.json`.
+6. Після зміни Host в ізольованому зрізі з підготовленим CRAP-pin пройшли 52 тести, 100% рядків, операторів, функцій і гілок, 36 рішень замороженого CRAP із максимумом 24, 5 000 fuzz-входів `d0ae2e82` та 481/481 мутацій `fc088e7a`. Файловий перегляд повертає 481 підтверджену мутацію. Пробний імпорт зберіг 1 635 історичних записів і додав п’ять результатів у копії. Для чинної кваліфікації потрібні публікація бюджету й активація pin. Докази у кореневому `.agent/work/task6-testing-contour-r121/installer-final-r159-proof.json`.
+7. Після зміни читачів повторено повну нативну вибірку `5b72ec2a`. Підтверджено 481/481 мутацій і 5 000 fuzz-входів `36316e9f` на тих самих байтах інсталятора. Повторно використано точні coverage і CRAP після звірки їхніх входів. Пробний імпорт зберіг 1 635 попередніх записів і додав п’ять результатів. Активація бюджету залежить від публікації `96b84a35`. Докази у кореневому `.agent/work/task6-testing-contour-r121/installer-current-snapshot-r162-proof.json`.
 
 #### Host maintenance — Work-read і recovery guards
 
@@ -204,22 +218,27 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 Windows v0.1.29 відхиляє `configure --help plan` з `GAP-VIDA-CLI-001`.
 Source використовує спільні декларації опцій у парсерах і довідці режимів
 `configure` та `clean-init`. У WSL пройшли 37 тестів, зокрема матриця
-публічних викликів довідки та відмова для файлового symlink. Повторити
-довідку режимів на наступному поставленому артефакті.
+публічних викликів довідки та відмова для файлового symlink. Встановлений v0.1.31 у Windows та WSL
+повернув `exit 0` і точний склад параметрів для `configure --help plan` та
+`clean-init --help inspect`.
 [Результати](../../../.agent/work/runtime-cli-parity-r95/WORK.md)
 
 Windows v0.1.29 не повернув діагностику дубльованого `--repository`
 за 120 с. У Source `init` і `vida-agent-init` відхиляють некоректний
 синтаксис до доступу до кешу. Коректний виклик зберігає повну перевірку
-байтів. [Контролі запуску](../../../.agent/work/runtime-init-syntax-r96/WORK.md)
+байтів. Встановлений v0.1.31 на обох платформах повернув usage і `exit 1`
+для дубльованого параметра в обох командах до завантаження ресурсів.
+Квитанції восьми викликів та перевірку стану фікстур збережено в кореневому
+`.agent/work/task6-testing-contour-r121/installed-cli-parity-r159/`.
+[Контролі запуску](../../../.agent/work/runtime-init-syntax-r96/WORK.md)
 
 #### Installer — Windows rollback та offline isolation
 
-**P2 · offline discovery v0.1.29 підтверджено, native rollback відкритий.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
+**P2 · Windows-файловий відкат v0.1.31 підтверджено в ізольованій фікстурі.** [Матриця і докази](#qualify-installation-recovery-and-offline-resource-discovery)
 
-1. Підготувати disposable Windows identity, exact pin інсталятора й ліміти процесів.
-2. Викликати post-replacement fault та порівняти before/after binary, receipt і tree inventory.
-3. Повторити `install --check` на поставленому артефакті з виправленням диспетчера. Для опублікованого v0.1.29 вже є ізольовані cold і warm перевірки `instructions` та відмова після підміни кешу.
+1. У Windows пройшли встановлення v0.1.29, оновлення до v0.1.31, відкат після блокування квитанції та окремий цикл із видаленням. EXE та квитанція відновлені побайтово. Для фікстур підставлено `LocalAppData` і PATH.
+2. Перевірити незмінений поставлений скрипт у відокремленому Windows-профілі з реєстровим PATH. Звірити байти, квитанцію та збережені дані проєкту.
+3. Офлайн `install --check` v0.1.31 пройшов у zero-capability AppContainer. Cold і warm повернули `prerequisites_valid`. Зміна одного байта кешу дала відмову. Квитанція у кореневому `.agent/work/runtime-win-rollback-r98/offline-v031-r161-sDSObt/qualification.json`.
 
 #### Agent quality — whole-product докази
 
@@ -1112,9 +1131,27 @@ component. [Receipt verification](../../../.agent/work/runtime-win-rollback-r98/
 The Windows rollback correction restores hash-matching originals after a
 partial executable or receipt replacement. Source checks on PowerShell 5.1
 and 7 verified replacement states and preserved conflicts for reconciliation.
-Full native install, update, rollback and uninstall qualification remains
-open in an isolated Windows environment. Reuse matching Task 6 evidence for
-shared scenarios. Preserve ambiguous effects for their reconciliation owner.
+
+A Windows Job ran the published v0.1.31 installer with isolated
+`LocalAppData` and PATH calls. A locked receipt caused a Windows sharing
+violation after executable replacement. Readback verified the restored
+v0.1.29 EXE and receipt, retained v0.1.31 candidate, and restored fixture
+PATH. A second Job completed install, update and uninstall. Both Jobs
+recorded zero active processes and the live installation and user PATH
+matched their beforeimages. Evidence is in
+`.agent/work/runtime-win-rollback-r98/v031-r160-2NtAeA/proof.json`.
+
+The published Windows v0.1.31 executable passed cold and warm
+`install --check` inside an AppContainer with zero capabilities and
+child process creation disabled. Host loopback connected and the
+container's loopback probe was refused. The discovery cache contained
+27 files. A one-byte change at the same size caused exit 1 on warm
+verification. The Windows Job ended with zero active processes.
+[Evidence record](../../../.agent/work/runtime-win-rollback-r98/WORK.md#published-v031-offline-install-check)
+
+Full native qualification still requires the unmodified installer in a
+disposable Windows identity with its real user PATH. Preserve ambiguous
+effects for reconciliation.
 
 Completion: each claimed recovery/offline path has attributable native evidence.
 

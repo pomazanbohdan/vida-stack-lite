@@ -1,5 +1,15 @@
 import path from 'node:path';
 
+const redirectedGitEnvironment = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_PREFIX',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+] as const;
+
 /** Returns PATH using the host platform's environment-key lookup rules. */
 export function environmentPath(
   environment: Readonly<Record<string, string | undefined>>,
@@ -29,4 +39,11 @@ export function prependEnvironmentPath(
   const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
   next.PATH = `${directory}${delimiter}${current}`;
   return next;
+}
+
+/** Copies the environment without Git checkout and index overrides. */
+export function isolatedToolEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const isolated = { ...env };
+  for (const key of redirectedGitEnvironment) delete isolated[key];
+  return isolated;
 }

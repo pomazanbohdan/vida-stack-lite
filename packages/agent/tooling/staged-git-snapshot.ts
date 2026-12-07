@@ -19,6 +19,7 @@ import {
 import type { BigIntStats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isolatedToolEnvironment } from './environment-path.js';
 
 interface StagedDependencyMount {
   readonly workspaceRelativePath: string;
@@ -37,16 +38,6 @@ export interface StagedGitSnapshotOptions<T> {
   readonly gitEnv?: NodeJS.ProcessEnv;
   readonly run: (context: StagedGitSnapshotContext) => T | Promise<T>;
 }
-
-const redirectedGitEnvironment = [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_COMMON_DIR',
-  'GIT_INDEX_FILE',
-  'GIT_PREFIX',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-] as const;
 
 interface GitEntry {
   readonly path: string;
@@ -309,12 +300,6 @@ function mountDependencies(snapshotRoot: string, mounts: readonly StagedDependen
     mkdirSync(path.dirname(destination), { recursive: true });
     symlinkSync(source, destination, process.platform === 'win32' ? 'junction' : 'dir');
   }
-}
-
-export function isolatedToolEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const isolated = { ...env };
-  for (const key of redirectedGitEnvironment) delete isolated[key];
-  return isolated;
 }
 
 function assertOwnedTemporaryDirectory(directory: string, captured: FileIdentity): void {

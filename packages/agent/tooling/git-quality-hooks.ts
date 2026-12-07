@@ -18,8 +18,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { functionInventory as sharedFunctionInventory } from './function-inventory.js';
 import { rejectFocusedTests } from './focused-test-guard.js';
-import { environmentPath, prependEnvironmentPath } from './environment-path.js';
-import { isolatedToolEnvironment } from './staged-git-snapshot.js';
+import { environmentPath, isolatedToolEnvironment, prependEnvironmentPath } from './environment-path.js';
 export { rejectFocusedTests };
 
 type SyncResult = SpawnSyncReturns<string>;
