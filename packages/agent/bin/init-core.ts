@@ -123,7 +123,7 @@ function applyPreservedOutputs(
     if (!before) continue;
     const bytes = assertPreservedOutput(access, before);
     entry.content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    entry.output_sha256 = hash(bytes);
+    entry.output_sha256 = before.sha256;
   }
   if ([...byPath.keys()].some((output) => !rendered.some((entry) => entry.output === output)))
     throw new Error('Preserved initialization output is not produced by this runtime');
@@ -443,17 +443,15 @@ function existingInitialization(
 ): { status: string; existing: string[]; next_action: string } | null {
   const required = [...outputs.map(([, output]) => output), initializationReceiptPath()];
   const existing = required.filter((output) => access.fileExists(output, 'initialization output'));
-  if (
-    (existing.length > 0 && existing.length < required.length) ||
-    access.fileExists(pendingReceiptPath, 'pending initialization intent')
-  )
+  const pending = access.fileExists(pendingReceiptPath, 'pending initialization intent');
+  if (pending || (existing.length > 0 && existing.length < required.length))
     throw new Error(
       JSON.stringify({
         status: 'partial_not_ready',
         ready: false,
         existing,
         missing: required.filter((output) => !existing.includes(output)),
-        next_action: access.fileExists(pendingReceiptPath, 'pending initialization intent')
+        next_action: pending
           ? 'Use explicit reconciliation to resume the matching recorded initialization intent.'
           : 'Complete the project-owned integration files, then use explicit reconciliation.',
       }),

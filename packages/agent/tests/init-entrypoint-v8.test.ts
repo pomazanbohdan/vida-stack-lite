@@ -322,6 +322,51 @@ test('direct init gap: native pending intent selects recovery guidance and adopt
   });
 });
 
+test('direct init keeps recovery guidance when the pending intent and every output exist', async () => {
+  await initGapFixture(async ({ projectRoot, bundle, request }) => {
+    await initializeProjectFromBundle(request, bundle);
+    restoreNativePending(projectRoot, true);
+    const before = initState(projectRoot);
+    const realAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
+    let pendingProbes = 0;
+    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+      const access = realAccess(root);
+      const observeFileExists = access.observeFileExists;
+      if (path.resolve(root) !== projectRoot || observeFileExists === undefined) return access;
+      return {
+        ...access,
+        observeFileExists: (relative, label) => {
+          if (relative === '.agent/runtime-initialization.pending.v1.json') pendingProbes++;
+          return observeFileExists(relative, label);
+        },
+      };
+    });
+    let failure: unknown;
+    try {
+      failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
+    } finally {
+      accessSpy.mockRestore();
+    }
+    if (!(failure instanceof Error)) throw new Error('Expected pending initialization refusal');
+    const blocked: unknown = JSON.parse(failure.message);
+    expect(blocked).toEqual({
+      status: 'partial_not_ready',
+      ready: false,
+      existing: initFiles.filter((file) => file !== '.agent/runtime-initialization.pending.v1.json'),
+      missing: [],
+      next_action: 'Use explicit reconciliation to resume the matching recorded initialization intent.',
+    });
+    expect(initState(projectRoot)).toEqual(before);
+    expect(pendingProbes).toBe(4);
+    const result = await initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle);
+    expect(result.status).toBe('resumed_initialization');
+    expect(existsSync(path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
+    expect(
+      initState(projectRoot).files.filter((file) => file.file !== '.agent/runtime-initialization.pending.v1.json'),
+    ).toEqual(before.files.filter((file) => file.file !== '.agent/runtime-initialization.pending.v1.json'));
+  });
+});
+
 test('direct init gap: first-output interruption resumes from a real pending intent without config', async () => {
   await initGapFixture(async ({ projectRoot, bundle, request }) => {
     const original = safeRepositoryAccess.requireSafeRepositoryAccess;
