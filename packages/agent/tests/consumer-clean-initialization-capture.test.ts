@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import {
   existsSync,
   linkSync,
@@ -13,7 +13,11 @@ import {
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
-import { captureConsumerCleanInitializationV2 } from '../bin/consumer-clean-initialization-capture.ts';
+import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
+import {
+  captureConsumerCleanInitializationV2,
+  consumerCleanInitializationProtectedPaths,
+} from '../bin/consumer-clean-initialization-capture.ts';
 import { makeFreshRepository } from './helpers/project-upgrade-fixture.ts';
 
 type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
@@ -183,6 +187,21 @@ test('refuses mismatched clean-init bindings and occupied history without writin
       'operation identity is invalid',
     );
 
+    const invalidOperationId: unknown = Object.create(null);
+    const captureWithInvalidId = () => {
+      Reflect.apply(captureConsumerCleanInitializationV2, undefined, [request, invalidOperationId]);
+    };
+    const pending = path.join(root, pendingPaths[0]);
+    mkdirSync(path.dirname(pending), { recursive: true });
+    writeFileSync(pending, 'retained initializer');
+    try {
+      expect(captureWithInvalidId).toThrow('an initialization operation is already pending');
+      expect(readFileSync(pending, 'utf8')).toBe('retained initializer');
+    } finally {
+      unlinkSync(pending);
+    }
+    expect(captureWithInvalidId).toThrow('operation identity is invalid');
+
     const temporary = path.join(root, 'agents-fixture-temporary.md');
     const caseAlias = path.join(root, 'agents.md');
     renameSync(managed, temporary);
@@ -212,6 +231,97 @@ test('refuses mismatched clean-init bindings and occupied history without writin
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error('Retained failed clean-init binding fixture: ' + root);
+  }
+});
+
+test('refuses unavailable or changed native capture observations without effects', async () => {
+  const root = await makeFreshRepository('clean-init-capture-freshness-');
+  let passed = false;
+  try {
+    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+    const config = parse(readFileSync(configPath, 'utf8')) as DeepMutable<AgentRuntimeConfig>;
+    const project = config.projects[0];
+    if (!project) throw new Error('fixture project is missing');
+    project.project_root = 'packages/fixture';
+    mkdirSync(path.join(root, 'packages/fixture'), { recursive: true });
+    writeFileSync(configPath, stringify(config));
+
+    const request = {
+      projectRoot: root,
+      repository: 'lifecycle-fixture',
+      projectMappings: ['fixture=packages/fixture'],
+    };
+    const configBefore = readFileSync(configPath);
+    const managedPath = path.join(root, 'AGENTS.md');
+    const managedBefore = readFileSync(managedPath);
+    const requireAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
+    type Access = ReturnType<typeof requireAccess>;
+
+    function expectRefusal(message: string, modify: (access: Access) => Access): void {
+      const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
+        const access = requireAccess(directory);
+        return access.repository_root === root ? modify(access) : access;
+      });
+      try {
+        expect(() => captureConsumerCleanInitializationV2(request)).toThrow(message);
+        expectNoInitializationEffects(root);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    expectRefusal('native verified single-file capture is unavailable', (owner) => {
+      const { observeFileIdentity: _identity, ...withoutIdentity } = owner;
+      return withoutIdentity;
+    });
+
+    let fileObservations = 0;
+    expectRefusal('file identity or parent changed during capture', (owner) => ({
+      ...owner,
+      observeFileIdentity(target, label) {
+        const observe = owner.observeFileIdentity;
+        if (!observe) throw new Error('fixture file identity capability is missing');
+        const identity = observe(target, label);
+        if (target === 'AGENTS.md' && label === 'clean initialization file' && ++fileObservations === 2)
+          return identity + ':fixture-changed';
+        return identity;
+      },
+    }));
+    expect(fileObservations).toBe(2);
+
+    let rootObservations = 0;
+    expectRefusal('project root changed during capture', (owner) => ({
+      ...owner,
+      directoryIdentity(target, label) {
+        const identity = owner.directoryIdentity(target, label);
+        if (target === '.' && label === 'clean initialization root' && ++rootObservations === 2)
+          return identity + ':fixture-changed';
+        return identity;
+      },
+    }));
+    expect(rootObservations).toBe(2);
+
+    const plan = captureConsumerCleanInitializationV2(request);
+    expect(plan.preserved.some((entry) => entry.path === 'AGENTS.md')).toBe(true);
+    expect(readFileSync(configPath)).toEqual(configBefore);
+    expect(readFileSync(managedPath)).toEqual(managedBefore);
+    expectNoInitializationEffects(root);
+
+    const unsafe = structuredClone(config);
+    unsafe.repository.policy = 'docs/./policy.json';
+    expect(() => consumerCleanInitializationProtectedPaths(unsafe)).toThrow('configured protected path is invalid');
+
+    project.code_selectors = ['**/*.ts'];
+    writeFileSync(configPath, stringify(config));
+    const broadConfig = readFileSync(configPath);
+    expect(() => captureConsumerCleanInitializationV2(request)).toThrow('protected archive source or target');
+    expect(readFileSync(configPath)).toEqual(broadConfig);
+    expect(readFileSync(managedPath)).toEqual(managedBefore);
+    expectNoInitializationEffects(root);
+    passed = true;
+  } finally {
+    if (passed) rmSync(root, { recursive: true, force: true });
+    else console.error('Retained failed clean-init freshness fixture: ' + root);
   }
 });
 

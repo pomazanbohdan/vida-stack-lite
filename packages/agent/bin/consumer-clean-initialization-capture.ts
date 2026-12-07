@@ -36,13 +36,6 @@ function exactPathExists(
   view: ReturnType<typeof repositoryReadOnlyObservation>,
 ): boolean {
   const segments = relative.split('/');
-  if (
-    !relative ||
-    relative.includes('\\') ||
-    relative.includes(':') ||
-    segments.some((part) => !part || part === '.' || part === '..')
-  )
-    fail('unsafe relative path');
   let parent = '.';
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]!;
@@ -175,7 +168,10 @@ export function captureConsumerCleanInitializationV2(
   for (const target of [CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH, RUNTIME_INITIALIZATION_PENDING_PATH])
     if (exactPathExists(target, access, view)) fail('an initialization operation is already pending');
 
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId))
+  if (
+    typeof operationId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId)
+  )
     fail('operation identity is invalid');
   const history = `.agent/clean-initialization-history/${operationId}`;
   if (exactPathExists(history, access, view)) fail('operation history path is occupied');
