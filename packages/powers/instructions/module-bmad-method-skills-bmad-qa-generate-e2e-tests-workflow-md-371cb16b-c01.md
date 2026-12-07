@@ -14,10 +14,10 @@ atom_ids:
   - run-the-existing-suite-before-adding-to-it
   - run-the-new-tests-twice
 atom_count: 8
-atoms: "[{\"atom_id\":\"decide-whether-the-test-the-harness-or-the-application-is-wrong\",\"file_sha256\":\"9389f7749ddcd2412443e66e90d29418ecbf7d454b1c19a73d551e017d2105f9\",\"content_sha256\":\"b597421b6ab73786fd22ce38d16b978f6f88ba16613053a6a0a3c86082466ab2\",\"file_bytes\":1680,\"body_bytes\":534},{\"atom_id\":\"find-the-cause-of-a-flaky-test-instead-of-retrying\",\"file_sha256\":\"8ed54f47dbe464e43b0bc4c4dab1c7e2c95de107db0643f187200168aecb83dd\",\"content_sha256\":\"335f18f8da317729b4c7a430235e1966a5569c888738b9a7cc55affaf89650d8\",\"file_bytes\":1258,\"body_bytes\":235},{\"atom_id\":\"find-the-feature-to-cover-in-a-fixed-order\",\"file_sha256\":\"7387d5e50bc711a4e561e51ec49fa0e35b0c9c0eca66f86870ed3c90205d2447\",\"content_sha256\":\"01db00839a1a18d886a28cbfec1dd9e2852d34a757dcb3d48fd7da7c8d178dcd\",\"file_bytes\":1912,\"body_bytes\":861},{\"atom_id\":\"list-the-scenarios-before-touching-the-harness\",\"file_sha256\":\"338afdf18a8ba616c23b501bd669f6f6303bb24afcff504a56729f6c4bc0e36b\",\"content_sha256\":\"44386461935d0f6de14a9f1e60cd52eecbf7a17d7a7d2b195d2940799ac5eaa5\",\"file_bytes\":1889,\"body_bytes\":767},{\"atom_id\":\"propose-a-missing-harness-as-its-own-change\",\"file_sha256\":\"7c226dfcf63f90d2629a3876341857b316762a2304b5f72f80690ec0fd5c0da8\",\"content_sha256\":\"67e5bf79558f1b610e1abecf9b4948bc48f37b2b18d65dedaf89ebec0b9a10c6\",\"file_bytes\":1445,\"body_bytes\":286},{\"atom_id\":\"report-the-covered-and-the-uncovered-scenarios\",\"file_sha256\":\"a5b9d5a85618889def91344ef459d4ed70cbe4e5e2f051388a3b14a8ac124072\",\"content_sha256\":\"57e022a1c88c3ab2bc72dfa5c45a1b41e0a72d31f63e41f49615742cfdf1b97e\",\"file_bytes\":1515,\"body_bytes\":335},{\"atom_id\":\"run-the-existing-suite-before-adding-to-it\",\"file_sha256\":\"2f15d8d2b4dcda6cba751e3a202984ab4e96cc8f097b42560d49efc21f3a6ac2\",\"content_sha256\":\"7b7fe98ed45ac5667f84265c1ad9a5e032ae66d4fa440026e3e0934aaae679a1\",\"file_bytes\":1357,\"body_bytes\":232},{\"atom_id\":\"run-the-new-tests-twice\",\"file_sha256\":\"0a8e99e194e8a55e3b3d3235898005d937eae0bca45d45c63b7cb2828b344a0d\",\"content_sha256\":\"90bd4510efa86758ac876fe0a05ab8e35c724e83d3727458f7337cf3665ce6a5\",\"file_bytes\":1033,\"body_bytes\":74}]"
-carrier_sha256: 68d755995e736e7df5e7e36b0b105dda0218ba9081672d491de1c3778023189a
-carrier_bytes: 13262
-revision: 1
+atoms: "[{\"atom_id\":\"decide-whether-the-test-the-harness-or-the-application-is-wrong\",\"file_sha256\":\"9389f7749ddcd2412443e66e90d29418ecbf7d454b1c19a73d551e017d2105f9\",\"content_sha256\":\"b597421b6ab73786fd22ce38d16b978f6f88ba16613053a6a0a3c86082466ab2\",\"file_bytes\":1680,\"body_bytes\":534},{\"atom_id\":\"find-the-cause-of-a-flaky-test-instead-of-retrying\",\"file_sha256\":\"8ed54f47dbe464e43b0bc4c4dab1c7e2c95de107db0643f187200168aecb83dd\",\"content_sha256\":\"335f18f8da317729b4c7a430235e1966a5569c888738b9a7cc55affaf89650d8\",\"file_bytes\":1258,\"body_bytes\":235},{\"atom_id\":\"find-the-feature-to-cover-in-a-fixed-order\",\"file_sha256\":\"7387d5e50bc711a4e561e51ec49fa0e35b0c9c0eca66f86870ed3c90205d2447\",\"content_sha256\":\"01db00839a1a18d886a28cbfec1dd9e2852d34a757dcb3d48fd7da7c8d178dcd\",\"file_bytes\":1912,\"body_bytes\":861},{\"atom_id\":\"list-the-scenarios-before-touching-the-harness\",\"file_sha256\":\"338afdf18a8ba616c23b501bd669f6f6303bb24afcff504a56729f6c4bc0e36b\",\"content_sha256\":\"44386461935d0f6de14a9f1e60cd52eecbf7a17d7a7d2b195d2940799ac5eaa5\",\"file_bytes\":1889,\"body_bytes\":767},{\"atom_id\":\"propose-a-missing-harness-as-its-own-change\",\"file_sha256\":\"7c226dfcf63f90d2629a3876341857b316762a2304b5f72f80690ec0fd5c0da8\",\"content_sha256\":\"67e5bf79558f1b610e1abecf9b4948bc48f37b2b18d65dedaf89ebec0b9a10c6\",\"file_bytes\":1445,\"body_bytes\":286},{\"atom_id\":\"report-the-covered-and-the-uncovered-scenarios\",\"file_sha256\":\"4aaf711ea0d61e65cd988d44fbe02086d35212e8fd61e852e3a8cd925e58bb31\",\"content_sha256\":\"fc2e980af9b8e0f5bf5c02bdf2c6a989fd56e1983ceb2c47501d9e63a7f846fe\",\"file_bytes\":1757,\"body_bytes\":472},{\"atom_id\":\"run-the-existing-suite-before-adding-to-it\",\"file_sha256\":\"2f15d8d2b4dcda6cba751e3a202984ab4e96cc8f097b42560d49efc21f3a6ac2\",\"content_sha256\":\"7b7fe98ed45ac5667f84265c1ad9a5e032ae66d4fa440026e3e0934aaae679a1\",\"file_bytes\":1357,\"body_bytes\":232},{\"atom_id\":\"run-the-new-tests-twice\",\"file_sha256\":\"0a8e99e194e8a55e3b3d3235898005d937eae0bca45d45c63b7cb2828b344a0d\",\"content_sha256\":\"90bd4510efa86758ac876fe0a05ab8e35c724e83d3727458f7337cf3665ce6a5\",\"file_bytes\":1033,\"body_bytes\":74}]"
+carrier_sha256: ae874a2ed5eb49705c75f964763b96a1d6ffc483d7d521edf8d17e427798f187
+carrier_bytes: 13504
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin decide-whether-the-test-the-harness-or-the-application-is-wrong -->
@@ -215,13 +215,14 @@ artifact_contract_required_data:
   - each uncovered scenario and why
   - the bugs the tests found
   - the command that runs the new tests
+  - the existing requirement ID or source reference and observed result for each scenario when available
 artifact_contract_verified_by: "the report names every scenario of the list as covered or uncovered, and no summary file was written"
 compatibility_excludes: []
 compatibility_requires: []
 provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-qa-generate-e2e-tests/workflow.md
 status: active
-revision: 2
+revision: 3
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: checklist
@@ -231,8 +232,8 @@ domains:
 
 # Report the covered and the uncovered scenarios
 In chat:
-- each scenario covered, with its test file
-- each scenario from Phase 1 left uncovered, and why
+- each covered scenario, with its existing requirement ID or source reference when available, its test file, and its observed result
+- each uncovered scenario, with the same reference when available and the reason evidence is missing
 - bugs the tests found
 - product code touched for the harness, if any
 - the command that runs the new tests

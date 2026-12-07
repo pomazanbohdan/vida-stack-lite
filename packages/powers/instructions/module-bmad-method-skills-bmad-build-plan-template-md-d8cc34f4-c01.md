@@ -12,10 +12,10 @@ atom_ids:
   - log-every-review-finding-with-its-verdict
   - score-the-change-risk-and-scale-the-review-with-it
 atom_count: 6
-atoms: "[{\"atom_id\":\"audit-the-behaviour-matrix-against-the-tests\",\"file_sha256\":\"0e3743dd00f432471d69b03f6309a8bef6b1f9b073b8d42dc36fe0e9eb7a7c2c\",\"content_sha256\":\"b281b0393edf73502e5be1586bc2c3d059779375632eafd5a91261a22dee6f5c\",\"file_bytes\":2568,\"body_bytes\":1033},{\"atom_id\":\"delete-a-plan-section-that-has-nothing-to-say\",\"file_sha256\":\"200dc5c5591677cd118dfd94b086f6c2a808d52646567722ef0c61f6fd889a9c\",\"content_sha256\":\"88c63b274c18a3766ca861c04af6d45c435ded6e3cd50d5611bb4a8eab9e077f\",\"file_bytes\":1342,\"body_bytes\":266},{\"atom_id\":\"freeze-the-human-owned-intent-in-the-plan\",\"file_sha256\":\"762ad1421b6d89b13d9a4521bd9c163126d14afb44ae29de1e2c1b1a5ec35eae\",\"content_sha256\":\"8fcd80b5864927fab0ff31b0b7d954ca8ae31adf8fe8aadecd72d05de3499053\",\"file_bytes\":2089,\"body_bytes\":661},{\"atom_id\":\"keep-the-plan-within-the-token-budget\",\"file_sha256\":\"d36049f191fa5d9fc955fc481c895b66151a06976185dc608965cfe2b6a5f4b5\",\"content_sha256\":\"e22068c7c72f256c6d838f2bea3773cb254499f12b4d88237d29506689d29f5a\",\"file_bytes\":2298,\"body_bytes\":854},{\"atom_id\":\"log-every-review-finding-with-its-verdict\",\"file_sha256\":\"0a3b121f53adad7d6823fd7739ae4eb72f4274e0e7850b869cded885fe891082\",\"content_sha256\":\"07d31b37220158f82f89f6c37fda758a23e5f38429b706a65582018be2bf826c\",\"file_bytes\":2267,\"body_bytes\":904},{\"atom_id\":\"score-the-change-risk-and-scale-the-review-with-it\",\"file_sha256\":\"5e97fe1df4379fd8873055c330e0d22788e2ce7c2f7f336296e8c00da56cc2b8\",\"content_sha256\":\"af71168959b6c48a1f1262bff0bc366f20cc79c4b323bf6c892593e38a43fc3d\",\"file_bytes\":1666,\"body_bytes\":344}]"
-carrier_sha256: d112e4f33d5b08a9927bce1aa65ec0eb613e17efa281137892aefb8d87a3e11e
-carrier_bytes: 13093
-revision: 1
+atoms: "[{\"atom_id\":\"audit-the-behaviour-matrix-against-the-tests\",\"file_sha256\":\"9035ddd0bcab01374de724c99ad2cd549ef4112ef785f2c7b3da1937ebde5d9d\",\"content_sha256\":\"8fe4b0cafb7caa9e832764084dcc7c4eeea72bd8cea0132301c8c9405bbd45e5\",\"file_bytes\":2854,\"body_bytes\":1200},{\"atom_id\":\"delete-a-plan-section-that-has-nothing-to-say\",\"file_sha256\":\"200dc5c5591677cd118dfd94b086f6c2a808d52646567722ef0c61f6fd889a9c\",\"content_sha256\":\"88c63b274c18a3766ca861c04af6d45c435ded6e3cd50d5611bb4a8eab9e077f\",\"file_bytes\":1342,\"body_bytes\":266},{\"atom_id\":\"freeze-the-human-owned-intent-in-the-plan\",\"file_sha256\":\"bc4a9f8ce2e14098a547f4b7685048576bfa00f82fdff6a553ccc15a7117f330\",\"content_sha256\":\"89d1bf371b99b403cefefa9f0965bc4fc3fbd2a7bc153a983843c26be181b222\",\"file_bytes\":2317,\"body_bytes\":774},{\"atom_id\":\"keep-the-plan-within-the-token-budget\",\"file_sha256\":\"d36049f191fa5d9fc955fc481c895b66151a06976185dc608965cfe2b6a5f4b5\",\"content_sha256\":\"e22068c7c72f256c6d838f2bea3773cb254499f12b4d88237d29506689d29f5a\",\"file_bytes\":2298,\"body_bytes\":854},{\"atom_id\":\"log-every-review-finding-with-its-verdict\",\"file_sha256\":\"0a3b121f53adad7d6823fd7739ae4eb72f4274e0e7850b869cded885fe891082\",\"content_sha256\":\"07d31b37220158f82f89f6c37fda758a23e5f38429b706a65582018be2bf826c\",\"file_bytes\":2267,\"body_bytes\":904},{\"atom_id\":\"score-the-change-risk-and-scale-the-review-with-it\",\"file_sha256\":\"5e97fe1df4379fd8873055c330e0d22788e2ce7c2f7f336296e8c00da56cc2b8\",\"content_sha256\":\"af71168959b6c48a1f1262bff0bc366f20cc79c4b323bf6c892593e38a43fc3d\",\"file_bytes\":1666,\"body_bytes\":344}]"
+carrier_sha256: ba73836080428134aaff565b1ead72158d9b3dbe2f74e8e80d3571d903bb76cb
+carrier_bytes: 13607
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin audit-the-behaviour-matrix-against-the-tests -->
@@ -35,7 +35,8 @@ artifact_contract_required_data:
   - the test that covers each row
   - the run result of each covering test
   - the gap for every row without a covering test
-artifact_contract_verified_by: every matrix row has a covering test whose run and pass are in the verification output
+  - the existing requirement ID or source reference for each traced row
+artifact_contract_verified_by: "every matrix row maps to its requirement when assigned and has a covering test whose passing run appears in the verification output"
 compatibility_excludes: []
 compatibility_requires: []
 provenance:
@@ -43,7 +44,7 @@ provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-build/step-03-implement.md
   - donor=gsd-core; license=MIT; revision=bfab82492374a847a01417707a1a38e9e7cf097e; path=gsd-core/workflows/validate-phase.md
 status: active
-revision: 3
+revision: 4
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: procedure
@@ -53,14 +54,14 @@ domains:
 
 # Audit the behaviour matrix against the tests
 
-| Scenario | Input / State | Expected Output / Behavior | Error Handling |
-|----------|--------------|---------------------------|----------------|
+| Requirement ID or source reference | Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|------------------------------------|----------|---------------|----------------------------|----------------|
 
 If `{plan_file}`'s `<frozen-after-approval>` block contains an I/O & Edge-Case Matrix, verify every matrix row is covered by at least one test that verifies its expected behavior, and that each covering test ran and passed in the verification output. A covering test that exists but did not run — unregistered, filtered out, skipped, or disabled — counts as missing. If a test disagrees with the matrix, never edit the expectation to match the code: fix the code, or if the matrix row itself is ambiguous, HALT and ask the human. Fix any other audit failure before proceeding.
 COVERED — Test exists, targets behavior, runs green
 PARTIAL — Test exists, failing or incomplete
-MISSING — No test found
-Match each requirement to existing tests by filename, imports, test descriptions. Record: requirement → test_file → status.
+MISSING — No relevant test ran
+Use the requirement ID or source reference from the approved plan when available. Match each row to the exact test and its observed run result. Record the scenario and reason for any missing or incomplete proof.
 <!-- vpmodule:atom:end audit-the-behaviour-matrix-against-the-tests -->
 <!-- vpmodule:atom:begin delete-a-plan-section-that-has-nothing-to-say -->
 ---
@@ -115,6 +116,7 @@ artifact_contract_required_data:
   - the human-owned intent block
   - the state that locks it
   - the place an intent gap is recorded instead
+  - the existing identifiers and source references for approved requirements, invariants, and applicable contracts
 artifact_contract_verified_by: the block was not written by the agent after the approval and no intent gap was filled in as an assumption
 compatibility_excludes: []
 compatibility_requires: []
@@ -123,7 +125,7 @@ provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-build/step-02-plan.md
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-build/step-03-implement.md
 status: active
-revision: 3
+revision: 4
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: procedure
@@ -137,7 +139,7 @@ domains:
 
 Content inside `<frozen-after-approval>` in `{plan_file}` is read-only. Do not modify.
 
-The ticket's Description and Requirements are that human-owned intent; copy them in as read, never re-derive them from its `sources:`.
+Copy the ticket’s approved Description and Requirements as written. Before approval, carry existing IDs for requirements and invariants verbatim and record references to the applicable contracts. Preserve those bindings with the approved intent.
 
 Never write an intent gap into the frozen block as an assumption.
 

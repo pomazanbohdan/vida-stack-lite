@@ -1,9 +1,9 @@
 {
   "schema": "VPCatalog/v1",
   "catalog_id": "vida-powers",
-  "revision": 8073,
+  "revision": 8079,
   "source_revision": "c0eb285f53f5450bd7454f0d0452268830cf18aa",
-  "updated_at": "2026-11-18T22:23:17.613Z",
+  "updated_at": "2026-12-07T06:44:43.285Z",
   "tag_dictionary": {
     "capability": {
       "write-tests-first": "Starts a behaviour change by verifying the expected result.",
@@ -2495,7 +2495,7 @@
     {
       "instruction_id": "module-bmad-method-skills-bmad-agent-po-references-replan-md-9b287144-c01",
       "path": "instructions/module-bmad-method-skills-bmad-agent-po-references-replan-md-9b287144-c01.md",
-      "sha256": "e68f82a6bd19769edbdb78e527cc5a387df37cca38660c03d59a29a135cb4e3f"
+      "sha256": "f9ced19b8ffa715c72b939f64b7c1565803051e1a2f792a10b2fafde54484923"
     },
     {
       "instruction_id": "module-bmad-method-skills-bmad-agent-po-references-slice-md-67ce9af6-c01",
@@ -2580,7 +2580,7 @@
     {
       "instruction_id": "module-bmad-method-skills-bmad-build-auto-plan-template-md-fbf44d2c-c01",
       "path": "instructions/module-bmad-method-skills-bmad-build-auto-plan-template-md-fbf44d2c-c01.md",
-      "sha256": "07ae0d29cf7baf3c201d43f11768e7e23db1197bd07c1f3db13450849183b6ad"
+      "sha256": "7009ff98579a10292a149ca7c23b6e2044979b0c328c1cd3a4f798c9b98ddbc1"
     },
     {
       "instruction_id": "module-bmad-method-skills-bmad-build-auto-references-claims-check-md-d2f1bc09-c01",
@@ -2630,7 +2630,7 @@
     {
       "instruction_id": "module-bmad-method-skills-bmad-build-plan-template-md-d8cc34f4-c01",
       "path": "instructions/module-bmad-method-skills-bmad-build-plan-template-md-d8cc34f4-c01.md",
-      "sha256": "4a0f68c4c387bb501a0af045ba3cae9c2272225fa323ba0bd81b6a63848cbaf8"
+      "sha256": "7575636a1fc821926dcc3d190db5360feb3b47d6d1389c00433957b9a6dbf181"
     },
     {
       "instruction_id": "module-bmad-method-skills-bmad-build-step-01-clarify-and-route-md-f2252cb0-c01",
@@ -2825,7 +2825,7 @@
     {
       "instruction_id": "module-bmad-method-skills-bmad-prd-assets-prd-template-md-97c9978a-c01",
       "path": "instructions/module-bmad-method-skills-bmad-prd-assets-prd-template-md-97c9978a-c01.md",
-      "sha256": "f399443cbe728973d3ac45cfc27cacb4252eb85f2ad9de0bf46bd37286003bb8"
+      "sha256": "e18783408e6acaae23c6697a78173445512f2222b97803ebd86f70b1f17c4642"
     },
     {
       "instruction_id": "module-bmad-method-skills-bmad-prd-assets-prd-validation-checklist-md-3eece230-c01",
@@ -2835,7 +2835,7 @@
     {
       "instruction_id": "module-bmad-method-skills-bmad-prd-skill-md-f4d4423d-c01",
       "path": "instructions/module-bmad-method-skills-bmad-prd-skill-md-f4d4423d-c01.md",
-      "sha256": "d6eb83e653255928a4d4e4fe7e6f4ea67c935b20103a3dffcd0bf8147ecc5af9"
+      "sha256": "48b3ddd28a931af404ec7c079cd129c96195cdf1ad2a06517688a9e1d317d4b9"
     },
     {
       "instruction_id": "module-bmad-method-skills-bmad-prd-skill-md-f4d4423d-c02",
@@ -2885,7 +2885,7 @@
     {
       "instruction_id": "module-bmad-method-skills-bmad-qa-generate-e2e-tests-workflow-md-371cb16b-c01",
       "path": "instructions/module-bmad-method-skills-bmad-qa-generate-e2e-tests-workflow-md-371cb16b-c01.md",
-      "sha256": "492ff6a69859e86cc442cad3f9e9b7b1ef7800f70eb97928feb50aa746db3bb1"
+      "sha256": "98c879695198462c4db70f380721cdf12b013b97a27a433fe23e6d672b42265f"
     },
     {
       "instruction_id": "module-bmad-method-skills-bmad-qa-generate-e2e-tests-workflow-md-371cb16b-c02",

@@ -14,10 +14,10 @@ atom_ids:
   - record-the-amendment-with-its-trigger-and-its-keep-instructions
   - write-acceptance-criteria-as-given-when-then
 atom_count: 8
-atoms: "[{\"atom_id\":\"annotate-the-code-map-with-what-to-reuse-and-what-not-to-change\",\"file_sha256\":\"1eff7b15ccae6727973ad9e9ca40995be3264ec3ece86638390eb567beaf3075\",\"content_sha256\":\"ae2e008073c1deea8038153c48e9324a4c7cd88d2f0f3d431fee64dc4e97c66e\",\"file_bytes\":1554,\"body_bytes\":326},{\"atom_id\":\"delete-an-empty-section-instead-of-writing-none\",\"file_sha256\":\"991201c6cac764e2cc6976250c38f8b3e84010f0a1e8f1e0d8cde7b89e4912a6\",\"content_sha256\":\"4ccdf768dde1ba8481a2067d9c96ffda4faa1dea1ee28f6d080fe0cee0a95b11\",\"file_bytes\":1751,\"body_bytes\":406},{\"atom_id\":\"keep-acceptance-criteria-out-of-the-matrix\",\"file_sha256\":\"58b4d1b3327eb23a7b1f7dce5d6affaa14123fabfd721bec9c04662180e43ed9\",\"content_sha256\":\"066168975e4275952ebc2065ab3732721c7d044ec1b85aff24099972b999bdc2\",\"file_bytes\":1360,\"body_bytes\":220},{\"atom_id\":\"keep-design-notes-only-for-non-obvious-choices\",\"file_sha256\":\"3efbaea6be6f6e1b340061306c4af9bf11b654bb24a2e3a109f7e340417153db\",\"content_sha256\":\"2760753ef811ac8a264374f5318ec1d5cb2008efa793e0902fccc951bd14f94d\",\"file_bytes\":1159,\"body_bytes\":140},{\"atom_id\":\"keep-one-task-per-file\",\"file_sha256\":\"c4ce223fca46aa699b506fbd3a5fda57496e0eb5d1b90d67c037430a75d15de4\",\"content_sha256\":\"d6002d260dc7072fea1b1935a97c33fbe3374ad20ef24df6f4e55b29dc5ebe51\",\"file_bytes\":1174,\"body_bytes\":174},{\"atom_id\":\"keep-the-implementation-notes-append-only\",\"file_sha256\":\"a63750375040983899c90b062ef5c8442e6bab369eb4c3e949d49cb84476332e\",\"content_sha256\":\"ddfaf74514a11dbc239a6bc8be5c899f20eb0c3e4f1c82b929eb9e10f15e1f91\",\"file_bytes\":1249,\"body_bytes\":173},{\"atom_id\":\"record-the-amendment-with-its-trigger-and-its-keep-instructions\",\"file_sha256\":\"b4aa7dcdd910b431b96e67c7d9c062c9c323be8c58ea19a7af0657794041a0cf\",\"content_sha256\":\"ed571037f61d964f04f01c429d855cd0505e87583ae15e2f28b0fa7b4af38d2e\",\"file_bytes\":1646,\"body_bytes\":398},{\"atom_id\":\"write-acceptance-criteria-as-given-when-then\",\"file_sha256\":\"a131a9611e4d283c2c768688d6fbbed09fb884edbfc0f794962e86da47ec36c5\",\"content_sha256\":\"e5e5593d35bb3ea101437170a84d3a892f46cbce8be7b23e3ff27305bc418560\",\"file_bytes\":1393,\"body_bytes\":223}]"
-carrier_sha256: 939c3fa4f7c35cf1dda901413d31a84b33acba054414658757545c359e63b286
-carrier_bytes: 12485
-revision: 1
+atoms: "[{\"atom_id\":\"annotate-the-code-map-with-what-to-reuse-and-what-not-to-change\",\"file_sha256\":\"1eff7b15ccae6727973ad9e9ca40995be3264ec3ece86638390eb567beaf3075\",\"content_sha256\":\"ae2e008073c1deea8038153c48e9324a4c7cd88d2f0f3d431fee64dc4e97c66e\",\"file_bytes\":1554,\"body_bytes\":326},{\"atom_id\":\"delete-an-empty-section-instead-of-writing-none\",\"file_sha256\":\"991201c6cac764e2cc6976250c38f8b3e84010f0a1e8f1e0d8cde7b89e4912a6\",\"content_sha256\":\"4ccdf768dde1ba8481a2067d9c96ffda4faa1dea1ee28f6d080fe0cee0a95b11\",\"file_bytes\":1751,\"body_bytes\":406},{\"atom_id\":\"keep-acceptance-criteria-out-of-the-matrix\",\"file_sha256\":\"58b4d1b3327eb23a7b1f7dce5d6affaa14123fabfd721bec9c04662180e43ed9\",\"content_sha256\":\"066168975e4275952ebc2065ab3732721c7d044ec1b85aff24099972b999bdc2\",\"file_bytes\":1360,\"body_bytes\":220},{\"atom_id\":\"keep-design-notes-only-for-non-obvious-choices\",\"file_sha256\":\"3efbaea6be6f6e1b340061306c4af9bf11b654bb24a2e3a109f7e340417153db\",\"content_sha256\":\"2760753ef811ac8a264374f5318ec1d5cb2008efa793e0902fccc951bd14f94d\",\"file_bytes\":1159,\"body_bytes\":140},{\"atom_id\":\"keep-one-task-per-file\",\"file_sha256\":\"c4ce223fca46aa699b506fbd3a5fda57496e0eb5d1b90d67c037430a75d15de4\",\"content_sha256\":\"d6002d260dc7072fea1b1935a97c33fbe3374ad20ef24df6f4e55b29dc5ebe51\",\"file_bytes\":1174,\"body_bytes\":174},{\"atom_id\":\"keep-the-implementation-notes-append-only\",\"file_sha256\":\"a63750375040983899c90b062ef5c8442e6bab369eb4c3e949d49cb84476332e\",\"content_sha256\":\"ddfaf74514a11dbc239a6bc8be5c899f20eb0c3e4f1c82b929eb9e10f15e1f91\",\"file_bytes\":1249,\"body_bytes\":173},{\"atom_id\":\"record-the-amendment-with-its-trigger-and-its-keep-instructions\",\"file_sha256\":\"b4aa7dcdd910b431b96e67c7d9c062c9c323be8c58ea19a7af0657794041a0cf\",\"content_sha256\":\"ed571037f61d964f04f01c429d855cd0505e87583ae15e2f28b0fa7b4af38d2e\",\"file_bytes\":1646,\"body_bytes\":398},{\"atom_id\":\"write-acceptance-criteria-as-given-when-then\",\"file_sha256\":\"07f7d29f32c2a75cd947dcec02ad170213678e2524a59d4b0c70b0fef92678b9\",\"content_sha256\":\"d6cd2a269d78898854d26724a6d36e34df4d4b26ed0134b5157e5b616aab08b0\",\"file_bytes\":1581,\"body_bytes\":293}]"
+carrier_sha256: db71e965f7808d90d2db409eea36f8242022a19667fe03c8145a689070d1a710
+carrier_bytes: 12673
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin annotate-the-code-map-with-what-to-reuse-and-what-not-to-change -->
@@ -270,13 +270,13 @@ Append a new change-log entry recording: the triggering finding, what was amende
 ---
 instruction_id: write-acceptance-criteria-as-given-when-then
 title: Write acceptance criteria as Given/When/Then
-summary: Each acceptance criterion is a Given/When/Then condition the implementer can prove without pointing at the code.
+summary: "When a project uses Given/When/Then, write each acceptance criterion as an observable scenario and preserve approved requirements in their original form."
 capability_tags:
   - plan-implementation
 pattern_tags:
   - testable-criteria
-conditions_applies_when: Acceptance criteria are written for the plan.
-conditions_does_not_apply_when: The work has no acceptance criteria.
+conditions_applies_when: "The project uses Given/When/Then for acceptance scenarios in the plan."
+conditions_does_not_apply_when: "The project uses another acceptance format or the work has no acceptance criteria."
 artifact_contract_output_type: acceptance-criteria
 artifact_contract_required_data:
   - the precondition
@@ -289,7 +289,7 @@ provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-build-auto/plan-template.md
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-build-auto/workflow.md
 status: active
-revision: 2
+revision: 3
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: checklist
@@ -298,6 +298,6 @@ domains:
 ---
 
 # Write acceptance criteria as Given/When/Then
-Given PRECONDITION, when ACTION, then EXPECTED_RESULT
-**Testable**: All ACs use Given/When/Then, and each is a check the implementer can prove it met without pointing at code.
+Given PRECONDITION, when ACTION, then EXPECTED_RESULT.
+Write a scenario whose result can be observed directly. Reference applicable approved requirements by their original IDs and preserve their wording, including requirements expressed in EARS.
 <!-- vpmodule:atom:end write-acceptance-criteria-as-given-when-then -->

@@ -14,10 +14,10 @@ atom_ids:
   - name-the-concerns-the-product-actually-carries
   - name-the-counter-metric-beside-the-metric
 atom_count: 8
-atoms: "[{\"atom_id\":\"account-for-every-log-entry-before-closing\",\"file_sha256\":\"711b29b0199ff62c715748b3e28d494697f80453b795816443dda122a86762a1\",\"content_sha256\":\"aff578aa32c7807da0a84b78b792dc194fa3ba58f36f5d855a1547047b755805\",\"file_bytes\":1572,\"body_bytes\":345},{\"atom_id\":\"calibrate-the-rigor-to-the-stakes\",\"file_sha256\":\"4d1a82ddfef18016ce91d77797d8ba7e49ac90ded3dcc3a343307a12551fea4a\",\"content_sha256\":\"7c37a98510e33bc5d2fc864671a6542dbeb52b27516c02408bd67a8771e54bd6\",\"file_bytes\":2615,\"body_bytes\":1253},{\"atom_id\":\"capture-the-journeys-the-user-narrates\",\"file_sha256\":\"0c056b7a22781cf7a7622ae7e286b4466bc52531358c223b6af84de1de5682fc\",\"content_sha256\":\"bbdd21d87ac808b9382e0c42f318c0b9f9fede483424fd86cbf94a0775d73130\",\"file_bytes\":2460,\"body_bytes\":1106},{\"atom_id\":\"extract-the-sources-instead-of-ingesting-them\",\"file_sha256\":\"f0d3c7ba3d9b9e20db598dbd662ad118c6ab55b0909ca0fff7840026d6e6325a\",\"content_sha256\":\"a26ca9b4bf10f0781258f95a9d15fb233492407b314013e003853a9b8e420c10\",\"file_bytes\":2081,\"body_bytes\":893},{\"atom_id\":\"give-requirements-stable-ids-and-cross-reference-them\",\"file_sha256\":\"289eaced4f61067f8419965354faa8428a39609050a75bebf81b1b061ee15f66\",\"content_sha256\":\"edcf4cc1617922e49c78bc99a1208dff0c37265222fb3f1dc1055741faa3ad34\",\"file_bytes\":1869,\"body_bytes\":581},{\"atom_id\":\"hand-the-pen-back\",\"file_sha256\":\"4708823d8a4caebe8245ae6995eaee5f64fc562fa6bf82924db2e03abc24474f\",\"content_sha256\":\"87765b8a1142f594e959e908304d147263c987c7c3725c8b5f79414cf9318646\",\"file_bytes\":1982,\"body_bytes\":735},{\"atom_id\":\"name-the-concerns-the-product-actually-carries\",\"file_sha256\":\"10a8ce501ae2eaaceec29896b99cd80a4a5b6f2df0545cbb39a08390ec5af124\",\"content_sha256\":\"c7fe243a79bac9a94f6cc01550c1ea7d280adcebac7abdc29574a6f1ee8b7896\",\"file_bytes\":1649,\"body_bytes\":500},{\"atom_id\":\"name-the-counter-metric-beside-the-metric\",\"file_sha256\":\"53d7ed2d7c89da29ef5bab48489fbf4361602b5a0e03f290bcb2e86b3f869bcf\",\"content_sha256\":\"dfb44821ec1accbc0e6f5191f5c65caff243ee6b7ec65612c3a0fef8f1db833a\",\"file_bytes\":1866,\"body_bytes\":545}]"
-carrier_sha256: bc3218f8831794c80b6682e587043952e62a176c77dd925c535bbccc2ab39848
-carrier_bytes: 17187
-revision: 1
+atoms: "[{\"atom_id\":\"account-for-every-log-entry-before-closing\",\"file_sha256\":\"711b29b0199ff62c715748b3e28d494697f80453b795816443dda122a86762a1\",\"content_sha256\":\"aff578aa32c7807da0a84b78b792dc194fa3ba58f36f5d855a1547047b755805\",\"file_bytes\":1572,\"body_bytes\":345},{\"atom_id\":\"calibrate-the-rigor-to-the-stakes\",\"file_sha256\":\"4d1a82ddfef18016ce91d77797d8ba7e49ac90ded3dcc3a343307a12551fea4a\",\"content_sha256\":\"7c37a98510e33bc5d2fc864671a6542dbeb52b27516c02408bd67a8771e54bd6\",\"file_bytes\":2615,\"body_bytes\":1253},{\"atom_id\":\"capture-the-journeys-the-user-narrates\",\"file_sha256\":\"0c056b7a22781cf7a7622ae7e286b4466bc52531358c223b6af84de1de5682fc\",\"content_sha256\":\"bbdd21d87ac808b9382e0c42f318c0b9f9fede483424fd86cbf94a0775d73130\",\"file_bytes\":2460,\"body_bytes\":1106},{\"atom_id\":\"extract-the-sources-instead-of-ingesting-them\",\"file_sha256\":\"f0d3c7ba3d9b9e20db598dbd662ad118c6ab55b0909ca0fff7840026d6e6325a\",\"content_sha256\":\"a26ca9b4bf10f0781258f95a9d15fb233492407b314013e003853a9b8e420c10\",\"file_bytes\":2081,\"body_bytes\":893},{\"atom_id\":\"give-requirements-stable-ids-and-cross-reference-them\",\"file_sha256\":\"5d6c559fea76d61f957fe765eb8fd52b7b6fba617245e008b6806dfb300e2a99\",\"content_sha256\":\"2b983c541160f401ab10a71700e3fffc2a874c18cb850d370d5362bd9f82fcfe\",\"file_bytes\":1854,\"body_bytes\":576},{\"atom_id\":\"hand-the-pen-back\",\"file_sha256\":\"4708823d8a4caebe8245ae6995eaee5f64fc562fa6bf82924db2e03abc24474f\",\"content_sha256\":\"87765b8a1142f594e959e908304d147263c987c7c3725c8b5f79414cf9318646\",\"file_bytes\":1982,\"body_bytes\":735},{\"atom_id\":\"name-the-concerns-the-product-actually-carries\",\"file_sha256\":\"10a8ce501ae2eaaceec29896b99cd80a4a5b6f2df0545cbb39a08390ec5af124\",\"content_sha256\":\"c7fe243a79bac9a94f6cc01550c1ea7d280adcebac7abdc29574a6f1ee8b7896\",\"file_bytes\":1649,\"body_bytes\":500},{\"atom_id\":\"name-the-counter-metric-beside-the-metric\",\"file_sha256\":\"53d7ed2d7c89da29ef5bab48489fbf4361602b5a0e03f290bcb2e86b3f869bcf\",\"content_sha256\":\"dfb44821ec1accbc0e6f5191f5c65caff243ee6b7ec65612c3a0fef8f1db833a\",\"file_bytes\":1866,\"body_bytes\":545}]"
+carrier_sha256: 37f5487f95e1a9f6e5bbbf92dc7a4fc366866c5c11c61d6c366aab4f1ae33597
+carrier_bytes: 17172
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin account-for-every-log-entry-before-closing -->
@@ -189,7 +189,7 @@ Research subagents (default). During Discovery, spawn web-research subagents to 
 ---
 instruction_id: give-requirements-stable-ids-and-cross-reference-them
 title: Give the requirements stable ids and cross-reference them
-summary: "Number the requirements, the journeys and the metrics globally and reference them by id, so the references survive a reorganization of the document."
+summary: "Preserve existing requirement, journey, and metric IDs so their cross-references survive reorganization or removal."
 capability_tags:
   - plan-implementation
 pattern_tags:
@@ -201,14 +201,14 @@ artifact_contract_required_data:
   - the identifiers
   - the cross-references
   - the source the ids were mirrored from
-artifact_contract_verified_by: every id is unique and contiguous and every cross-reference resolves
+artifact_contract_verified_by: "existing IDs are preserved, every ID is unique, and every active cross-reference resolves"
 compatibility_excludes: []
 compatibility_requires: []
 provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-prd/SKILL.md
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-prd/assets/prd-template.md
 status: active
-revision: 2
+revision: 3
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: decision-rule
@@ -217,12 +217,9 @@ domains:
 ---
 
 # Give the requirements stable ids and cross-reference them
-Features grouped; FRs nested with globally numbered stable IDs.
-Numbered globally as UJ-1 through UJ-N. FRs reference journeys by ID inline ("realizes UJ-3"); SMs may also cross-reference.
-Each SM cross-references the FR(s) it validates.
-FRs are numbered globally (FR-1 through FR-N) so downstream artifacts have stable references even if features get reorganized.
-Reference user journeys by ID inline ("realizes UJ-2") where the chain matters.
-If a UX doc already exists, mirror its UJ IDs here and point to the source.
+Use the project’s existing identifier scheme for requirements, journeys, and success measures. Mirror identifiers from an existing source and link to that source.
+Keep an assigned identifier when moving or revising its item. Allow gaps when items are removed. Leave retired identifiers unused and resolve or flag links that still target them.
+Link requirements to the journeys they realize and link success measures to the requirements they validate. When assigning new identifiers, follow the project’s scheme.
 <!-- vpmodule:atom:end give-requirements-stable-ids-and-cross-reference-them -->
 <!-- vpmodule:atom:begin hand-the-pen-back -->
 ---

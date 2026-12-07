@@ -14,10 +14,10 @@ atom_ids:
   - halt-with-the-reason-when-a-precondition-is-missing
   - propose-the-change-as-a-before-and-after-edit
 atom_count: 8
-atoms: "[{\"atom_id\":\"analyze-the-change-factually-and-without-blame\",\"file_sha256\":\"966f74b490c15dc9b4595476e75086f300d5c2c5f06c059ffb2eeb008582684a\",\"content_sha256\":\"fb7d7d8c97d00a7e323a1d490c5ff3dfb753db3a7444c7f873b375ce82a0752f\",\"file_bytes\":1458,\"body_bytes\":299},{\"atom_id\":\"assess-the-impact-across-every-artifact\",\"file_sha256\":\"bc5e259822e399d9468f4c54ab0189ebf52e7aa0424768c9c6c7449232b86d27\",\"content_sha256\":\"601ab1574f7c03061397099e21effe57fd24b8b353352d1df55e196ed657d406\",\"file_bytes\":1927,\"body_bytes\":716},{\"atom_id\":\"classify-the-change-scope-and-route-the-handoff\",\"file_sha256\":\"c3d69f601285adc59d1228851bfe85c2777c3ec83d1bdcde053b468c426f4965\",\"content_sha256\":\"9873e3ad4af55959ac5c0357f64cbfaacc91d08b60fe787b6b31886d9324d9a6\",\"file_bytes\":1913,\"body_bytes\":672},{\"atom_id\":\"evaluate-every-path-forward-before-recommending-one\",\"file_sha256\":\"2844cd17d30568ab5fdae7822c966c5e42420bf9f512d976e06335fb737727ad\",\"content_sha256\":\"f93acd0f27f75a8ec08edc9b032c7ef75c3c2256e3fc43d5858fef026108b9b2\",\"file_bytes\":1860,\"body_bytes\":586},{\"atom_id\":\"get-explicit-approval-before-applying-the-change\",\"file_sha256\":\"32a14f5f7a8b4b15baa1c31b5d9d0a07f336b6027f5d5fb83d631d5819784c52\",\"content_sha256\":\"cfcd851132c58840647dc802effc0f30487d6041a977b47273c834771d072dc9\",\"file_bytes\":2306,\"body_bytes\":884},{\"atom_id\":\"ground-the-change-in-a-concrete-trigger-and-evidence\",\"file_sha256\":\"7021a389ae81734a6921cf71295a70b0d063643f4798be1a4a03866ebf1c2526\",\"content_sha256\":\"dbeb8171aeb23d4afb5fdaa0e27bf8704e96682b8c702b1a38766a73492df35b\",\"file_bytes\":1687,\"body_bytes\":477},{\"atom_id\":\"halt-with-the-reason-when-a-precondition-is-missing\",\"file_sha256\":\"4694e7b82e05a6ef7c8b312a09d16efed001d58b46683433cb7676ac0c253b66\",\"content_sha256\":\"53dfc1491b94ee10b21033321416070e849040c18975c53e00712ee29e74bb1d\",\"file_bytes\":2232,\"body_bytes\":964},{\"atom_id\":\"propose-the-change-as-a-before-and-after-edit\",\"file_sha256\":\"1912586f8122d1aabedd218ded5a9248d7e090418904bc9a2a79ea9af3a4d500\",\"content_sha256\":\"c53ac2822b09c50f6eec1b6ea30aa96f830d93a912917c090c5f213b698bcd0a\",\"file_bytes\":1691,\"body_bytes\":483}]"
-carrier_sha256: 3f7a6253d10eee91a00ccc79036535b44d125df3f77ddf5d4f7519610c791ae0
-carrier_bytes: 16295
-revision: 1
+atoms: "[{\"atom_id\":\"analyze-the-change-factually-and-without-blame\",\"file_sha256\":\"966f74b490c15dc9b4595476e75086f300d5c2c5f06c059ffb2eeb008582684a\",\"content_sha256\":\"fb7d7d8c97d00a7e323a1d490c5ff3dfb753db3a7444c7f873b375ce82a0752f\",\"file_bytes\":1458,\"body_bytes\":299},{\"atom_id\":\"assess-the-impact-across-every-artifact\",\"file_sha256\":\"a8c6a1855bfef907bb9e6db7084abbc0e7939cf22090a44f2b907421bedf5d92\",\"content_sha256\":\"f150f8be1ba57dd4d1173a39458d9dfa3ec3e11dc9bf5796cbb40edb4d17d9f2\",\"file_bytes\":2064,\"body_bytes\":796},{\"atom_id\":\"classify-the-change-scope-and-route-the-handoff\",\"file_sha256\":\"1ac9f1c0a5d8e060cb6c1acb5dbac18cb4b33eed050ae5c90ad508e4c788dc8d\",\"content_sha256\":\"f0ccd5e9448d321d415cc21dd0912189140b157d80c2df1558218f97dbb35f10\",\"file_bytes\":2160,\"body_bytes\":825},{\"atom_id\":\"evaluate-every-path-forward-before-recommending-one\",\"file_sha256\":\"2844cd17d30568ab5fdae7822c966c5e42420bf9f512d976e06335fb737727ad\",\"content_sha256\":\"f93acd0f27f75a8ec08edc9b032c7ef75c3c2256e3fc43d5858fef026108b9b2\",\"file_bytes\":1860,\"body_bytes\":586},{\"atom_id\":\"get-explicit-approval-before-applying-the-change\",\"file_sha256\":\"32a14f5f7a8b4b15baa1c31b5d9d0a07f336b6027f5d5fb83d631d5819784c52\",\"content_sha256\":\"cfcd851132c58840647dc802effc0f30487d6041a977b47273c834771d072dc9\",\"file_bytes\":2306,\"body_bytes\":884},{\"atom_id\":\"ground-the-change-in-a-concrete-trigger-and-evidence\",\"file_sha256\":\"7021a389ae81734a6921cf71295a70b0d063643f4798be1a4a03866ebf1c2526\",\"content_sha256\":\"dbeb8171aeb23d4afb5fdaa0e27bf8704e96682b8c702b1a38766a73492df35b\",\"file_bytes\":1687,\"body_bytes\":477},{\"atom_id\":\"halt-with-the-reason-when-a-precondition-is-missing\",\"file_sha256\":\"4694e7b82e05a6ef7c8b312a09d16efed001d58b46683433cb7676ac0c253b66\",\"content_sha256\":\"53dfc1491b94ee10b21033321416070e849040c18975c53e00712ee29e74bb1d\",\"file_bytes\":2232,\"body_bytes\":964},{\"atom_id\":\"propose-the-change-as-a-before-and-after-edit\",\"file_sha256\":\"1912586f8122d1aabedd218ded5a9248d7e090418904bc9a2a79ea9af3a4d500\",\"content_sha256\":\"c53ac2822b09c50f6eec1b6ea30aa96f830d93a912917c090c5f213b698bcd0a\",\"file_bytes\":1691,\"body_bytes\":483}]"
+carrier_sha256: c61354af1f782b40b2179798fb59d9f5396988fc26371b167820645fe18156c7
+carrier_bytes: 16679
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin analyze-the-change-factually-and-without-blame -->
@@ -72,13 +72,14 @@ artifact_contract_required_data:
   - the artifacts examined
   - the impact per artifact
   - the sections that need an update
+  - work items whose requirement references became stale
 artifact_contract_verified_by: every artifact that the change touches is named with the sections it needs
 compatibility_excludes: []
 compatibility_requires: []
 provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-agent-po/references/replan.md
 status: active
-revision: 3
+revision: 4
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: procedure
@@ -92,7 +93,7 @@ domains:
 Replanning needs the record the change lands in: read the ticket, its `.memlog.md`, its breakdown, every finished child and its plan, and any architecture or design the ticket touches.
 Say whether what is required changed or only how it is delivered. That answer routes the next step: a required change runs `spec.md`; a delivery change goes to re-slicing; a ticket that no longer belongs is dropped.
 Check what the change reaches: the ticket's Requirements and Constraints, the `covers` ids of its children, their `after`, the architecture or design companion, and the tests that prove the affected behavior.
-Record each artifact that must change and each that stays true.
+Flag each work item whose requirement references became stale. Record the affected artifacts and sections, and the evidence that still applies.
 <!-- vpmodule:atom:end assess-the-impact-across-every-artifact -->
 <!-- vpmodule:atom:begin classify-the-change-scope-and-route-the-handoff -->
 ---
@@ -112,13 +113,14 @@ artifact_contract_required_data:
   - the recipients
   - the responsibilities
   - the success criteria
+  - the unstarted work to reslice and the follow-up or rollback for any affected shipped work
 artifact_contract_verified_by: the scope grade decides the recipients and the success criteria are written down
 compatibility_excludes: []
 compatibility_requires: []
 provenance:
   - donor=bmad-method; license=MIT; revision=bd70c643a7ec85d1ec2e88076b3fbdd8e4517f41; path=skills/bmad-agent-po/references/replan.md
 status: active
-revision: 3
+revision: 4
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: decision-rule
@@ -129,9 +131,9 @@ domains:
 # Classify the change scope and route the handoff
 Classify what changed:
 - **Required change** — the ticket's Requirements or Constraints change. Run `spec.md` on the ticket with the change as input; its lines re-render with ids kept.
-- **Delivery change** — what is required stands; only the split, order, or scope of remaining entries changes. Re-slice each affected epic per `slice.md`.
+- **Delivery change** — what is required stands; only the split, order, or scope of remaining entries changes. Re-slice the unstarted work in each affected epic per `slice.md`.
 - **Obsolete work** — a ticket or entry no longer belongs. Drop it per `board.md` and clear what waited on it.
-Name the tickets, entries, and companions each route touches, and who owns the next action. An in-progress ticket asks whether its build stops; never edit its plan.
+Name the affected tickets, entries, and companions, and who owns the next action. For work in progress, ask its owner whether to pause it. Preserve the plans and evidence of work in progress or already built. Route changes to already built work through a separate follow-up or approved rollback.
 <!-- vpmodule:atom:end classify-the-change-scope-and-route-the-handoff -->
 <!-- vpmodule:atom:begin evaluate-every-path-forward-before-recommending-one -->
 ---

@@ -9,10 +9,10 @@ atom_ids:
   - give-every-requirement-a-testable-consequence
   - make-the-executive-summary-stand-alone
 atom_count: 3
-atoms: "[{\"atom_id\":\"anchor-the-vocabulary-in-the-glossary\",\"file_sha256\":\"18abe1d6e3b73c8932cff04b36d685c3f25de8401e4875dc1f10f5f288451baf\",\"content_sha256\":\"327235c15a4652272c1a07c696caaa2bdd41a38cfc45cfb01b611f1d22f8ea74\",\"file_bytes\":1858,\"body_bytes\":663},{\"atom_id\":\"give-every-requirement-a-testable-consequence\",\"file_sha256\":\"546ee761a092267748d75ada204ea8ffaf36814c1f7b4f2d8cfd3025c5ef32a2\",\"content_sha256\":\"3425c87bfe4b8652333d08c07f81dd688af612d5f83abfc0fa8bc54ea4464109\",\"file_bytes\":2620,\"body_bytes\":962},{\"atom_id\":\"make-the-executive-summary-stand-alone\",\"file_sha256\":\"551141f41eccefde67653fe8f5849e9708142fec7749a8293a9b4a4776912232\",\"content_sha256\":\"c01b834d9743d3e594f88e5eff83dc70accd1fb1807dcc0673e82cd0f7110e45\",\"file_bytes\":1614,\"body_bytes\":430}]"
-carrier_sha256: d4ff4709236227da3ea356a4e2c6b51b050ab79af9e6bb5bcda3c7a8a52cd804
-carrier_bytes: 6505
-revision: 1
+atoms: "[{\"atom_id\":\"anchor-the-vocabulary-in-the-glossary\",\"file_sha256\":\"18abe1d6e3b73c8932cff04b36d685c3f25de8401e4875dc1f10f5f288451baf\",\"content_sha256\":\"327235c15a4652272c1a07c696caaa2bdd41a38cfc45cfb01b611f1d22f8ea74\",\"file_bytes\":1858,\"body_bytes\":663},{\"atom_id\":\"give-every-requirement-a-testable-consequence\",\"file_sha256\":\"c829207bb0f5f3ec7f312e4bda33e2da465be55deaf7b9b3139d627b55004249\",\"content_sha256\":\"5ccee323b76f2aa358776813a61be4396200786a48f48bec50a82ed7ba4aea41\",\"file_bytes\":2792,\"body_bytes\":1134},{\"atom_id\":\"make-the-executive-summary-stand-alone\",\"file_sha256\":\"551141f41eccefde67653fe8f5849e9708142fec7749a8293a9b4a4776912232\",\"content_sha256\":\"c01b834d9743d3e594f88e5eff83dc70accd1fb1807dcc0673e82cd0f7110e45\",\"file_bytes\":1614,\"body_bytes\":430}]"
+carrier_sha256: 32163d8f3b38132feb58acab75f03bdab62647915e43c350666fd6c4be6973c8
+carrier_bytes: 6677
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin anchor-the-vocabulary-in-the-glossary -->
@@ -78,7 +78,7 @@ provenance:
   - donor=gsd-core; license=MIT; revision=bfab82492374a847a01417707a1a38e9e7cf097e; path=gsd-core/workflows/new-milestone.md
   - donor=gsd-core; license=MIT; revision=bfab82492374a847a01417707a1a38e9e7cf097e; path=docs/features/nyquist-validation.md
 status: active
-revision: 3
+revision: 4
 schema: VPInstruction/v1.2
 classification_status: classified
 instruction_form: checklist
@@ -94,7 +94,7 @@ For non-functional sections (UX, performance, security): bounds, not adjectives.
 This is the dimension downstream story creation will lean on hardest. Be unforgiving here.
 
 A good requirement is specific and testable, user-centric, atomic - one capability per requirement - and independent of the other requirements.
-Reject the vague ones: "Handle authentication" becomes "User can log in with email and password and stay logged in across sessions".
+For conditional behavior, name the triggering condition, the responsible component, and one observable response. Example: When a valid session expires, the session service requests sign-in on the next protected request. When a request lacks a valid session, the API returns 401 and rejects the operation.
 Map automated test coverage to phase requirements before any code is written.
 System MUST map each requirement to a specific test command
 System MUST identify Wave 0 tasks (test scaffolding needed before implementation)
