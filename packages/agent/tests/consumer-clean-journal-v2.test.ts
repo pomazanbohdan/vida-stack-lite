@@ -162,6 +162,23 @@ describe('clean initialization v2 contract', () => {
       'agent-runtime.config.v1.yaml',
       policy,
     ]);
+    expect(() => sealCleanInitializationOperationV2({ ...draft(), archive_root: archiveRoot + '-other' })).toThrow(
+      'archive root',
+    );
+    expect(() => sealCleanInitializationOperationV2({ ...draft(), inventory: [] })).toThrow(
+      'file inventory and move counts differ',
+    );
+    const wrongTarget = draft();
+    wrongTarget.moves[0]!.target = archiveRoot + '/other.md';
+    expect(() => sealCleanInitializationOperationV2(wrongTarget)).toThrow('archive target');
+    const overlapping = draft();
+    overlapping.inventory.push({ ...overlapping.inventory[0]!, path: 'AGENTS.md/record' });
+    overlapping.moves.push({
+      ...overlapping.moves[0]!,
+      source: 'AGENTS.md/record',
+      target: archiveRoot + '/AGENTS.md/record',
+    });
+    expect(() => sealCleanInitializationOperationV2(overlapping)).toThrow('overlapping paths');
     const disallowed = draft();
     disallowed.inventory[0]!.path = '.agent/work/receipt.json';
     disallowed.moves[0]!.source = '.agent/work/receipt.json';
@@ -218,7 +235,10 @@ describe('clean initialization v2 contract', () => {
     overlap.inventory.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     overlap.moves.sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
     overlap.containers = containerRecords(overlap.moves.map((move) => move.target));
-    expect(() => sealCleanInitializationOperationV2(overlap)).toThrow();
+    expect(() => sealCleanInitializationOperationV2(overlap)).toThrow('duplicate paths');
+    const unownedPreserved = draft();
+    unownedPreserved.preserved = [{ ...unownedPreserved.inventory[0]!, path: 'README.md' }];
+    expect(() => sealCleanInitializationOperationV2(unownedPreserved)).toThrow('preserved source');
   });
 
   test('requires a normalized absolute root that matches the project request and parsed mappings', () => {
@@ -236,8 +256,8 @@ describe('clean initialization v2 contract', () => {
 
   test('requires sorted unique protected paths, fixed work stores, safe paths, and no protected target overlap', () => {
     const missingWork = draft();
-    missingWork.protected_paths = ['.agent/coordination'];
-    expect(() => sealCleanInitializationOperationV2(missingWork)).toThrow();
+    missingWork.protected_paths = ['.agent/coordination', 'docs'];
+    expect(() => sealCleanInitializationOperationV2(missingWork)).toThrow('required protected path');
     const unsorted = draft();
     unsorted.protected_paths = ['.agent/work', '.agent/coordination'];
     expect(() => sealCleanInitializationOperationV2(unsorted)).toThrow();
@@ -263,7 +283,13 @@ describe('clean initialization v2 contract', () => {
     expect(() => sealCleanInitializationOperationV2(protectedTarget)).toThrow();
     const caseCollision = draft();
     caseCollision.protected_paths = ['.agent/Coordination', '.agent/coordination', '.agent/work'];
-    expect(() => sealCleanInitializationOperationV2(caseCollision)).toThrow();
+    expect(() => sealCleanInitializationOperationV2(caseCollision)).toThrow('duplicate paths');
+    const inconsistentPrefix = draft();
+    inconsistentPrefix.protected_paths.push('Docs/first', 'docs/second');
+    expect(() => sealCleanInitializationOperationV2(inconsistentPrefix)).toThrow('path case collision');
+    const controlCharacter = draft();
+    controlCharacter.protected_paths.push('docs/\u0001record');
+    expect(() => sealCleanInitializationOperationV2(controlCharacter)).toThrow('unsafe relative path');
   });
 
   test('binds preserved, protected, and inventory observations while excluding legal progress', () => {
@@ -298,6 +324,14 @@ describe('clean initialization v2 contract', () => {
   });
 
   test('enforces phase, archive, preparation, and completion consistency', () => {
+    const wrongContainerSet = draft();
+    wrongContainerSet.containers[2]!.path = archiveRoot + '-other';
+    expect(() => sealCleanInitializationOperationV2(wrongContainerSet)).toThrow(
+      'container set differs from owned archive targets',
+    );
+    const wrongContainerIdentity = draft();
+    wrongContainerIdentity.containers[0]!.identity = 'captured-but-not-started';
+    expect(() => sealCleanInitializationOperationV2(wrongContainerIdentity)).toThrow('container identity');
     const earlyEffect = draft();
     earlyEffect.moves[0]!.state = 'issued';
     expect(() => sealCleanInitializationOperationV2(earlyEffect)).toThrow();
@@ -325,8 +359,12 @@ describe('clean initialization v2 contract', () => {
       projectIdentities: ['project-id'],
       resourceDigest: digest,
     };
+    expect(() => sealCleanInitializationOperationV2({ ...inProgress, prepared })).toThrow('early initialization');
     const complete = { ...inProgress, phase: 'complete', prepared, initialization: 'completed' };
     expect(sealCleanInitializationOperationV2(complete).phase).toBe('complete');
+    expect(() =>
+      sealCleanInitializationOperationV2({ ...complete, prepared: { ...prepared, rootIdentity: 'wrong-root' } }),
+    ).toThrow('prepared facts differ');
     expect(() => sealCleanInitializationOperationV2({ ...complete, initialization: 'issued' })).toThrow();
   });
 
@@ -345,12 +383,18 @@ describe('clean initialization v2 contract', () => {
     expect(shape({ ...valid, unexpected: true })).toBe(false);
     expect(() => sealCleanInitializationOperationV2({ ...draft(), unexpected: true })).toThrow();
     expect(() => sealCleanInitializationOperationV2({ ...draft(), version: 1 })).toThrow();
+    expect(() => sealCleanInitializationOperationV2({ ...draft(), binding: digest })).toThrow('draft shape');
+    const invalidModel = { ...draft(), request: { ...draft().request, executorModel: 'invalid model' } };
+    expect(() => sealCleanInitializationOperationV2(invalidModel)).toThrow('draft shape');
   });
 
   test('rejects malformed, oversized, and v1 bytes without changing the v1 reader', async () => {
     const oversizedFile = draft();
     oversizedFile.inventory[0]!.size = 67108865;
-    expect(() => sealCleanInitializationOperationV2(oversizedFile)).toThrow();
+    expect(() => sealCleanInitializationOperationV2(oversizedFile)).toThrow('draft shape');
+    expect(() => validateCleanInitializationOperationV2({ ...oversizedFile, binding: digest })).toThrow(
+      'shape or serialized size',
+    );
     const { decodeCleanInitializationOperation, sealCleanInitializationOperation } =
       await import('../bin/consumer-clean-initialization.ts');
     const v1 = sealCleanInitializationOperation({
