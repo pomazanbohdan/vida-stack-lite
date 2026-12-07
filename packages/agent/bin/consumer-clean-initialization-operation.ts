@@ -622,27 +622,24 @@ export function inspectConsumerCleanInitialization(repositoryRoot: string): Cons
       plan_binding: null,
       expectedState: { pending_sha256: null },
     });
-  assertCurrentOperation(repositoryRoot, pending.operation);
-  const pristineIntent =
-    pending.operation.phase === 'intent' &&
-    pending.operation.prepared === null &&
-    pending.operation.initialization === 'not-started' &&
-    [...pending.operation.moves, ...pending.operation.containers].every((effect) => effect.state === 'not-started');
-  const terminalReleased =
-    pending.operation.phase === 'complete' && observeReleasedFence(repositoryRoot, pending.operation, pending.bytes);
-  const status =
-    pending.operation.phase === 'complete'
-      ? terminalReleased
-        ? 'complete'
-        : 'needs_reconciliation'
-      : pristineIntent
-        ? 'planned'
-        : 'needs_reconciliation';
+  const { operation, bytes } = pending;
+  let status: ConsumerCleanInitializationInspection['status'];
+  if (operation.phase === 'complete') {
+    status = observeReleasedFence(repositoryRoot, operation, bytes) ? 'complete' : 'needs_reconciliation';
+  } else {
+    assertCurrentOperation(repositoryRoot, operation);
+    const pristineIntent =
+      operation.phase === 'intent' &&
+      operation.prepared === null &&
+      operation.initialization === 'not-started' &&
+      [...operation.moves, ...operation.containers].every((effect) => effect.state === 'not-started');
+    status = pristineIntent ? 'planned' : 'needs_reconciliation';
+  }
   return freezeJsonValue({
     status,
-    operation: pending.operation,
-    plan_binding: pending.operation.binding,
-    expectedState: { pending_sha256: createHash('sha256').update(pending.bytes).digest('hex') },
+    operation,
+    plan_binding: operation.binding,
+    expectedState: { pending_sha256: createHash('sha256').update(bytes).digest('hex') },
   });
 }
 

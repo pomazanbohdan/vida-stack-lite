@@ -351,7 +351,8 @@ test('clean-init applies and retires only verified completed state while preserv
     const pendingBytes = readFileSync(pending);
     const pendingSha = createHash('sha256').update(pendingBytes).digest('hex');
     expect(applied.expectedState.pending_sha256).toBe(pendingSha);
-    const payloadConfig = path.join(fixture.root, applied.operation.archive_root, 'agent-runtime.config.v1.yaml');
+    const archiveConfig = path.posix.join(applied.operation.archive_root, 'agent-runtime.config.v1.yaml');
+    const payloadConfig = path.join(fixture.root, archiveConfig);
     const receipt = path.join(fixture.root, '.agent/runtime-initialization.v1.json');
     const receiptBefore = readFileSync(receipt);
     const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
@@ -365,6 +366,52 @@ test('clean-init applies and retires only verified completed state while preserv
       expect(readFileSync(receipt)).toEqual(receiptBytes);
       expect(existsSync(metadata)).toBe(false);
     };
+    const inspect = ['inspect', ...rootArgs];
+    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+    let archivedConfigReads = 0;
+    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+      const access = originalRequire(root);
+      const capture = access.readVerifiedCaptureBytes;
+      if (root !== fixture.root || !capture) return access;
+      return {
+        ...access,
+        readVerifiedCaptureBytes(relative, subject, limit) {
+          if (relative === archiveConfig) archivedConfigReads++;
+          return capture.call(access, relative, subject, limit);
+        },
+      };
+    });
+    try {
+      expect(await cleanInitializationResult(inspect)).toEqual(applied);
+      expect(archivedConfigReads).toBe(1);
+
+      const driftedPending = Buffer.concat([pendingBytes, Buffer.from('\n')]);
+      let pendingChanged = false;
+      const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
+        const workspace = deriveWorkspaceId(repository, root);
+        if (root === fixture.root && !pendingChanged) {
+          writeFileSync(pending, driftedPending);
+          pendingChanged = true;
+        }
+        return workspace;
+      });
+      try {
+        await Promise.resolve(
+          expect(cleanInitializationResult(inspect)).rejects.toThrow('exact pending bytes changed'),
+        );
+      } finally {
+        workspaceSpy.mockRestore();
+      }
+      expect(pendingChanged).toBe(true);
+      expect(readFileSync(pending)).toEqual(driftedPending);
+      expect(archivedConfigReads).toBe(1);
+      writeFileSync(pending, pendingBytes);
+    } finally {
+      accessSpy.mockRestore();
+    }
+    expectUnchanged();
+    assertBudget();
+
     const completedArgs = [...rootArgs, ...operationArgs, '--pending-sha256'];
     const resume = ['resume', ...completedArgs];
     await Promise.resolve(
@@ -991,6 +1038,13 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
     );
     expect(exactFence?.status).toBe('held');
     const hash = createHash('sha256').update(pending).digest('hex');
+    expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
+      status: 'needs_reconciliation',
+      operation: pendingOperation,
+      plan_binding: plan.operation.binding,
+      expectedState: { pending_sha256: hash },
+    });
+    assertBudget('archiving inspection');
     await Promise.resolve(
       expect(
         cleanInitializationResult([
