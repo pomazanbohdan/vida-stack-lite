@@ -1,16 +1,28 @@
 import { expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { stringify } from 'yaml';
 import {
   captureInitializationRuntimeBinding,
   finishPreparedInitializationUnderAdmission,
   prepareInitializationUnderAdmission,
 } from '../bin/init-core.ts';
 import { sealCleanInitializationOperationV2 } from '../bin/consumer-clean-initialization-v2.ts';
+import { initializeProject } from '../bin/init.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { validateRuntimeConfigRepairTargetBytes } from '../src/config/runtime-config.ts';
+import { parseRuntimeConfigYaml, validateRuntimeConfigRepairTargetBytes } from '../src/config/runtime-config.ts';
 import {
   withExclusiveInitConfigAdmission,
   type InitConfigAdmissionProof,
@@ -221,10 +233,30 @@ test(
         executorModel: 'gpt-6.2-sol',
       };
       const sidecar = Buffer.from('project-owned sidecar bytes\n', 'utf8');
+      const originalRoot = path.join(root, 'before-archive');
+      mkdirSync(originalRoot);
       for (const directory of ['.agent', 'agent', 'codex', 'powers']) {
         assertWithinBudget();
         mkdirSync(path.join(root, directory));
+        mkdirSync(path.join(originalRoot, directory));
       }
+      await initializeProject({
+        projectRoot: originalRoot,
+        repository: request.repository,
+        projectMappings: request.projectMappings,
+      });
+      const configName = 'agent-runtime.config.v1.yaml';
+      const configPath = path.join(root, configName);
+      const originalConfig = parseRuntimeConfigYaml(readFileSync(path.join(originalRoot, configName), 'utf8'));
+      const archiveConfig = Buffer.from(
+        stringify({
+          ...originalConfig,
+          projects: originalConfig.projects.map((project) =>
+            project.project_id === 'agent' ? { ...project, delivery_group: 'preserved-archive-group' } : project,
+          ),
+        }),
+      );
+      writeFileSync(configPath, archiveConfig);
       assertWithinBudget();
       writeFileSync(path.join(root, 'AGENT.sidecar.md'), sidecar);
       assertWithinBudget();
@@ -235,6 +267,15 @@ test(
       assertWithinBudget();
       const operationId = randomUUID();
       const workspace = deriveWorkspaceId(request.repository, root);
+      const historyRoot = '.agent/clean-initialization-history';
+      const operationRoot = historyRoot + '/' + operationId;
+      const archiveRoot = operationRoot + '/payload';
+      mkdirSync(path.join(root, archiveRoot), { recursive: true });
+      const archiveTarget = archiveRoot + '/' + configName;
+      const archivePath = path.join(root, archiveTarget);
+      const archiveIdentity = access.observeFileIdentity?.(configName, 'test archived configuration');
+      if (!archiveIdentity) throw new Error('archived configuration identity is unavailable');
+      renameSync(configPath, archivePath);
       const operation = sealCleanInitializationOperationV2({
         schema: 'ConsumerCleanInitializationOperation/v2',
         version: 2,
@@ -244,8 +285,16 @@ test(
         workspace_id: workspace,
         request,
         runtime: captureInitializationRuntimeBinding(),
-        archive_root: `.agent/clean-initialization-history/${operationId}/payload`,
-        inventory: [],
+        archive_root: archiveRoot,
+        inventory: [
+          {
+            type: 'file',
+            path: configName,
+            identity: archiveIdentity,
+            size: archiveConfig.length,
+            sha256: digest(archiveConfig),
+          },
+        ],
         preserved: [
           {
             type: 'file',
@@ -256,13 +305,33 @@ test(
           },
         ],
         protected_paths: ['.agent/coordination', '.agent/work'],
-        moves: [],
-        containers: [],
+        moves: [
+          {
+            kind: 'archive',
+            source: configName,
+            target: archiveTarget,
+            source_identity: archiveIdentity,
+            type: 'file',
+            state: 'completed',
+          },
+        ],
+        containers: [historyRoot, operationRoot, archiveRoot].map((directory) => ({
+          path: directory,
+          state: 'completed',
+          identity: access.directoryIdentity(directory, 'test archive container'),
+        })),
         phase: 'archive_complete',
         prepared: null,
         initialization: 'not-started',
       });
-      const clean = JSON.stringify(operation) + '\n';
+      const preserved = operation.preserved.map(({ type, path: file, identity: fileIdentity, size, sha256 }) => ({
+        type,
+        path: file,
+        identity: fileIdentity,
+        size,
+        sha256,
+      }));
+      const clean = JSON.stringify({ ...operation, preserved }) + '\n';
       assertWithinBudget();
       writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
       assertWithinBudget();
@@ -278,9 +347,10 @@ test(
         expect(receipt.templates.find((entry) => entry.output === 'AGENT.sidecar.md')?.output_sha256).toBe(
           digest(sidecar),
         );
-        expect(prepared.preserved).toEqual(operation.preserved);
+        expect(JSON.stringify(prepared.preserved)).toBe(JSON.stringify(preserved));
         expect(readFileSync(path.join(root, 'AGENT.sidecar.md')).equals(sidecar)).toBe(true);
         expect(readdirSync(path.join(root, '.agent')).sort()).toEqual([
+          'clean-initialization-history',
           'consumer-clean-initialization.pending.v1.json',
         ]);
         assertWithinBudget();
@@ -296,11 +366,28 @@ test(
           },
           initialization: 'completed',
         });
-        const completedBytes = JSON.stringify(completed) + '\n';
+        const completedBytes = JSON.stringify({ ...completed, preserved }) + '\n';
         assertWithinBudget();
         writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), completedBytes);
         assertWithinBudget();
         writeFileSync(path.join(root, pendingPath), prepared.intent);
+        const changedArchive = Buffer.from(archiveConfig);
+        changedArchive[0] = changedArchive[0]! ^ 1;
+        writeFileSync(archivePath, changedArchive);
+        try {
+          await Promise.resolve(
+            expect(
+              finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(completedBytes)),
+            ).rejects.toThrow('Archived initialization configuration witness changed'),
+          );
+          expect(existsSync(configPath)).toBe(false);
+          expect(readFileSync(path.join(root, pendingPath), 'utf8')).toBe(prepared.intent);
+          expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(
+            completedBytes,
+          );
+        } finally {
+          writeFileSync(archivePath, archiveConfig);
+        }
         assertWithinBudget();
         const result = await finishPreparedInitializationUnderAdmission(
           proof,
@@ -311,11 +398,12 @@ test(
         expect(result.status).toBe('resumed_initialization');
         expect(readFileSync(path.join(root, 'AGENT.sidecar.md')).equals(sidecar)).toBe(true);
         expect(readFileSync(path.join(root, result.receipt), 'utf8')).toBe(prepared.intent);
-        const config = validateRuntimeConfigRepairTargetBytes(
-          readFileSync(path.join(root, 'agent-runtime.config.v1.yaml')),
-          root,
-        );
+        const config = validateRuntimeConfigRepairTargetBytes(readFileSync(configPath), root);
         expect(config.agents.profiles.executor?.model).toBe(request.executorModel);
+        expect(readFileSync(archivePath)).toEqual(archiveConfig);
+        expect(config.projects.find((project) => project.project_id === 'agent')?.delivery_group).toBe(
+          'preserved-archive-group',
+        );
       });
     } catch (error) {
       failed = true;

@@ -1539,6 +1539,7 @@ function assertPreparedAdmission(proof: InitConfigAdmissionProof, request: Initi
 type CleanInitializationWitness = {
   readonly bytes: Buffer;
   readonly archivedConfig: AgentRuntimeConfig | null;
+  readonly preserved: readonly CleanInitializationPreservedFile[];
 };
 
 function assertCleanWitness(
@@ -1567,7 +1568,7 @@ function assertCleanWitness(
     request.executorModel === undefined &&
     (!expectedPrepared || (expectedPrepared.preserved ?? []).length === 0)
   )
-    return { bytes, archivedConfig: null };
+    return { bytes, archivedConfig: null, preserved: [] };
   const operationRequest = record.request;
   if (
     record.schema === 'ConsumerCleanInitializationOperation/v2' &&
@@ -1585,6 +1586,7 @@ function assertCleanWitness(
     Array.isArray(record.preserved)
   ) {
     const operation = requireRuntimeModule(cleanInitializationCodec).validateCleanInitializationOperationV2(record);
+    const preserved = record.preserved as readonly CleanInitializationPreservedFile[];
     const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
     const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');
     let archivedConfig: AgentRuntimeConfig | null = null;
@@ -1612,7 +1614,7 @@ function assertCleanWitness(
       record.prepared === null &&
       record.initialization === 'not-started'
     )
-      return { bytes, archivedConfig };
+      return { bytes, archivedConfig, preserved };
     const stored = record.prepared;
     if (
       expectedPrepared &&
@@ -1628,9 +1630,9 @@ function assertCleanWitness(
       (stored as Record<string, unknown>).resourceDigest === expectedPrepared.resourceDigest &&
       JSON.stringify((stored as Record<string, unknown>).projectIdentities) ===
         JSON.stringify(expectedPrepared.projectIdentities) &&
-      JSON.stringify(record.preserved) === JSON.stringify(expectedPrepared.preserved ?? [])
+      JSON.stringify(preserved) === JSON.stringify(expectedPrepared.preserved ?? [])
     )
-      return { bytes, archivedConfig };
+      return { bytes, archivedConfig, preserved };
   }
   throw new Error('Clean initialization pending witness differs');
 }
@@ -1646,23 +1648,16 @@ export function prepareInitializationUnderAdmission(
   const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(
     requireRuntimeModule(repositoryAccess).requireSafeRepositoryAccess(request.projectRoot),
   );
-  const witness = assertCleanWitness(access, cleanPendingHash, request);
-  const bytes = witness.bytes;
+  const { bytes, archivedConfig, preserved } = assertCleanWitness(access, cleanPendingHash, request);
   if (access.fileExists(pendingReceiptPath, 'pending initialization intent'))
     throw new Error('Legacy initialization intent already exists');
-  const cleanRecord = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as {
-    schema?: string;
-    preserved?: readonly CleanInitializationPreservedFile[];
-  };
-  const preserved =
-    cleanRecord.schema === 'ConsumerCleanInitializationOperation/v2' ? (cleanRecord.preserved ?? []) : [];
   const preservedPaths = new Set(preserved.map((entry) => entry.path));
   for (const [, output] of outputs)
     if (access.fileExists(output, 'initialization output') && !preservedPaths.has(output))
       throw new Error('Fresh initialization output already exists');
   if (access.fileExists(initializationReceiptPath(), 'initialization receipt'))
     throw new Error('Fresh initialization receipt already exists');
-  const prepared = preparedInputs(request, new Date().toISOString(), preserved, witness.archivedConfig);
+  const prepared = preparedInputs(request, new Date().toISOString(), preserved, archivedConfig);
   assertPreparedAdmission(proof, request);
   if (
     !assertCleanWitness(access, cleanPendingHash, request).bytes.equals(bytes) ||
