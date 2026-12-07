@@ -1123,7 +1123,16 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
     ).toMatchObject({ status: 'held' });
 
-    const resumed = (await cleanInitializationResult([
+    const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(async () => {
+      injected.add('release');
+      throw new Error('injected failure before native Host fence release');
+    });
+    const restoreAccess = restore;
+    restore = () => {
+      releaseSpy.mockRestore();
+      restoreAccess?.();
+    };
+    const initializingResume = [
       'resume',
       '--project-root',
       fixture.root,
@@ -1133,6 +1142,50 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       plan.operation.binding,
       '--pending-sha256',
       createHash('sha256').update(pending).digest('hex'),
+    ];
+    await Promise.resolve(
+      expect(cleanInitializationResult(initializingResume)).rejects.toThrow('release result is not exact'),
+    );
+    assertBudget('held terminal fence');
+    expect(injected.has('release')).toBe(true);
+    const terminalPending = readFileSync(path.join(fixture.root, pendingPath));
+    const terminal = JSON.parse(terminalPending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
+    expect(terminal.phase).toBe('complete');
+    const heldFence = await readFence(
+      fixture.root,
+      fixture.hostRelative,
+      fixture.workspaceId,
+      plan.operation.operation_id,
+      terminalPending,
+    );
+    expect(heldFence?.status).toBe('held');
+    const terminalHash = createHash('sha256').update(terminalPending).digest('hex');
+    expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
+      status: 'needs_reconciliation',
+      operation: terminal,
+      plan_binding: plan.operation.binding,
+      expectedState: { pending_sha256: terminalHash },
+    });
+    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(terminalPending);
+    expect(
+      await readFence(
+        fixture.root,
+        fixture.hostRelative,
+        fixture.workspaceId,
+        plan.operation.operation_id,
+        terminalPending,
+      ),
+    ).toEqual(heldFence);
+    const resumed = (await cleanInitializationResult([
+      'resume',
+      '--project-root',
+      fixture.root,
+      '--operation-id',
+      plan.operation.operation_id,
+      '--approve-plan',
+      plan.operation.binding,
+      '--pending-sha256',
+      terminalHash,
     ])) as {
       status: string;
       operation: ConsumerCleanInitializationOperationV2;
