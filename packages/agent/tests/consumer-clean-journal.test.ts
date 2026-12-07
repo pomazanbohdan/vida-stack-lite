@@ -8,6 +8,14 @@ import {
 const digest = 'a'.repeat(64);
 const root = 'C:\\repo';
 const archive = '.agent/clean-initialization-history/op-1/payload';
+const preparedFacts = {
+  intent: 'opaque',
+  rootIdentity: 'root-id',
+  bundleIdentity: 'bundle-id',
+  projectIdentities: ['project-id'],
+  resourceDigest: digest,
+};
+
 function draft() {
   return {
     schema: 'ConsumerCleanInitializationOperation/v1',
@@ -36,6 +44,16 @@ function draft() {
     initialization: 'not-started',
   };
 }
+function afterArchive(phase: 'initializing' | 'complete') {
+  const input = draft();
+  return {
+    ...input,
+    phase,
+    moves: input.moves.map((move) => ({ ...move, state: 'completed' })),
+    containers: input.containers.map((container) => ({ ...container, state: 'completed', identity: 'container-id' })),
+  };
+}
+
 function workDraft(count: number, size = 0) {
   const value = draft();
   const names = Array.from({ length: count - 1 }, (_, index) => `file-${String(index).padStart(5, '0')}`);
@@ -76,6 +94,16 @@ describe('clean initialization journal data', () => {
     expect(validateCleanInitializationOperation(record)).toEqual(record);
     expect(decodeCleanInitializationOperation(Buffer.from(JSON.stringify(record)))).toEqual(record);
   });
+  test('decodes a retained journal with a canonical POSIX root', () => {
+    const input = draft();
+    const posixRoot = '/repo';
+    const record = sealCleanInitializationOperation({
+      ...input,
+      root: posixRoot,
+      request: { ...input.request, projectRoot: posixRoot },
+    });
+    expect(decodeCleanInitializationOperation(Buffer.from(JSON.stringify(record)))).toEqual(record);
+  });
   test('binding is independent of object key order and excludes progress', () => {
     const value = draft();
     const first = sealCleanInitializationOperation(value);
@@ -106,9 +134,10 @@ describe('clean initialization journal data', () => {
     expect(() => sealCleanInitializationOperation(value)).toThrow();
     expect(invoked).toBe(false);
     expect(() => sealCleanInitializationOperation({ ...draft(), extra: true })).toThrow();
-    expect(() =>
-      validateCleanInitializationOperation({ ...sealCleanInitializationOperation(draft()), binding: 'b'.repeat(64) }),
-    ).toThrow();
+    const sealed = sealCleanInitializationOperation(draft());
+    expect(() => sealCleanInitializationOperation(sealed)).toThrow('draft shape');
+    expect(() => validateCleanInitializationOperation({ ...sealed, extra: true })).toThrow('shape or serialized size');
+    expect(() => validateCleanInitializationOperation({ ...sealed, binding: 'b'.repeat(64) })).toThrow('binding');
   });
   test('rejects malformed UTF-8 and oversized pending bytes', () => {
     expect(() => decodeCleanInitializationOperation(Uint8Array.of(0xc3, 0x28))).toThrow();
@@ -123,7 +152,7 @@ describe('clean initialization journal data', () => {
     expect(() => sealCleanInitializationOperation(duplicateChild)).toThrow('duplicate paths');
     const collision = workDraft(3);
     collision.inventory[2]!.path = '.agent/work/FILE-00000';
-    expect(() => sealCleanInitializationOperation(collision)).toThrow();
+    expect(() => sealCleanInitializationOperation(collision)).toThrow('duplicate paths');
     const escape = draft();
     escape.inventory[0]!.path = '../AGENTS.md';
     expect(() => sealCleanInitializationOperation(escape)).toThrow();
@@ -143,28 +172,10 @@ describe('clean initialization journal data', () => {
       sealCleanInitializationOperation({ ...draft(), phase: 'initializing', initialization: 'issued' }),
     ).toThrow();
     expect(() => sealCleanInitializationOperation({ ...draft(), phase: 'complete' })).toThrow();
-    const prepared = {
-      intent: 'opaque',
-      rootIdentity: 'root-id',
-      bundleIdentity: 'bundle-id',
-      projectIdentities: ['project-id'],
-      resourceDigest: digest,
-    };
-    const complete = {
-      ...draft(),
-      phase: 'complete',
-      prepared,
-      initialization: 'completed',
-      moves: draft().moves.map((move) => ({ ...move, state: 'completed' })),
-      containers: draft().containers.map((container) => ({
-        ...container,
-        state: 'completed',
-        identity: 'container-id',
-      })),
-    };
+    const complete = { ...afterArchive('complete'), prepared: preparedFacts, initialization: 'completed' };
     expect(sealCleanInitializationOperation(complete).prepared?.intent).toBe('opaque');
     expect(() =>
-      sealCleanInitializationOperation({ ...complete, prepared: { ...prepared, rootIdentity: 'other' } }),
+      sealCleanInitializationOperation({ ...complete, prepared: { ...preparedFacts, rootIdentity: 'other' } }),
     ).toThrow();
   });
   test('permits 10000 inventory entries and rejects 10001', () => {
@@ -172,13 +183,7 @@ describe('clean initialization journal data', () => {
     expect(() => sealCleanInitializationOperation(workDraft(10001))).toThrow();
   });
   test('allows read-only preparation before persisting the DTO and denies premature issuance', () => {
-    const input = draft();
-    const prefix = {
-      ...input,
-      phase: 'initializing',
-      moves: input.moves.map((move) => ({ ...move, state: 'completed' })),
-      containers: input.containers.map((container) => ({ ...container, state: 'completed', identity: 'container-id' })),
-    };
+    const prefix = afterArchive('initializing');
     expect(sealCleanInitializationOperation(prefix).prepared).toBeNull();
     expect(() => sealCleanInitializationOperation({ ...prefix, initialization: 'issued' })).toThrow(
       'missing prepared initialization',
@@ -249,17 +254,103 @@ describe('clean initialization journal data', () => {
   });
 
   test('checks missing preparation before the completed phase requirement', () => {
-    const input = draft();
-    const complete = {
-      ...input,
-      phase: 'complete',
-      moves: input.moves.map((move) => ({ ...move, state: 'completed' })),
-      containers: input.containers.map((container) => ({ ...container, state: 'completed', identity: 'container-id' })),
-    };
+    const complete = afterArchive('complete');
     expect(() => sealCleanInitializationOperation({ ...complete, initialization: 'completed' })).toThrow(
       'missing prepared initialization',
     );
     expect(() => sealCleanInitializationOperation(complete)).toThrow('incomplete initialization');
+  });
+
+  test('rejects unsafe names, noncanonical roots and unbound request or archive paths', () => {
+    const value = draft();
+    const move = value.moves[0]!;
+    const cases = [
+      { record: { ...value, root: 'relative' }, message: 'root is not absolute and normalized' },
+      { record: { ...value, request: { ...value.request, projectRoot: 'C:\\other' } }, message: 'request identity' },
+      {
+        record: { ...value, archive_root: '.agent/clean-initialization-history/op-2/payload' },
+        message: 'archive root',
+      },
+      {
+        record: { ...value, inventory: [{ ...value.inventory[0]!, path: 'AGENTS\u007f.md' }] },
+        message: 'unsafe relative path',
+      },
+      {
+        record: {
+          ...value,
+          moves: [move, { ...move, source: 'AGENTS.md/child', target: archive + '/child' }],
+        },
+        message: 'overlapping paths',
+      },
+    ];
+    for (const { record, message } of cases)
+      expect(() => sealCleanInitializationOperation(record)).toThrow(
+        new Error('Invalid clean initialization journal: ' + message),
+      );
+  });
+
+  test('rejects inconsistent directory entries and inventory ordering', () => {
+    const value = workDraft(2);
+    const directory = value.inventory[0]!;
+    const file = value.inventory[1]!;
+    const cases = [
+      {
+        inventory: [directory, { ...file, path: '.agent/Work/file-00000' }],
+        message: 'path case collision',
+      },
+      {
+        inventory: [{ ...directory, children: ['nested/file'] }, file],
+        message: 'child is not a direct name',
+      },
+      {
+        inventory: [directory, file, { ...file, path: 'README.md' }],
+        message: 'inventory ownership',
+      },
+      {
+        inventory: [
+          { ...directory, children: [] },
+          { ...file, path: '.agent/work/missing/file' },
+        ],
+        message: 'missing inventory parent',
+      },
+      { inventory: [file, directory], message: 'path order' },
+    ];
+    for (const { inventory, message } of cases)
+      expect(() => sealCleanInitializationOperation({ ...value, inventory })).toThrow(
+        new Error('Invalid clean initialization journal: ' + message),
+      );
+  });
+
+  test('rejects container identity drift and out-of-phase effects', () => {
+    const value = draft();
+    expect(() =>
+      sealCleanInitializationOperation({
+        ...value,
+        containers: [{ ...value.containers[0]!, state: 'completed' }],
+      }),
+    ).toThrow('container identity');
+    expect(() =>
+      sealCleanInitializationOperation({ ...value, moves: [{ ...value.moves[0]!, state: 'issued' }] }),
+    ).toThrow('intent effects');
+    expect(() => sealCleanInitializationOperation({ ...value, initialization: 'issued' })).toThrow(
+      'early initialization',
+    );
+  });
+
+  test('validates a shape-valid journal at the serialized byte ceiling', () => {
+    const sealed = sealCleanInitializationOperation(afterArchive('initializing'));
+    const prepared = { ...preparedFacts, intent: 'x' };
+    const record = { ...sealed, prepared };
+    const remaining = 8 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(record), 'utf8');
+    const intent = prepared.intent + 'x'.repeat(remaining);
+    const exact = { ...record, prepared: { ...prepared, intent } };
+
+    const verified = validateCleanInitializationOperation(exact);
+    expect(verified.binding).toBe(sealed.binding);
+    expect(verified.prepared?.intent.length).toBe(intent.length);
+    expect(() =>
+      validateCleanInitializationOperation({ ...exact, prepared: { ...prepared, intent: intent + 'x' } }),
+    ).toThrow('shape or serialized size');
   });
 
   test('enforces per-file and aggregate byte limits', () => {
