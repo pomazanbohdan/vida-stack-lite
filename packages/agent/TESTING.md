@@ -2740,7 +2740,9 @@ bun run test:contour:stage --contour bun-service-operation-custody --lane mutati
 Root alone runs this controller and serializes publication. `--output` must be an
 existing canonical directory outside the measured checkout; its existing JSON is
 merged automatically. Reject missing or non-directory output before SDK readiness
-or image formation/reuse. Revalidate the canonical directory after asynchronous
+or image formation/reuse. Stage uses the native runner selector to reject invalid
+mutation options before reading manifests or snapshots. The runner validates its
+own invocation too. Revalidate the canonical directory after asynchronous
 preparation and check containment against the measured image, not live Source.
 `--snapshot <JSON>` optionally supplies an additional explicit
 snapshot. The controller retains launch and terminal process/capture receipts,

@@ -80,6 +80,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 20. Пакет повторної корекції бере FAIL із безпосереднього попередника. Первинний план зберігає своє походження. Другий цикл після FAIL тестувальника відтворює його діагностику; підміна архіву блокує пакет. Пройшли 41 перевірка assurance/preflight, чотири коригувальні сценарії і дев’ять перевірок локального SDK. [Доказ](../../../../.agent/work/task6-testing-contour-r121/corrective-feedback-r165-proof.json)
 
+21. Stage і native runner мають спільний допуск параметрів мутацій. Чотири несумісні запити відхиляються до читання образу. Для знімка за канонічним шляхом виходу достатньо однієї перевірки існування перед відкриттям. Пройшли 172 тести. Coverage Stage `550c2ee9` зберіг 18 історичних записів і додав діагностику та квитанцію `BLOCKED` для нового прогону 52/52. [Докази](../../../.agent/work/task6-stage-preflight-r186/WORK.md)
+
 #### Host maintenance — Work-read і recovery guards
 
 **P1 · повторні читання прибрано в Source.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
