@@ -418,6 +418,45 @@ test('executor model plan applies only the executor scalar through CLI apply and
   }
 }, 60000);
 
+test('configure apply preserves omitted initialization provenance and refuses receipt drift', async () => {
+  const { root, receipt } = await fixture();
+  try {
+    const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
+    const configPath = path.join(root, config);
+    const oldReceipt = { ...(await parseReceipt(receipt.toString('utf8'))) };
+    delete oldReceipt.provenance;
+    const legacyBytes = JSON.stringify(oldReceipt) + '\n';
+    await writeFile(receiptPath, legacyBytes);
+    const beforeConfig = await readFile(configPath, 'utf8');
+    const plan = planConsumerConfiguration(executorModelRequest(root), EXECUTOR_MODEL);
+    const planFile = path.join(root, 'plan.json');
+    await writeFile(planFile, JSON.stringify(plan));
+    const args = ['apply', '--project-root', root, '--plan', planFile, '--executor-model', EXECUTOR_MODEL];
+
+    const driftedBytes = legacyBytes + ' ';
+    await writeFile(receiptPath, driftedBytes);
+    await Promise.resolve(expect(configure(args)).rejects.toThrow(/plan changed/i));
+    expect(await readFile(configPath, 'utf8')).toBe(beforeConfig);
+    expect(await readFile(receiptPath, 'utf8')).toBe(driftedBytes);
+    expect(inspectConsumerConfigurationOperation(root).status).toBe('no_pending');
+    expect(
+      existsSync(path.join(root, '.agent', 'consumer-configuration-operation.' + plan.operation_id + '.v1.json')),
+    ).toBe(false);
+
+    await writeFile(receiptPath, legacyBytes);
+    expect(await configure(args)).toEqual({ operation_id: plan.operation_id, status: 'completed' });
+    const updated = await parseReceipt(await readFile(receiptPath, 'utf8'));
+    expect(Object.hasOwn(updated, 'provenance')).toBe(false);
+    expect(updated.created_at).toBe(oldReceipt.created_at);
+    expect(updated.workspace_id).toBe(oldReceipt.workspace_id);
+    expect(updated.workspace_binding_status).toBe('pending');
+    expect(updated.config_digest).not.toBe(oldReceipt.config_digest);
+    onlyExecutorModelDiffers(beforeConfig, await readFile(configPath, 'utf8'), EXECUTOR_MODEL);
+  } finally {
+    console.info('Retained consumer fixture: ' + root);
+  }
+}, 60000);
+
 test('interrupted executor model operation resumes only with the exact model', async () => {
   const { root, receipt } = await fixture();
   try {
