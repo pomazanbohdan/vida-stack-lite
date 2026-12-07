@@ -309,15 +309,17 @@ test('clean-init applies and retires only verified completed state while preserv
       (relative) => [relative, readFileSync(path.join(fixture.root, relative))] as const,
     );
     const originalConfig = readFileSync(fixture.configPath);
-    const plan = (await cleanInitializationResult([
-      'plan',
-      '--project-root',
-      fixture.root,
+    const rootArgs = ['--project-root', fixture.root];
+    const setupArgs = [
+      ...rootArgs,
       '--repository',
       fixture.request.repository,
       '--project',
       fixture.request.projectMappings[0]!,
-    ])) as { operation: ConsumerCleanInitializationOperationV2 };
+    ];
+    const plan = (await cleanInitializationResult(['plan', ...setupArgs])) as {
+      operation: ConsumerCleanInitializationOperationV2;
+    };
     if (process.env.VIDA_CLEAN_INIT_PHASE_TIMING === '1')
       console.error(
         'C3 clean-init case phase',
@@ -327,19 +329,8 @@ test('clean-init applies and retires only verified completed state while preserv
         }),
       );
     assertBudget();
-    const applied = (await cleanInitializationResult([
-      'apply',
-      '--project-root',
-      fixture.root,
-      '--repository',
-      fixture.request.repository,
-      '--project',
-      fixture.request.projectMappings[0]!,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-    ])) as {
+    const operationArgs = ['--operation-id', plan.operation.operation_id, '--approve-plan', plan.operation.binding];
+    const applied = (await cleanInitializationResult(['apply', ...setupArgs, ...operationArgs])) as {
       status: string;
       operation: ConsumerCleanInitializationOperationV2;
       expectedState: { pending_sha256: string | null };
@@ -356,18 +347,56 @@ test('clean-init applies and retires only verified completed state while preserv
     expect(applied.status).toBe('complete');
     expect(applied.operation.phase).toBe('complete');
     expect(applied.operation.initialization).toBe('completed');
-    expect(applied.expectedState.pending_sha256).toMatch(/^[a-f0-9]{64}$/u);
-    const retired = (await cleanInitializationResult([
-      'retire',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      applied.expectedState.pending_sha256!,
-    ])) as { status: string; operation: ConsumerCleanInitializationOperationV2; archive_root: string };
+    const pending = path.join(fixture.root, pendingPath);
+    const pendingBytes = readFileSync(pending);
+    const pendingSha = createHash('sha256').update(pendingBytes).digest('hex');
+    expect(applied.expectedState.pending_sha256).toBe(pendingSha);
+    const payloadConfig = path.join(fixture.root, applied.operation.archive_root, 'agent-runtime.config.v1.yaml');
+    const receipt = path.join(fixture.root, '.agent/runtime-initialization.v1.json');
+    const receiptBefore = readFileSync(receipt);
+    const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
+    const completedFiles = [
+      [pending, pendingBytes],
+      [fixture.configPath, readFileSync(fixture.configPath)],
+      [payloadConfig, originalConfig],
+    ] as const;
+    const expectUnchanged = (receiptBytes = receiptBefore) => {
+      for (const [file, bytes] of completedFiles) expect(readFileSync(file)).toEqual(bytes);
+      expect(readFileSync(receipt)).toEqual(receiptBytes);
+      expect(existsSync(metadata)).toBe(false);
+    };
+    const completedArgs = [...rootArgs, ...operationArgs, '--pending-sha256'];
+    const resume = ['resume', ...completedArgs];
+    await Promise.resolve(
+      expect(cleanInitializationResult([...resume, '0'.repeat(64)])).rejects.toThrow(
+        'resume pending-byte CAS is stale',
+      ),
+    );
+    expectUnchanged();
+    assertBudget();
+
+    const driftedReceipt = Buffer.concat([receiptBefore, Buffer.from('\n')]);
+    writeFileSync(receipt, driftedReceipt);
+    try {
+      await Promise.resolve(
+        expect(cleanInitializationResult([...resume, pendingSha])).rejects.toThrow(
+          'Prepared initialization receipt differs',
+        ),
+      );
+      expectUnchanged(driftedReceipt);
+    } finally {
+      writeFileSync(receipt, receiptBefore);
+    }
+    assertBudget();
+
+    expect(await cleanInitializationResult([...resume, pendingSha])).toEqual(applied);
+    expectUnchanged();
+    assertBudget();
+    const retired = (await cleanInitializationResult(['retire', ...completedArgs, pendingSha])) as {
+      status: string;
+      operation: ConsumerCleanInitializationOperationV2;
+      archive_root: string;
+    };
     if (process.env.VIDA_CLEAN_INIT_PHASE_TIMING === '1')
       console.error(
         'C3 clean-init case phase',
@@ -377,17 +406,14 @@ test('clean-init applies and retires only verified completed state while preserv
         }),
       );
     expect(retired.status).toBe('retired');
-    expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
-    const payloadConfig = path.join(fixture.root, applied.operation.archive_root, 'agent-runtime.config.v1.yaml');
-    expect(readFileSync(payloadConfig)).toEqual(originalConfig);
-    const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
-    expect(JSON.parse(readFileSync(metadata, 'utf8'))).toEqual(retired.operation);
+    expect(existsSync(pending)).toBe(false);
+    const retiredBytes = readFileSync(metadata);
+    expect(retiredBytes).toEqual(pendingBytes);
+    expect(JSON.parse(retiredBytes.toString('utf8'))).toEqual(retired.operation);
     expect(readFileSync(payloadConfig)).toEqual(originalConfig);
     for (const [relative, bytes] of protectedBefore)
       expect(readFileSync(path.join(fixture.root, relative))).toEqual(bytes);
-    expect(
-      ((await cleanInitializationResult(['inspect', '--project-root', fixture.root])) as { status: string }).status,
-    ).toBe('absent');
+    expect(((await cleanInitializationResult(['inspect', ...rootArgs])) as { status: string }).status).toBe('absent');
     assertBudget();
   } catch (error) {
     bodyFailed = true;
