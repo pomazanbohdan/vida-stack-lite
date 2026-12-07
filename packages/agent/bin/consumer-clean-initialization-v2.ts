@@ -71,8 +71,6 @@ const validateShape = new Constructor({
 }).compile<ConsumerCleanInitializationOperationV2>(schema);
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_NODES = 32 * 10000 + 1024;
-const MAX_FILE_BYTES = 64 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const ARCHIVE_SOURCES = [
   'AGENTS.md',
@@ -103,7 +101,7 @@ function hasControlCharacters(value: string): boolean {
   return false;
 }
 
-function safePath(value: string, allowDot = false): void {
+function safePath(value: string, allowDot: boolean): void {
   if (
     !value ||
     value.length > 4096 ||
@@ -195,11 +193,6 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   lexicalRoot(record.root);
   if (record.root !== record.request.projectRoot || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(record.request.repository))
     fail('request identity');
-  if (
-    record.request.executorModel !== undefined &&
-    !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(record.request.executorModel)
-  )
-    fail('executor model');
   const mappings = projectMappings(record.request.projectMappings);
   const expectedArchiveRoot = `.agent/clean-initialization-history/${record.operation_id}/payload`;
   if (record.archive_root !== expectedArchiveRoot) fail('archive root');
@@ -237,8 +230,7 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   for (const required of REQUIRED_PROTECTED_PATHS) {
     if (!protectedPaths.includes(required)) fail('required protected path');
   }
-  if (record.inventory.length !== record.moves.length || record.moves.length > ARCHIVE_SOURCES.length)
-    fail('file inventory and move counts differ');
+  if (record.inventory.length !== record.moves.length) fail('file inventory and move counts differ');
   for (const move of record.moves) {
     if (!isArchiveSource(move.source)) fail('archive source');
     if (move.target !== `${expectedArchiveRoot}/${move.source}`) fail('archive target');
@@ -254,7 +246,6 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   }
   for (const entry of record.preserved) {
     if (!isPreservableSource(entry.path)) fail('preserved source');
-    if (sources.some((source) => overlap(folded(source), folded(entry.path)))) fail('preserved and moved overlap');
   }
 
   const expectedContainers = new Set<string>();
@@ -279,12 +270,6 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
       fail('container identity');
   }
 
-  let aggregateBytes = 0;
-  for (const entry of [...record.inventory, ...record.preserved]) {
-    if (!Number.isSafeInteger(entry.size) || entry.size > MAX_FILE_BYTES) fail('file size');
-    aggregateBytes += entry.size;
-    if (!Number.isSafeInteger(aggregateBytes) || aggregateBytes > MAX_TOTAL_BYTES) fail('aggregate size');
-  }
   const allDone = [...record.moves, ...record.containers].every((effect) => effect.state === 'completed');
   if (
     record.phase === 'intent' &&

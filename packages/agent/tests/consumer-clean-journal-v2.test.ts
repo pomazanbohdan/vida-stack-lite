@@ -242,6 +242,10 @@ describe('clean initialization v2 contract', () => {
   });
 
   test('requires a normalized absolute root that matches the project request and parsed mappings', () => {
+    const posix = draft();
+    posix.root = '/repo';
+    posix.request.projectRoot = posix.root;
+    expect(sealCleanInitializationOperationV2(posix).root).toBe(posix.root);
     const mismatched = draft();
     mismatched.request.projectRoot = 'C:\\other';
     expect(() => sealCleanInitializationOperationV2(mismatched)).toThrow();
@@ -280,7 +284,7 @@ describe('clean initialization v2 contract', () => {
     const protectedTarget = draft();
     protectedTarget.protected_paths.push('.agent/clean-initialization-history');
     protectedTarget.protected_paths.sort();
-    expect(() => sealCleanInitializationOperationV2(protectedTarget)).toThrow();
+    expect(() => sealCleanInitializationOperationV2(protectedTarget)).toThrow('protected archive source or target');
     const caseCollision = draft();
     caseCollision.protected_paths = ['.agent/Coordination', '.agent/coordination', '.agent/work'];
     expect(() => sealCleanInitializationOperationV2(caseCollision)).toThrow('duplicate paths');
@@ -377,7 +381,9 @@ describe('clean initialization v2 contract', () => {
     expect(schema.properties.version.const).toBe(valid.version);
     expect(schema.additionalProperties).toBe(false);
     expect(schema.properties.inventory.maxItems).toBe(4);
+    expect(schema.properties.moves.maxItems).toBe(4);
     expect(schema.properties.preserved.maxItems).toBe(3);
+    expect(schema.$defs.file.properties.size).toEqual({ type: 'integer', minimum: 0, maximum: 64 * 1024 * 1024 });
     expect(schema.properties.protected_paths.maxItems).toBe(256);
     expect(schema.properties.containers.maxItems).toBe(6);
     expect(shape({ ...valid, unexpected: true })).toBe(false);
