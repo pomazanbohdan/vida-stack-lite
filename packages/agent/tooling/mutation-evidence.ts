@@ -140,13 +140,12 @@ function failureHasBodyProof(
   return assertionCount > 0 || matches[0].assertion_source === 'node-assert';
 }
 
-function countTestcase(
-  testcase: Record<string, unknown>,
-  suiteFile: string,
-  hookFiles: Set<string>,
-  bodyEvents: MutationBodyEvent[],
-  observe?: CaseObserver,
-) {
+type JUnitObservation = {
+  observe: CaseObserver | undefined;
+  mutation?: { hookFiles: Set<string>; bodyEvents: MutationBodyEvent[] };
+};
+
+function countTestcase(testcase: Record<string, unknown>, suiteFile: string, { observe, mutation }: JUnitObservation) {
   assertTestcaseBinding(testcase, suiteFile);
   const assertionText = testcase['@_assertions'];
   if (typeof assertionText !== 'string' || !/^\d+$/u.test(assertionText))
@@ -155,18 +154,20 @@ function countTestcase(
   const errors = entries(testcase.error);
   const skipped = entries(testcase.skipped);
   if (failures.length + errors.length + skipped.length > 1) throw new Error('JUnit testcase has conflicting outcomes.');
-  const assertionFailures = countAssertionFailures(failures);
-  const bodyProven = failureHasBodyProof(
-    testcase,
-    suiteFile,
-    failures,
-    assertionFailures,
-    Number(assertionText),
-    bodyEvents,
-  );
+  const bodyProven =
+    mutation &&
+    failureHasBodyProof(
+      testcase,
+      suiteFile,
+      failures,
+      countAssertionFailures(failures),
+      Number(assertionText),
+      mutation.bodyEvents,
+    );
   const hookFailed =
-    (failures.length > 0 && hookFiles.has(suiteFile)) ||
-    bodyEvents.some((event) => event.kind === 'hook' && event.test_file === suiteFile);
+    mutation &&
+    ((failures.length > 0 && mutation.hookFiles.has(suiteFile)) ||
+      mutation.bodyEvents.some((event) => event.kind === 'hook' && event.test_file === suiteFile));
   observe?.({
     test_file: suiteFile,
     name: String(testcase['@_name']),
@@ -204,32 +205,20 @@ function addTotals(
   totals.hookFailures += extra.hookFailures;
 }
 
-function countTestcases(
-  cases: unknown,
-  suiteFile: string,
-  hookFiles: Set<string>,
-  bodyEvents: MutationBodyEvent[],
-  observe?: CaseObserver,
-) {
+function countTestcases(cases: unknown, suiteFile: string, observation: JUnitObservation) {
   const totals = emptyTotals();
   for (const testcase of entries(cases)) {
     if (!evidenceRecord(testcase)) throw new Error('JUnit testcase is not an object.');
-    addTotals(totals, countTestcase(testcase, suiteFile, hookFiles, bodyEvents, observe));
+    addTotals(totals, countTestcase(testcase, suiteFile, observation));
   }
   return totals;
 }
 
-function countNestedSuites(
-  suites: unknown,
-  suiteFile: string,
-  hookFiles: Set<string>,
-  bodyEvents: MutationBodyEvent[],
-  observe?: CaseObserver,
-) {
+function countNestedSuites(suites: unknown, suiteFile: string, observation: JUnitObservation) {
   const totals = emptyTotals();
   for (const nested of entries(suites)) {
     if (!evidenceRecord(nested)) throw new Error('Nested JUnit suite is malformed.');
-    addTotals(totals, countSuite(nested, suiteFile, hookFiles, bodyEvents, observe));
+    addTotals(totals, countSuite(nested, suiteFile, observation));
   }
   return totals;
 }
@@ -237,9 +226,7 @@ function countNestedSuites(
 function countSuite(
   suite: Record<string, unknown>,
   suiteFile: string,
-  hookFiles: Set<string>,
-  bodyEvents: MutationBodyEvent[],
-  observe?: CaseObserver,
+  observation: JUnitObservation,
 ): {
   tests: number;
   assertions: number;
@@ -254,8 +241,8 @@ function countSuite(
     (process.platform === 'win32' ? suite['@_file'].replaceAll('\\', '/') : suite['@_file']) !== suiteFile
   )
     throw new Error('JUnit nested suite is not bound to its selected source file.');
-  const totals = countTestcases(suite.testcase, suiteFile, hookFiles, bodyEvents, observe);
-  addTotals(totals, countNestedSuites(suite.testsuite, suiteFile, hookFiles, bodyEvents, observe));
+  const totals = countTestcases(suite.testcase, suiteFile, observation);
+  addTotals(totals, countNestedSuites(suite.testsuite, suiteFile, observation));
   assertCounters(suite, totals);
   return totals;
 }
@@ -318,16 +305,11 @@ function assertSelectedTestFiles(
   return complete;
 }
 
-function countTopLevelSuites(
-  suites: Record<string, unknown>[],
-  hookFiles: Set<string>,
-  bodyEvents: MutationBodyEvent[],
-  observe?: CaseObserver,
-) {
+function countTopLevelSuites(suites: Record<string, unknown>[], observation: JUnitObservation) {
   const totals = emptyTotals();
   for (const suite of suites) {
     const suiteFile = (suite['@_file'] as string).replaceAll('\\', '/');
-    addTotals(totals, countSuite(suite, suiteFile, hookFiles, bodyEvents, observe));
+    addTotals(totals, countSuite(suite, suiteFile, observation));
   }
   return totals;
 }
@@ -358,6 +340,19 @@ function failureOutcome(totals: { failures: number; assertionFailures: number },
   return totals.failures === totals.assertionFailures && bodyEventCount === totals.failures ? 'killed' : 'unproven';
 }
 
+function collectJUnitReport(
+  document: Record<string, unknown>,
+  expectedTests: string[],
+  observation: JUnitObservation,
+  allowIncomplete = false,
+) {
+  const { root, suites } = suiteRoots(document);
+  const completeSelectedFiles = assertSelectedTestFiles(suites, expectedTests, allowIncomplete);
+  const totals = countTopLevelSuites(suites, observation);
+  if (root !== suites[0] || root['@_name'] === 'bun test') assertCounters(root, totals);
+  return { totals, completeSelectedFiles };
+}
+
 function junitOutcomeFromDocument(
   document: Record<string, unknown>,
   expectedTests: string[],
@@ -366,10 +361,15 @@ function junitOutcomeFromDocument(
   observe?: CaseObserver,
   allowIncompleteKilled = false,
 ): { tests: number; assertions: number; failures: number; errors: number; skipped: number; outcome: string } {
-  const { root, suites } = suiteRoots(document);
-  const completeSelectedFiles = assertSelectedTestFiles(suites, expectedTests, allowIncompleteKilled);
-  const totals = countTopLevelSuites(suites, new Set(unattributedHookFiles), bodyEvents, observe);
-  if (root !== suites[0] || root['@_name'] === 'bun test') assertCounters(root, totals);
+  const { totals, completeSelectedFiles } = collectJUnitReport(
+    document,
+    expectedTests,
+    {
+      observe,
+      mutation: { hookFiles: new Set(unattributedHookFiles), bodyEvents },
+    },
+    allowIncompleteKilled,
+  );
   const outcome = outcomeFromJUnitTotals(totals, bodyEvents);
   return { ...totals, outcome: !completeSelectedFiles && outcome !== 'killed' ? 'unproven' : outcome };
 }
@@ -463,6 +463,18 @@ export function nativeMutationActivationHitCount(
   return hitCount;
 }
 
+function readJUnitDocument(xml: string): Record<string, unknown> {
+  if (XMLValidator.validate(xml) !== true) throw new Error('JUnit XML is malformed.');
+  const document = parser.parse(xml) as unknown;
+  if (!evidenceRecord(document)) throw new Error('JUnit root is malformed.');
+  return document;
+}
+
+/** Read observed test outcomes using the same selected-file and counter checks as mutation. */
+export function observeJUnitCases(xml: string, expectedTests: string[], observe: CaseObserver) {
+  return collectJUnitReport(readJUnitDocument(xml), expectedTests, { observe }).totals;
+}
+
 export function junitOutcome(
   xml: string,
   expectedTests: string[],
@@ -471,11 +483,8 @@ export function junitOutcome(
   observe?: CaseObserver,
   allowIncompleteKilled = false,
 ) {
-  if (XMLValidator.validate(xml) !== true) throw new Error('JUnit XML is malformed.');
-  const document = parser.parse(xml) as unknown;
-  if (!evidenceRecord(document)) throw new Error('JUnit root is malformed.');
   return junitOutcomeFromDocument(
-    document,
+    readJUnitDocument(xml),
     expectedTests,
     unattributedHookFiles,
     bodyEvents,
@@ -609,6 +618,8 @@ export const mutationToolInputs = [
   'tooling/mutation-assertion-context.ts',
   'tooling/mutation-test-adapter.ts',
   'tooling/mutation-test-preload.ts',
+  'tooling/mutation-cli-child.ts',
+  'tooling/mutation-cli-child-preload.ts',
   'bin/bun.ts',
 ];
 

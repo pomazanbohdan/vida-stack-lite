@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { functionInventory as sharedFunctionInventory } from './function-inventory.js';
 import { rejectFocusedTests } from './focused-test-guard.js';
 import { environmentPath, prependEnvironmentPath } from './environment-path.js';
+import { isolatedToolEnvironment } from './staged-git-snapshot.js';
 export { rejectFocusedTests };
 
 type SyncResult = SpawnSyncReturns<string>;
@@ -482,7 +483,7 @@ function assertPinnedQualityTools(pkg: string): void {
 }
 
 export function releaseAssuranceEnvironment(pkg: string, bun: string): Environment {
-  const env = prependEnvironmentPath(environment(pkg), path.dirname(bun));
+  const env = prependEnvironmentPath(isolatedToolEnvironment(environment(pkg)), path.dirname(bun));
   if (realpathSync(bun) !== installedBun(pkg, env))
     throw new Error('Release assurance requires the package-selected Bun.');
   const pin = readFileSync(path.join(pkg, '.bun-version'), 'utf8').trim();

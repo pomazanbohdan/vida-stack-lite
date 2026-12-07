@@ -31,6 +31,7 @@ import {
   acceptedContractSourceRevision,
   acceptedSourceAuthorizationRevision,
   buildAdmittedDevelopmentPacket,
+  developmentPacketPaths,
   readInitialSourceContinuationLineageView,
 } from './admitted-development-packet.js';
 import { readAdmittedSessionExecutionContext } from './admitted-session-execution.js';
@@ -369,7 +370,6 @@ function attachObservedImplementationPolicyPreparation(input: {
     risk_flags: [...workItem.risk_flags],
     labels: [...workItem.labels],
   };
-  const acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'prewriter attachment current acceptance');
   const taskPacket = buildAdmittedDevelopmentPacket({
     repositoryRoot: input.repositoryRoot,
     config,
@@ -379,7 +379,6 @@ function attachObservedImplementationPolicyPreparation(input: {
     workItem,
     selection,
     scopeBytes,
-    acceptanceBytes,
     configuredContext: null,
   });
   requireCurrent(
@@ -1082,11 +1081,12 @@ async function evaluateConfiguredSourcePolicy(input: {
   );
 
   const readEvidence = currentReadEvidence(context, operationBinding);
+  const preflightEvidenceDigest = canonicalJsonDigest(readEvidence);
   const edictumReadArguments = Object.freeze({
     operation_hash: operation.operation_hash,
     tenant: identity.tenant,
     project: identity.project,
-    evidence_digest: canonicalJsonDigest(readEvidence),
+    evidence_digest: preflightEvidenceDigest,
   });
   const readEvaluation = await policy.workflow.evaluate('runtime.read', edictumReadArguments);
   requireCurrent(
@@ -1099,7 +1099,7 @@ async function evaluateConfiguredSourcePolicy(input: {
   requireCurrent(
     edictumState.completedStages.includes(predecessor.id) &&
       edictumState.evidence.mcpResults['runtime.read']?.some(
-        (result) => canonicalJsonDigest(result) === canonicalJsonDigest(readEvidence),
+        (result) => canonicalJsonDigest(result) === preflightEvidenceDigest,
       ) === true,
     'configured Edictum did not retain the observed predecessor evidence',
   );
@@ -1115,7 +1115,7 @@ async function evaluateConfiguredSourcePolicy(input: {
     authorization,
     edictumOperation,
     edictumEvaluation,
-    preflightEvidenceDigest: canonicalJsonDigest(readEvidence),
+    preflightEvidenceDigest,
   };
 }
 
@@ -1241,6 +1241,12 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
     'scope or acceptance contract binding differs from Host state',
   );
 
+  const ticket = context.hostSnapshot.ledger?.tickets.find(({ ticket_id }) => ticket_id === work.lease!.ticket_id);
+  const implementationPaths = journal.state.corrective_execution
+    ? binding.implementation_paths.filter((path) => ticket?.active_resources.includes('file:' + path))
+    : undefined;
+  requireCurrent(implementationPaths?.length !== 0, 'task-source policy has no active implementation paths');
+  const packetPaths = developmentPacketPaths(work, implementationPaths);
   const unsignedPacket = { ...taskPacket } as Record<string, unknown>;
   delete unsignedPacket.digest;
   const acceptanceContracts = Array.isArray(acceptance.contracts)
@@ -1253,8 +1259,8 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       taskPacket.workflow_id === binding.workflow_id &&
       taskPacket.source_revision === binding.work_source_revision &&
       taskPacket.digest === canonicalJsonDigest(unsignedPacket) &&
-      canonicalJsonDigest(taskPacket.in_scope) === canonicalJsonDigest(binding.implementation_paths) &&
-      canonicalJsonDigest(taskPacket.owned_paths) === canonicalJsonDigest(scope.allowed_paths) &&
+      canonicalJsonDigest(taskPacket.in_scope) === canonicalJsonDigest(packetPaths.in_scope) &&
+      canonicalJsonDigest(taskPacket.owned_paths) === canonicalJsonDigest(packetPaths.owned_paths) &&
       canonicalJsonDigest(taskPacket.acceptance) ===
         canonicalJsonDigest(acceptanceContracts.map((contract) => `${contract.id}: ${contract.definition}`)) &&
       Number.isFinite(Date.parse(taskPacket.lease_expires_at)) &&

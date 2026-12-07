@@ -34,10 +34,11 @@ export function executableWorkflowWaveIndices(
   plan: Pick<CompiledDevelopmentWorkflow, 'waves'>,
   correctiveStageIds?: readonly string[],
 ): readonly number[] {
-  return plan.waves.flatMap((wave, waveIndex) => {
-    if (correctiveStageIds && !wave.some((stage) => correctiveStageIds.includes(stage.id))) return [];
-    return wave.every((stage) => stage.assignments.length === 0) ? [] : [waveIndex];
-  });
+  return plan.waves.flatMap((wave, waveIndex) =>
+    wave.some((stage) => stage.assignments.length > 0 && (!correctiveStageIds || correctiveStageIds.includes(stage.id)))
+      ? [waveIndex]
+      : [],
+  );
 }
 
 function assert(condition: unknown, message: string): void {
@@ -223,6 +224,13 @@ export function compileDevelopmentWorkflow(
           );
         });
     });
+  const validatorRoles = (effectiveProducers.get('ValidationReceipt/v1') ?? []).flatMap((stage) =>
+    stage.kind === 'validate' ? stage.assignments.map(({ role }) => role) : [],
+  );
+  assert(
+    new Set(validatorRoles).size === validatorRoles.length,
+    'workflow ' + workflowId + ' requires distinct effective validation receipt roles',
+  );
   for (const [artifact, role] of [
     ['TestReceipt/v1', 'tester'],
     ['DeliveryInstruction/v1', 'delivery-agent'],

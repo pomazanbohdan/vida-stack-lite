@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkManifest, findNpmCli, positiveExitStatus, readPin, runPinnedBun, standaloneRuntime } from './bun.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
+const [manifestPath, ...protectedPaths] = installerProtectedFiles;
 
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const nodeProbeOptions = { encoding: 'utf8', timeout: 30_000, windowsHide: true } as const;
@@ -62,6 +63,8 @@ function directoryChain(directory: string): void {
 
 /** @param {string} root */
 function snapshot(root: string): { fingerprint: string; manifest: Buffer } {
+  const hasher = new Bun.CryptoHasher('sha256');
+  const length = Buffer.alloc(8);
   const read = (relative: string): Buffer => {
     const file = path.join(root, relative === 'bun.lock' ? packedLockfilePath(root) : relative);
     directoryChain(path.dirname(file));
@@ -69,16 +72,13 @@ function snapshot(root: string): { fingerprint: string; manifest: Buffer } {
     if (!isSingleLinkFile(stat)) {
       throw new Error('Installer input must be a regular unlinked file: ' + relative);
     }
-    return readFileSync(file);
-  };
-  const manifest = read('package.json');
-  const hasher = new Bun.CryptoHasher('sha256');
-  const length = Buffer.alloc(8);
-  for (const relative of installerProtectedFiles) {
-    const bytes = relative === 'package.json' ? manifest : read(relative);
+    const bytes = readFileSync(file);
     length.writeBigUInt64BE(BigInt(bytes.length));
     hasher.update(length).update(bytes);
-  }
+    return bytes;
+  };
+  const manifest = read(manifestPath);
+  protectedPaths.forEach(read);
   return { fingerprint: hasher.digest('hex'), manifest };
 }
 

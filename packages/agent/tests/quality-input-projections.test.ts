@@ -798,6 +798,49 @@ describe('final quality input projections', () => {
     );
   });
 
+  test('captures the focused installer subprocess and its protected inputs', async () => {
+    const root = fixtureRoot();
+    const source = 'bin/install.ts';
+    const testFile = 'tests/install-toolchain.test.ts';
+    const dispatcher = 'bin/vida-agent.ts';
+    const dependency = 'bin/installer-dispatch.ts';
+    const protectedInit = 'bin/init.ts';
+    const initWorker = 'bin/unvisited-init-worker.ts';
+    const unrelated = 'bin/unrelated.ts';
+    writeFileSync(path.join(root, 'bin/bun.ts'), 'export const bun = true;\n');
+    writeFileSync(path.join(root, protectedInit), "import './unvisited-init-worker.ts';\n");
+    writeFileSync(path.join(root, initWorker), 'export const unused = true;\n');
+    writeFileSync(path.join(root, source), 'export const install = true;\n');
+    writeFileSync(
+      path.join(root, testFile),
+      "test('child dispatcher', () => new URL('../bin/vida-agent.ts', import.meta.url));\n",
+    );
+    writeFileSync(
+      path.join(root, dispatcher),
+      "import { dispatch } from './installer-dispatch.ts';\nexport const dispatcher = dispatch;\n",
+    );
+    writeFileSync(path.join(root, dependency), 'export const dispatch = true;\n');
+    writeFileSync(path.join(root, unrelated), 'export const unused = true;\n');
+
+    const inputs = await qualityInputs(root, [], {
+      mode: 'focused-diagnostic',
+      contour: 'bun-cli-installer',
+      sources: [source],
+      tests: [testFile],
+    });
+    expect(inputs.sources.map(({ path: file }) => file)).toEqual([source]);
+    expect(inputs.tests).toEqual([testFile]);
+    for (const file of [dispatcher, dependency, protectedInit]) {
+      const sha256 = createHash('sha256')
+        .update(readFileSync(path.join(root, file)))
+        .digest('hex');
+      expect(inputs.tool_inputs).toContainEqual({ path: file, sha256 });
+      expect(inputs.module_inputs).toContainEqual({ path: file, sha256 });
+    }
+    expect(inputs.input_bytes[unrelated]).toBeUndefined();
+    expect(inputs.input_bytes[initWorker]).toBeUndefined();
+  });
+
   test('binds scheduler bytes into every quality projection and retains the previous snapshot after drift', async () => {
     const root = fixtureRoot();
     const selection = { coverage: [], mutation: [], guard: [] };

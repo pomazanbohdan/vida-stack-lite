@@ -250,6 +250,14 @@ parser. Historical `main-governance` keeps its original single-Source selection.
 All affected test selections stay intact; reassignment does not establish a
 new closure, improve a score or change global Source coverage requirements.
 
+For retained snapshots whose reports reused a contour name before this rule,
+the snapshot reader resolves the archived selection by the original name and
+captured `tooling/mutation-partitions.ts` digest. Require the archived Source
+inventory and every claimed complete test selection to match that declaration.
+The JSON keeps the original name, statuses and inputs. The Markdown shows the
+archived selection under its retired heading. Active declarations govern new
+reports for reused names, campaign selection and active closure counts.
+
 Historical static inventory artifacts can contain both `baseline` and `current`
 arrays. Only the original `baseline` array, corroborated by the published
 measurement and original Source, establishes a frozen retained ceiling. A row
@@ -370,8 +378,29 @@ returned identity, null-prototype records and payload alias isolation. Assert th
 actual consumed result. Envelope images remain mutable; public ingress validators'
 deep-freeze contract does not extend to envelope validation.
 
-Fuzz scenarios are selected by source owner: `fuzz-public-ingress.test.ts`,
-`fuzz-config.test.ts`, `fuzz-envelopes.test.ts` and `fuzz-authorization.test.ts`.
+The maintained fuzz command selects scenarios by source owner. It runs
+`fuzz-public-ingress.test.ts`, `fuzz-config.test.ts`, `fuzz-envelopes.test.ts`,
+`fuzz-authorization.test.ts` and `fuzz-install-toolchain.test.ts`.
+The installer properties reject five families of malformed manifests before
+any dependency or initialization process starts. Each property uses the
+configured run count.
+
+The partition registry owns the maintained fuzz selection. Capture one
+contour's evidence with
+`bun bin/bun.ts run test:fuzz:pinned --evidence=bun-cli-installer`.
+The focused Bun runner retains the run manifest and test cases with JUnit and
+AST bindings. The property helper records actual trials, skips, shrinks and
+seeds from fast-check. A replay or incomplete run stays outside passing fuzz
+evidence. The receipt points to the captured bytes and preserves a known
+failure or uncertain outcome.
+
+Import the printed fuzz receipt with `quality:contours --report`. Its saved
+case and property results appear in `quality:contours --file` alongside the
+selected coverage run. The view compares the Source digests and shared input
+closure, so changed inputs remain visible with their original outcome.
+Fuzz outcomes carry their own metric and leave coverage, CRAP and mutation
+qualification with their existing owners.
+
 Their shared helper owns seed/run/replay settings and unknown-value generation;
 it registers no tests and loads no configuration. Pure ingress fixtures carry
 synthetic identity fields only. Configured authorization keeps genuinely issued
@@ -552,6 +581,15 @@ Build a request from one current state/proof within that invocation. The Host
 verification callback must still obtain fresh proof at the effect boundary;
 never reuse the request's proof as authorization. Preserve each caller's assertion
 preconditions, owned-root cleanup and primary-plus-cleanup error contract.
+
+The case `initial Source Host continuation uses genuine unissued engine state
+and persists one exact receipt` uses the existing 20s integration allowance.
+Its monotonic check includes creation of the real admission fixture, the body
+and owned cleanup. The case retains all CAS, drift and exact retry assertions.
+The Host suite captures its shared instruction and configuration template inputs
+once, then creates a separate root and loads its live configuration and database
+for each case. An existing controlled initialization receipt skips fixture
+generation and proceeds through the ordinary binding reader when required.
 
 Mutation partition descriptors bind the exact sorted Source subset and its
 original captured digests to the parent Source fingerprint. Stryker rewrites
@@ -938,6 +976,14 @@ discovered `.test.tsx` inputs. The auditor reuses each parsed test AST and repor
 static links separately from execution. This syntax policy does not expand the
 maintained product Source inventory or qualify JSX runtime execution.
 
+A file audit with `--source=PATH` inventories functions only for the selected
+maintained Source. Other maintained modules reached by test imports provide
+their export shapes without following their implementation imports. The
+auditor binds those captured modules and reuses each export lookup within the
+test scan. JSON templates and schemas use the existing bounded data reader.
+An explicit export takes precedence over star exports. An ambiguous runtime
+binding yields no direct call or constructor link.
+
 For a focused check, use:
 
 ```text
@@ -1008,6 +1054,9 @@ JSON/schema defaults are validated as UTF-8/JSON data, hashed once and never
 parsed with Babel or inventoried as functions; named JSON exports stay unsupported.
 Package-owned Stryker configuration remains a captured JS export subject. Source,
 tests, helpers, matrices and configuration use lossless fatal UTF-8 decoding.
+The audit reads pinned matcher declarations through the package root. Use a
+physical `node_modules` directory in WSL audit fixtures so the protected reader
+can capture `node_modules/bun-types/test.d.ts`.
 Parser metrics count actual invocations, including failed attempts. Helper bodies do not transfer
 execution or assertion evidence to Source. Runtime values, class identities and
 function rows are distinct: a direct `new` links only an explicit inventoried
@@ -1189,7 +1238,14 @@ final quality accepts only the complete CandidateMutationReport/v4 contract.
 Zero mutants, survivors, unconfirmed Killed and UNKNOWN cannot pass the pilot.
 
 The `bun-cli-installer` contour selects `bin/install.ts` with
-`tests/install-toolchain.test.ts`. The `bun-cli-release` contour owns the
+`tests/install-toolchain.test.ts`. The embedded dispatcher case launches
+`bin/vida-agent.ts` as a subprocess. Its declared computed entrypoint
+captures the dispatcher and its imports in the shared tool closure. The
+installer metadata supplies the protected files for the same snapshot.
+The capture reads those files as inputs to the check.
+The installer test loads the module in the asserting case and clears only
+its cache entry between cases.
+The `bun-cli-release` contour owns the
 remaining release Sources. The retired `bun-cli-release-and-installation`
 selection retains its original receipt scope for historical reads.
 
@@ -1530,8 +1586,14 @@ Source imports in every native mode. Hooks execute outside body context; settled
 sync/async bodies and return-classification failures are deactivated. Hits from
 imports, hooks, earlier passing bodies or their late tasks cannot qualify another
 body's assertion. Actual generated-image controls cover those denials alongside
-sync/awaited positive and foreign-ID controls. Child-only activation is not a
-parent-body hit; asserting child success alone does not qualify that mutation.
+sync/awaited positive and foreign-ID controls. The direct installer CLI asserts
+one terminal child at a time through the mutation adapter. Its pinned preload
+writes the selected mutant's actual hit count to a dedicated inherited
+descriptor. The adapter verifies launch token, parent and child PIDs, terminal
+status and selected ID before attributing hits to the assertion that fails on
+that result. Passing assertions, unobserved launches and unrelated failures
+supply no child activation. The stdout, stderr and existing receipt format
+are preserved.
 The real generated-image control pairs an active BooleanLiteral branch with an
 inactive foreign-ID assertion failure. This cooperative in-process observation
 is not protection against hostile code rewriting the public counter. It qualifies
@@ -1823,6 +1885,8 @@ test helpers and unselected dependencies without claiming their coverage.
 This route uses the same capture, instrumentation, preload, counter merge,
 300000ms budget and shared coverage lock. It remains serial by default.
 
+#### Main-runtime-core focused shard resource review
+
 The initial focused parallel-coverage exception is the `main-runtime-core`
 pilot. Its built-in resource review admits exactly the five declared test files
 and `src/runtime-kernel.ts`, and only while each captured test SHA-256 matches
@@ -1831,23 +1895,57 @@ workers; each Bun process stays at `--parallel=1 --no-isolate`, with separate
 output paths and `TMPDIR`, one shared producer deadline, complete process
 receipts and one validated merged report. The callback uses already-captured
 metadata and does not rescan or rehash test files. Any contour, source, test or
-digest drift falls back to serial execution. This pilot qualifies neither other
-contours nor frozen complexity/CRAP or mutation. Its exact F/L/S/B result remains
-pending until the complete stage and all receipts validate.
+digest drift falls back to serial execution. A retained WSL run on Bun 1.4.5
+completed both shards with 240 passing cases bound to 137 AST declarations.
+The merged `src/runtime-kernel.ts` report measured 162/162 functions, 602/602
+lines, 632/632 statements and 400/400 branches. The operation retains its
+`BLOCKED` status while full quality qualification remains open.
 
-The same owner has a second bounded pilot for the exact `bun-host-state` three
-Source files and two test files named in WORK's
-[resource review](../../.agent/work/core-runtime-reactivation/WORK.md#bun-host-state-focused-shard-resource-review).
-Its captured test SHA-256 pins and complete selection must match. Only Linux
-`linux-proc-fd` with the captured caller identity is eligible. The Host file owns
-the fresh configured-caller namespace; stopped-source owns the permitted package
-.tmp namespace derived from the captured package identity and literal child path.
-Neither row is resource-empty. Common package reads use the reviewed verified
-no-CAS closure; the native instruction overlap control is bounded evidence only.
-Keep separate serial child outputs/TMPDIR and all existing shared deadline,
-custody, image and merged-report checks. This does not enable other selections,
-package-wide independence, frozen/mutation producers or a new concurrent flag.
-Full contour qualification remains pending its complete native stage.
+The reviewed `configured-workflow` update renders two additional template
+prefixes in its existing temporary project and gives the second configured
+project its own prefix. The interrupted Source fixture
+writes the initialization receipt before opening the ledger and binds it in
+the same temporary repository. It reads shared schema and template bytes and
+uses a unique directory for its package clone. The other three test digests
+match the preceding review. The existing two assignments retain their
+process-local mocks and separate writable fixture paths.
+
+#### Bun-host-state focused shard resource review
+
+The `bun-host-state` review uses the seven tests and three Source files
+declared by [the contour registry](tooling/mutation-partitions.ts).
+Only Linux `linux-proc-fd` with the captured caller identity is eligible.
+Every selected test must match its captured SHA-256 pin. The Host test
+owns the configured caller namespace. The stopped-Source test owns
+the permitted package `.tmp` namespace derived from the captured package
+identity and literal child path. The five additional files use uniquely
+owned repositories and databases beneath each child's `TMPDIR`. Shared
+package reads use the verified no-CAS closure. The resource review groups
+the complete selection into two assignments through the existing planner.
+
+Keep separate serial child outputs and `TMPDIR` and preserve the shared
+deadline, process custody, image verification, and merged-report validation.
+The canonical coverage, frozen CRAP and mutation lanes use the same registered
+selection. Shard eligibility applies to focused coverage under the bound
+platform and provider. The full qualification requires exact coverage,
+same-run frozen budgets and assertion-confirmed mutation evidence.
+
+The reviewed Host fault fixtures write authority records, SQLite sidecars and
+producer barriers inside their per-case roots. They read instructions from the
+captured caller and schema and template bytes from the package. The stopped
+Source fixture writes its initialization receipt and ledger in a distinct
+temporary repository. Its package clones use unique directories under
+`.tmp`. Clock changes and module mocks stay inside their owning Bun process.
+Source-only cases continue after a contained controller preparation failure.
+Cases that use the controller refuse to retry that preparation. The test that
+injects its own preparation failures restores the previous fixture state.
+
+The historical continuation case also presents a retained receipt whose
+completed wave contains the pending action ID. The fixture changes only its
+own receipt row and restores the payload and digest after checking refusal.
+The existing assignments, writable roots, and process boundaries still apply.
+
+#### Focused shard reports
 
 Focused shard outputs share the manifest's `diagnostics/runs/<run-id>`
 namespace. The validator owns their single checked merge using the producer's
@@ -2713,9 +2811,30 @@ snapshot; do not rerun tests or rescan Source to repair an import gap.
 
 Inspect file-level measurements and canonical AST function identities with
 `bun run quality:contours --file bin/install.ts --coverage-run <diagnostic.json>`.
-The file view reads the explicit diagnostic and its bound operation outcome. It
-reports the Source, diagnostic and manifest digests together with the recorded
-operation status and leaves the published contour snapshot untouched.
+The read-only view reports the Source, diagnostic and manifest digests and the
+recorded operation status. Supply `--report` to include compatible frozen CRAP
+and mutation evidence. The contour's existing coverage and input-closure rules
+determine which evidence applies.
+
+Focused coverage records test outcomes in the operation receipt. The file view
+shows the selected test file SHA-256, the AST call's line, column and UTF-16
+offsets, and the terminal JUnit status for each registered case. A
+parameterized declaration can have several results. An unrecognized
+registration retains its observed status with `site: null`. The function
+counters describe the whole selected run.
+
+The focused runner labels recognized registrations before execution and
+removes the run label from displayed titles. The projection uses the retained
+receipt and matches its manifest and test digests against the diagnostic.
+A module-local `const` wrapper that passes its first title parameter unchanged
+to Bun binds cases to the wrapper call sites.
+Import a failed terminal operation with `--report <operation-outcome.json>`
+to read its `test_runs` when it has case results.
+When all direct producers are accounted for, the runner retains the exact JUnit
+results of completed shards even if another shard timed out. The test file list
+covers the retained JUnit reports. The operation keeps its observed failure or
+UNKNOWN status and resource disposition. A partial file list fails the exact
+test binding of a complete coverage diagnostic.
 
 Focused development launchers retain native JUnit and report actual executed and
 skipped case counts with their terminal result. A zero-match/skip-only selection

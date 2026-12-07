@@ -25,14 +25,8 @@ import {
 } from '../runtime-kernel.js';
 import { snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
 import { resolveTaskSourceFileRoot, type TaskSourceBinding } from './task-source-binding.js';
-import {
-  validateConfiguredFrontierReceiptStructure,
-  type ConfiguredFrontierReceipt,
-} from './delivered-work-continuation-repair.js';
-import {
-  readInitialSourceContinuationLineageView,
-  validateInitialSourceContinuationLineage,
-} from './admitted-development-packet.js';
+import { validateConfiguredFrontierReceiptStructure } from './delivered-work-continuation-repair.js';
+import { validateInitialSourceContinuationLineage } from './admitted-development-packet.js';
 import { validateCompletedSourceReportRecoveryCurrentWorkJoin } from './completed-source-report-recovery.js';
 
 function requireExecution(condition: unknown, message: string): asserts condition {
@@ -103,9 +97,10 @@ export function assertAdmittedRuntimeCodeCurrent(
   const config = loadRuntimeConfig(repositoryRoot);
   const packageAccess = runtimePackageAccess();
   const currentPaths = runtimePackageCodePaths(config.runtime.bundle, packageAccess);
-  const initialView = journal ? readInitialSourceContinuationLineageView(store, identity, journal.attempt) : null;
+  const continuations = journal ? store.readRuntimeContinuationViews(identity, journal.attempt) : null;
+  const initialView = continuations?.initial;
   const initialReceipt = initialView?.receipt ?? null;
-  const configuredContinuation = journal ? store.readConfiguredFrontierRecoveryView(identity, journal.attempt) : null;
+  const configuredContinuation = continuations?.configured;
   requireExecution(
     !(initialReceipt && configuredContinuation),
     'multiple Host runtime continuation records are ambiguous',
@@ -141,16 +136,16 @@ export function assertAdmittedRuntimeCodeCurrent(
       adoptedCode?.currentRuntimeCodePaths ?? completedRecovery?.record.request.currentRuntimeCodePaths ?? currentPaths;
     initialEndpoint = { digest: expectedCurrentCode, paths: expectedCurrentPaths };
   } else if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(currentPaths)) {
-    const receipt = journal && store.readDeliveredWorkContinuationReceipt(identity, journal.attempt);
+    const receipt = configuredContinuation?.original;
     requireExecution(
-      receipt?.request.action.kind === 'configured_frontier' &&
+      receipt &&
         receipt.request.sourceTransition.status === 'closed_config_rebind_proven' &&
         receipt.historical_capture === null &&
         receipt.frontier_snapshot !== undefined,
       'admitted runtime inventory differs; qualified runtime repair/rebind is required',
     );
-    validateConfiguredFrontierReceiptStructure({ receipt: receipt as ConfiguredFrontierReceipt });
-    const recovery = store.readFailedPrewriterRecoveryReceipt(identity, journal!.attempt);
+    validateConfiguredFrontierReceiptStructure({ receipt });
+    const recovery = configuredContinuation?.recovery ?? null;
     const request = receipt.request,
       transition = recovery?.request.sourceTransition.transition ?? request.sourceTransition.transition,
       intakeRef = work.artifacts.find(
@@ -181,7 +176,7 @@ export function assertAdmittedRuntimeCodeCurrent(
             host.runtimeCodeContinuations,
             recovery?.work_version.revision ?? receipt.work_version.revision,
             recovery,
-            receipt as ConfiguredFrontierReceipt,
+            receipt,
           ).binding.runtime_code_digest &&
         request.targetConfigDigest === runtimeConfigDigest(config) &&
         request.targetConfigDigest === work.binding.config_digest &&
@@ -347,9 +342,9 @@ async function openSessionExecution(
         requireExecution(requestedId === workId, 'local session requested foreign work');
         return workItem;
       },
-      resolveWorkExecutionContext: (request) => {
+      resolveWorkExecutionContext: (request, current) => {
         requireExecution(request.workItem.id === workId, 'local session requested foreign work');
-        const current = store.readHostStateSnapshot(identity);
+        requireExecution(current, 'local session execution has no live admitted Host snapshot');
         const leased = current.work?.lease;
         const ticket = current.ledger?.tickets.find((item) => item.ticket_id === leased?.ticket_id);
         requireExecution(

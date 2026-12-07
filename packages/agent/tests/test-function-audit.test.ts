@@ -291,32 +291,36 @@ describe('function test audit', () => {
     expect(report.diagnostics.some((issue) => issue.code === 'resolution-input')).toBe(true);
     expect(buildQueue(report).every((job) => job.kind === 'blocked')).toBe(true);
   });
-  test('JSON default imports bind data without Babel parses, function rows or named exports', () => {
-    const sources = { 'src/subject.ts': 'export function target() {}' };
-    const tests = {
-      'data.test.ts': `import { test, expect } from 'bun:test'; import data from '../schemas/data.json' with { type: 'json' }; test('data', () => expect(data.value).toBe(1));`,
-    };
-    const report = runSourcesFixture(sources, tests, undefined, { 'schemas/data.json': '{"value":1}' });
-    expect(report.status).toBe('reported');
-    expect(report.functions).toHaveLength(1);
-    expect(report.functions[0]?.cases).toEqual([]);
-    expect(report.analysis).toMatchObject({ resolutionAstParses: 0, resolutionHashes: 1 });
-    const changed = runSourcesFixture(sources, tests, undefined, { 'schemas/data.json': '{"value":2}' });
-    expect(changed.inputHashes.config).not.toBe(report.inputHashes.config);
-    const invalid = runSourcesFixture(sources, tests, undefined, { 'schemas/data.json': '{' });
-    expect(invalid.status).toBe('unknown');
-    expect(invalid.diagnostics.some((issue) => issue.code === 'resolution-json-invalid')).toBe(true);
-    const named = runSourcesFixture(
-      sources,
-      {
-        'named.test.ts': `import { test } from 'bun:test'; import { value } from '../schemas/data.json'; test('named', () => value());`,
-      },
-      undefined,
-      { 'schemas/data.json': '{"value":1}' },
-    );
-    expect(named.status).toBe('unknown');
-    expect(named.functions[0]?.cases).toEqual([]);
-  });
+  test.each(['schemas', 'templates'])(
+    'JSON default imports from %s bind data without Babel parses or function rows',
+    (directory) => {
+      const jsonFile = directory + '/data.json';
+      const sources = { 'src/subject.ts': 'export function target() {}' };
+      const tests = {
+        'data.test.ts': `import { test, expect } from 'bun:test'; import data from '../${jsonFile}' with { type: 'json' }; test('data', () => expect(data.value).toBe(1));`,
+      };
+      const report = runSourcesFixture(sources, tests, undefined, { [jsonFile]: '{"value":1}' });
+      expect(report.status).toBe('reported');
+      expect(report.functions).toHaveLength(1);
+      expect(report.functions[0]?.cases).toEqual([]);
+      expect(report.analysis).toMatchObject({ resolutionAstParses: 0, resolutionHashes: 1 });
+      const changed = runSourcesFixture(sources, tests, undefined, { [jsonFile]: '{"value":2}' });
+      expect(changed.inputHashes.config).not.toBe(report.inputHashes.config);
+      const invalid = runSourcesFixture(sources, tests, undefined, { [jsonFile]: '{' });
+      expect(invalid.status).toBe('unknown');
+      expect(invalid.diagnostics.some((issue) => issue.code === 'resolution-json-invalid')).toBe(true);
+      const named = runSourcesFixture(
+        sources,
+        {
+          'named.test.ts': `import { test } from 'bun:test'; import { value } from '../${jsonFile}'; test('named', () => value());`,
+        },
+        undefined,
+        { [jsonFile]: '{"value":1}' },
+      );
+      expect(named.status).toBe('unknown');
+      expect(named.functions[0]?.cases).toEqual([]);
+    },
+  );
 
   test('invalid UTF-8 JSON bytes cannot be normalized into a trusted resolution input', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-json-bytes-'));
@@ -1783,6 +1787,83 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       expect(report.functions.map((row) => row.file)).toEqual(['src/first.ts']);
       expect(report.inputHashes.resolution['package.json']).toBe(createHash('sha256').update(initial).digest('hex'));
       expect(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))).toEqual(JSON.parse(changed));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('file CLI resolves declared Source exports without inventorying unrelated functions or reading their implementation imports', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-source-cli-'));
+    try {
+      for (const directory of ['src', 'bin', 'tests']) mkdirSync(path.join(root, directory));
+      const subject = 'src/subject.ts';
+      const bridge = 'src/bridge.ts';
+      const other = 'src/other.ts';
+      const testFile = 'tests/links.test.ts';
+      const resolutionInputs = Object.entries({
+        'package.json': JSON.stringify({ name: 'audit-fixture', files: ['src/**'], bin: {} }),
+        [bridge]:
+          "import { implementation } from './implementation.js'; import { target } from './subject.js'; export { target as exposed };",
+        [other]: 'export function target() { return 2; }',
+      });
+      for (const [file, content] of resolutionInputs) writeFileSync(path.join(root, file), content);
+      writeFileSync(path.join(root, subject), 'export function target() { return 1; }');
+      writeFileSync(path.join(root, 'src/implementation.ts'), 'export const implementation = 0;');
+      writeFileSync(
+        path.join(root, testFile),
+        "import { test, expect } from 'bun:test'; import { exposed } from '../src/bridge.js'; import { target } from '../src/other.js'; test('selected alias', () => expect(exposed()).toBe(1)); test('other target', () => expect(target()).toBe(2));",
+      );
+      const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
+      const invoke = (exitCode: number): unknown => {
+        const result = spawnSync(process.execPath, [script, '--source=' + subject, '--format=json'], {
+          cwd: root,
+          encoding: 'utf8',
+        });
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(exitCode);
+        const report: unknown = JSON.parse(result.stdout);
+        return report;
+      };
+      expect(invoke(0)).toMatchObject({
+        status: 'reported',
+        functions: [{ file: subject, cases: [{ file: testFile, name: 'selected alias' }] }],
+        analysis: { sourceAstParses: 1, sourceInventoryCalls: 1, resolutionAstParses: 2, resolutionHashes: 3 },
+        inputHashes: {
+          resolution: Object.fromEntries(
+            resolutionInputs.map(([file, content]) => [file, createHash('sha256').update(content).digest('hex')]),
+          ),
+        },
+      });
+
+      const unresolvedExport = [{ code: 'source-export-unresolved', file: testFile }];
+      writeFileSync(path.join(root, bridge), "export * from './subject.js'; export * from './other.js';");
+      writeFileSync(
+        path.join(root, testFile),
+        "import { test, expect } from 'bun:test'; import { target } from '../src/bridge.js'; test('ambiguous', () => expect(target()).toBe(1));",
+      );
+      expect(invoke(2)).toMatchObject({
+        status: 'unknown',
+        functions: [{ file: subject, cases: [] }],
+        diagnostics: unresolvedExport,
+      });
+
+      writeFileSync(path.join(root, subject), 'export class Target { constructor() {} }');
+      writeFileSync(path.join(root, other), 'export function Target() {}');
+      writeFileSync(
+        path.join(root, testFile),
+        "import { test, expect } from 'bun:test'; import { Target } from '../src/bridge.js'; test('constructor', () => expect(new Target()).toBeTruthy());",
+      );
+      expect(invoke(2)).toMatchObject({
+        status: 'unknown',
+        functions: [{ name: 'method:constructor', cases: [] }],
+        diagnostics: unresolvedExport,
+      });
+
+      writeFileSync(path.join(root, bridge), "export { Target } from './subject.js'; export * from './other.js';");
+      expect(invoke(0)).toMatchObject({
+        status: 'reported',
+        functions: [{ name: 'method:constructor', cases: [{ file: testFile, name: 'constructor' }] }],
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -7,6 +7,7 @@ export type MutationPartition = {
   report?: string;
   requireMutants?: boolean;
   requiredReportedSource?: string;
+  archivedSelection?: { reportContour: string; registrySha256: readonly string[] };
 };
 
 /** Resolve the full declared Source set for both explicit and report-bound partitions. */
@@ -18,6 +19,50 @@ export const installerContour = {
   name: 'bun-cli-installer',
   source: 'bin/install.ts',
   test: 'tests/install-toolchain.test.ts',
+} as const;
+
+const maintainedFuzzFiles = {
+  'main-public-ingress': 'tests/fuzz-public-ingress.test.ts',
+  'main-config': 'tests/fuzz-config.test.ts',
+  'main-envelopes': 'tests/fuzz-envelopes.test.ts',
+  'main-cedar': 'tests/fuzz-authorization.test.ts',
+  [installerContour.name]: 'tests/fuzz-install-toolchain.test.ts',
+} as const;
+
+export function maintainedFuzzSelections() {
+  const partitions = new Map(mutationPartitions().map((partition) => [partition.name, partition]));
+  return Object.entries(maintainedFuzzFiles).map(([contour, test]) => {
+    const partition = partitions.get(contour);
+    if (!partition) throw new Error('Missing maintained fuzz contour: ' + contour);
+    return {
+      mode: 'focused-diagnostic' as const,
+      contour,
+      sources: mutationPartitionSources(partition),
+      tests: [test],
+    };
+  });
+}
+
+export const hostStateContour = {
+  name: 'bun-host-state',
+  sources: ['src/host-state.ts', 'src/trusted-host.ts', 'src/contracts/work-state-schema.ts'],
+  tests: [
+    'tests/automatic-work-absorption.test.ts',
+    'tests/bun/host-state.test.ts',
+    'tests/bun/task-source-writer-report.test.ts',
+    'tests/bun/terminal-assurance-atomic.test.ts',
+    'tests/bun/terminal-assurance-authorized.test.ts',
+    'tests/bun/terminal-assurance-evidence.test.ts',
+    'tests/stopped-source-capture.test.ts',
+  ],
+} as const;
+
+// Registry bytes attested by the retained reports, indexed by their Git references.
+const archivedRegistry = {
+  '450bae06': '9cbc56cb292c039e0b1ef990eda13e908dc23d2d4905c531d439d5f6f56cb1dc',
+  '6feac496': 'd91ee46a01e01296eb52fe1a2a8d9cd3b1c229eec79b7e38513e3f3d31c0c06a',
+  b7387582: '1208186ac2f4db19f91811e675ebf54223aed63bb4a0bdcebe889ada1a52ba2b',
+  e8134861: '42bb85abe709227851f696d65722dbcd6b077db7aa36d752fdde67eec697782b',
 } as const;
 
 /** Single partition owner; reading it performs no inventory, hashing or execution. */
@@ -63,7 +108,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       tests: [
         'tests/runtime-package-layout.test.ts',
         'tests/project-context-boundary.test.ts',
-        'tests/fuzz-config.test.ts',
+        maintainedFuzzFiles['main-config'],
         'tests/runtime-config-repair-boundary.test.ts',
         'tests/runtime-config-yaml.test.ts',
       ],
@@ -78,19 +123,19 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       sources: ['src/contracts/public-ingress.ts'],
       tests: [
         'tests/public-ingress-boundary.test.ts',
-        'tests/fuzz-public-ingress.test.ts',
+        maintainedFuzzFiles['main-public-ingress'],
         'tests/public-ingress-error-fallback.test.ts',
       ],
     },
     {
       name: 'main-envelopes',
       sources: ['src/contracts/envelopes.ts'],
-      tests: ['tests/envelopes-boundary.test.ts', 'tests/fuzz-envelopes.test.ts', 'tests/zombies.test.ts'],
+      tests: ['tests/envelopes-boundary.test.ts', maintainedFuzzFiles['main-envelopes'], 'tests/zombies.test.ts'],
     },
     {
       name: 'main-cedar',
       sources: ['src/authorization/cedar-boundary.ts'],
-      tests: ['tests/cedar-validation.test.ts', 'tests/envelopes-boundary.test.ts', 'tests/fuzz-authorization.test.ts'],
+      tests: ['tests/cedar-validation.test.ts', 'tests/envelopes-boundary.test.ts', maintainedFuzzFiles['main-cedar']],
     },
     {
       name: 'main-governance-validation',
@@ -148,10 +193,10 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-bun-task-source-resource-transition.json',
     },
     {
-      name: 'bun-host-state',
+      name: hostStateContour.name,
       environment: 'bun',
-      sources: ['src/host-state.ts', 'src/trusted-host.ts', 'src/contracts/work-state-schema.ts'],
-      tests: ['tests/bun/host-state.test.ts', 'tests/stopped-source-capture.test.ts'],
+      sources: [...hostStateContour.sources],
+      tests: [...hostStateContour.tests],
       report: 'mutation-bun-host-state.json',
     },
     {
@@ -693,6 +738,62 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
   ];
   if (options.includeRetired)
     partitions.push(
+      {
+        name: 'bun-final-assurance-retired',
+        environment: 'retired',
+        sources: ['src/orchestration/final-assurance.ts'],
+        tests: ['tests/final-assurance.test.ts', 'tests/final-assurance-public.test.ts'],
+        archivedSelection: {
+          reportContour: 'bun-final-assurance',
+          registrySha256: [archivedRegistry['450bae06'], archivedRegistry['6feac496'], archivedRegistry.b7387582],
+        },
+      },
+      {
+        name: 'bun-cli-init-retired',
+        environment: 'retired',
+        sources: ['bin/init-core.ts', 'bin/init.ts'],
+        tests: ['tests/initialization.test.ts', 'tests/init-entrypoint-v8.test.ts'],
+        archivedSelection: { reportContour: 'bun-cli-init', registrySha256: Object.values(archivedRegistry) },
+      },
+      {
+        name: 'bun-cli-run-retired',
+        environment: 'retired',
+        sources: ['bin/run.ts'],
+        tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+        archivedSelection: { reportContour: 'bun-cli-run', registrySha256: Object.values(archivedRegistry) },
+      },
+      {
+        name: 'bun-cli-routing-contracts-retired',
+        environment: 'retired',
+        sources: [
+          'bin/cli-command-contracts.ts',
+          'bin/cli-metadata.ts',
+          'bin/cli-error-properties.ts',
+          'bin/project-mapping-contract.ts',
+          'bin/project-upgrade-repair.ts',
+          'bin/reconcile-cli-contracts.ts',
+          'bin/run-cli-options.ts',
+          'bin/workspace-database-cli.ts',
+        ],
+        tests: [
+          'tests/project-mapping-contract.test.ts',
+          'tests/cli-error-properties.test.ts',
+          'tests/scope-help-parity.test.ts',
+          'tests/project-upgrade-cli-options.test.ts',
+          'tests/run-cli-main.test.ts',
+          'tests/run-entrypoint.test.ts',
+          'tests/project-context-boundary.test.ts',
+          'tests/initialization.test.ts',
+        ],
+        archivedSelection: { reportContour: 'bun-cli-routing-contracts', registrySha256: [archivedRegistry.e8134861] },
+      },
+      {
+        name: 'bun-project-upgrade-storage-admission',
+        environment: 'retired',
+        sources: ['src/config/project-upgrade-existing-storage-admission.ts'],
+        tests: ['tests/bun/project-upgrade-existing-storage-admission.test.ts'],
+        report: 'mutation-bun-project-upgrade-storage-admission.json',
+      },
       {
         name: 'bun-cli-release-and-installation',
         environment: 'retired',

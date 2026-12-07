@@ -13,6 +13,7 @@ import acceptanceSchema from '../schemas/acceptance-manifest.v1.schema.json' wit
 import workStateSchema from '../schemas/work-state.v1.schema.json' with { type: 'json' };
 import runtimeConfigSchema from '../schemas/agent-runtime-config.v1.schema.json' with { type: 'json' };
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -84,13 +85,14 @@ import {
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import { readAdmittedSessionExecutionContext } from '../src/orchestration/admitted-session-execution.ts';
+import { buildAdmittedDevelopmentPacket } from '../src/orchestration/admitted-development-packet.ts';
 import { runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { run } from '../bin/run.ts';
 import {
   reportFailedFinalValidatorWave,
   writeFailedFinalPreparationInputs,
 } from './helpers/failed-final-correction-fixture.ts';
-import { prepareLifecycleForCorrection } from '../src/orchestration/final-assurance.ts';
+import { prepareFinalAssurance, prepareLifecycleForCorrection } from '../src/orchestration/final-assurance.ts';
 import { inspectLocalSession } from '../src/orchestration/inspect-local-session.ts';
 import { expectCorrectiveAuthorizationMetadata, observeMetadataReads } from './helpers/ledger-cache-observer.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
@@ -3593,17 +3595,48 @@ test.each(['started', 'completed'] as const)('explicit correction-generation rep
   }
 });
 
+const followupValidationStage = 'validate_followup';
+
+function configureFollowupValidation(root: string): AgentRuntimeConfig {
+  const file = path.join(root, 'agent-runtime.config.v1.yaml');
+  const config = parseAgentRuntimeConfigYaml(readFileSync(file, 'utf8'));
+  const workflow = config.workflows.task_execution;
+  const validation = workflow?.stages.find(({ id }) => id === 'validate_focused');
+  if (!workflow || !validation) throw new Error('Fixture task workflow is missing focused validation.');
+  const followup: typeof validation = {
+    ...structuredClone(validation),
+    id: followupValidationStage,
+    mode: 'single',
+    assignments: [{ role: 'regression-validator', profile: 'reviewer-correctness' }],
+    required_after: [validation.id],
+  };
+  const stages = workflow.stages.flatMap((stage) => {
+    if (stage.id === validation.id) return [stage, followup];
+    if (stage.id === 'test_task') return [{ ...stage, required_after: [...stage.required_after, followup.id] }];
+    return [stage];
+  });
+  const edges = [...workflow.edges, [validation.id, followup.id], [followup.id, 'test_task']];
+  writeFileSync(
+    file,
+    stringifyYaml({ ...config, workflows: { ...config.workflows, task_execution: { ...workflow, stages, edges } } }),
+  );
+  return loadRuntimeConfig(root);
+}
+
 const correctiveCliCustody = createPublicCliFixtureCustody();
 // Success includes two complete workflows, cold CLI starts, and expiry/rebind controls.
 const correctiveCaseTimeoutMs = (scenario: string) => (scenario === 'success' ? 360_000 : 60_000);
 
-for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
+for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readonly', 'test-write'])
   test(
     'public same-work correction after real report resume sync ' + scenario,
     async () => {
       using fixtureCustody = correctiveCliCustody.enter();
       const deadline = performance.now() + correctiveCaseTimeoutMs(scenario);
-      const failureStage = ['runtime-rebind', 'success'].includes(scenario) ? 'validate' : scenario;
+      const writesTests = scenario === 'test-write';
+      const fixesProduct = scenario === 'test';
+      const scopedWriter = writesTests || fixesProduct;
+      const failureStage = fixesProduct ? 'test' : 'validate';
       const fixtureSetupStartedNs = process.hrtime.bigint();
       const f = fixture(true, true);
       const diagnosticReceiptPath = path.join(f.root, '.tmp', 'public-cli-' + scenario + '.ndjson');
@@ -3647,8 +3680,40 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
       const runRecoverySetup = scenario === 'success' ? runFixture : publicRun;
       try {
         try {
+          const config = scenario === 'success' ? configureFollowupValidation(f.root) : f.config;
+          const correctiveStageIds = [
+            ...(scenario === 'readonly' ? [] : ['develop_task']),
+            'validate_focused',
+            ...(scenario === 'success' ? [followupValidationStage] : []),
+            'test_task',
+          ];
+          const productRelative = 'parity.ts';
+          const testRelative = 'tests/parity.test.ts';
+          const sourceRelative = fixesProduct ? productRelative : writesTests ? testRelative : 'AGENT.sidecar.md';
+          const sourcePath = path.join(f.root, sourceRelative);
+          const productPath = path.join(f.root, productRelative);
+          const testPath = path.join(f.root, testRelative);
+          const productSource = 'export const isEven = (value: number) => value % 2 === 0;\n';
+          const imports = "import { expect, test } from 'bun:test';\nimport { isEven } from '../parity';\n";
+          const evenTest = "test('recognizes even numbers', () => expect(isEven(2)).toBe(true));\n";
+          const oddTest = "test('rejects odd numbers', () => expect(isEven(3)).toBe(false));\n";
+          const testSource = imports + evenTest + oddTest;
+          if (scopedWriter) {
+            mkdirSync(path.dirname(testPath));
+            writeFileSync(productPath, productSource);
+            writeFileSync(testPath, fixesProduct ? testSource : imports);
+          }
+          const runParityTests = () =>
+            spawnSync(process.execPath, ['test', '--no-env-file', testRelative], {
+              cwd: f.root,
+              encoding: 'utf8',
+              timeout: 5_000,
+            });
+          const allowedPaths = scopedWriter ? [productRelative, testRelative] : [sourceRelative];
+          const implementationPaths = fixesProduct ? [productRelative] : allowedPaths;
           const id = 'corrective-public',
-            input = f.prepare(id, 'user:current-correction');
+            input = f.prepare(id, 'user:current-correction', 'session', implementationPaths, allowedPaths);
+          input.config = config;
           const context = input.context;
           if (!context) throw new Error('corrective public fixture has no session execution context');
           input.selection = { ...input.selection, kind: 'task', intent: 'task_execution' };
@@ -3668,10 +3733,10 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               work_id: id,
               attempt: 1,
               scope_digest: input.context.scope_digest,
-              config_digest: runtimeConfigDigest(f.config),
+              config_digest: runtimeConfigDigest(config),
               workflow_id: 'task_execution',
               stage_ids: ['develop_task'],
-              implementation_paths: ['AGENT.sidecar.md'],
+              implementation_paths: implementationPaths,
               native_session_handle: 'session',
             }),
           );
@@ -3704,13 +3769,13 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             JSON.stringify({
               schema: 'RuntimeInitialization/v1',
               version: 1,
-              repository_id: f.config.repository.repository_id,
+              repository_id: config.repository.repository_id,
               project_ids: ['sample'],
-              integrations_digest: canonicalJsonDigest(f.config.integrations),
+              integrations_digest: canonicalJsonDigest(config.integrations),
               workspace_id: f.store.workspaceId,
               workspace_binding_status: 'pending',
-              bundle: f.config.runtime.bundle,
-              config_digest: runtimeConfigDigest(f.config),
+              bundle: config.runtime.bundle,
+              config_digest: runtimeConfigDigest(config),
               schema_sha256: createHash('sha256')
                 .update(readFileSync(path.join(bundle, 'schemas/runtime-initialization.v1.schema.json')))
                 .digest('hex'),
@@ -3720,7 +3785,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           );
           acquireLocalSourceWriterLease({
             repositoryRoot: f.root,
-            config: f.config,
+            config,
             store: f.store,
             identity,
             nativeSessionHandle: 'session',
@@ -3733,11 +3798,11 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             '--project-root',
             f.root,
             '--repository',
-            f.config.repository.repository_id,
+            config.repository.repository_id,
             '--project',
             'sample',
             '--work-path',
-            'AGENT.sidecar.md',
+            sourceRelative,
             '--work-id',
             id,
             '--attempt',
@@ -3768,12 +3833,12 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             undefined,
             f.root,
           );
-          const ledger = new MastraSessionLedger(f.database, f.store.workspaceId, f.config, f.root, fixtureHost);
+          const ledger = new MastraSessionLedger(f.database, f.store.workspaceId, config, f.root, fixtureHost);
           const bridge = await MastraSessionBridge.open({
             ledger,
             projectIds: [input.selection.project],
             repositoryRoot: f.root,
-            config: f.config,
+            config,
             selection: input.selection,
             context: input.context,
             workflowId: 'task_execution',
@@ -3849,13 +3914,15 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           expect(reservation.approvalAction).toBe('source.write');
           const claimed = reservation.receipt;
           expect(issuedAction.host_attempt_id).toBe(claimed.attempt.attempt_id);
-          const sourcePath = path.join(f.root, 'AGENT.sidecar.md');
-          const changedPaths = scenario === 'success' ? ['AGENT.sidecar.md'] : [];
-          if (changedPaths.length)
-            writeFileSync(
-              sourcePath,
-              Buffer.concat([readFileSync(sourcePath), Buffer.from('\nFixture Source edit.\n')]),
-            );
+          const changedPaths = writesTests
+            ? [productRelative, testRelative]
+            : scopedWriter || ['success', 'readonly'].includes(scenario)
+              ? [sourceRelative]
+              : [];
+          const defectiveProduct = productSource.replace('=== 0', writesTests ? '>= 0' : '=== 1');
+          if (scopedWriter) writeFileSync(productPath, defectiveProduct);
+          if (writesTests) appendFileSync(testPath, evenTest);
+          else if (!fixesProduct && changedPaths.length) appendFileSync(sourcePath, '\nFixture Source edit.\n');
           const writer = {
             ...observed(writerItem, 'Actual isolated fixture writer terminal'),
             host_attempt_id: claimed.attempt.attempt_id,
@@ -3880,8 +3947,9 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             summary: string,
             status: Parameters<MastraSessionLedger['report']>[3]['status'],
             execute: (args: string[]) => unknown = publicRun,
+            evidenceRef = 'local://fixture/terminal',
           ) => {
-            const observation = observed(item, summary, status),
+            const observation = { ...observed(item, summary, status), evidence_refs: [evidenceRef] },
               file = path.join(
                 f.root,
                 '.agent/work/' +
@@ -3929,17 +3997,24 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               );
               journal = sync();
             }
-          if (failureStage === 'test') {
+          if (fixesProduct) {
             journal = requireSessionJournal(ledger.issueWave(id, 1, journal.version));
+            const failedTests = runParityTests();
+            expect(failedTests.error).toBeUndefined();
+            expect(failedTests.status).toBe(1);
+            expect(failedTests.stderr).toContain('2 fail');
+            const evidenceRef = '.tmp/original-fixture-tests.stderr';
+            writeFileSync(path.join(f.root, evidenceRef), failedTests.stderr);
             await report(
               requireArrayItem(journal.state.items, 0, 'failed tester request'),
               JSON.stringify({
                 schema: 'VidaTesterVerdict/v1',
                 status: 'fail',
-                evidence_refs: ['local://fixture/terminal'],
+                evidence_refs: [evidenceRef],
               }),
               'reported_failed',
               runFixture,
+              evidenceRef,
             );
             journal = sync();
           }
@@ -4013,16 +4088,241 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               schema: 'CorrectiveExecutionPlan/v1',
               work_id: id,
               attempt: 1,
-              stage_ids: ['develop_task', 'validate_focused', 'test_task'],
+              stage_ids: correctiveStageIds,
+              ...(scopedWriter ? { implementation_paths: [sourceRelative] } : {}),
               user_instruction_ref: 'fixture:actual-correction-owner',
               preparation_path: preparationPath,
             }),
           );
 
+          if (scenario === 'readonly') {
+            const sourceBytes = readFileSync(sourcePath);
+            const baseWork = requireHostWork(fixtureHost.readHostStateSnapshot(identity));
+            const acceptedWriter = baseWork.execution.assignment_attempts;
+            expect(acceptedWriter).toHaveLength(1);
+            const fingerprint = original.source_scope!.digest;
+            const correct = (file: string, version: StateVersion) =>
+              runFixture([
+                ...args,
+                '--correct',
+                file,
+                '--expected-revision',
+                String(version.revision),
+                '--expected-digest',
+                version.digest,
+              ]);
+            const issue = async (stage: string, count: number) => {
+              journal = sync();
+              const issued = await runFixture([
+                ...args,
+                '--issue-wave',
+                'true',
+                '--expected-revision',
+                String(journal.version.revision),
+                '--expected-digest',
+                journal.version.digest,
+              ]);
+              const actions = requireUnknownRecordArray(issued.issued_actions, 'readonly issued actions');
+              expect(actions).toHaveLength(count);
+              for (const action of actions) {
+                expect(requireRecordField(action, 'request').stage_id).toBe(stage);
+                expect(action.implementation_result).toMatchObject({
+                  implementation_fingerprint: fingerprint,
+                  changed_paths: ['AGENT.sidecar.md'],
+                });
+              }
+              journal = sync();
+              expect(journal.state.items.every(({ host_reservation }) => !host_reservation)).toBe(true);
+              return issued;
+            };
+            const first = await correct(planPath, originalVersion);
+            const firstExecution = requireCorrectiveExecution(first.corrective_execution);
+            expect(firstExecution.correction_generation).toBe(1);
+            expect(firstExecution.stage_ids).toEqual(['validate_focused', 'test_task']);
+            expect(await correct(planPath, originalVersion)).toEqual(first);
+            await runFixture(args);
+            const beforeDrift = sync();
+            const hostBeforeDrift = fixtureHost.readHostStateSnapshot(identity);
+            try {
+              writeFileSync(sourcePath, Buffer.concat([sourceBytes, Buffer.from('unexpected drift')]));
+              await expectRejection(
+                runFixture([
+                  ...args,
+                  '--issue-wave',
+                  'true',
+                  '--expected-revision',
+                  String(beforeDrift.version.revision),
+                  '--expected-digest',
+                  beforeDrift.version.digest,
+                ]),
+                /source|scope/i,
+              );
+              expect(sync()).toEqual(beforeDrift);
+              expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(hostBeforeDrift);
+            } finally {
+              writeFileSync(sourcePath, sourceBytes);
+            }
+            await issue('validate_focused', 2);
+            const pass = JSON.stringify({
+              schema: 'VidaValidatorVerdict/v1',
+              verdict: 'pass',
+              findings: [],
+              evidence_refs: ['local://fixture/terminal'],
+            });
+            for (const item of journal.state.items) {
+              await report(item, pass, 'reported_complete', runFixture);
+              journal = sync();
+            }
+            const failedTestIssue = await issue('test_task', 1);
+            expect(
+              requireUnknownRecordArray(failedTestIssue.validation_receipt_statuses, 'current validation receipts'),
+            ).toHaveLength(2);
+            const testerVerdict = (status: 'pass' | 'fail') =>
+              JSON.stringify({
+                schema: 'VidaTesterVerdict/v1',
+                status,
+                evidence_refs: ['local://fixture/terminal'],
+              });
+            await report(
+              requireArrayItem(journal.state.items, 0, 'first readonly tester'),
+              testerVerdict('fail'),
+              'reported_failed',
+              runFixture,
+            );
+            journal = sync();
+            const failedTester = journal;
+            const secondPlan = path.join(f.root, '.agent/work/' + id + '/correction-tester-only.json');
+            writeFileSync(
+              secondPlan,
+              JSON.stringify({
+                schema: 'CorrectiveExecutionPlan/v1',
+                work_id: id,
+                attempt: 1,
+                stage_ids: ['test_task'],
+                user_instruction_ref: 'fixture:retry-readonly-tester',
+                preparation_path: preparationPath,
+              }),
+            );
+            const second = await correct(secondPlan, failedTester.version);
+            const secondExecution = requireCorrectiveExecution(second.corrective_execution);
+            expect(secondExecution.correction_generation).toBe(2);
+            expect(secondExecution.stage_ids).toEqual(['test_task']);
+            await runFixture(args);
+            const beforeArchiveDrift = sync();
+            const hostBeforeArchiveDrift = fixtureHost.readHostStateSnapshot(identity);
+            const archivePath = path.join(f.root, '.agent/work/' + id + '/correction-2-recovery.json');
+            const archiveBytes = readFileSync(archivePath);
+            try {
+              writeFileSync(archivePath, Buffer.concat([archiveBytes, Buffer.from('\n')]));
+              await expectRejection(issue('test_task', 1), /corrective recovery bytes differ/);
+              expect(sync()).toEqual(beforeArchiveDrift);
+              expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(hostBeforeArchiveDrift);
+            } finally {
+              writeFileSync(archivePath, archiveBytes);
+            }
+            const issuedTester = await issue('test_task', 1);
+            const retained = requireUnknownRecordArray(
+              issuedTester.validation_receipt_statuses,
+              'retained validation receipts',
+            );
+            expect(
+              retained.map(({ validator_role, verdict, implementation_fingerprint }) => [
+                validator_role,
+                verdict,
+                implementation_fingerprint,
+              ]),
+            ).toEqual([
+              ['correctness-validator', 'pass', fingerprint],
+              ['requirements-validator', 'pass', fingerprint],
+            ]);
+            expect(readFileSync(sourcePath)).toEqual(sourceBytes);
+            const hostBeforeExpiry = fixtureHost.readHostStateSnapshot(identity);
+            assertCompleteHostSnapshot(hostBeforeExpiry);
+            const lease = hostBeforeExpiry.work.lease;
+            const ticket = hostBeforeExpiry.ledger.tickets.find(({ ticket_id }) => ticket_id === lease?.ticket_id);
+            if (!lease || !ticket?.expires_at) throw new Error('Readonly tester has no execution lease');
+            const recover = () =>
+              runFixture([
+                ...args,
+                '--recover-expired-lease',
+                'true',
+                '--rebind-current-bundle',
+                'true',
+                '--native-session-handle',
+                input.nativeSessionHandle,
+                '--lease-generation',
+                String(lease.generation),
+                '--expected-revision',
+                String(journal.version.revision),
+                '--expected-digest',
+                journal.version.digest,
+              ]);
+            setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
+            try {
+              await expectRejection(recover(), 'expired read-only correction requires a complete passing focused wave');
+              expect(sync()).toEqual(journal);
+              expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(hostBeforeExpiry);
+              await report(
+                requireArrayItem(journal.state.items, 0, 'second readonly tester'),
+                testerVerdict('pass'),
+                'reported_complete',
+                runFixture,
+              );
+              journal = sync();
+              expect(journal.resume_status).toBe('ready_to_resume');
+              const accepted = journal;
+              await recover();
+              expect(sync().state).toEqual(accepted.state);
+              expect(sync().version).toEqual({
+                revision: accepted.version.revision + 1,
+                digest: accepted.version.digest,
+              });
+              await runFixture(args);
+            } finally {
+              setSystemTime();
+            }
+            expect(sync().state.step_id).toBeNull();
+            expect(requireHostWork(fixtureHost.readHostStateSnapshot(identity)).execution.assignment_attempts).toEqual(
+              acceptedWriter,
+            );
+            const witness = await createStagedRuntimeWitness({
+              repositoryRoot: f.root,
+              payloadManifestSha256: canonicalJsonDigest('readonly correction completion'),
+              workId: id,
+              attempt: 1,
+              lifecycleRisk: input.risk,
+              selection: input.selection,
+            });
+            expect(witness.mastra_status).toBe('success');
+            expect(witness.run_id).toBe(secondExecution.engine_run_id);
+            expect(witness.ledger_state).toEqual(sync().state);
+            const final = prepareFinalAssurance({
+              root: f.root,
+              config,
+              store: fixtureHost,
+              identity,
+              journal: sync(),
+              preparationPath,
+            });
+            expect(final.state.packet.implementation_fingerprint).toBe(fingerprint);
+            const reviewed = requireHostWork(fixtureHost.readHostStateSnapshot(identity));
+            expect(reviewed.execution.assignment_attempts).toEqual(acceptedWriter);
+            expect(
+              reviewed.lifecycle.references.filter(
+                ({ kind, disposition }) => kind === 'validation_receipt' && disposition === 'current',
+              ),
+            ).toHaveLength(2);
+            expect(
+              reviewed.lifecycle.references.filter(
+                ({ kind, disposition }) => kind === 'test_receipt' && disposition === 'current',
+              ),
+            ).toHaveLength(1);
+            return;
+          }
           if (scenario === 'runtime-rebind') {
             prepareLifecycleForCorrection({
               root: f.root,
-              config: f.config,
+              config,
               store: fixtureHost,
               identity,
               journal: requireSessionJournal(ledger.resume(id, 1)),
@@ -4134,7 +4434,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               f.root,
               verifier,
             );
-            const databasePath = path.join(f.root, f.config.control.work_root, 'session-handoff.v1.sqlite');
+            const databasePath = path.join(f.root, config.control.work_root, 'session-handoff.v1.sqlite');
             expect(requireHostWork(restarted.readHostStateSnapshot(identity)).execution.assignment_attempts).toEqual(
               oldAttempts,
             );
@@ -4226,7 +4526,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           // Prepare once, then observe the public Host authorization API in this same SQLite isolate.
           const beforeAuthorization = prepareLifecycleForCorrection({
               root: f.root,
-              config: f.config,
+              config,
               store: fixtureHost,
               identity,
               journal: requireSessionJournal(ledger.resume(id, 1)),
@@ -4236,27 +4536,56 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           assertCompleteHostSnapshot(beforeAuthorization);
           expect(beforeAuthorization.work.lifecycle.phase).toBe('VERIFY');
           expect(beforeAuthorization.work.lease).not.toBeNull();
-          const cacheObservation = observeMetadataReads(f.database, () =>
-            fixtureHost.authorizeCorrectiveExecution({
-              identity,
-              attempt: 1,
-              expectedWork: beforeAuthorization.workVersion,
-              expectedLedger: beforeAuthorization.ledgerVersion,
-              expectedJournal: currentJournal.version,
-              stageIds: ['develop_task', 'validate_focused', 'test_task'],
-              userInstructionRef: 'fixture:actual-correction-owner',
-              config: f.config,
-            }),
-          );
-          expect(cacheObservation.error).toBeUndefined();
-          expect(cacheObservation.result).toBeDefined();
-          expectCorrectiveAuthorizationMetadata(cacheObservation.reads);
+          const authorizeArgs = [
+            ...args,
+            '--correct',
+            planPath,
+            '--expected-revision',
+            String(originalVersion.revision),
+            '--expected-digest',
+            originalVersion.digest,
+          ];
+          if (writesTests) {
+            const approvedPlan = readFileSync(planPath);
+            const outsideScope = parseJsonRecord(approvedPlan.toString('utf8'));
+            outsideScope.implementation_paths = ['unadmitted.test.ts'];
+            writeFileSync(planPath, JSON.stringify(outsideScope));
+            try {
+              await expectRejection(
+                runFixture(authorizeArgs),
+                'corrective implementation paths exceed admitted Source scope',
+              );
+              expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(beforeAuthorization);
+              expect(sync()).toEqual(currentJournal);
+            } finally {
+              writeFileSync(planPath, approvedPlan);
+            }
+          }
+          const cachedExecution = scopedWriter
+            ? requireCorrectiveExecution((await publicRun(authorizeArgs)).corrective_execution)
+            : (() => {
+                const observed = observeMetadataReads(f.database, () =>
+                  fixtureHost.authorizeCorrectiveExecution({
+                    identity,
+                    attempt: 1,
+                    expectedWork: beforeAuthorization.workVersion,
+                    expectedLedger: beforeAuthorization.ledgerVersion,
+                    expectedJournal: currentJournal.version,
+                    stageIds: correctiveStageIds,
+                    userInstructionRef: 'fixture:actual-correction-owner',
+                    config,
+                  }),
+                );
+                expect(observed.error).toBeUndefined();
+                expectCorrectiveAuthorizationMetadata(observed.reads);
+                return requireCorrectiveExecution(observed.result);
+              })();
 
           if (scenario === 'validate') {
-            const inspectionExecution = requireCorrectiveExecution(cacheObservation.result),
+            const inspectionExecution = cachedExecution,
               inspectionInput = {
                 repositoryRoot: f.root,
-                config: f.config,
+                config,
                 projectIds: identity.project_ids,
                 integrationsDigest: identity.integrations_digest,
                 workId: id,
@@ -4376,17 +4705,8 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           // The CLI retry is a read-only retrieval: run.mjs calls retrieveCorrectiveAuthorization
           // first and returns that existing authorization before any preparation or write.
           markPhase('public_authorize_deny_resume');
-          const authorized = await publicRun([
-            ...args,
-            '--correct',
-            planPath,
-            '--expected-revision',
-            String(originalVersion.revision),
-            '--expected-digest',
-            originalVersion.digest,
-          ]);
-          const authorizedExecution = requireCorrectiveExecution(authorized.corrective_execution),
-            cachedExecution = requireCorrectiveExecution(cacheObservation.result);
+          const authorized = await publicRun(authorizeArgs);
+          const authorizedExecution = requireCorrectiveExecution(authorized.corrective_execution);
           expect(authorizedExecution).toEqual(cachedExecution);
           expect(requireHostWork(f.store.readHostStateSnapshot(identity)).lifecycle.assurance.correction_count).toBe(1);
           const originalPlan = readFileSync(planPath);
@@ -4406,6 +4726,20 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             'blocked',
           );
           writeFileSync(planPath, originalPlan);
+          if (writesTests) {
+            const current = fixtureHost.readHostStateSnapshot(identity);
+            const frontier = sync();
+            const changedScope = parseJsonRecord(originalPlan.toString('utf8'));
+            changedScope.implementation_paths = implementationPaths;
+            writeFileSync(planPath, JSON.stringify(changedScope));
+            try {
+              await expectRejection(runFixture(authorizeArgs), 'corrective authorization implementation paths differ');
+              expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(current);
+              expect(sync()).toEqual(frontier);
+            } finally {
+              writeFileSync(planPath, originalPlan);
+            }
+          }
           expect(authorized.status).toBe('correction_authorized');
           const baseRunId = authorizedExecution.base_run_id;
           if (baseRunId === null) throw new Error('corrective execution omitted its base run id');
@@ -4429,7 +4763,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             const current = requireSessionJournal(ledger.resume(id, 1));
             const currentRunId = current.state.run_id;
             if (!currentRunId) throw new Error('suspended correction Journal has no workflow run id');
-            const engine = new Database(path.join(f.root, f.config.control.work_root, 'mastra-workflows.v1.sqlite'));
+            const engine = new Database(path.join(f.root, config.control.work_root, 'mastra-workflows.v1.sqlite'));
             const originalSnapshot = engine
               .query<{ snapshot: string; parsed: string }, [string]>(
                 'SELECT snapshot,json(snapshot) AS parsed FROM mastra_workflow_snapshot WHERE run_id=?',
@@ -4456,7 +4790,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               expect(() =>
                 readSessionEngineSnapshot({
                   repositoryRoot: f.root,
-                  config: f.config,
+                  config,
                   selection: input.selection,
                   context,
                   workflowId: 'task_execution',
@@ -4490,8 +4824,44 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
           const issuedRequest = requireRecordField(correctiveAction, 'request');
           expect(correctiveActions).toHaveLength(1);
           expect(requireCorrectiveExecution(issuedRequest.corrective_execution)).toEqual(authorizedExecution);
-          const currentAttempts = requireHostWork(f.store.readHostStateSnapshot(identity)).execution
-            .assignment_attempts;
+          const assigned = f.store.readHostStateSnapshot(identity);
+          assertCompleteHostSnapshot(assigned);
+          const currentAttempts = assigned.work.execution.assignment_attempts;
+          if (scopedWriter) {
+            const writerTicket = requireTicket(assigned.ledger, requireWorkLease(assigned.work).ticket_id);
+            expect(writerTicket.active_resources).toEqual(['execution:' + id, 'file:' + sourceRelative]);
+            expect(writerTicket.exclusive_resources).toEqual(writerTicket.active_resources);
+            expect(assigned.work.binding.implementation_paths).toEqual(implementationPaths);
+            expect(assigned.work.lifecycle.scope.allowed_paths).toEqual(allowedPaths);
+            if (writesTests) {
+              const authorityPath = path.join(f.root, authorizedExecution.authorization.path);
+              const originalAuthority = readFileSync(authorityPath);
+              try {
+                appendFileSync(authorityPath, ' ');
+                expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(assigned);
+                expect(fixtureHost.readWorkspaceSnapshot().work[0]?.work).toEqual(assigned.work);
+                expect(() => fixtureHost.assertCorrectiveExecution(identity, 1, authorizedExecution)).toThrow(
+                  'corrective authority bytes differ',
+                );
+              } finally {
+                writeFileSync(authorityPath, originalAuthority);
+              }
+            }
+            const packet = buildAdmittedDevelopmentPacket({
+              repositoryRoot: f.root,
+              config,
+              host: assigned,
+              sourceStore: fixtureHost,
+              ledger: sync(),
+              workItem: workflowWorkItemSchema.parse(input.workItem),
+              selection: input.selection,
+              configuredContext: null,
+            });
+            expect(packet.in_scope).toEqual([sourceRelative]);
+            expect(packet.owned_paths).toEqual([sourceRelative]);
+            if (fixesProduct) writeFileSync(productPath, productSource);
+            else appendFileSync(sourcePath, oddTest);
+          }
           const boundHost = new HostStateStore(
             f.database,
             f.store.workspaceId,
@@ -4524,18 +4894,17 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             ),
             originalJournalRecord = requireRecordField(recoveryRecord, 'original_journal');
           expect(parseMastraSessionLedgerState(originalJournalRecord.state)).toEqual(original);
-          if (failureStage === 'validate') {
+          if (failureStage === 'validate' || fixesProduct) {
             journal = requireSessionJournal(ledger.resume(id, 1));
             const correctionWriter = journal.state.items[0];
             if (!correctionWriter) throw new Error('corrective writer Journal item is missing');
             const corrected = {
               ...observed(correctionWriter, 'Observed corrective writer terminal'),
               host_attempt_id: correctiveAction.host_attempt_id,
-              changed_paths: [],
+              changed_paths: scopedWriter ? [sourceRelative] : [],
             };
             const correctionReport = path.join(f.root, '.agent/work/' + id + '/correction-writer-report.json');
-            writeFileSync(correctionReport, JSON.stringify(corrected));
-            await runRecoverySetup([
+            const reportArgs = [
               ...args,
               '--report',
               correctionReport,
@@ -4543,7 +4912,29 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               String(journal.version.revision),
               '--expected-digest',
               journal.version.digest,
-            ]);
+            ];
+            if (writesTests) {
+              const beforeRejectedReport = fixtureHost.readHostStateSnapshot(identity);
+              try {
+                appendFileSync(productPath, '\n// Fixture drift outside the issued grant.\n');
+                writeFileSync(correctionReport, JSON.stringify(corrected));
+                await expectRejection(
+                  runFixture(reportArgs),
+                  'Observed native source changes differ from scoped files.',
+                );
+                writeFileSync(correctionReport, JSON.stringify({ ...corrected, changed_paths: implementationPaths }));
+                await expectRejection(
+                  runFixture(reportArgs),
+                  'Observed native source changes exceed the issued writer scope.',
+                );
+                expect(fixtureHost.readHostStateSnapshot(identity)).toEqual(beforeRejectedReport);
+                expect(sync()).toEqual(journal);
+              } finally {
+                writeFileSync(productPath, defectiveProduct);
+              }
+            }
+            writeFileSync(correctionReport, JSON.stringify(corrected));
+            await runRecoverySetup(reportArgs);
             journal = requireSessionJournal(ledger.resume(id, 1));
             expect(journal.state.items.map((item) => item.request.stage_id)).toEqual([
               'validate_focused',
@@ -4565,6 +4956,39 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               findings: [],
               evidence_refs: ['local://fixture/terminal'],
             });
+            if (scenario === 'success') {
+              const firstWave = journal.state.items;
+              const firstStep = journal.state.step_id;
+              for (const item of firstWave) {
+                await report(item, passingVerdict, 'reported_complete', runFixture);
+                journal = requireSessionJournal(ledger.resume(id, 1));
+              }
+              const completedWave = journal.state.completed.find(({ step_id }) => step_id === firstStep);
+              expect(
+                completedWave?.items.map(({ request, host_reservation, observation }) => ({
+                  action: request.action_id,
+                  reserved: host_reservation !== undefined,
+                  status: observation?.status,
+                })),
+              ).toEqual(
+                firstWave.map(({ request }) => ({
+                  action: request.action_id,
+                  reserved: false,
+                  status: 'reported_complete',
+                })),
+              );
+              expect(journal.state.items.map(({ request }) => request.stage_id)).toEqual([followupValidationStage]);
+              await runRecoverySetup([
+                ...args,
+                '--issue-wave',
+                'true',
+                '--expected-revision',
+                String(journal.version.revision),
+                '--expected-digest',
+                journal.version.digest,
+              ]);
+              journal = requireSessionJournal(ledger.resume(id, 1));
+            }
             const validationItems = [...journal.state.items];
             const hostBeforeExpiry = scenario === 'success' ? fixtureHost.readHostStateSnapshot(identity) : null;
             const activeTicket = hostBeforeExpiry?.ledger?.tickets.find(
@@ -4693,19 +5117,51 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
             ]);
             journal = requireSessionJournal(ledger.resume(id, 1));
             const testerItem = requireArrayItem(journal.state.items, 0, 'corrective tester Journal item');
-            await report(
-              testerItem,
-              JSON.stringify({
-                schema: 'VidaTesterVerdict/v1',
-                status: scenario === 'success' ? 'pass' : 'fail',
-                evidence_refs: ['local://fixture/terminal'],
-              }),
-              scenario === 'success' ? 'reported_complete' : 'reported_failed',
-              runFixture,
-            );
+            const testerPass = scenario === 'success' || fixesProduct;
+            const reportParityTests = async (
+              item: MastraSessionLedgerState['items'][number],
+              evidenceRef: string,
+              expectedFailures: number,
+            ) => {
+              expect(item.host_reservation).toBeUndefined();
+              const result = runParityTests();
+              expect(result.error).toBeUndefined();
+              expect(result.status).toBe(expectedFailures ? 1 : 0);
+              expect(result.stderr).toContain(`${2 - expectedFailures} pass`);
+              expect(result.stderr).toContain(`${expectedFailures} fail`);
+              writeFileSync(path.join(f.root, evidenceRef), result.stderr);
+              await report(
+                item,
+                JSON.stringify({
+                  schema: 'VidaTesterVerdict/v1',
+                  status: expectedFailures ? 'fail' : 'pass',
+                  evidence_refs: [evidenceRef],
+                }),
+                expectedFailures ? 'reported_failed' : 'reported_complete',
+                runFixture,
+                evidenceRef,
+              );
+            };
+            if (scopedWriter) {
+              expect(readFileSync(productPath, 'utf8')).toBe(writesTests ? defectiveProduct : productSource);
+              expect(readFileSync(testPath, 'utf8')).toBe(testSource);
+              expect(journal.state.source_scope?.digest).not.toBe(original.source_scope?.digest);
+              await reportParityTests(testerItem, '.tmp/corrective-fixture-tests.stderr', writesTests ? 1 : 0);
+            } else {
+              await report(
+                testerItem,
+                JSON.stringify({
+                  schema: 'VidaTesterVerdict/v1',
+                  status: testerPass ? 'pass' : 'fail',
+                  evidence_refs: ['local://fixture/terminal'],
+                }),
+                testerPass ? 'reported_complete' : 'reported_failed',
+                runFixture,
+              );
+            }
             journal = requireSessionJournal(ledger.resume(id, 1));
             expect(journal.resume_status).toBe('blocked');
-            if (scenario === 'success') expect(journal.state.step_id).toBeNull();
+            if (testerPass) expect(journal.state.step_id).toBeNull();
             expect(journal.state.attempt).toBe(1);
             expect(journal.state.work_id).toBe(id);
             const completedWriter = journal.state.completed
@@ -4713,10 +5169,218 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success'])
               .find((item) => item.request.stage_id === 'develop_task');
             if (!completedWriter?.observation) throw new Error('corrective writer completion is missing');
             expect(completedWriter.observation.host_attempt_id).toBe(correctiveAction.host_attempt_id);
+            if (scopedWriter) {
+              expect(completedWriter.observation.changed_paths).toEqual([sourceRelative]);
+              const terminalHost = fixtureHost.readHostStateSnapshot(identity);
+              assertCompleteHostSnapshot(terminalHost);
+              expect(
+                requireTicket(terminalHost.ledger, requireWorkLease(terminalHost.work).ticket_id).active_resources,
+              ).toEqual(['execution:' + id]);
+              if (writesTests) {
+                const failedTester = journal.state.items[0]?.observation;
+                expect(failedTester?.status).toBe('reported_failed');
+                const firstFingerprint = journal.state.source_scope?.digest;
+                const testBytes = readFileSync(testPath);
+                const productPlan = path.join(f.root, '.agent/work/' + id + '/correction-product-plan.json');
+                writeFileSync(
+                  productPlan,
+                  JSON.stringify({
+                    schema: 'CorrectiveExecutionPlan/v1',
+                    work_id: id,
+                    attempt: 1,
+                    stage_ids: correctiveStageIds,
+                    implementation_paths: [productRelative],
+                    user_instruction_ref: 'fixture:fix-observed-product-defect',
+                    preparation_path: preparationPath,
+                  }),
+                );
+                const transition = (operation: string[], execute = runFixture) =>
+                  execute([
+                    ...args,
+                    ...operation,
+                    '--expected-revision',
+                    String(journal.version.revision),
+                    '--expected-digest',
+                    journal.version.digest,
+                  ]);
+                const second = await transition(['--correct', productPlan], publicRun);
+                const nextExecution = requireCorrectiveExecution(second.corrective_execution);
+                expect(nextExecution.correction_generation).toBe(2);
+                expect(nextExecution.base_run_id).toBe(authorizedExecution.base_run_id);
+                expect(nextExecution.engine_run_id).not.toBe(authorizedExecution.engine_run_id);
+                await runFixture(args);
+                const issue = async (execute = runFixture) => {
+                  const result = await transition(['--issue-wave', 'true'], execute);
+                  journal = sync();
+                  return result;
+                };
+                journal = sync();
+                const next = await issue(publicRun);
+                const nextActions = requireUnknownRecordArray(next.issued_actions, 'product correction issue');
+                expect(nextActions).toHaveLength(1);
+                const nextAction = requireArrayItem(nextActions, 0, 'product correction writer');
+                expect(requireRecordField(nextAction, 'request').stage_id).toBe('develop_task');
+                const host = fixtureHost.readHostStateSnapshot(identity);
+                assertCompleteHostSnapshot(host);
+                const attempts = host.work.execution.assignment_attempts;
+                expect(attempts.slice(0, 2)).toEqual([...terminalHost.work.execution.assignment_attempts]);
+                expect(attempts).toHaveLength(3);
+                const productWriter = requireArrayItem(attempts, 2, 'product writer Host attempt');
+                expect(productWriter).toMatchObject({
+                  attempt_id: nextAction.host_attempt_id,
+                  previous_attempt_id: correctiveAction.host_attempt_id,
+                  correction_generation: 2,
+                });
+                const ticket = requireTicket(host.ledger, requireWorkLease(host.work).ticket_id);
+                expect(ticket.active_resources).toEqual(['execution:' + id, 'file:' + productRelative]);
+                expect(host.work.binding.implementation_paths).toEqual(implementationPaths);
+                const packet = buildAdmittedDevelopmentPacket({
+                  repositoryRoot: f.root,
+                  config,
+                  host,
+                  sourceStore: fixtureHost,
+                  ledger: journal,
+                  workItem: workflowWorkItemSchema.parse(input.workItem),
+                  selection: input.selection,
+                  configuredContext: null,
+                });
+                expect(packet.owned_paths).toEqual([productRelative]);
+                expect(packet.diagnostics[0]?.error_class).toBe('tester_failure');
+                writeFileSync(productPath, productSource);
+                const productReport = path.join(f.root, '.agent/work/' + id + '/correction-product-report.json');
+                const nextWriter = requireArrayItem(journal.state.items, 0, 'product writer Journal item');
+                writeFileSync(
+                  productReport,
+                  JSON.stringify({
+                    ...observed(nextWriter, 'Observed product correction after one failing test'),
+                    host_attempt_id: productWriter.attempt_id,
+                    changed_paths: [productRelative],
+                  }),
+                );
+                await transition(['--report', productReport], publicRun);
+                journal = sync();
+                await issue();
+                expect(journal.state.items.map((item) => item.request.stage_id)).toEqual([
+                  'validate_focused',
+                  'validate_focused',
+                ]);
+                for (const item of journal.state.items) {
+                  await report(item, passingVerdict, 'reported_complete', runFixture);
+                  journal = sync();
+                }
+                await issue();
+                expect(readFileSync(testPath)).toEqual(testBytes);
+                expect(journal.state.source_scope?.digest).not.toBe(firstFingerprint);
+                await reportParityTests(
+                  requireArrayItem(journal.state.items, 0, 'product correction tester'),
+                  '.tmp/corrective-product-tests.stderr',
+                  0,
+                );
+                journal = sync();
+                expect(journal.state.step_id).toBeNull();
+                const settled = fixtureHost.readHostStateSnapshot(identity);
+                assertCompleteHostSnapshot(settled);
+                expect(
+                  requireTicket(settled.ledger, requireWorkLease(settled.work).ticket_id).active_resources,
+                ).toEqual(['execution:' + id]);
+              }
+              const source = journal.state.source_scope;
+              if (!source) throw new Error('corrective verification omitted the full Source scope');
+              expect(source.entries.map(({ path }) => path)).toEqual(allowedPaths);
+              const final = prepareFinalAssurance({
+                root: f.root,
+                config,
+                store: fixtureHost,
+                identity,
+                journal,
+                preparationPath,
+              });
+              expect(final.state.packet.implementation_fingerprint).toBe(source.digest);
+            }
+            if (scenario === 'validate') {
+              const failedTester = journal;
+              const firstPrefix = path.join(f.root, '.agent/work/' + id + '/correction-1-');
+              const firstFiles = ['authorization.json', 'feedback.json', 'recovery.json'];
+              const firstBytes = firstFiles.map((file) => readFileSync(firstPrefix + file));
+              const beforeSecond = prepareLifecycleForCorrection({
+                root: f.root,
+                config,
+                store: fixtureHost,
+                identity,
+                journal,
+                preparationPath,
+              });
+              assertCompleteHostSnapshot(beforeSecond);
+              const route = {
+                identity,
+                attempt: 1,
+                expectedWork: beforeSecond.workVersion,
+                expectedLedger: beforeSecond.ledgerVersion,
+                expectedJournal: failedTester.version,
+                userInstructionRef: 'fixture:second-correction-owner',
+                config,
+              };
+              const second = fixtureHost.authorizeCorrectiveExecution({ ...route, stageIds: correctiveStageIds });
+              expect(second.correction_generation).toBe(2);
+              expect(second.base_run_id).toBe(authorizedExecution.base_run_id);
+              expect(second.engine_run_id).not.toBe(authorizedExecution.engine_run_id);
+              const afterSecond = requireHostWork(fixtureHost.readHostStateSnapshot(identity));
+              expect(afterSecond.execution.assignment_attempts).toEqual(
+                beforeSecond.work.execution.assignment_attempts,
+              );
+              expect(firstFiles.map((file) => readFileSync(firstPrefix + file))).toEqual(firstBytes);
+              const retained = parseJsonRecord(
+                readFileSync(path.join(f.root, '.agent/work/' + id + '/correction-2-recovery.json'), 'utf8'),
+              );
+              expect(retained.original_journal).toEqual({
+                state: failedTester.state,
+                version: failedTester.version,
+              });
+              const next = await runFixture(args);
+              expect(
+                requireUnknownRecordArray(next.next_actions, 'second correction next actions').map(
+                  (item) => requireRecordField(item, 'request').stage_id,
+                ),
+              ).toEqual(['develop_task']);
+              const failedObservation = requireArrayItem(failedTester.state.items, 0, 'failed tester').observation;
+              if (!failedObservation) throw new Error('Second correction has no retained tester failure');
+              const secondJournal = requireSessionJournal(ledger.resume(id, 1));
+              const packet = () =>
+                buildAdmittedDevelopmentPacket({
+                  repositoryRoot: f.root,
+                  config,
+                  host: fixtureHost.readHostStateSnapshot(identity),
+                  sourceStore: fixtureHost,
+                  ledger: secondJournal,
+                  workItem: workflowWorkItemSchema.parse(input.workItem),
+                  selection: input.selection,
+                  configuredContext: null,
+                });
+              const evidenceRef =
+                'artifact://session-observation/' +
+                [failedTester.state.run_id, failedObservation.action_id, failedObservation.output_digest].join('/');
+              expect(packet().diagnostics).toEqual([
+                {
+                  error_class: 'tester_failure',
+                  log_ref: evidenceRef,
+                  message: 'Prior tester reported failure; inspect its bound observation evidence.',
+                },
+              ]);
+              const archivePath = path.join(f.root, '.agent/work/' + id + '/correction-2-recovery.json');
+              const archiveBytes = readFileSync(archivePath);
+              try {
+                writeFileSync(archivePath, Buffer.concat([archiveBytes, Buffer.from('\n')]));
+                expect(packet).toThrow('corrective recovery bytes differ');
+              } finally {
+                writeFileSync(archivePath, archiveBytes);
+              }
+              expect(readFileSync(archivePath)).toEqual(archiveBytes);
+              expect(ledger.resume(id, 1)).toEqual(secondJournal);
+            }
             if (scenario === 'success') {
               const binding = {
                 repositoryRoot: f.root,
-                config: f.config,
+                config,
                 selection: input.selection,
                 context,
                 workflowId: 'task_execution',

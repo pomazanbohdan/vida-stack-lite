@@ -478,7 +478,7 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     acceptance: ['AC-1: A source change is authorized'],
     in_scope: implementationPaths,
     out_of_scope: [],
-    owned_paths: allowedPaths,
+    owned_paths: corrective ? implementationPaths : allowedPaths,
     affected_symbols: [],
     skill_refs: [],
     documentation_refs: [],

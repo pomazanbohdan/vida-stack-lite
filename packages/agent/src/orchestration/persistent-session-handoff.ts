@@ -303,8 +303,6 @@ function sourceWritePreflightResolver(
     // Ledger admission and the packet builder validate base/engine binding and
     // current corrective authority. Preserve those checks without another read.
     const access = requireSafeRepositoryAccess(repositoryRoot),
-      scopeBytes = access.readBytes(work.contracts.scope.path, 'source preflight current scope'),
-      acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'source preflight current acceptance'),
       workItem = admitted.workItem as LocalWorkAdmissionInput['workItem'];
     if (
       !workItem ||
@@ -321,22 +319,25 @@ function sourceWritePreflightResolver(
       risk_flags: [...workItem.risk_flags],
       labels: [...workItem.labels],
     };
-    let planningJournal: MastraSessionLedgerState | null = null;
-    const taskPacket = buildAdmittedDevelopmentPacket({
-      repositoryRoot,
-      config,
-      host: hostSnapshot,
-      sourceStore: store,
-      ledger: journal,
-      workItem,
-      selection,
+    const {
+      packet: taskPacket,
+      planningJournal: planning,
       scopeBytes,
       acceptanceBytes,
-      configuredContext: null,
-      onValidatedPlanningJournal: (state) => {
-        planningJournal = journal.state.corrective_execution ? state : null;
+    } = buildAdmittedDevelopmentPacket(
+      {
+        repositoryRoot,
+        config,
+        host: hostSnapshot,
+        sourceStore: store,
+        ledger: journal,
+        workItem,
+        selection,
+        configuredContext: null,
       },
-    });
+      'capture',
+    );
+    const planningJournal = journal.state.corrective_execution ? planning : null;
     const preparationKinds = new Set([
       'source_plan',
       'platform_knowledge',
@@ -506,8 +507,6 @@ function taskSourceMutationPolicyResolver(
       'task-source policy requires the current Host journal',
     );
     const access = requireSafeRepositoryAccess(repositoryRoot),
-      scopeBytes = access.readBytes(work.contracts.scope.path, 'task-source policy current scope'),
-      acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'task-source policy current acceptance'),
       workItem = admitted.workItem as LocalWorkAdmissionInput['workItem'];
     requireState(
       workItem?.schema === 'WorkItem/v1' &&
@@ -523,22 +522,25 @@ function taskSourceMutationPolicyResolver(
       risk_flags: [...workItem.risk_flags],
       labels: [...workItem.labels],
     };
-    let planningJournal: MastraSessionLedgerState | null = null;
-    const taskPacket = buildAdmittedDevelopmentPacket({
-      repositoryRoot,
-      config,
-      host: hostSnapshot,
-      sourceStore: store,
-      ledger: journal,
-      workItem,
-      selection,
+    const {
+      packet: taskPacket,
+      planningJournal: planning,
       scopeBytes,
       acceptanceBytes,
-      configuredContext: null,
-      onValidatedPlanningJournal: (state) => {
-        planningJournal = journal.state.corrective_execution ? state : null;
+    } = buildAdmittedDevelopmentPacket(
+      {
+        repositoryRoot,
+        config,
+        host: hostSnapshot,
+        sourceStore: store,
+        ledger: journal,
+        workItem,
+        selection,
+        configuredContext: null,
       },
-    });
+      'capture',
+    );
+    const planningJournal = journal.state.corrective_execution ? planning : null;
     const preparationKinds = new Set([
       'source_plan',
       'platform_knowledge',

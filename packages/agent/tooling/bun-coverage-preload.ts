@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createPreparedReadCapture } from './coverage-cli-prepared-inputs.ts';
+import type { CoverageTestCasePlan } from './coverage-test-cases.ts';
 import { parsePublishedFixtureIdentity } from './published-coverage-inputs.js';
 import {
   capturedModuleAbsolutePath,
@@ -45,7 +46,7 @@ type RunManifest = {
   active_argv: string[];
   test_inputs: SourceDigest[];
   tool_inputs: SourceDigest[];
-  execution_scope: Record<string, unknown>;
+  execution_scope: Record<string, unknown> & { test_case_plan?: CoverageTestCasePlan };
   sources: SourceDigest[];
   source_maps: Record<string, FileCoverageData>;
   instrumented_sources: InstrumentedSourceDigest[];
@@ -378,7 +379,7 @@ if (fixtureObserver || cliObserver || preparedReadCapture) {
 }
 // Import the JSON adapter only after its captured bootstrap bytes have been verified.
 const { capturedJsonModule } = await import('./captured-json-module.js');
-const { capturedModuleContents } = await import('./captured-module-contents.js');
+const { capturedModuleContents, labelCoverageTestCases } = await import('./captured-module-contents.js');
 const moduleInputs = new Map(
   manifest.module_inputs.map((entry) => {
     if (!isRecord(entry) || typeof entry.path !== 'string' || typeof entry.sha256 !== 'string')
@@ -501,7 +502,15 @@ function loadSnapshotModule(file: string) {
     loadedInputs.set(captured.path, captured.sha256);
     if (path.extname(file) === '.json') return capturedJsonModule(bytes);
     const loader = moduleLoader(file);
-    return { contents: capturedModuleContents(bytes, loader), loader, resolveDir: path.dirname(file) };
+    let contents = capturedModuleContents(bytes, loader);
+    const casePlan = manifest.execution_scope.test_case_plan;
+    if (!cliLaunch && casePlan && selectedTestPaths.has(captured.path)) {
+      const test = casePlan[captured.path];
+      if (!test || test.sha256 !== captured.sha256 || typeof contents !== 'string')
+        throw new Error('Coverage test case plan differs from its captured input: ' + captured.path);
+      contents = labelCoverageTestCases(contents, manifest.run_id, test);
+    }
+    return { contents, loader, resolveDir: path.dirname(file) };
   }
   const repositoryLogicalPath = canonicalCapturedModulePath(root, file);
   const relativeToRepository = repositoryRoot ? path.relative(repositoryRoot, file) : '..';

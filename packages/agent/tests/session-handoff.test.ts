@@ -684,7 +684,17 @@ describe('advisory session agent handoff', () => {
       if (!validate || !testStage) throw new Error('implementation workflow is missing a required stage');
       arrayAt(testStage, 'required_after').push('independent_review');
       const validateIndex = stages.indexOf(validate);
-      stages.splice(validateIndex + 1, 0, { ...structuredClone(validate), id: 'independent_review' });
+      const assignments = arrayAt(validate, 'assignments');
+      const requirements = assignments.findIndex(
+        (assignment) => isRecord(assignment) && assignment.role === 'requirements-validator',
+      );
+      if (requirements < 0) throw new Error('implementation workflow is missing the requirements validator');
+      stages.splice(validateIndex + 1, 0, {
+        ...structuredClone(validate),
+        id: 'independent_review',
+        mode: 'single',
+        assignments: assignments.splice(requirements, 1),
+      });
       arrayAt(workflow, 'edges').push(
         ['develop_change', 'independent_review'],
         ['independent_review', 'test_repository'],

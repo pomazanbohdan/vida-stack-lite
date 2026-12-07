@@ -7,6 +7,7 @@ import { parse } from '@babel/parser';
 import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
 import { getBindingIdentifiers, isFunction, isReferenced, isTSType, traverse } from '@babel/types';
 import type {
+  CallExpression,
   ClassDeclaration,
   ClassExpression,
   ExportDefaultDeclaration,
@@ -156,6 +157,7 @@ type ImportBinding = {
   typeOnly?: boolean;
   declaration?: BabelNode;
 };
+type ExportKind = 'function' | 'class' | 'value';
 type ExportResolution = { identities: string[]; uncertain: boolean };
 type ClassBinding = { identity: string; methods: string[]; constructorId: string | null };
 type ReExportEdge = { source: string; imported: string };
@@ -172,6 +174,7 @@ type TestScanContext = {
   sourceExports: Map<string, SourceExports>;
   sourceRowsById: Map<string, AuditFunction>;
   sourceClassesById: Map<string, ClassBinding>;
+  exportLookups: Map<string, ExportResolution>;
   cases: ScannedCase[];
   referencedFunctions: Set<string>;
   ambiguousFunctions: Set<string>;
@@ -209,6 +212,8 @@ type CapturedInputs = {
   testTexts: Map<string, string>;
   matrixText: string | null;
   resolutionTexts: Map<string, string>;
+  resolutionExports: Map<string, SourceExports>;
+  packageSources: ReadonlySet<string>;
   asts: Map<string, BabelFile>;
   jsonFiles: Set<string>;
   hashes: AuditReport['inputHashes'];
@@ -542,7 +547,6 @@ function bindingNames(pattern: BabelNode): string[] {
   return Object.keys(getBindingIdentifiers(pattern));
 }
 
-type ImportShadowState = { scopeShadows: Map<BabelNode, Set<string>> };
 type AddImportedShadow = (name: string, scope: BabelNode | undefined) => void;
 const lexicalScopeTypes = new Set([
   'BlockStatement',
@@ -628,18 +632,6 @@ function collectImportBindings(ast: BabelFile): Map<string, ImportBinding> {
   return imports;
 }
 
-function addImportedShadow(
-  name: string,
-  scope: BabelNode | undefined,
-  imports: Map<string, ImportBinding>,
-  state: ImportShadowState,
-): void {
-  if (!imports.has(name) || !scope) return;
-  const names = state.scopeShadows.get(scope) ?? new Set<string>();
-  names.add(name);
-  state.scopeShadows.set(scope, names);
-}
-
 function shadowDeclaration(node: BabelNode, parents: Map<BabelNode, BabelNode>, addShadow: AddImportedShadow): void {
   if (
     ![
@@ -674,18 +666,25 @@ function shadowCatchParameter(node: BabelNode, addShadow: AddImportedShadow): vo
   for (const name of bindingNames(node.param)) addShadow(name, node);
 }
 
-function collectImportShadows(
-  nodes: BabelNode[],
+function bindingShadows(
+  nodes: readonly BabelNode[],
   parents: Map<BabelNode, BabelNode>,
-  addShadow: AddImportedShadow,
-  imports: Map<string, ImportBinding>,
-): void {
-  const ownedDeclarations = new Set([...imports.values()].map((binding) => binding.declaration));
+  declarations: ReadonlyMap<string, BabelNode | undefined>,
+): Map<BabelNode, Set<string>> {
+  const ownedDeclarations = new Set(declarations.values());
+  const scopeShadows = new Map<BabelNode, Set<string>>();
+  const addShadow: AddImportedShadow = (name, scope) => {
+    if (!declarations.has(name) || !scope) return;
+    const names = scopeShadows.get(scope) ?? new Set<string>();
+    names.add(name);
+    scopeShadows.set(scope, names);
+  };
   for (const node of nodes) {
     if (!ownedDeclarations.has(node)) shadowDeclaration(node, parents, addShadow);
     shadowParameters(node, addShadow);
     shadowCatchParameter(node, addShadow);
   }
+  return scopeShadows;
 }
 
 function importedBindings(ast: BabelFile): {
@@ -696,14 +695,13 @@ function importedBindings(ast: BabelFile): {
 } {
   const imports = collectImportBindings(ast);
   const { nodes, parents } = collectAst(ast);
-  const shadows: ImportShadowState = { scopeShadows: new Map() };
-  const addShadow = (name: string, scope: BabelNode | undefined): void =>
-    addImportedShadow(name, scope, imports, shadows);
-  collectImportShadows(nodes, parents, addShadow, imports);
-  return { imports, ...shadows, parents, nodes };
+  const declarations = new Map([...imports].map(([name, value]) => [name, value.declaration]));
+  return { imports, scopeShadows: bindingShadows(nodes, parents, declarations), parents, nodes };
 }
 
-function shadowedAt(node: BabelNode, name: string, context: TestScanContext): boolean {
+type ImportScope = Pick<TestScanContext, 'imports' | 'scopeShadows' | 'parents'>;
+
+function shadowedAt(node: BabelNode, name: string, context: Pick<ImportScope, 'parents' | 'scopeShadows'>): boolean {
   let child = node;
   let scope = context.parents.get(child);
   while (scope) {
@@ -730,18 +728,14 @@ function staticMemberName(node: BabelNode): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-function importedIdentifierBinding(
-  node: BabelNode,
-  reference: BabelNode,
-  context: TestScanContext,
-): ImportBinding | null {
+function importedIdentifierBinding(node: BabelNode, reference: BabelNode, context: ImportScope): ImportBinding | null {
   if (node.type !== 'Identifier') return null;
   const name = astRecord(node).name;
   if (typeof name !== 'string' || shadowedAt(reference, name, context)) return null;
   return context.imports.get(name) ?? null;
 }
 
-function namespaceCallImport(callee: BabelNode, reference: BabelNode, context: TestScanContext): ImportBinding | null {
+function namespaceCallImport(callee: BabelNode, reference: BabelNode, context: ImportScope): ImportBinding | null {
   if (callee.type !== 'MemberExpression') return null;
   const object = astRecord(callee).object;
   if (!isBabelNode(object)) return null;
@@ -981,30 +975,20 @@ function sourceCandidates(from: string, specifier: string): string[] {
   ];
 }
 
-function resolveExport(
-  file: string,
-  exported: string,
-  context: TestScanContext,
-  visiting: Set<string>,
-  budget: { remaining: number },
-): ExportResolution {
-  return resolveExportKind(file, exported, context, visiting, budget, 'function');
-}
-
-function resolveClassExport(
-  file: string,
-  exported: string,
-  context: TestScanContext,
-  visiting: Set<string>,
-  budget: { remaining: number },
-): ExportResolution {
-  return resolveExportKind(file, exported, context, visiting, budget, 'class');
+function resolveExport(file: string, exported: string, context: TestScanContext, kind: ExportKind): ExportResolution {
+  const key = JSON.stringify([file, kind, exported]);
+  const cached = context.exportLookups.get(key);
+  if (cached) return cached;
+  const result = resolveExportKind(file, exported, context, new Set(), { remaining: 4096 }, kind);
+  context.exportLookups.set(key, result);
+  return result;
 }
 
 function exportEdges(record: SourceExports, exported: string): ReExportEdge[] {
-  const named = record.namedReexports.get(exported) ?? [];
-  const stars = exported === 'default' ? [] : record.starReexports.map((source) => ({ source, imported: exported }));
-  return [...named, ...stars];
+  const named = record.namedReexports.get(exported);
+  if (named) return named;
+  if (exported === 'default' || record.values.has(exported)) return [];
+  return record.starReexports.map((source) => ({ source, imported: exported }));
 }
 
 function resolveExportEdge(
@@ -1013,7 +997,7 @@ function resolveExportEdge(
   context: TestScanContext,
   visiting: Set<string>,
   budget: { remaining: number },
-  kind: 'function' | 'class' | 'value',
+  kind: ExportKind,
 ): ExportResolution {
   const target = resolveSource(file, edge.source, context.sourceSet);
   if (!target) return { identities: [], uncertain: true };
@@ -1026,7 +1010,7 @@ function resolveExportKind(
   context: TestScanContext,
   visiting: Set<string>,
   budget: { remaining: number },
-  kind: 'function' | 'class' | 'value',
+  kind: ExportKind,
 ): ExportResolution {
   const key = `${file}\0${kind}\0${exported}`;
   if (visiting.has(key) || visiting.size >= 64 || budget.remaining <= 0) return { identities: [], uncertain: true };
@@ -1061,9 +1045,10 @@ function resolvedSourceExport(context: TestScanContext, binding: ImportBinding |
     return { identities: [], uncertain: false };
   const sourceFile = resolveSource(context.file, binding.modulePath, context.sourceSet);
   if (!sourceFile) return { identities: [], uncertain: true };
-  const resolution = resolveExport(sourceFile, binding.exported, context, new Set(), { remaining: 4096 });
-  if (resolution.identities.length) return resolution;
-  const values = resolveExportKind(sourceFile, binding.exported, context, new Set(), { remaining: 4096 }, 'value');
+  const resolution = resolveExport(sourceFile, binding.exported, context, 'function');
+  const values = resolveExport(sourceFile, binding.exported, context, 'value');
+  if (resolution.identities.length)
+    return { ...resolution, uncertain: resolution.uncertain || !exportResolutionKnown(values) };
   return values.identities.length ? values : { ...resolution, uncertain: true };
 }
 
@@ -1074,7 +1059,7 @@ function sourceTargets(context: TestScanContext, binding: ImportBinding | null):
   const matches = resolution.identities
     .map((identity) => context.sourceRowsById.get(identity))
     .filter((row) => row !== undefined);
-  if (matches.length === 1 && !resolution.uncertain) return matches;
+  if (exportResolutionKnown(resolution) && matches.length === 1) return matches;
   for (const row of matches) context.ambiguousFunctions.add(row.identity);
   return [];
 }
@@ -1084,8 +1069,9 @@ function sourceClassTargets(context: TestScanContext, binding: ImportBinding | n
     return { identities: [], uncertain: false };
   const sourceFile = resolveSource(context.file, binding.modulePath, context.sourceSet);
   if (!sourceFile) return { identities: [], uncertain: true };
-  const result = resolveClassExport(sourceFile, binding.exported, context, new Set(), { remaining: 4096 });
-  return { ...result, uncertain: result.uncertain || result.identities.length === 0 };
+  const result = resolveExport(sourceFile, binding.exported, context, 'class');
+  const values = resolveExport(sourceFile, binding.exported, context, 'value');
+  return { ...result, uncertain: !exportResolutionKnown(result) || !exportResolutionKnown(values) };
 }
 
 function exportResolutionKnown(resolution: ExportResolution): boolean {
@@ -1163,6 +1149,154 @@ function skippedCase(callee: BabelNode): boolean {
 type CaseArguments = { name: string; callback: BabelNode };
 type SourceRange = { start: number; end: number };
 
+export type TestRegistrationSite = SourceRange & {
+  line: number;
+  column: number;
+  title_start: number;
+  title_end: number;
+};
+
+const testModifiers = new Set(['only', 'skip', 'todo', 'failing', 'concurrent', 'serial']);
+const testFactories = new Set(['each', 'if', 'skipIf', 'todoIf']);
+
+function bunTestTarget(target: BabelNode, call: CallExpression, scope: ImportScope): boolean {
+  const binding = importedIdentifierBinding(target, call, scope) ?? namespaceCallImport(target, call, scope);
+  if (binding && !binding.typeOnly && binding.modulePath === 'bun:test')
+    return binding.exported === 'test' || binding.exported === 'it';
+  if (target.type === 'CallExpression') return bunTestMember(target.callee, call, scope, testFactories);
+  return bunTestMember(target, call, scope, testModifiers);
+}
+
+function bunTestMember(
+  target: BabelNode,
+  call: CallExpression,
+  scope: ImportScope,
+  members: ReadonlySet<string>,
+): boolean {
+  return (
+    target.type === 'MemberExpression' &&
+    members.has(staticMemberName(target) ?? '') &&
+    bunTestTarget(target.object, call, scope)
+  );
+}
+
+function enclosingTestWrapper(call: CallExpression, parents: Map<BabelNode, BabelNode>) {
+  const title = call.arguments[0];
+  if (title?.type !== 'Identifier') return;
+  let child: BabelNode = call;
+  for (let parent = parents.get(child); parent; child = parent, parent = parents.get(child)) {
+    if (parent.type !== 'ArrowFunctionExpression' && parent.type !== 'FunctionExpression') continue;
+    const first = parent.params[0];
+    if (parent.body !== child || first?.type !== 'Identifier' || first.name !== title.name) continue;
+    const declaration = parents.get(parent);
+    if (
+      declaration?.type !== 'VariableDeclarator' ||
+      declaration.init !== parent ||
+      declaration.id.type !== 'Identifier'
+    )
+      continue;
+    const statement = parents.get(declaration);
+    if (
+      statement?.type === 'VariableDeclaration' &&
+      statement.kind === 'const' &&
+      parents.get(statement)?.type === 'Program'
+    )
+      return { declaration, name: declaration.id.name, title: title.name, implementation: parent };
+  }
+}
+
+function unchangedTestTitleCalls(
+  wrapper: NonNullable<ReturnType<typeof enclosingTestWrapper>>,
+  nativeCalls: ReadonlySet<CallExpression>,
+  parents: Map<BabelNode, BabelNode>,
+): CallExpression[] {
+  const { title, implementation } = wrapper;
+  const forwarded: CallExpression[] = [];
+  let unchanged = true;
+  const shadow: AddImportedShadow = (name) => {
+    if (name === title) unchanged = false;
+  };
+  for (const region of [...implementation.params.slice(1), implementation.body]) {
+    traverse(region, (node) => {
+      if (!unchanged) return;
+      shadowDeclaration(node, parents, shadow);
+      shadowParameters(node, shadow);
+      shadowCatchParameter(node, shadow);
+      if (
+        (node.type === 'AssignmentExpression' || node.type === 'ForOfStatement' || node.type === 'ForInStatement') &&
+        assignmentTargetNames(node.left).includes(title)
+      )
+        unchanged = false;
+      if (node.type !== 'Identifier' || node.name !== title) return;
+      const parent = parents.get(node);
+      if (parent?.type === 'CallExpression' && parent.arguments[0] === node && nativeCalls.has(parent)) {
+        forwarded.push(parent);
+      } else if (parent && isReferenced(node, parent, parents.get(parent))) {
+        unchanged = false;
+      }
+    });
+  }
+  return unchanged ? forwarded : [];
+}
+
+function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): ReadonlySet<CallExpression> {
+  const nativeCalls = new Set(
+    binding.nodes.filter(
+      (node): node is CallExpression => node.type === 'CallExpression' && bunTestTarget(node.callee, node, binding),
+    ),
+  );
+  const checked = new Set<BabelNode>();
+  const wrappers = new Map<string, BabelNode>();
+  for (const call of nativeCalls) {
+    const wrapper = enclosingTestWrapper(call, binding.parents);
+    if (!wrapper || checked.has(wrapper.declaration)) continue;
+    checked.add(wrapper.declaration);
+    const forwarded = unchangedTestTitleCalls(wrapper, nativeCalls, binding.parents);
+    if (!forwarded.length) continue;
+    wrappers.set(wrapper.name, wrapper.declaration);
+    for (const inner of forwarded) nativeCalls.delete(inner);
+  }
+  if (!wrappers.size) return nativeCalls;
+  const wrapperScope = {
+    parents: binding.parents,
+    scopeShadows: bindingShadows(binding.nodes, binding.parents, wrappers),
+  };
+  for (const node of binding.nodes) {
+    if (
+      node.type === 'CallExpression' &&
+      node.callee.type === 'Identifier' &&
+      wrappers.has(node.callee.name) &&
+      !shadowedAt(node, node.callee.name, wrapperScope)
+    )
+      nativeCalls.add(node);
+  }
+  return nativeCalls;
+}
+
+/** Coordinates in the exact TypeScript text, including dynamic and parameterized titles. */
+export function testRegistrationSites(source: string, file: string): TestRegistrationSite[] {
+  const ast = parse(source, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
+  const binding = importedBindings(ast);
+  const registrations = testRegistrationCalls(binding);
+  return binding.nodes.flatMap((node) => {
+    if (node.type !== 'CallExpression' || !registrations.has(node)) return [];
+    const title = node.arguments[0];
+    if (!title || title.type === 'SpreadElement' || title.type === 'ArgumentPlaceholder') return [];
+    const callRange = sourceRange(node);
+    const titleRange = sourceRange(title);
+    if (!callRange || !titleRange || !node.loc) return [];
+    return [
+      {
+        ...callRange,
+        line: node.loc.start.line,
+        column: node.loc.start.column + 1,
+        title_start: titleRange.start,
+        title_end: titleRange.end,
+      },
+    ];
+  });
+}
+
 function caseArguments(call: BabelNode): CaseArguments | null {
   const args = astRecord(call).arguments;
   if (!Array.isArray(args) || typeof args[0] !== 'object' || !args[0] || !('value' in args[0])) return null;
@@ -1177,9 +1311,9 @@ function caseArguments(call: BabelNode): CaseArguments | null {
   return { name, callback };
 }
 
-function callbackRange(callback: BabelNode): SourceRange | null {
-  const start = astRecord(callback).start;
-  const end = astRecord(callback).end;
+function sourceRange(node: BabelNode): SourceRange | null {
+  const start = astRecord(node).start;
+  const end = astRecord(node).end;
   if (typeof start !== 'number' || typeof end !== 'number') return null;
   return { start, end };
 }
@@ -1189,7 +1323,7 @@ function scannedCase(call: BabelNode, context: TestScanContext): ScannedCase | n
   if (binding?.modulePath !== 'bun:test' || !['test', 'it'].includes(binding.exported ?? '')) return null;
   const args = caseArguments(call);
   if (!args) return null;
-  const range = callbackRange(args.callback);
+  const range = sourceRange(args.callback);
   if (!range) return null;
   return {
     file: context.file,
@@ -1245,6 +1379,7 @@ function testScanContext(
     sourceExports,
     sourceRowsById,
     sourceClassesById,
+    exportLookups: new Map(),
     cases: [],
     referencedFunctions: new Set(),
     ambiguousFunctions: new Set(),
@@ -1460,7 +1595,7 @@ function regularResolutionFile(root: string, file: string, repository: string | 
   const relative = external ? file.slice('../../'.length) : file;
   const permitted =
     /^(?:tests|tooling)\//u.test(file) ||
-    /^schemas\/.+\.json$/u.test(file) ||
+    /^(?:schemas|templates)\/.+\.json$/u.test(file) ||
     file === 'package.json' ||
     file === 'stryker.config.ts' ||
     external;
@@ -1495,13 +1630,16 @@ function captureResolutionInputs(
   repository: string | null,
   read: Utf8Reader,
   initialData: ReadonlyMap<string, string>,
-): { resolutionTexts: Map<string, string>; asts: Map<string, BabelFile>; jsonFiles: Set<string> } {
+  packageSources: ReadonlySet<string>,
+): Pick<CapturedInputs, 'resolutionTexts' | 'resolutionExports' | 'asts' | 'jsonFiles'> {
   const resolutionTexts = new Map(initialData);
+  const resolutionExports = new Map<string, SourceExports>();
   const asts = new Map<string, BabelFile>();
   const jsonFiles = new Set<string>();
   const texts = new Map([...sources, ...tests, ...initialData]);
   const attempted = new Set(initialData.keys());
-  let resolutionBytes = [...initialData.values()].reduce((total, text) => total + Buffer.byteLength(text), 0);
+  let auxiliaryFiles = initialData.size;
+  let auxiliaryBytes = [...initialData.values()].reduce((total, text) => total + Buffer.byteLength(text), 0);
   for (const [file, text] of texts) {
     if (file.endsWith('.json')) {
       try {
@@ -1516,21 +1654,36 @@ function captureResolutionInputs(
     try {
       const ast = parseFile(text, file, sources.has(file) ? 'module' : 'unambiguous');
       asts.set(file, ast);
-      for (const edge of relativeModuleEdges(ast)) {
+      let edges: string[];
+      if (packageSources.has(file) && !sources.has(file)) {
+        // Unselected package Sources establish export identity without scanning their implementation imports.
+        const exports = resolutionOnlyExports(ast, file);
+        resolutionExports.set(file, exports);
+        edges = [
+          ...exports.starReexports,
+          ...[...exports.namedReexports.values()].flatMap((bindings) => bindings.map(({ source }) => source)),
+        ];
+      } else {
+        edges = relativeModuleEdges(ast);
+      }
+      for (const edge of edges) {
         const candidates = sourceCandidates(file, edge);
         if (candidates.some((candidate) => texts.has(candidate))) continue;
-        const matches = candidates.filter((candidate) => regularResolutionFile(root, candidate, repository));
+        const matches = candidates.filter(
+          (candidate) => packageSources.has(candidate) || regularResolutionFile(root, candidate, repository),
+        );
         if (matches.length !== 1) continue;
         const target = matches[0]!;
         if (attempted.has(target)) continue;
         attempted.add(target);
-        if (attempted.size > 256) throw new Error('Resolution closure exceeds 256 files.');
+        const packageSource = packageSources.has(target);
+        if (!packageSource && ++auxiliaryFiles > 256) throw new Error('Resolution closure exceeds 256 files.');
         let contents: string;
         try {
           contents =
             repository !== null && target.startsWith('../../tooling/agent/')
               ? read(repository, target.slice('../../'.length), 1048576)
-              : read(root, target, 1048576);
+              : read(root, target, packageSource ? undefined : 1048576);
         } catch (error) {
           diagnostics.push({
             code: target.endsWith('.json') ? 'resolution-json-invalid' : 'resolution-input',
@@ -1539,8 +1692,10 @@ function captureResolutionInputs(
           });
           continue;
         }
-        resolutionBytes += Buffer.byteLength(contents);
-        if (resolutionBytes > 8388608) throw new Error('Resolution closure exceeds 8 MiB.');
+        if (!packageSource) {
+          auxiliaryBytes += Buffer.byteLength(contents);
+          if (auxiliaryBytes > 8388608) throw new Error('Resolution closure exceeds 8 MiB.');
+        }
         resolutionTexts.set(target, contents);
         texts.set(target, contents);
       }
@@ -1552,7 +1707,7 @@ function captureResolutionInputs(
       });
     }
   }
-  return { resolutionTexts, asts, jsonFiles };
+  return { resolutionTexts, resolutionExports, asts, jsonFiles };
 }
 
 /** Export shape only: helper bodies never generate product function rows or test evidence. */
@@ -1569,11 +1724,18 @@ function runtimeValueExports(ast: BabelFile, file: string): Map<string, string[]
     if (declaration && declaration.type !== 'ImportDeclaration' && runtimeDeclaration(declaration))
       for (const name of bindingNames(declaration)) locals.add(name);
   }
-  const add = (exported: string): void => {
-    result.set(exported, [`resolution-only:${file}:${exported}`]);
+  const add = (exported: string, local = exported): void => {
+    result.set(exported, [`resolution-only:${file}:${local}`]);
   };
   for (const statement of ast.program.body) {
-    if (statement.type === 'ExportDefaultDeclaration' && runtimeDeclaration(statement.declaration)) add('default');
+    if (statement.type === 'ExportDefaultDeclaration' && runtimeDeclaration(statement.declaration)) {
+      const declaration = statement.declaration;
+      const local =
+        declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration'
+          ? declaration.id?.name
+          : undefined;
+      add('default', local);
+    }
     if (statement.type !== 'ExportNamedDeclaration' || statement.exportKind === 'type' || statement.source) continue;
     if (statement.declaration && runtimeDeclaration(statement.declaration))
       for (const name of bindingNames(statement.declaration)) add(name);
@@ -1584,7 +1746,7 @@ function runtimeValueExports(ast: BabelFile, file: string): Map<string, string[]
         specifier.local.type === 'Identifier' &&
         locals.has(specifier.local.name)
       )
-        add(exportedName(specifier));
+        add(exportedName(specifier), specifier.local.name);
   }
   return result;
 }
@@ -1618,12 +1780,14 @@ function captureInputs(
   diagnostics: Diagnostic[],
   read = capturedUtf8Reader(),
   initialData: ReadonlyMap<string, string> = new Map(),
+  packageSourcePaths: readonly string[] = options.sourcePaths,
 ): CapturedInputs {
   const sourceTexts = captureTextFiles(root, options.sourcePaths, 'source', diagnostics, read);
   const testTexts = captureTextFiles(root, options.testPaths, 'test', diagnostics, read);
   const matrixText = readMatrixText(root, options.matrixPath, diagnostics, read);
   const repository = declaredResolutionRoot(root, options.resolutionRoot, diagnostics);
-  const { resolutionTexts, asts, jsonFiles } = captureResolutionInputs(
+  const packageSources = new Set(packageSourcePaths);
+  const { resolutionTexts, resolutionExports, asts, jsonFiles } = captureResolutionInputs(
     root,
     sourceTexts,
     testTexts,
@@ -1631,6 +1795,7 @@ function captureInputs(
     repository,
     read,
     initialData,
+    packageSources,
   );
   const resolutionHashes = hashTexts(resolutionTexts);
   const sourceHashes = hashTexts(sourceTexts);
@@ -1653,6 +1818,7 @@ function captureInputs(
     configHashes,
     resolutionHashes,
     repository === null ? null : path.relative(root, repository),
+    packageSourcePaths,
   );
   const hashes = {
     sources: sourceHashes,
@@ -1661,7 +1827,17 @@ function captureInputs(
     config,
     ...(matrixText === null ? {} : { matrix: hash(matrixText) }),
   };
-  return { sourceTexts, testTexts, matrixText, resolutionTexts, asts, jsonFiles, hashes };
+  return {
+    sourceTexts,
+    testTexts,
+    matrixText,
+    resolutionTexts,
+    resolutionExports,
+    packageSources,
+    asts,
+    jsonFiles,
+    hashes,
+  };
 }
 
 export const configurationFiles = [
@@ -1685,6 +1861,7 @@ export function configurationDigest(
   configHashes: Record<string, string>,
   resolutionHashes: Record<string, string> = {},
   repository: string | null = null,
+  packageSourcePaths: readonly string[] = sourcePaths,
 ): string {
   return hash(
     JSON.stringify({
@@ -1694,8 +1871,9 @@ export function configurationDigest(
       patterns: patternNames,
       configHashes,
       resolution: {
-        policy: 'captured-manifest-platform-bounded-exports/v6',
+        policy: 'captured-manifest-package-scope-exports/v7',
         repository,
+        packageSourcePaths: [...packageSourcePaths].sort(),
         capturedFileMaxBytes: 8388608,
         resolutionFileMaxBytes: 1048576,
         maxFiles: 256,
@@ -1733,7 +1911,7 @@ function indexSources(captured: CapturedInputs, diagnostics: Diagnostic[]): Sour
     sourceClassesById: new Map(),
     parses: 0,
     inventoryCalls: 0,
-    sourceSet: new Set(captured.sourceTexts.keys()),
+    sourceSet: new Set([...captured.packageSources, ...captured.sourceTexts.keys()]),
   };
   for (const [file, source] of captured.sourceTexts)
     indexSource(file, source, captured.hashes.sources[file] ?? '', captured.asts.get(file), result, diagnostics);
@@ -1753,7 +1931,7 @@ function indexSources(captured: CapturedInputs, diagnostics: Diagnostic[]): Sour
     const ast = captured.asts.get(file);
     if (!ast) continue;
     result.sourceSet.add(file);
-    result.sourceExports.set(file, resolutionOnlyExports(ast, file));
+    result.sourceExports.set(file, captured.resolutionExports.get(file) ?? resolutionOnlyExports(ast, file));
   }
   return result;
 }
@@ -2513,7 +2691,14 @@ function runCli(options: CliOptions, root: string): number {
     ...(options.matrix ? { matrixPath: options.matrix } : {}),
   };
   const diagnostics: Diagnostic[] = [];
-  const captured = captureInputs(root, auditOptions, diagnostics, read, new Map([['package.json', manifest]]));
+  const captured = captureInputs(
+    root,
+    auditOptions,
+    diagnostics,
+    read,
+    new Map([['package.json', manifest]]),
+    inventory.mutationSources,
+  );
   const report = auditCapturedInputs(auditOptions, captured, diagnostics);
   printCliResult(report, options);
   return report.status === 'unknown' ? 2 : 0;

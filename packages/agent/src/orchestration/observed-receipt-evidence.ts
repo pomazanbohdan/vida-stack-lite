@@ -25,7 +25,7 @@ export function validateObservedEvidenceReferences(references: readonly string[]
 
 /** Receipt authority cites one uniquely persisted native observation, never a caller-selected path. */
 export function observedReceiptEvidenceReference(
-  journal: MastraSessionLedgerSnapshot,
+  journal: Pick<MastraSessionLedgerSnapshot, 'state'>,
   actionId: string,
   observationDigest: string,
 ): string {

@@ -2,6 +2,12 @@ import { appendFileSync, statSync } from 'node:fs';
 import { bodyContext, mutationCoverage, type MutationBodyState } from './mutation-assertion-context.ts';
 import assertStrict from 'node:assert/strict';
 import {
+  assertCliSubprocess as assertUnobservedCli,
+  observeMutationCliSubprocess,
+  type CliAssertion,
+  type CliInvocation,
+} from './mutation-cli-child.ts';
+import {
   afterAll as bunAfterAll,
   afterEach as bunAfterEach,
   beforeAll as bunBeforeAll,
@@ -24,6 +30,7 @@ type BoundEachInput =
   | { kind: 'object'; key: string; rows: WeakMap<object, { id: number; row: unknown }>; ids: Set<number> };
 type EachFactory = { method: Callable; receiver: unknown; args: unknown[] };
 const receiptFile = process.env.AGENT_MUTATION_BODY_RECEIPTS;
+const nativeCliDirectory: string | undefined = undefined;
 let bodyId = 0;
 let describeId = 0;
 let hookId = 0;
@@ -35,7 +42,10 @@ function append(event: Record<string, unknown>): void {
   if (!receiptFile || !file) throw new Error('Mutation body receipt channel is not configured.');
   const activationId = event.kind === 'body' ? process.env.__STRYKER_ACTIVE_MUTANT__ : undefined;
   const state = bodyContext.getStore();
-  const hitCount = state?.testFile === file && state.id === event.body_id ? state.activationHits : undefined;
+  const childAssertion = state?.childAssertion;
+  const childHits = childAssertion && childAssertion.error === state?.assertionError ? childAssertion.hitCount : 0;
+  const hitCount =
+    state?.testFile === file && state.id === event.body_id ? state.activationHits + childHits : undefined;
   const activation =
     activationId !== undefined && activationId.length > 0 && Number.isSafeInteger(hitCount) && Number(hitCount) >= 0
       ? { activation: { mutant_id: activationId, hit_count: hitCount } }
@@ -45,6 +55,22 @@ function append(event: Record<string, unknown>): void {
   if (receiptBytes + statSync(receiptFile).size > 4 * 1024 * 1024)
     throw new Error('Mutation body receipts exceeded their size bound.');
   appendFileSync(receiptFile, line, { encoding: 'utf8' });
+}
+
+export function assertCliSubprocess(input: CliInvocation, check: CliAssertion): void {
+  const mutantId = process.env.__STRYKER_ACTIVE_MUTANT__;
+  if (!nativeCliDirectory || !mutantId) return assertUnobservedCli(input, check);
+  const body = bodyContext.getStore();
+  if (!body?.active || body.testFile !== file)
+    throw new Error('Mutation CLI activation must run inside its asserting test.');
+  const { result, hitCount } = observeMutationCliSubprocess(input, nativeCliDirectory, mutantId);
+  try {
+    check(result);
+  } catch (error) {
+    if (hitCount > 0 && body.assertionSource !== null && body.assertionError === error)
+      body.childAssertion = { error, hitCount };
+    throw error;
+  }
 }
 
 function noteAssertion(error: unknown, source: AssertionSource): void {

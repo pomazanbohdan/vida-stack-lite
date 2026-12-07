@@ -1,13 +1,16 @@
 import z from 'zod';
 import { randomUUID, createHash } from 'node:crypto';
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
-import { runtimeConfigDigest } from '../config/runtime-config.js';
+import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
+import { canonicalJson, canonicalJsonDigest, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import type { HostStateStore, WorkState, WorkIdentity, StateVersion, HostStateSnapshot } from '../host-state.js';
+import { completedSourceJournalObservationMatches } from '../host-state.js';
+import { validateWorkState } from '../contracts/work-state-schema.js';
 import { type LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
 import { snapshotAdmittedTaskSources } from './scoped-source-snapshot.js';
 import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './persistent-session-handoff.js';
+import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseObservedValidatorVerdict } from './observed-validation.js';
 import { parseObservedTesterVerdict } from './observed-testing.js';
 import { verifyDocumentationClearReference } from '../documentation/clear.js';
@@ -68,6 +71,95 @@ export const correctiveAssignmentAuthorizationSchema = z
     base_run_id: text,
   })
   .strict();
+type CorrectiveAuthorization = z.infer<typeof correctiveAssignmentAuthorizationSchema>;
+
+export function selectCorrectiveImplementationPaths(work: WorkState, requested: readonly string[]): readonly string[] {
+  const selection = new Set(requested);
+  const paths = work.binding.implementation_paths.filter((path) => selection.has(path));
+  requireAssurance(
+    paths.length > 0 && paths.length === requested.length,
+    'corrective implementation paths exceed admitted Source scope or contain duplicates',
+  );
+  return paths;
+}
+
+/** Retain the complete fingerprint scope. The authorization may restrict the writable subset. */
+export function correctiveImplementationPaths(work: WorkState, authorized: readonly string[]): readonly string[] {
+  const original = work.lifecycle.scope.allowed_paths;
+  return original.length === authorized.length && original.every((path, index) => path === authorized[index])
+    ? work.binding.implementation_paths
+    : selectCorrectiveImplementationPaths(work, authorized);
+}
+
+function verifyCorrectiveScope(
+  work: WorkState,
+  root: string,
+  authorized: readonly string[],
+  capturedScope?: Buffer,
+): readonly string[] {
+  const paths = correctiveImplementationPaths(work, authorized);
+  if (paths === work.binding.implementation_paths) return paths;
+  const reference = work.contracts.scope;
+  const bytes =
+    capturedScope ?? requireSafeRepositoryAccess(root).readBytes(reference.path, 'admitted corrective scope');
+  requireAssurance(
+    sha256(bytes) === reference.sha256 && reference.sha256 === work.binding.scope_contract_digest,
+    'corrective authority contract differs',
+  );
+  const scope: unknown = JSON.parse(bytes.toString('utf8'));
+  requireAssurance(
+    isPlainRecord(scope) &&
+      Array.isArray(scope.allowed_paths) &&
+      canonicalJson(scope.allowed_paths) === canonicalJson(work.lifecycle.scope.allowed_paths),
+    'corrective authority contract differs',
+  );
+  return paths;
+}
+
+export function readCorrectiveAuthorizationArtifact(
+  root: string,
+  ref: Pick<LifecycleArtifactReference, 'path' | 'sha256'>,
+): CorrectiveAuthorization {
+  const bytes = requireSafeRepositoryAccess(root).readBytes(ref.path, 'current corrective binding');
+  requireAssurance(bytes.length <= 64 * 1024 && sha256(bytes) === ref.sha256, 'corrective authority bytes differ');
+  return correctiveAssignmentAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
+}
+
+/** Resolve only the active correction's checked authority, including consumed references. */
+export function readCurrentCorrectiveWritePaths(work: WorkState, root?: string): readonly string[] {
+  const generation = work.lifecycle.assurance.correction_count;
+  if (generation === 0) return work.binding.implementation_paths;
+  const ref = work.lifecycle.references.findLast(
+    (entry) =>
+      entry.kind === 'correction_authorization' &&
+      entry.artifact_schema === 'CorrectiveAssignmentAuthorization/v1' &&
+      entry.record_id === 'correction_authorization-' + generation &&
+      entry.decision === 'approved',
+  );
+  requireAssurance(root && ref, 'current corrective writer authority missing');
+  const authority = readCorrectiveAuthorizationArtifact(root, ref);
+  requireAssurance(
+    authority.correction_generation === generation &&
+      authority.work_id === work.binding.lifecycle_work_id &&
+      authority.run_id === work.execution.run_id &&
+      authority.base_run_id === work.execution.run_id &&
+      authority.scope_id === work.binding.scope_id &&
+      authority.source_revision === work.binding.work_source_revision &&
+      authority.config_digest === work.binding.config_digest &&
+      canonicalJson(authority.ac_ids) === canonicalJson(work.binding.ac_ids),
+    'corrective writer authority binding differs',
+  );
+  const config = loadRuntimeConfig(root);
+  requireAssurance(
+    runtimeConfigDigest(config) === authority.config_digest &&
+      config.workflows[work.binding.workflow_id]?.stages.some(
+        (stage) => stage.kind === 'develop' && authority.stage_ids.includes(stage.id),
+      ),
+    'corrective file ownership requires an authorized writer stage',
+  );
+  return verifyCorrectiveScope(work, root, authority.allowed_paths);
+}
+
 export { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 type WorkSessionRunBinding = {
@@ -100,11 +192,12 @@ export function validateWorkSessionBindingAndReturnCorrectiveAuthority(
   work: WorkState,
   state: WorkSessionRunBinding,
   root?: string,
-): ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse> | null {
+  capturedScope?: Buffer,
+): CorrectiveAuthorization | null {
   validateWorkSessionRunBinding(work, state);
   const execution = state.corrective_execution;
   if (!execution) return null;
-  return readValidatedCorrectiveAuthority(work, state, execution, root);
+  return readValidatedCorrectiveAuthority(work, state, execution, root, capturedScope);
 }
 
 type CorrectiveAuthorityContract = Pick<
@@ -120,7 +213,6 @@ type CorrectiveAuthorityContract = Pick<
   | 'config_digest'
 > & {
   readonly ac_ids: readonly string[];
-  readonly allowed_paths: readonly string[];
   readonly stage_ids: readonly string[];
 };
 
@@ -129,7 +221,8 @@ function readValidatedCorrectiveAuthority(
   state: WorkSessionRunBinding,
   execution: CorrectiveExecution,
   root?: string,
-): ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse> {
+  capturedScope?: Buffer,
+): CorrectiveAuthorization {
   requireAssurance(root, 'corrective session binding differs');
   requireAssurance(
     work.lifecycle.references.some(
@@ -142,12 +235,7 @@ function readValidatedCorrectiveAuthority(
     ),
     'consumed Host correction authority missing',
   );
-  const bytes = requireSafeRepositoryAccess(root).readBytes(execution.authorization.path, 'current corrective binding');
-  requireAssurance(
-    bytes.length <= 64 * 1024 && sha256(bytes) === execution.authorization.sha256,
-    'corrective authority bytes differ',
-  );
-  const authority = correctiveAssignmentAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
+  const authority = readCorrectiveAuthorizationArtifact(root, execution.authorization);
   const authorityBinding: CorrectiveAuthorityContract = {
       attempt: authority.attempt,
       work_id: authority.work_id,
@@ -159,7 +247,6 @@ function readValidatedCorrectiveAuthority(
       scope_id: authority.scope_id,
       config_digest: authority.config_digest,
       ac_ids: authority.ac_ids,
-      allowed_paths: authority.allowed_paths,
       stage_ids: authority.stage_ids,
     },
     expectedBinding: CorrectiveAuthorityContract = {
@@ -173,7 +260,6 @@ function readValidatedCorrectiveAuthority(
       scope_id: work.binding.scope_id,
       config_digest: work.binding.config_digest,
       ac_ids: work.binding.ac_ids,
-      allowed_paths: work.lifecycle.scope.allowed_paths,
       stage_ids: execution.stage_ids,
     },
     authorityBindingJson = canonicalJson(authorityBinding),
@@ -184,6 +270,7 @@ function readValidatedCorrectiveAuthority(
       authorityBindingJson === expectedBindingJson,
     'corrective authority contract differs',
   );
+  verifyCorrectiveScope(work, root, authority.allowed_paths, capturedScope);
   return authority;
 }
 /** One current Host binding for the base run and explicitly authorized engine subrun. */
@@ -218,7 +305,7 @@ export function settledSessionItems(journal: MastraSessionLedgerState) {
 export function configuredReadonlyAssignment(
   config: AgentRuntimeConfig,
   request: MastraSessionLedgerState['items'][number]['request'],
-  purpose: 'readonly' | 'settled-validation' | 'completed-readonly' = 'readonly',
+  purpose: 'readonly' | 'settled-validation' | 'settled-test' | 'completed-readonly' = 'readonly',
 ): boolean {
   const stages = config.workflows[request.workflow_id]?.stages.filter((stage) => stage.id === request.stage_id);
   const stage = stages?.length === 1 ? stages[0] : undefined;
@@ -237,6 +324,7 @@ export function configuredReadonlyAssignment(
     tools.allowed_tools.every(
       (tool) =>
         ['runtime.read', 'source.read', 'docs.read', 'web.search'].includes(tool) ||
+        ((tool === 'test.read' || tool === 'test.execute') && stage?.kind === 'test' && purpose === 'settled-test') ||
         (tool === 'test.read' &&
           stage?.kind === 'validate' &&
           (purpose === 'settled-validation' ||
@@ -314,55 +402,176 @@ export const correctiveExecutionPlanSchema = z
     work_id: text,
     attempt: z.number().int().positive(),
     stage_ids: z.array(text).min(1),
+    implementation_paths: z.array(text).min(1).optional(),
     user_instruction_ref: text,
     preparation_path: text,
   })
   .strict();
-/** Read immutable original planning as evidence, without projecting it into the current engine state. */
-export function readCorrectivePlanningJournal(
+const correctiveRecoverySchema = z
+  .object({
+    schema: z.literal('CorrectiveExecutionRecovery/v1'),
+    work_id: text,
+    attempt: z.number().int().positive(),
+    generation: z.number().int().positive(),
+    original_work: z.unknown(),
+    original_journal: z
+      .object({ version: correctiveAssignmentAuthorizationSchema.shape.journal_version, state: z.unknown() })
+      .strict(),
+  })
+  .strict();
+
+export interface RetainedCorrectiveObservation {
+  readonly journal: Pick<MastraSessionLedgerSnapshot, 'state' | 'version'>;
+  readonly item: MastraSessionLedgerState['items'][number];
+}
+interface RetainedFocusedEvidence {
+  readonly writer: RetainedCorrectiveObservation;
+  readonly validations: readonly RetainedCorrectiveObservation[];
+}
+
+function readOnlyCorrective(
+  workflow: AgentRuntimeConfig['workflows'][string],
+  execution: CorrectiveExecution | null | undefined,
+): boolean {
+  return (
+    execution?.stage_ids.every((id) => {
+      const stage = workflow.stages.find((entry) => entry.id === id);
+      return stage?.kind === 'test' || (stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1'));
+    }) === true
+  );
+}
+
+/** Planning provenance stays original. Feedback follows the immediate Host-authorized predecessor. */
+export function readCorrectivePacketJournals(
   root: string,
   work: WorkState,
   journal: MastraSessionLedgerSnapshot,
-): MastraSessionLedgerState {
-  validateWorkSessionBinding(work, journal.state, root);
-  requireAssurance(journal.state.corrective_execution, 'corrective planning requested for base execution');
+  workflow?: AgentRuntimeConfig['workflows'][string],
+  capturedScope?: Buffer,
+): {
+  readonly planning: MastraSessionLedgerState;
+  readonly predecessor: MastraSessionLedgerState;
+  readonly implementationPaths?: readonly string[];
+  readonly retained: RetainedFocusedEvidence | null;
+} {
+  const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(work, journal.state, root, capturedScope);
+  requireAssurance(authority, 'corrective planning requested for base execution');
   const access = requireSafeRepositoryAccess(root);
-  for (const ref of work.lifecycle.references.filter(
-    (ref) => ref.kind === 'recovery' && ref.artifact_schema === 'CorrectiveExecutionRecovery/v1',
-  )) {
-    const bytes = access.readBytes(ref.path, 'immutable corrective planning provenance');
-    requireAssurance(sha256(bytes) === ref.sha256, 'corrective planning recovery bytes differ');
-    const recovery = JSON.parse(bytes.toString('utf8')) as {
-      schema: string;
-      work_id: string;
-      attempt: number;
-      generation: number;
-      original_work: WorkState;
-      original_journal: { version: StateVersion; state: MastraSessionLedgerState };
-    };
-    if (recovery.generation !== 1) continue;
-    const original = recovery.original_journal;
-    // The archive owns historical planning. Admitted execution verifies the executing package separately.
-    const sameBinding =
-      canonicalJsonDigest(recovery.original_work.binding) === canonicalJsonDigest(work.binding) ||
-      runtimeCodeContinuationProtectedWorkDigest(recovery.original_work) ===
-        runtimeCodeContinuationProtectedWorkDigest(work);
-    requireAssurance(
-      recovery.schema === 'CorrectiveExecutionRecovery/v1' &&
-        recovery.work_id === work.binding.lifecycle_work_id &&
-        recovery.attempt === journal.state.attempt &&
-        recovery.original_work.workspace_id === work.workspace_id &&
-        sameBinding &&
-        original.state.work_id === journal.state.work_id &&
-        original.state.attempt === journal.state.attempt &&
-        original.state.run_id === work.execution.run_id &&
-        !original.state.corrective_execution &&
-        canonicalJsonDigest(original.state) === original.version.digest,
-      'original corrective planning identity differs',
+  const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
+  const bindingDigest = canonicalJsonDigest(work.binding);
+  const read = (generation: number) => {
+    const missing =
+      generation === 1 ? 'immutable original planning recovery missing' : 'immediate corrective recovery missing';
+    const references = work.lifecycle.references.filter(
+      (ref) =>
+        ref.kind === 'recovery' &&
+        ref.artifact_schema === 'CorrectiveExecutionRecovery/v1' &&
+        ref.record_id === 'recovery-' + generation,
     );
-    return freezeJsonValue(original.state);
+    const ref = references[0];
+    requireAssurance(references.length === 1 && ref, missing);
+    const bytes = access.readBytes(ref.path, 'immutable corrective packet provenance');
+    requireAssurance(sha256(bytes) === ref.sha256, 'corrective recovery bytes differ');
+    const archive = correctiveRecoverySchema.parse(JSON.parse(bytes.toString('utf8')));
+    requireAssurance(archive.generation === generation, missing);
+    const archivedWork = archive.original_work;
+    requireAssurance(validateWorkState(archivedWork), 'corrective recovery archived work is invalid');
+    const state = parseMastraSessionLedgerState(archive.original_journal.state);
+    validateWorkSessionRunBinding(archivedWork, state);
+    requireAssurance(
+      archive.work_id === journal.state.work_id &&
+        archive.attempt === journal.state.attempt &&
+        archivedWork.workspace_id === work.workspace_id &&
+        archivedWork.binding.lifecycle_work_id === journal.state.work_id &&
+        archivedWork.execution.run_id === work.execution.run_id &&
+        archivedWork.lifecycle.assurance.correction_count === generation - 1 &&
+        (canonicalJsonDigest(archivedWork.binding) === bindingDigest ||
+          runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest) &&
+        state.workspace_id === work.workspace_id &&
+        state.work_id === journal.state.work_id &&
+        state.attempt === journal.state.attempt &&
+        canonicalJsonDigest(state) === archive.original_journal.version.digest,
+      'corrective recovery work or Journal binding differs',
+    );
+    return { archivedWork, state, version: archive.original_journal.version };
+  };
+
+  const planning = read(1);
+  const prior = authority.correction_generation === 1 ? planning : read(authority.correction_generation);
+  const failedActionIds = settledSessionItems(prior.state)
+    .observed.filter((item) => item.observation?.status === 'reported_failed')
+    .map(({ request }) => request.action_id);
+  requireAssurance(
+    canonicalJson(prior.version) === canonicalJson(authority.journal_version) &&
+      prior.archivedWork.revision === authority.work_version.revision &&
+      canonicalJsonDigest(prior.archivedWork) === authority.work_version.digest &&
+      prior.state.source_scope?.digest === authority.implementation_fingerprint &&
+      canonicalJson(failedActionIds) === canonicalJson(authority.failed_action_ids),
+    'immediate corrective recovery does not match the authorized failure',
+  );
+  const implementationPaths = correctiveImplementationPaths(work, authority.allowed_paths);
+  if (!workflow || !readOnlyCorrective(workflow, journal.state.corrective_execution))
+    return Object.freeze({ planning: planning.state, predecessor: prior.state, implementationPaths, retained: null });
+
+  const developerStages = new Set(workflow.stages.filter(({ kind }) => kind === 'develop').map(({ id }) => id));
+  const latestWriter = work.execution.assignment_attempts.findLast(
+    (attempt) => attempt.status === 'completed' && developerStages.has(attempt.stage_id),
+  );
+  requireAssurance(
+    latestWriter && latestWriter.correction_generation < authority.correction_generation,
+    'read-only correction has no retained Source writer',
+  );
+  const validationStages = new Set(
+    workflow.stages
+      .filter(
+        (stage) =>
+          stage.kind === 'validate' &&
+          stage.produces.includes('ValidationReceipt/v1') &&
+          !authority.stage_ids.includes(stage.id),
+      )
+      .map(({ id }) => id),
+  );
+  let writer: RetainedCorrectiveObservation | undefined;
+  const validations = new Map<string, RetainedCorrectiveObservation>();
+  for (
+    let generation = latestWriter.correction_generation + 1;
+    generation <= authority.correction_generation;
+    generation++
+  ) {
+    const archive =
+      generation === 1 ? planning : generation === authority.correction_generation ? prior : read(generation);
+    const { state, version, archivedWork } = archive;
+    requireAssurance(
+      state.source_scope?.digest === authority.implementation_fingerprint,
+      'read-only correction retained evidence belongs to a different Source snapshot',
+    );
+    const evidenceJournal = Object.freeze({ state, version });
+    for (const item of settledSessionItems(state).observed) {
+      const evidence = Object.freeze({ journal: evidenceJournal, item });
+      if (item.host_reservation?.receipt.attempt.attempt_id === latestWriter.attempt_id) {
+        requireAssurance(
+          !writer &&
+            completedSourceJournalObservationMatches(archivedWork, item) &&
+            completedSourceJournalObservationMatches(work, item),
+          'read-only correction retained writer differs from accepted Source',
+        );
+        writer = evidence;
+      }
+      if (validationStages.has(item.request.stage_id)) {
+        requireAssurance(
+          !item.host_reservation && !item.research_activation && !item.research_normalization,
+          'retained validation has an incompatible effect',
+        );
+        validations.set(JSON.stringify([item.request.stage_id, item.request.assignment_index]), evidence);
+      }
+    }
   }
-  throw new Error('GAP-FINAL-ASSURANCE-001: immutable original planning recovery missing');
+  requireAssurance(writer, 'read-only correction retained writer observation is missing');
+  return Object.freeze({
+    planning: planning.state,
+    predecessor: prior.state,
+    retained: Object.freeze({ writer, validations: Object.freeze([...validations.values()]) }),
+  });
 }
 export const finalAssurancePreparationSchema = z
   .object({
@@ -813,18 +1022,25 @@ function prepareLifecycleAssurance(
     work && host.ledger && preparation.work_id === identity.work_id && preparation.attempt === journal.state.attempt,
     'preparation work/attempt differs',
   );
-  validateWorkSessionBinding(work, journal.state, root);
+  const workflow = config.workflows[work.binding.workflow_id];
+  const retained =
+    workflow && readOnlyCorrective(workflow, journal.state.corrective_execution)
+      ? readCorrectivePacketJournals(root, work, journal, workflow).retained
+      : null;
+  if (!retained) validateWorkSessionBinding(work, journal.state, root);
   requireAssurance(
     journal.state.work_id === identity.work_id &&
       (goal === 'correction' || (journal.state.step_id === null && journal.state.items.length === 0)),
     'configured workflow has unfinished actions',
   );
-  const workflow = config.workflows[work.binding.workflow_id];
   requireAssurance(workflow, 'configured workflow missing');
-  const completed =
+  const current =
     goal === 'correction'
       ? selectCorrectiveEvidence(journal.state, workflow).observed
       : journal.state.completed.flatMap((wave) => wave.items);
+  const completed = retained
+    ? [retained.writer.item, ...retained.validations.map(({ item }) => item), ...current]
+    : current;
   requireAssurance(
     workflow &&
       completed.length > 0 &&

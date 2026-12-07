@@ -15,7 +15,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { resolvePinnedBun, runPinnedBun, readPin, checkManifest, writeDiagnosticSync } from './bun.ts';
+import { resolvePinnedBun, runPinnedBun, readPin, assertManifestPin, writeDiagnosticSync } from './bun.ts';
 import { invokeObservedControllerChild } from './development-controller-observation.ts';
 import { readPortableLock } from './install.ts';
 import { assertRuntimePackageExports, runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
@@ -171,18 +171,6 @@ function isControllerState(value: unknown): value is ControllerState {
   );
 }
 
-function packageIdentityMatches(value: unknown, candidate: unknown) {
-  return (
-    isPackageManifest(value) &&
-    isPackageManifest(candidate) &&
-    value.name === 'vida-agent' &&
-    typeof value.version === 'string' &&
-    /^\d+\.\d+\.\d+$/.test(value.version) &&
-    candidate.name === value.name &&
-    candidate.version === value.version
-  );
-}
-
 function isControllerAction(value: unknown): value is ControllerAction {
   return value === 'prepare' || value === 'inspect' || value === 'verify' || value === 'exec';
 }
@@ -281,22 +269,33 @@ function targetRoot(value: string) {
     throw new Error('Development controller rejects an active-selector target.');
   return value;
 }
-function packageIdentity(root: string): PackageManifest {
-  const manifestValue: unknown = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const candidateValue: unknown = JSON.parse(readFileSync(path.join(executingRoot, 'package.json'), 'utf8'));
-  if (!isPackageManifest(manifestValue) || !isPackageManifest(candidateValue))
-    throw new Error('Development controller package manifest is malformed.');
-  const manifest = manifestValue,
-    candidate = candidateValue;
+function readPackageManifest(root: string): PackageManifest {
+  const manifest: unknown = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (!isPackageManifest(manifest)) throw new Error('Development controller package manifest is malformed.');
+  return manifest;
+}
+function packageIdentityMatches(candidate: PackageManifest, manifest: PackageManifest): boolean {
+  return (
+    candidate.name === 'vida-agent' &&
+    typeof candidate.version === 'string' &&
+    /^\d+\.\d+\.\d+$/.test(candidate.version) &&
+    manifest.name === candidate.name &&
+    manifest.version === candidate.version
+  );
+}
+function packageIdentity(root: string): void {
+  const samePackage = root === executingRoot;
+  const manifest = readPackageManifest(root);
+  const candidate = samePackage ? manifest : readPackageManifest(executingRoot);
   if (!packageIdentityMatches(candidate, manifest))
     throw new Error('Development controller requires the actual current vida-agent candidate package.');
-  const pin = readPin(executingRoot),
-    targetPin = readPin(root);
-  if (targetPin !== pin) throw new Error('Development controller Bun pin differs.');
-  checkManifest(executingRoot, pin);
-  checkManifest(root, pin);
+  const pin = readPin(executingRoot);
+  if (!samePackage) {
+    if (readPin(root) !== pin) throw new Error('Development controller Bun pin differs.');
+    assertManifestPin(candidate, pin);
+  }
+  assertManifestPin(manifest, pin);
   assertRuntimePackageExports(root);
-  return manifest;
 }
 function cleanEnvironment(): NodeJS.ProcessEnv {
   const env = { ...process.env };

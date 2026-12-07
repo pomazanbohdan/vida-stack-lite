@@ -2685,14 +2685,16 @@ scope/acceptance, and verified retained source authorization and research
 lineage. Expiry alone never proves quiescence or absence of effects.
 
 An unsealed corrective EXECUTE attempt may recover its expired same-owner
-execution-only lease after the current configured validation wave has all
-issued PASS observations. The suspended corrective engine must hold the same
-requests and completed observation prefix. Host matches the consumed corrective
+execution-only lease after every issued action in the current verification
+wave has a matching PASS. The wave must be a configured validation wave or
+the read-only tester wave of a correction that carried forward the writer.
+The suspended corrective engine must hold the same requests and completed
+observation prefix. Host matches the consumed corrective
 authority and every accepted writer result against the current Journal or the
 generation-bound recovery archives. The original admitted scope and acceptance
 remain bound, and the current Source must match the Journal's post-write
 fingerprint. Recovery grants execution only. A subsequent ordinary resume
-consumes the accepted validation wave and advances the configured workflow.
+consumes the accepted verification wave and advances the configured workflow.
 Historical planning keeps its original package binding. Packet construction
 checks the protected Work and contracts against that archive while admitted
 execution checks the current package binding. The lease transaction records a
@@ -2873,10 +2875,9 @@ a changed payload conflicts. This does not deduplicate external effects.
 Known source-writer failure must remain distinct from unknown effects: preserve
 the durable original issue and effect identity, create no successful artifact,
 and grant no replay or no-effect proof. Public exact-ACK ordering preserves the durable exact retry; known writer-failure
-handling remains a separately tracked behavior GAP. General same-work/attempt
-correction after accepted negative validation is required; its current
-implementation GAP is explicit corrective assignment authority and artifact
-repair. The configured assignment index remains its original parallel slot.
+handling remains a separately tracked behavior GAP. The ordinary correction
+route keeps the same Work and attempt after accepted validation or tester
+failure. The configured assignment index remains its original parallel slot.
 An explicit correction generation, distinct from ownership lease generation,
 must bind the new Host-issued corrective assignment to immutable completed
 history, actual negative findings, attributable `correction_authorization`,
@@ -2897,10 +2898,45 @@ authority in strict current-v1 shape, including explicit generation zero for
 base attempts; raw preimages remain provenance. New assignment or work writes
 after the frozen repair postimage block restore through dependency CAS.
 
+The corrective plan binds the accepted finding to the affected configured role
+and stage. A verification gap that requires further observations may return to
+the configured validator or tester and carry forward the valid Source result.
+A gap that requires writing tests goes to the configured Source writer with a
+grant for the affected test paths. A product defect goes to the Source owner
+with scope for the affected implementation and regression tests. Each new
+correction revalidates its current scope, runs the required downstream checks
+and retains the previous outcomes by their original identities.
+
+A read-only plan selects exactly the failed focused stages and their dependent
+validation or test stages. Its active ticket holds only the Work execution
+resource. A tester failure can select only the configured tester when no
+other stage must be rerun. Only selected stages with effective assignments
+create engine waves after risk filtering. The implementation result comes
+from the last accepted writer and must match the current Source fingerprint.
+For validators outside the selected stages, the current check uses the latest
+matching accepted result from the verified recovery archives. Receipt evidence
+retains the original action, issue and run identity. The fresh engine records
+only the newly issued verification actions. A write correction instead
+issues the affected configured writer and repeats its dependent checks.
+A write correction may specify `implementation_paths` in
+`CorrectiveExecutionPlan/v1`. The list must be a nonempty, duplicate-free
+subset of the admitted implementation paths. The consumed approval binds
+that exact set. The active writer receives those file resources, and its
+packet and Source report are checked against them. A retry with a changed
+set is refused. The original Work contracts and the complete recorded
+Source fingerprint still govern validation, testing and assurance.
+Omitting the list selects all admitted implementation paths for a write
+correction. Read-only corrections require execution-only ownership.
+
 Corrective Source preflight may resolve current lifecycle preparation citations
 against the immutable original planning journal authenticated by the current
-recovery evidence, alongside the current corrective journal. The admitted packet
-builder supplies that already validated state to trusted policy composition;
+recovery evidence, alongside the current corrective journal. The corrective
+packet takes its negative findings from the immediate pre-correction Journal.
+Its archived Work and Journal versions, Source fingerprint and failed actions
+match the current correction authorization. The first correction uses the same
+captured archive for original planning and feedback. Later corrections verify
+each required archive once per packet build. The admitted packet builder supplies
+the validated original planning state to trusted policy composition;
 consumers do not independently reread recovery or project original observations
 into the current engine. Each asynchronous freshness check revalidates the live
 inputs and binds the planning digest to policy evidence. Observation references
@@ -3691,8 +3727,11 @@ repair, data deletion, or successful causal fix is inferred from Source changes.
 Workflow compilation validates the effective graph after risk filtering, before
 opening or starting Mastra: at least one assignment must remain, required stages
 and declared terminals must survive, and consumed artifacts need effective
-producers. Filtering preserves each original assignment index. An empty or
-incomplete graph is a typed block, never a successful no-op.
+producers. Each effective post-write assignment that produces
+`ValidationReceipt/v1` uses a distinct role within the compiled workflow.
+Compilation rejects duplicate effective roles before execution. Filtering
+preserves each original assignment index. An empty or incomplete graph is a
+typed block, never a successful no-op.
 An absent or empty stage/assignment `risk_flags` list is unconditional; a
 nonempty list requires at least one matching effective risk flag. Empty filters
 cannot remove the otherwise valid read-only Source planner.

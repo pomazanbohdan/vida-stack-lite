@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import {
   contourAttempts,
   contourAttemptMaximum,
   contourCoverageSatisfied,
+  matchingContourProofs,
   mergeContourProgress,
   nativeMutationAttempt,
   renderContourProgress,
@@ -26,6 +28,12 @@ import { mutationPartitions } from '../tooling/mutation-partitions.ts';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
 import { crapApplicabilityReceiptFixture } from './helpers/crap-applicability-fixture.ts';
+import { labelCoverageTestCases } from '../tooling/captured-module-contents.ts';
+import { captureCoverageTestCases, readCoverageTestCases } from '../tooling/coverage-test-cases.ts';
+import type { CoverageProducerOutcome } from '../tooling/run-bun-coverage.ts';
+import { testRegistrationSites } from '../tooling/test-function-audit.ts';
+import { fuzzResultFile, fuzzTerminalReceipt } from '../tooling/fuzz-evidence.ts';
+import { sha256 } from '../tooling/bun-coverage-evidence.ts';
 
 const activeCount = mutationPartitions().filter((row) => row.environment !== 'static').length;
 const oneOfActive = '**1/' + activeCount + '**';
@@ -39,6 +47,134 @@ const receipt = {
   recorded_at: '2026-10-15T00:00:00.000Z',
 };
 const empty = { schema: 'VidaContourProgress/v1', attempts: [] };
+
+test('native case outcomes bind dynamic, parameterized, and same-line tests to their own AST sites', async () => {
+  const source = [
+    'import { describe, test as run } from "bun:test";',
+    'for (const item of [1, 2]) run(`repeated ${item % 1}`, () => {});',
+    'run.each([[1], [2]])("row %d", () => {});',
+    'run("same line", () => {}); run("same line", () => {});',
+    'run.skip("skipped", () => {});',
+    'run("failed", () => { throw new Error("fixture failure"); });',
+    "const alias = run; alias('unbound &quot; \"<&>', () => {});",
+    'function shadow(run: (name: string) => void) { run("shadowed"); }',
+    'shadow(() => {});',
+    'const fixture = (title: string, grouped: boolean) => {',
+    '  if (grouped) describe(() => { run(title, () => {}); });',
+    '  else run(title, () => {});',
+    '};',
+    'fixture("wrapped", true); fixture("wrapped", true); fixture("ungrouped", false);',
+    'function hidden(fixture: (title: string) => void) { fixture("hidden"); }',
+    'hidden(() => {});',
+    'const rewritten = (title: string) => run(title.toUpperCase(), () => {});',
+    'rewritten("rewritten");',
+    'const changed = (title: string) => { title = "changed"; run(title, () => {}); };',
+    'changed("renamed");',
+  ].join('\n');
+  const root = mkdtempSync(path.join(tmpdir(), 'contour-case-results-'));
+  const file = 'case.test.ts';
+  const runId = 'case-evidence';
+  const captured = digest(file);
+  const sites = testRegistrationSites(source, file).map((site, index) => ({ ...site, id: index + 1 }));
+  expect(sites).toHaveLength(11);
+  const plan = { [file]: { ...captured, sites } };
+  let passed = false;
+  try {
+    const labeled = labelCoverageTestCases(source, runId, plan[file]);
+    expect(labeled.split('\n')).toHaveLength(source.split('\n').length);
+    writeFileSync(path.join(root, file), labeled);
+    const processResult = spawnSync(
+      process.execPath,
+      ['test', '--no-env-file', '--reporter=junit', '--reporter-outfile=suite.junit.xml', './' + file],
+      { cwd: root, timeout: 4_000, windowsHide: true, encoding: 'utf8' },
+    );
+    expect(processResult.error).toBeUndefined();
+    expect(processResult.status).toBe(1);
+    const manifestSha256 = 'b'.repeat(64);
+    const junit = {
+      path: 'coverage/bun-unified/diagnostics/runs/' + runId + '/processes/suite.junit.xml',
+      tests: [file],
+      bytes: readFileSync(path.join(root, 'suite.junit.xml')),
+    };
+    const outcome: CoverageProducerOutcome = {
+      shard_id: 'completed',
+      status: processResult.status,
+      signal: processResult.signal,
+      error: null,
+      unknown: false,
+      producer_pid: processResult.pid,
+      launch_attempted: true,
+      producerTerminalKnown: true,
+      directProducerAccounted: true,
+      resourceSafeToAdvance: false,
+    };
+    const input = { runId, manifestSha256, plan, outcomes: [outcome], readReport: () => junit };
+    const observed = await captureCoverageTestCases(input);
+    if (!observed) throw new Error('Completed case fixture must produce observed results.');
+    const sitesFor = (pattern: RegExp) => observed.cases.filter((row) => pattern.test(row.name)).map((row) => row.site);
+    expect(sitesFor(/^repeated 0$/u)).toEqual([1, 1]);
+    expect(sitesFor(/^row [12]$/u)).toEqual([2, 2]);
+    expect(new Set(sitesFor(/^same line$/u))).toEqual(new Set([3, 4]));
+    const origins = new Map(sites.map(({ id, start, end }) => [id, source.slice(start, end)]));
+    const wrapped = sitesFor(/^(?:wrapped|ungrouped)$/u);
+    expect(wrapped).toHaveLength(3);
+    expect(new Set(wrapped).size).toBe(3);
+    for (const site of wrapped) expect(origins.get(site!)).toStartWith('fixture(');
+    const rewritten = sitesFor(/^(?:REWRITTEN|changed)$/u);
+    expect(rewritten).toHaveLength(2);
+    for (const site of rewritten) expect(origins.get(site!)).toStartWith('run(');
+    expect(observed.cases).toContainEqual({ test_file: file, site: 5, name: 'skipped', outcome: 'skipped' });
+    expect(observed.cases).toContainEqual({ test_file: file, site: 6, name: 'failed', outcome: 'failed' });
+    expect(observed.cases).toContainEqual({
+      test_file: file,
+      site: null,
+      name: 'unbound &quot; "<&>',
+      outcome: 'passed',
+    });
+    expect(readCoverageTestCases(observed, runId, { manifest_sha256: manifestSha256, tests: [captured] })).toEqual(
+      observed,
+    );
+    expect(() =>
+      readCoverageTestCases(observed, runId, {
+        manifest_sha256: manifestSha256,
+        tests: [digest(file, 'e')],
+      }),
+    ).toThrow('diagnostic input binding');
+    const foreign = Buffer.from(junit.bytes.toString('utf8').replace(':case-evidence:1]', ':case-evidence:100]'));
+    await expectRejection(
+      captureCoverageTestCases({ ...input, readReport: () => ({ ...junit, bytes: foreign }) }),
+      'marker does not bind',
+    );
+    const pendingFile = digest('pending.test.ts');
+    const pending: CoverageProducerOutcome = {
+      ...outcome,
+      shard_id: 'timed-out',
+      status: null,
+      signal: 'SIGKILL',
+      producer_pid: processResult.pid + 1,
+      unknown: true,
+      timeout_observed: true,
+    };
+    const reads: string[] = [];
+    const partial = await captureCoverageTestCases({
+      ...input,
+      plan: { ...plan, [pendingFile.path]: { ...pendingFile, sites: [] } },
+      outcomes: [pending, outcome, { ...outcome, shard_id: 'unaccounted', directProducerAccounted: false }],
+      readReport(shardId) {
+        reads.push(shardId);
+        return junit;
+      },
+    });
+    expect(reads).toEqual(['completed']);
+    expect(partial).toEqual(observed);
+    expect(() =>
+      readCoverageTestCases(partial, runId, { manifest_sha256: manifestSha256, tests: [captured, pendingFile] }),
+    ).toThrow('diagnostic input binding');
+    passed = true;
+  } finally {
+    if (passed) rmSync(root, { recursive: true });
+  }
+});
 
 test('shared contour reads bound native allocation even for a huge sparse artifact', () => {
   const deadline = performance.now() + 5_000;
@@ -288,6 +424,16 @@ test('synthetic reader projection forms an exact local native pair and replays i
   crap.original_sources = [digest('src/runtime-timing.ts')];
   const snapshot = mergeContourProgress(empty, [coverageAttempt, attempt, ...contourAttempts(crap, receipt)]);
   expect(mergeContourProgress(snapshot, [attempt])).toEqual(snapshot);
+  expect(matchingContourProofs(coverageAttempt, snapshot).mutation).toEqual([
+    {
+      run_id: attempt.run_id,
+      artifact: attempt.artifact,
+      status: 'pilot-pass',
+      accepted: true,
+      confirmed_killed: 2,
+      mutants: 2,
+    },
+  ]);
   expect(renderContourProgress(snapshot)).toContain(
     '2/2 (pilot-pass; reader-validated native assertion-confirmed partition proof; local only)',
   );
@@ -470,20 +616,30 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
       const file = path.join(root, 'coverage.json');
       mkdirSync(path.join(root, 'operation-outcomes'));
       writeFileSync(file, reportBytes);
-      writeFileSync(
-        path.join(root, 'operation-outcomes', report.run_id + '.json'),
-        JSON.stringify({
-          schema: 'VidaBunCoverageOperationOutcome/v1',
-          run_id: report.run_id,
-          status,
-          selection: { contour: report.test_selection.contour, fingerprint: report.test_fingerprint },
-          input_fingerprints: {
-            source: report.source_fingerprint,
-            tests: report.test_fingerprint,
-            tools: report.tool_fingerprint,
-          },
-        }),
-      );
+      const selected = report.test_inputs[0]!;
+      const testCases =
+        status === 'BLOCKED'
+          ? {
+              manifest_sha256: report.manifest_sha256,
+              junit: [digest(`coverage/bun-unified/diagnostics/runs/${report.run_id}/processes/suite.junit.xml`)],
+              files: [{ ...selected, sites: [{ id: 1, start: 20, end: 52, line: 3, column: 1 }] }],
+              cases: [{ test_file: selected.path, site: 1, name: 'one case', outcome: 'passed' }],
+            }
+          : undefined;
+      const outcomeFile = path.join(root, 'operation-outcomes', report.run_id + '.json');
+      const outcome = {
+        schema: 'VidaBunCoverageOperationOutcome/v1',
+        run_id: report.run_id,
+        status,
+        selection: { contour: report.test_selection.contour, fingerprint: report.test_fingerprint },
+        input_fingerprints: {
+          source: report.source_fingerprint,
+          tests: report.test_fingerprint,
+          tools: report.tool_fingerprint,
+        },
+        ...(testCases ? { test_cases: testCases } : {}),
+      };
+      writeFileSync(outcomeFile, JSON.stringify(outcome));
       const output = path.join(root, 'published');
       const args = [
         ...campaignReportArguments([{ file, lane: 'coverage' }]),
@@ -529,10 +685,22 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
             coverage_status: 'focused-diagnostic',
             binding: { manifest_sha256: report.manifest_sha256, source_sha256: report.sources[0]!.sha256 },
             functions: [{ identity, complexity: 2, coverage: 1, crap: 2 }],
+            ...(testCases ? { test_cases: testCases } : {}),
           },
         ],
       });
       expect(readFileSync(published, 'utf8')).toBe(bytes);
+      if (testCases) {
+        writeFileSync(
+          outcomeFile,
+          JSON.stringify({
+            ...outcome,
+            test_cases: { ...testCases, manifest_sha256: 'f'.repeat(64) },
+          }),
+        );
+        expect(() => runContourProgress(inspect, root)).toThrow('diagnostic input binding');
+        writeFileSync(outcomeFile, JSON.stringify(outcome));
+      }
       const frozen = path.join(root, 'frozen.json');
       const mutations = path.join(root, 'mutation.json');
       const proof = {
@@ -1374,7 +1542,15 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
   expect(governance?.tests).toContain('tests/fuzz-envelopes.test.ts');
   expect(hostState).toMatchObject({
     sources: ['src/host-state.ts', 'src/trusted-host.ts', 'src/contracts/work-state-schema.ts'],
-    tests: ['tests/bun/host-state.test.ts', 'tests/stopped-source-capture.test.ts'],
+    tests: [
+      'tests/automatic-work-absorption.test.ts',
+      'tests/bun/host-state.test.ts',
+      'tests/bun/task-source-writer-report.test.ts',
+      'tests/bun/terminal-assurance-atomic.test.ts',
+      'tests/bun/terminal-assurance-authorized.test.ts',
+      'tests/bun/terminal-assurance-evidence.test.ts',
+      'tests/stopped-source-capture.test.ts',
+    ],
   });
   expect(active.flatMap((row) => row.tests ?? [])).not.toContain('tests/fuzz.test.ts');
   expect(active.some((row) => row.name === 'main-contracts')).toBe(false);
@@ -1440,6 +1616,114 @@ test('retired coverage retains its owner status and is idempotent historical evi
   const conflict = structuredClone(before);
   conflict[0]!.status = 'changed';
   expect(() => mergeContourProgress(snapshot, conflict)).toThrow(/Conflicting/);
+});
+
+function retainedRunObservation() {
+  const [attempt] = contourAttempts(coverage(), receipt);
+  const sources = [digest('bin/run.ts')];
+  const tests = ['tests/bun-cache-routing.test.ts', 'tests/run-entrypoint.test.ts'].map((file) => digest(file));
+  const tools = [
+    {
+      path: 'tooling/mutation-partitions.ts',
+      sha256: '1208186ac2f4db19f91811e675ebf54223aed63bb4a0bdcebe889ada1a52ba2b',
+    },
+  ];
+  return {
+    ...attempt!,
+    contour: 'bun-cli-run',
+    sources,
+    tests,
+    tools,
+    closure: [...sources, ...tests, ...tools],
+    selected_tests: tests,
+    coverage_binding: { report_sha256: 'b'.repeat(64), manifest_sha256: 'c'.repeat(64) },
+  };
+}
+
+test('a historical full selection cannot close the expanded Host coverage campaign', () => {
+  const host = mutationPartitions().find(({ name }) => name === 'bun-host-state');
+  if (!host?.tests || !host.sources) throw new Error('Host contour is missing.');
+  const [record] = boundCoverage(coverage());
+  if (!record) throw new Error('Coverage fixture is missing.');
+  const sources = host.sources.map((file) => digest(file)),
+    tests = ['tests/bun/host-state.test.ts', 'tests/stopped-source-capture.test.ts'].map((file) => digest(file)),
+    prior = {
+      ...record,
+      contour: host.name,
+      sources,
+      tests,
+      closure: [...sources, ...tests, ...record.tools],
+      selected_tests: tests,
+      selection_complete: true,
+    },
+    history = mergeContourProgress(empty, [prior]);
+  expect(history.attempts).toEqual([prior]);
+  expect(selectContourCampaign(history, 'unclosed', receipt.commit, 'coverage-only').map(({ name }) => name)).toContain(
+    host.name,
+  );
+
+  const currentTests = host.tests.map((file) => digest(file));
+  const finished = mergeContourProgress(history, [
+    {
+      ...prior,
+      run_id: 'expanded-host-run',
+      tests: currentTests,
+      closure: [...sources, ...currentTests, ...prior.tools],
+      selected_tests: currentTests,
+    },
+  ]);
+  expect(
+    selectContourCampaign(finished, 'unclosed', receipt.commit, 'coverage-only').map(({ name }) => name),
+  ).not.toContain(host.name);
+});
+
+test('snapshot import retains the old selection of a reused contour name without closing its current campaign', () => {
+  const attempt = retainedRunObservation();
+  const root = mkdtempSync(path.join(tmpdir(), 'contour-history-'));
+  try {
+    const input = path.join(root, 'retained.json');
+    writeFileSync(input, JSON.stringify({ ...empty, attempts: [attempt] }));
+    const output = path.join(root, 'published');
+    const args = ['--snapshot', input, '--output', output];
+    runContourProgress(args, root);
+    const json = path.join(output, 'CONTOUR-STATUS.json');
+    const markdown = path.join(output, 'CONTOUR-STATUS.md');
+    const bytes = readFileSync(json, 'utf8');
+    const report = readFileSync(markdown, 'utf8');
+    const snapshot = mergeContourProgress(JSON.parse(bytes), []);
+    expect(snapshot.attempts).toEqual([attempt]);
+    expect(report.endsWith('\n\n')).toBe(false);
+    expect(report).toContain('bun-cli-run-retired (retired)');
+    expect(report).toContain('| bun-cli-run | unknown |');
+    expect(report).toContain(zeroOfActive);
+    expect(
+      selectContourCampaign(snapshot, 'unclosed', receipt.commit, 'coverage-only').map(({ name }) => name),
+    ).toContain('bun-cli-run');
+    runContourProgress(args, root);
+    expect(readFileSync(json, 'utf8')).toBe(bytes);
+    expect(readFileSync(markdown, 'utf8')).toBe(report);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test('a reused contour name cannot import mismatched historical registry, Source, or executed-test bindings', () => {
+  const attempt = retainedRunObservation();
+  const currentSources = [...attempt.sources, digest('src/documentation/forward-journal.ts')];
+  const currentTools = [digest('tooling/mutation-partitions.ts', 'd')];
+  expect(() => mergeContourProgress(empty, [{ ...attempt, tools: currentTools }])).toThrow(/Source selection/);
+  expect(() => mergeContourProgress(empty, [{ ...attempt, sources: currentSources }])).toThrow(/Source selection/);
+  expect(() => mergeContourProgress(empty, [{ ...attempt, selected_tests: attempt.tests.slice(1) }])).toThrow(
+    /executed tests differ/,
+  );
+
+  const current = { ...attempt, run_id: 'current-run', sources: currentSources, tools: currentTools };
+  const mixed = mergeContourProgress(empty, [attempt, current]);
+  expect(mixed.attempts).toHaveLength(2);
+  expect(
+    selectContourCampaign(mixed, 'unclosed', receipt.commit, 'coverage-only').map(({ name }) => name),
+  ).not.toContain('bun-cli-run');
+  expect(renderContourProgress(mixed)).toContain(oneOfActive);
 });
 
 test('a retired complete pair and frozen proof never close either active child', () => {
@@ -2267,5 +2551,223 @@ test('file adapter merges independent producer outputs, publishes a snapshot and
     expect(readFileSync(json, 'utf8')).toBe(before);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('fuzz receipts retain exact property observations and show differing input bindings', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'contour-fuzz-results-'));
+  const runId = 'fuzz-proof-1';
+  const contour = 'bun-cli-installer';
+  const source = digest('bin/install.ts');
+  const selected = digest('tests/fuzz-install-toolchain.test.ts');
+  const tools = [digest('bun.lock')];
+  let passed = false;
+  try {
+    const run = path.join(root, 'runs', runId);
+    const directory = path.join(run, 'processes');
+    const outcomes = path.join(root, 'operation-outcomes');
+    mkdirSync(directory, { recursive: true });
+    mkdirSync(outcomes);
+    const fingerprints = {
+      source_fingerprint: 'a'.repeat(64),
+      test_fingerprint: 'b'.repeat(64),
+      tool_fingerprint: 'c'.repeat(64),
+    };
+    const manifest = JSON.stringify({
+      schema: 'VidaBunCoverageRun/v2',
+      run_id: runId,
+      tests: [selected.path],
+      test_selection: { mode: 'focused-diagnostic', contour, sources: [source.path], tests: [selected.path] },
+      sources: [source],
+      test_inputs: [selected],
+      tool_inputs: tools,
+      module_inputs: [source, selected],
+      ...fingerprints,
+    });
+    const manifestSha256 = sha256(manifest);
+    const xml = [
+      '<testsuites tests="1" assertions="1" failures="0" skipped="0">',
+      '<testsuite tests="1" assertions="1" failures="0" skipped="0" name="' +
+        selected.path +
+        '" file="' +
+        selected.path +
+        '">',
+      '<testcase name="[vida-test-case:' +
+        runId +
+        ':1] fixture fuzz case" file="' +
+        selected.path +
+        '" assertions="1" />',
+      '</testsuite></testsuites>',
+    ].join('');
+    const junit = path.join(directory, 'suite.junit.xml');
+    writeFileSync(junit, xml);
+    const outcome = {
+      schema: 'VidaBunCoverageOperationOutcome/v1',
+      run_id: runId,
+      status: 'BLOCKED',
+      phase: 'complete',
+      execution_complete: true,
+      selection: { contour, fingerprint: fingerprints.test_fingerprint },
+      input_fingerprints: {
+        source: fingerprints.source_fingerprint,
+        tests: fingerprints.test_fingerprint,
+        tools: fingerprints.tool_fingerprint,
+      },
+      producer_outcomes: [
+        {
+          shard_id: 'bun-test',
+          status: 0,
+          signal: null,
+          error: null,
+          unknown: false,
+          producerTerminalKnown: true,
+          directProducerAccounted: true,
+        },
+      ],
+      test_cases: {
+        manifest_sha256: manifestSha256,
+        junit: [
+          {
+            path: 'coverage/bun-unified/diagnostics/runs/' + runId + '/processes/suite.junit.xml',
+            sha256: sha256(xml),
+          },
+        ],
+        files: [{ ...selected, sites: [{ id: 1, start: 20, end: 52, line: 3, column: 1 }] }],
+        cases: [{ test_file: selected.path, site: 1, name: 'fixture fuzz case', outcome: 'passed' }],
+      },
+    };
+    const outcomeBytes = JSON.stringify(outcome);
+    const property = {
+      seed: 20260830,
+      requested: 7,
+      runs: 7,
+      skips: 2,
+      shrinks: 0,
+      failed: false,
+      interrupted: false,
+      replay: false,
+      counterexample_path: null,
+    };
+    const propertyBytes = (change: Partial<typeof property> = {}) =>
+      Buffer.from(JSON.stringify({ ...property, ...change }) + '\n');
+    const input = { runId, contour, manifestSha256, tests: [selected], outcome, outcomeBytes };
+    const resultBytes = propertyBytes();
+    const { report: fuzz } = fuzzTerminalReceipt({ ...input, resultBytes });
+    expect(fuzz).toMatchObject({
+      status: 'PASS',
+      test_cases: 1,
+      measured: { properties: 1, trials: 7, skips: 2, seeds: [20260830] },
+    });
+    expect(fuzzTerminalReceipt({ ...input, resultBytes: propertyBytes({ runs: 6 }) }).report.status).toBe('UNKNOWN');
+    expect(fuzzTerminalReceipt({ ...input, resultBytes: propertyBytes({ replay: true }) }).report.status).toBe(
+      'UNKNOWN',
+    );
+    expect(fuzzTerminalReceipt({ ...input, resultBytes: propertyBytes({ failed: true }) }).report.status).toBe('FAIL');
+    writeFileSync(path.join(run, 'manifest.json'), manifest);
+    writeFileSync(path.join(outcomes, runId + '.json'), outcomeBytes);
+    const propertyLog = path.join(directory, fuzzResultFile);
+    writeFileSync(propertyLog, resultBytes);
+    const file = path.join(root, runId + '.fuzz.json');
+    writeFileSync(file, JSON.stringify(fuzz));
+    const output = path.join(root, 'published');
+    runContourProgress(['--report', file, '--output', output], root);
+    const snapshot = path.join(output, 'CONTOUR-STATUS.json');
+    const published = readFileSync(snapshot, 'utf8');
+    const imported = mergeContourProgress(JSON.parse(published) as unknown, []);
+    expect(imported.attempts).toHaveLength(1);
+    expect(imported.attempts[0]).toMatchObject({ lane: 'fuzz', status: 'PASS', accepted: true });
+    expect(renderContourProgress(imported)).toContain('7 trials across 1 properties');
+    runContourProgress(['--report', file, '--output', output], root);
+    expect(readFileSync(snapshot, 'utf8')).toBe(published);
+    const checkCoverage = (tool: string) => {
+      const fixture = coverage();
+      fixture.test_selection = { contour, tests: ['tests/install-toolchain.test.ts'] };
+      fixture.sources = [source];
+      fixture.module_inputs = [source];
+      fixture.test_inputs = [digest('tests/install-toolchain.test.ts')];
+      fixture.tool_inputs = [digest('bun.lock', tool)];
+      fixture.metrics[0]!.file = source.path;
+      fixture.metrics[0]!.functions[0]!.identity = source.path + '#fixture';
+      const measured = { ...fixture, ...fingerprints, manifest_sha256: 'e'.repeat(64) };
+      const coverageFile = path.join(root, 'coverage.json');
+      writeFileSync(coverageFile, JSON.stringify(measured));
+      writeFileSync(
+        path.join(outcomes, measured.run_id + '.json'),
+        JSON.stringify({
+          schema: 'VidaBunCoverageOperationOutcome/v1',
+          run_id: measured.run_id,
+          status: 'BLOCKED',
+          selection: outcome.selection,
+          input_fingerprints: outcome.input_fingerprints,
+        }),
+      );
+      const inspect = ['--coverage-run', coverageFile, '--file', source.path];
+      const fromSnapshot = runContourProgress(['--snapshot', snapshot, ...inspect], root);
+      const sameOutput = ['--output', output, '--snapshot', snapshot, ...inspect];
+      expect(runContourProgress(sameOutput, root)).toBe(fromSnapshot);
+      expect(JSON.parse(runContourProgress(['--output', output, ...inspect], root))).toMatchObject({
+        observations: [{ contour_proofs: { fuzz: [] } }],
+      });
+      expect(readFileSync(snapshot, 'utf8')).toBe(published);
+      writeFileSync(snapshot, '{}');
+      expect(() => runContourProgress(sameOutput, root)).toThrow('Invalid contour snapshot');
+      expect(readFileSync(snapshot, 'utf8')).toBe('{}');
+      writeFileSync(snapshot, published);
+      const report: unknown = JSON.parse(fromSnapshot);
+      return report;
+    };
+    for (const [tool, inputsMatch] of [
+      ['a', true],
+      ['f', false],
+    ] as const) {
+      expect(checkCoverage(tool)).toMatchObject({
+        observations: [
+          {
+            contour_proofs: {
+              fuzz: [
+                {
+                  run_id: runId,
+                  inputs_match: inputsMatch,
+                  measured: { trials: 7 },
+                  cases: { cases: [{ name: 'fixture fuzz case', site: 1, outcome: 'passed' }] },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    const publish = () => runContourProgress(['--report', file, '--output', output], root);
+    writeFileSync(propertyLog, propertyBytes({ runs: 6 }));
+    expect(publish).toThrow('Fuzz receipt differs from retained results');
+    writeFileSync(propertyLog, resultBytes);
+    writeFileSync(junit, xml.replace('assertions="1"', 'assertions="2"'));
+    expect(publish).toThrow('Fuzz JUnit differs from captured test cases');
+    writeFileSync(junit, xml);
+    const changedCase = {
+      ...outcome,
+      test_cases: {
+        ...outcome.test_cases,
+        cases: [{ ...outcome.test_cases.cases[0]!, name: 'misbound case' }],
+      },
+    };
+    const changedOutcome = JSON.stringify(changedCase);
+    const { report: changedProof } = fuzzTerminalReceipt({
+      ...input,
+      outcome: changedCase,
+      outcomeBytes: changedOutcome,
+      resultBytes,
+    });
+    writeFileSync(path.join(outcomes, runId + '.json'), changedOutcome);
+    writeFileSync(file, JSON.stringify(changedProof));
+    expect(publish).toThrow('Fuzz JUnit case results differ from the operation');
+    writeFileSync(path.join(outcomes, runId + '.json'), outcomeBytes);
+    writeFileSync(file, JSON.stringify(fuzz));
+    writeFileSync(path.join(run, 'manifest.json'), manifest.replace(selected.path, 'tests/other.test.ts'));
+    expect(publish).toThrow('Fuzz manifest differs from the maintained selection');
+    expect(readFileSync(snapshot, 'utf8')).toBe(published);
+    passed = true;
+  } finally {
+    if (passed) rmSync(root, { recursive: true });
   }
 });

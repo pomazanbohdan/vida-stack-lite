@@ -25,16 +25,16 @@ import { sourcePreparationJournalEvidence, validateObservedEvidenceReferences } 
 import { lifecyclePreparationObservationSchema, validateWorkSessionRunBinding } from './final-assurance.js';
 import {
   acceptedContractSourceRevision,
+  developmentPacketPaths,
   acceptedSourceAuthorizationRevision,
   isInitialSourceContinuationLineageView,
   isInitialSourceContinuationReceipt,
   type AcceptedSourceContinuation,
 } from './admitted-development-packet.js';
 
-const preparationKinds = lifecyclePreparationObservationSchema.shape.kind.options;
 const sourcePrewriterSecurityRiskFlags = new Set(['security', 'data_loss', 'migration', 'high']);
-type PreparationKind = (typeof preparationKinds)[number];
 type LifecyclePreparationObservation = ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
+type PreparationKind = LifecyclePreparationObservation['kind'];
 
 export function requiresSourcePrewriterSecurityReview(
   lifecycleRisk: string,
@@ -545,6 +545,14 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   )
     fail('scope or acceptance contract binding differs from Host state');
 
+  const ticket = input.hostSnapshot.ledger?.tickets.find(({ ticket_id }) => ticket_id === lease.ticket_id);
+  const files = ticket?.active_resources.filter((resource) => resource.startsWith('file:')) ?? [];
+  const implementationPaths = journal.state.corrective_execution
+    ? files.length > 0
+      ? binding.implementation_paths.filter((path) => files.includes('file:' + path))
+      : binding.implementation_paths
+    : undefined;
+  const packetPaths = developmentPacketPaths(work, implementationPaths);
   const unsignedPacket = { ...taskPacket } as Record<string, unknown>;
   delete unsignedPacket.digest;
   const acceptanceContracts = Array.isArray(acceptanceRecord.contracts)
@@ -557,8 +565,8 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     taskPacket.workflow_id !== binding.workflow_id ||
     taskPacket.source_revision !== binding.work_source_revision ||
     taskPacket.digest !== canonicalJsonDigest(unsignedPacket) ||
-    !same(taskPacket.in_scope, binding.implementation_paths) ||
-    !same(taskPacket.owned_paths, scopeRecord.allowed_paths) ||
+    !same(taskPacket.in_scope, packetPaths.in_scope) ||
+    !same(taskPacket.owned_paths, packetPaths.owned_paths) ||
     !same(
       taskPacket.acceptance,
       acceptanceContracts.map((contract) => `${contract.id}: ${contract.definition}`),
@@ -568,9 +576,10 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   )
     fail('development task packet is stale or differs from admitted scope');
 
+  const preparationKinds: readonly string[] = lifecyclePreparationObservationSchema.shape.kind.options;
   const currentPreparationReferences = work.lifecycle.references.filter(
     (reference) =>
-      preparationKinds.includes(reference.kind as PreparationKind) &&
+      preparationKinds.includes(reference.kind) &&
       reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
       reference.disposition === 'current',
   );
@@ -583,7 +592,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     const reference = item.reference;
     if (
       reference.schema !== 'LifecycleArtifactReference/v1' ||
-      !preparationKinds.includes(reference.kind as PreparationKind) ||
+      !preparationKinds.includes(reference.kind) ||
       reference.artifact_schema !== 'LifecyclePreparationObservation/v1' ||
       reference.disposition !== 'current' ||
       reference.source_revision !== binding.work_source_revision ||

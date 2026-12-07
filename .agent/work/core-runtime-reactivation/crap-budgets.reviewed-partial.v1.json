@@ -1,7 +1,96 @@
 {
   "schema": "VidaReviewedFunctionLineagePartial/v1",
   "baseline_ref": "b549951",
-  "baseline_functions": [],
+  "baseline_functions": [
+    {
+      "identity": "bin/install.mjs#fn:packedLockfilePath#0",
+      "current_identity": "bin/install.ts#fn:packedLockfilePath#0",
+      "baseline_complexity": 5,
+      "max_complexity": 5,
+      "max_crap": 30,
+      "rationale": "Same portable lockfile selection and path safety role."
+    },
+    {
+      "identity": "bin/install.mjs#fn:readPortableLock#0",
+      "current_identity": "bin/install.ts#fn:readPortableLock#0",
+      "baseline_complexity": 4,
+      "max_complexity": 4,
+      "max_crap": 20,
+      "rationale": "Same bounded regular-file lock read role."
+    },
+    {
+      "identity": "bin/install.mjs#fn:directoryChain#0",
+      "current_identity": "bin/install.ts#fn:directoryChain#0",
+      "baseline_complexity": 5,
+      "max_complexity": 5,
+      "max_crap": 30,
+      "rationale": "Same non-link directory-chain validation role."
+    },
+    {
+      "identity": "bin/install.mjs#fn:snapshot#0",
+      "current_identity": "bin/install.ts#fn:snapshot#0",
+      "baseline_complexity": 1,
+      "max_complexity": 1,
+      "max_crap": 2,
+      "rationale": "Same protected-input snapshot role."
+    },
+    {
+      "identity": "bin/install.mjs#fn:snapshot#0/closure:CallExpression:arguments[0]#0",
+      "current_identity": "bin/install.ts#fn:snapshot#0/binding:read/binding:read#0",
+      "baseline_complexity": 5,
+      "max_complexity": 5,
+      "max_crap": 30,
+      "rationale": "The per-file callback owns the same protected read and ordered digest contribution. It hashes each captured file with its byte length and returns only the read result."
+    },
+    {
+      "identity": "bin/install.mjs#fn:argumentsFor#0",
+      "current_identity": "bin/install.ts#fn:argumentsFor#0",
+      "baseline_complexity": 27,
+      "max_complexity": 27,
+      "max_crap": 756,
+      "rationale": "Same argument-to-{check,init} orchestration contract, now delegating parsing and validation to helpers."
+    },
+    {
+      "identity": "bin/install.mjs#fn:argumentsFor#0/closure:CallExpression:arguments[0]#3",
+      "current_identity": "bin/install.ts#fn:initializationArgv#0/closure:CallExpression:arguments[0]#0",
+      "baseline_complexity": 1,
+      "max_complexity": 1,
+      "max_crap": 2,
+      "rationale": "Same project-entry expansion callback anchored at initializationArgv.flatMap."
+    },
+    {
+      "identity": "bin/install.mjs#fn:requireSuccess#0",
+      "current_identity": "bin/install.ts#fn:requireSuccess#0",
+      "baseline_complexity": 6,
+      "max_complexity": 6,
+      "max_crap": 42,
+      "rationale": "Same process completion guard; exit-code normalization moved to a new helper."
+    },
+    {
+      "identity": "bin/install.mjs#fn:install#0",
+      "current_identity": "bin/install.ts#fn:install#0",
+      "baseline_complexity": 31,
+      "max_complexity": 31,
+      "max_crap": 992,
+      "rationale": "Same top-level prerequisite/install/optional initialization contract; retained despite added Bun-native path."
+    },
+    {
+      "identity": "bin/install.mjs#fn:install#0/binding:unchanged/binding:unchanged#0",
+      "current_identity": "bin/install.ts#fn:install#0/binding:unchanged/binding:unchanged#0",
+      "baseline_complexity": 2,
+      "max_complexity": 2,
+      "max_crap": 6,
+      "rationale": "Same input-snapshot guard anchored in embedded runtime branch."
+    },
+    {
+      "identity": "bin/install.mjs#fn:install#0/binding:unchanged/binding:unchanged#1",
+      "current_identity": "bin/install.ts#fn:install#0/binding:unchanged/binding:unchanged#1",
+      "baseline_complexity": 2,
+      "max_complexity": 2,
+      "max_crap": 6,
+      "rationale": "The same protected-input snapshot check for the Node/npm compatibility branch. Ordinary Bun uses a distinct guard in installBunProtocol."
+    }
+  ],
   "new_functions": [
     {
       "identity": "src/orchestration/workflow-obligations.ts#fn:refuse#0",
@@ -326,9 +415,154 @@
       "max_complexity": 1,
       "max_crap": 1,
       "rationale": "The immutable baseline lacks this Source. The independent review holds this role at its exact current CC of 1 and requires measured full coverage."
+    },
+    {
+      "identity": "bin/install.ts#fn:isRecord#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:isStringRecord#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:isStringRecord#0/closure:CallExpression:arguments[0]#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:readManifestEngines#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:readManifestDependencies#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:readInstallManifest#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:invalidInstallArguments#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:recordInstallOption#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:collectInstallArguments#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:validateInstallCombination#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:requireInstallProjectRoot#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:validateInstallIdentity#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:initializationArgv#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:installBunOptions#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:installBunProtocol#0/binding:unchanged/binding:unchanged#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
+    },
+    {
+      "identity": "bin/install.ts#fn:bunInstallOptions#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "Construct ordinary Bun installer execution options at the original property-read point, preserving defaults, truthiness and getter order."
+    },
+    {
+      "identity": "bin/install.ts#fn:installBunProtocol#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "Own the ordinary Bun installer pin/check/dependency/init protocol independently from the embedded and explicit Node compatibility routes."
+    },
+    {
+      "identity": "bin/install.ts#fn:checkNodeDependencyEntries#0",
+      "max_complexity": 10,
+      "max_crap": 10,
+      "rationale": "Own the explicit compatibility dependency-entry subprocess and its bounded failure diagnostic without changing launch or diagnostic order."
+    },
+    {
+      "identity": "bin/install.ts#fn:isSingleLinkFile#0",
+      "max_complexity": 2,
+      "max_crap": 2,
+      "rationale": "One joint predicate checks an observed regular file and its single-link count. A missing observed stat must fail."
+    },
+    {
+      "identity": "bin/install.ts#fn:requireDirectory#0",
+      "max_complexity": 2,
+      "max_crap": 2,
+      "rationale": "One conditional rejects the lstat result when it is not a directory, including linked ancestors."
+    },
+    {
+      "identity": "bin/install.ts#fn:collectInstallArguments#0/binding:option/closure:CallExpression:arguments[0]#0",
+      "max_complexity": 1,
+      "max_crap": 1,
+      "rationale": "The option lookup callback compares one option name. Parsing and validation belong to the surrounding code."
+    },
+    {
+      "identity": "bin/install.ts#fn:main#0",
+      "max_complexity": 7,
+      "max_crap": 7,
+      "rationale": "The CLI dispatches help and normal execution, catches execution errors, reads the exit code once when present and selects fallback status 1. These are the separately testable branches of the extracted command wrapper."
     }
   ],
-  "removed_functions": [],
+  "removed_functions": [
+    {
+      "identity": "bin/install.mjs#fn:argumentsFor#0/closure:CallExpression:arguments[0]#0",
+      "rationale": "Original installer-local projects.every validation callback structure consolidated into parseProjectMapping and requireProjectId through the shared projectMappings owner. The existing bin/init-core.mjs helper ceilings remain attached once to their bin/project-mapping-contract.ts counterparts. The normalized-root map callback is not this validator counterpart. This old installer callback is removed/consolidated, not an already-joined original, and supplies no second allowance."
+    },
+    {
+      "identity": "bin/install.mjs#fn:argumentsFor#0/closure:CallExpression:arguments[0]#1",
+      "rationale": "Duplicated installer-local project validation callback structure eliminated after delegation to the shared project mapping contract at bin/project-mapping-contract.ts#fn:requireUniqueProjectIds#0/closure:CallExpression:arguments[0]#0. That current callback retains its original bin/init-core.mjs#fn:requireUniqueProjectIds#0/closure:CallExpression:arguments[0]#0 ceiling exactly once. This installer callback is not an already-joined original and supplies no second allowance."
+    },
+    {
+      "identity": "bin/install.mjs#fn:argumentsFor#0/closure:CallExpression:arguments[0]#2",
+      "rationale": "Duplicated installer-local project validation callback structure eliminated after delegation to the shared project mapping contract at bin/project-mapping-contract.ts#fn:requireExplicitMultiProjectRoots#0/closure:CallExpression:arguments[0]#0. That current callback retains its original bin/init-core.mjs#fn:requireExplicitMultiProjectRoots#0/closure:CallExpression:arguments[0]#0 ceiling exactly once. This installer callback is not an already-joined original and supplies no second allowance."
+    }
+  ],
   "new_sources": [
     {
       "path": "src/orchestration/workflow-obligations.ts",
@@ -343,6 +577,24 @@
       {
         "file": "src/orchestration/workflow-obligations.ts",
         "sha256": "b847e81741d4ea6a275c2e60b84bedbfd7cc0f72c9e21854eab65851fcb07185"
+      }
+    ]
+  },
+  "scope_review_bun_cli_installer_20261206": {
+    "files": [
+      "bin/install.mjs"
+    ],
+    "source_mappings": [
+      {
+        "original_path": "bin/install.mjs",
+        "current_path": "bin/install.ts",
+        "rationale": "This is the TypeScript successor of the original installer, including the retained and previously added roles listed in the scoped correspondence."
+      }
+    ],
+    "current_source_bindings": [
+      {
+        "file": "bin/install.ts",
+        "sha256": "d89874e0f52885dadc78d34dfc3c716699d9fce1be0f8c6b0d71f808538e4cdd"
       }
     ]
   }

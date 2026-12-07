@@ -8436,7 +8436,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
         if (source.digest !== effectiveScope.digest || source.digest !== context.scope_digest)
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter current Source differs.');
         const { buildAdmittedDevelopmentPacket } = await import('../src/orchestration/admitted-development-packet.ts');
-        const access = requireSafeRepositoryAccess(values.project_root);
         const currentLedger = ledger.resume(context.work_id, context.attempt);
         if (
           !currentLedger ||
@@ -8453,8 +8452,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ledger: currentLedger,
           workItem: continuedWorkItem,
           selection,
-          scopeBytes: access.readBytes(admissionWork.contracts.scope.path, 'continued admitted scope'),
-          acceptanceBytes: access.readBytes(admissionWork.contracts.acceptance.path, 'continued admitted acceptance'),
           configuredContext: configuredContextForStage(
             values.project_root,
             config,
@@ -9121,6 +9118,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           attempt: context.attempt,
           journal: expected,
           stageIds: plan.stage_ids,
+          ...(plan.implementation_paths ? { implementationPaths: plan.implementation_paths } : {}),
           userInstructionRef: plan.user_instruction_ref,
         });
         if (!corrective) {
@@ -9145,6 +9143,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             expectedLedger: host.ledgerVersion,
             expectedJournal: expected,
             stageIds: plan.stage_ids,
+            ...(plan.implementation_paths ? { implementationPaths: plan.implementation_paths } : {}),
             userInstructionRef: plan.user_instruction_ref,
             config,
           });
@@ -9273,7 +9272,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
       requireRunValue(work, 'Admitted work is missing for evidence.');
       const selectedWorkflow = activeWorkflow;
       requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for evidence.');
-      const access = requireSafeRepositoryAccess(values.project_root);
       const developer = currentJournal.state.completed
         .flatMap((entry) => entry.items)
         .find((item) =>
@@ -9285,18 +9283,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ? requireConfiguredContext(developer.request, developer.observation?.changed_paths ?? [])
           : null;
       const workItem = workflowWorkItemSchema.parse(execution.workItem);
-      const packet = buildAdmittedDevelopmentPacket({
-        repositoryRoot: values.project_root,
-        config,
-        host,
-        sourceStore: ledger.hostState,
-        ledger: currentJournal,
-        workItem,
-        selection,
-        scopeBytes: access.readBytes(work.contracts.scope.path, 'current admitted scope'),
-        acceptanceBytes: access.readBytes(work.contracts.acceptance.path, 'current admitted acceptance'),
-        configuredContext,
-      });
+      const captured = buildAdmittedDevelopmentPacket(
+        {
+          repositoryRoot: values.project_root,
+          config,
+          host,
+          sourceStore: ledger.hostState,
+          ledger: currentJournal,
+          workItem,
+          selection,
+          configuredContext,
+        },
+        'capture',
+      );
+      const { packet, retained } = captured;
       const implementationResult = requireImplementation
         ? buildAdmittedImplementationResult({
             repositoryRoot: values.project_root,
@@ -9305,6 +9305,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             host,
             sourceStore: ledger.hostState,
             ledger: currentJournal,
+            ...(retained ? { retainedWriter: retained.writer } : {}),
           })
         : undefined;
       const authority = requireImplementation
@@ -9317,6 +9318,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         implementationResult,
         authority,
         host,
+        retained,
       };
     };
     /**
@@ -9328,44 +9330,57 @@ export async function run(args: string[] = process.argv.slice(2)) {
       evidence: Awaited<ReturnType<typeof admittedEvidence>>,
     ) => {
       const { issueObservedValidationReceipt } = await import('../src/orchestration/observed-validation.ts');
-      const { sessionActionsForWave } = await import('../src/orchestration/session-handoff.ts');
-      const { compileDevelopmentWorkflow } = await import('../src/orchestration/workflow-plan.ts');
+      const { createSessionActionProjector } = await import('../src/orchestration/session-handoff.ts');
       const currentWork = evidence.host.work;
       const implementationResult = evidence.implementationResult;
       const authority = evidence.authority;
       requireRunValue(currentWork, 'Completed validation requires admitted implementation and authority.');
       requireRunValue(implementationResult, 'Completed validation requires admitted implementation and authority.');
       requireRunValue(authority, 'Completed validation requires admitted implementation and authority.');
-      const currentLifecycleRisk = currentWork.lifecycle.risk;
-      const compiled = compileDevelopmentWorkflow(
-        config,
-        values.team,
-        values.workflow,
-        selection.risk_flags,
-        currentLifecycleRisk,
-      );
-      const expected = compiled.waves.flatMap((wave, index) =>
-        wave.some((stage) => stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1'))
-          ? sessionActionsForWave(
-              config,
-              selection,
-              context,
-              values.workflow,
-              index,
-              [],
-              optionalCorrectiveExecution(currentJournal.state.corrective_execution),
-              currentLifecycleRisk,
-            ).filter((action) => action.stage_kind === 'validate' && action.produces.includes('ValidationReceipt/v1'))
-          : [],
-      );
-      const receipts = expected.map((action) =>
+      const projector = createSessionActionProjector(config, selection, values.workflow, currentWork.lifecycle.risk);
+      const correctiveExecution = optionalCorrectiveExecution(currentJournal.state.corrective_execution);
+      const retained = evidence.retained;
+      const expected = projector
+        .executableWaveIndices(retained ? undefined : correctiveExecution?.stage_ids)
+        .filter((index) => projector.waveHasStageKind(index, 'validate'))
+        .flatMap((index) => {
+          const focused = (action: ReturnType<typeof projector.actionsForWave>[number]) =>
+            action.stage_kind === 'validate' && action.produces.includes('ValidationReceipt/v1');
+          const current = projector.actionsForWave(context, index, [], correctiveExecution).filter(focused);
+          if (!retained || !correctiveExecution) return current.map(({ action_id }) => ({ actionId: action_id }));
+          return projector
+            .actionsForWave(context, index, [])
+            .filter(focused)
+            .map((action) => {
+              if (correctiveExecution.stage_ids.includes(action.stage_id)) {
+                const selected = requireRunData(
+                  current.find(
+                    ({ stage_id, assignment_index }) =>
+                      stage_id === action.stage_id && assignment_index === action.assignment_index,
+                  ),
+                  'Current corrective validator is missing.',
+                );
+                return { actionId: selected.action_id };
+              }
+              const retainedValidation = requireRunData(
+                retained.validations.find(
+                  ({ item }) =>
+                    item.request.stage_id === action.stage_id &&
+                    item.request.assignment_index === action.assignment_index,
+                ),
+                'Retained corrective validator is missing.',
+              );
+              return { actionId: retainedValidation.item.request.action_id, retainedValidation };
+            });
+        });
+      const receipts = expected.map((entry) =>
         issueObservedValidationReceipt({
           repositoryRoot: values.project_root,
           config,
           packet: evidence.packet,
           implementationResult,
           journal: currentJournal,
-          actionId: action.action_id,
+          ...entry,
           authority,
           host: evidence.host,
           sourceStore: ledger.hostState,
@@ -10652,15 +10667,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
             if (observation.host_attempt_id !== issued.host_reservation.receipt.attempt.attempt_id)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native host attempt differs.');
             const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+            const changedPaths =
+              storedScope && sourceSnapshot
+                ? compareScopedSourceSnapshots(storedScope, sourceSnapshot).map((entry) => entry.path)
+                : null;
             if (
-              !storedScope ||
-              !sourceSnapshot ||
-              !Array.isArray(observation.changed_paths) ||
-              canonicalJsonDigest(
-                compareScopedSourceSnapshots(storedScope, sourceSnapshot).map((entry) => entry.path),
-              ) !== canonicalJsonDigest([...observation.changed_paths].sort())
+              !changedPaths ||
+              canonicalJsonDigest(changedPaths) !== canonicalJsonDigest([...(observation.changed_paths ?? [])].sort())
             )
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes differ from scoped files.');
+            const issuedResources = issued.host_reservation.invocation.workContext.permit.lease.active_resources;
+            if (
+              !Array.isArray(observation.changed_paths) ||
+              changedPaths.some((file) => !issuedResources.includes('file:' + file))
+            )
+              fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the issued writer scope.');
             requireConfiguredContext(issued.request, observation.changed_paths);
             const { completeAdmittedTaskSourceWriterReport, openAdmittedSessionExecution } =
               await import('../src/orchestration/admitted-session-execution.ts');
@@ -10685,6 +10706,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 (item) => item.attempt_id === observation.host_attempt_id,
               );
               if (prior?.status === 'started') {
+                const ticket = live.ledger?.tickets.find(({ ticket_id }) => ticket_id === prior.lease.ticket_id);
+                if (changedPaths.some((file) => !ticket?.active_resources.includes('file:' + file)))
+                  fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the current writer scope.');
                 const { completeWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
                 await completeWorkflowAssignmentForSession(
                   requireRunData(

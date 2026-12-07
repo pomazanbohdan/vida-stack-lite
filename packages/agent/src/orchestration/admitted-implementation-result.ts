@@ -1,12 +1,16 @@
 import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
+import {
+  completedSourceJournalObservationMatches,
+  type HostStateSnapshot,
+  type HostStateStore,
+} from '../host-state.js';
 import { buildImplementationResult, type DevelopmentTaskPacket, type ImplementationResult } from './mastra-boundary.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
 import { sessionActionsForWave } from './session-handoff.js';
-import { validateWorkSessionBinding } from './final-assurance.js';
+import { validateWorkSessionBinding, type RetainedCorrectiveObservation } from './final-assurance.js';
 
 function requireResult(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('admitted implementation result: ' + message);
@@ -20,6 +24,7 @@ export function buildAdmittedImplementationResult(input: {
   host: HostStateSnapshot;
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
   ledger: MastraSessionLedgerSnapshot;
+  retainedWriter?: RetainedCorrectiveObservation;
 }): ImplementationResult {
   const { repositoryRoot, config, packet, host, ledger } = input;
   const work = host.work;
@@ -34,26 +39,38 @@ export function buildAdmittedImplementationResult(input: {
     'admitted work or persisted run differs from packet',
   );
   validateWorkSessionBinding(work, ledger.state, repositoryRoot);
+  const scopePaths = work.lifecycle.scope.allowed_paths;
   const source = input.sourceStore
     ? snapshotAdmittedTaskSources({
         store: input.sourceStore,
         host,
         canonicalHostRoot: repositoryRoot,
-        paths: packet.owned_paths,
+        paths: scopePaths,
         attempt: ledger.state.attempt,
       })
-    : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), packet.owned_paths);
+    : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), scopePaths);
   requireResult(
     ledger.state.source_scope?.digest === source.digest,
     'current source differs from the last recorded scope snapshot',
   );
-  const developers = ledger.state.completed
-    .flatMap((wave) => wave.items)
-    .filter((item) =>
-      config.workflows[packet.workflow_id]?.stages.some(
-        (stage) => stage.id === item.request.stage_id && stage.kind === 'develop',
-      ),
-    );
+  const retainedWriter = input.retainedWriter;
+  requireResult(
+    !retainedWriter ||
+      (ledger.state.corrective_execution &&
+        !ledger.state.corrective_execution.stage_ids.includes(retainedWriter.item.request.stage_id) &&
+        retainedWriter.journal.state.source_scope?.digest === source.digest),
+    'retained writer is outside this read-only correction',
+  );
+  const observedLedger = retainedWriter?.journal ?? ledger;
+  const developers = retainedWriter
+    ? [retainedWriter.item]
+    : ledger.state.completed
+        .flatMap((wave) => wave.items)
+        .filter((item) =>
+          config.workflows[packet.workflow_id]?.stages.some(
+            (stage) => stage.id === item.request.stage_id && stage.kind === 'develop',
+          ),
+        );
   requireResult(developers.length === 1, 'one completed developer assignment is required');
   const item = developers[0]!;
   const observation = item.observation;
@@ -65,7 +82,7 @@ export function buildAdmittedImplementationResult(input: {
     packet.workflow_id,
     item.request.wave_index,
     [],
-    ledger.state.corrective_execution ?? undefined,
+    observedLedger.state.corrective_execution ?? undefined,
   );
   requireResult(
     actions.some(
@@ -75,6 +92,7 @@ export function buildAdmittedImplementationResult(input: {
         action.assignment_index === item.request.assignment_index &&
         action.role === item.request.role,
     ) &&
+      item.request.run_id === observedLedger.state.run_id &&
       item.request.config_digest === runtimeConfigDigest(config) &&
       item.request.scope_digest === packet.source_revision &&
       item.issue_id !== null &&
@@ -89,7 +107,9 @@ export function buildAdmittedImplementationResult(input: {
   const attempt = work.execution.assignment_attempts.find((entry) => entry.attempt_id === observation.host_attempt_id);
   requireResult(
     attempt?.status === 'completed' &&
-      attempt.result_digest === canonicalJsonDigest(observation) &&
+      (retainedWriter
+        ? completedSourceJournalObservationMatches(work, item)
+        : attempt.result_digest === canonicalJsonDigest(observation)) &&
       attempt.stage_id === item.request.stage_id &&
       attempt.assignment_index === item.request.assignment_index,
     'native attempt is not durably completed',

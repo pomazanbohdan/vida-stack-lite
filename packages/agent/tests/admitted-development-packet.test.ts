@@ -816,6 +816,24 @@ function expectPublicPacketDenial(value: unknown, denial: RegExp): void {
 }
 
 describe('admitted development packet', () => {
+  test('builds a packet from a current capture of its admitted contracts', () => {
+    const input = controlledPacketSnapshot();
+    const { scopeBytes, acceptanceBytes, ...admitted } = input;
+    const expected = buildAdmittedDevelopmentPacket(input);
+    const captured = buildAdmittedDevelopmentPacket(admitted, 'capture');
+    expect(captured.packet).toEqual(expected);
+    expect(captured.scopeBytes).toEqual(scopeBytes);
+    expect(captured.acceptanceBytes).toEqual(acceptanceBytes);
+
+    const acceptanceFile = path.join(input.repositoryRoot, input.host.work.contracts.acceptance.path);
+    try {
+      writeFileSync(acceptanceFile, Buffer.concat([acceptanceBytes, Buffer.from('\n')]));
+      expect(() => buildAdmittedDevelopmentPacket(admitted, 'capture')).toThrow(/scope or acceptance bytes differ/);
+    } finally {
+      writeFileSync(acceptanceFile, acceptanceBytes);
+    }
+  });
+
   test('projects human description line breaks without changing the admitted work item', () => {
     const input = controlledPacketSnapshot();
     const description = 'First requirement.\r\nSecond requirement.\tKeep both.';
@@ -878,48 +896,27 @@ describe('admitted development packet', () => {
     }
   });
 
-  test('publishes the authenticated planning journal once after packet construction succeeds', () => {
+  test('returns the authenticated planning journal with a successfully constructed packet', () => {
     const input = controlledPacketSnapshot();
-    const observed: MastraSessionLedgerState[] = [];
-
-    buildAdmittedDevelopmentPacket({
-      ...input,
-      onValidatedPlanningJournal: (state) => observed.push(state),
-    });
-
-    expect(observed).toHaveLength(1);
-    expect(observed[0]).toBe(input.ledger.state);
+    const captured = buildAdmittedDevelopmentPacket(input, 'capture');
+    expect(captured.planningJournal).toBe(input.ledger.state);
   });
 
-  test('does not publish planning state when persisted journal authentication fails', () => {
+  test('rejects the capture when persisted journal authentication fails', () => {
     const input = controlledPacketSnapshot();
-    const observed: MastraSessionLedgerState[] = [];
     const invalidLedger = {
       ...input.ledger,
       version: { ...input.ledger.version, digest: '0'.repeat(64) },
     };
 
-    expect(() =>
-      buildAdmittedDevelopmentPacket({
-        ...input,
-        ledger: invalidLedger,
-        onValidatedPlanningJournal: (state) => observed.push(state),
-      }),
-    ).toThrow(/persisted Mastra ledger differs from admitted work/);
-    expect(observed).toHaveLength(0);
+    expect(() => buildAdmittedDevelopmentPacket({ ...input, ledger: invalidLedger }, 'capture')).toThrow(
+      /persisted Mastra ledger differs from admitted work/,
+    );
   });
 
-  test('does not publish planning state when final packet construction rejects the objective', () => {
+  test('rejects the capture when final packet construction rejects the objective', () => {
     const input = packetWithDescription(controlledPacketSnapshot(), 'x'.repeat(4097));
-    const observed: MastraSessionLedgerState[] = [];
-
-    expect(() =>
-      buildAdmittedDevelopmentPacket({
-        ...input,
-        onValidatedPlanningJournal: (state) => observed.push(state),
-      }),
-    ).toThrow(/packet objective/);
-    expect(observed).toHaveLength(0);
+    expect(() => buildAdmittedDevelopmentPacket(input, 'capture')).toThrow(/packet objective/);
   });
 
   test('continued packet retains only exact Host-bound original contracts and observed task synthesis', () => {

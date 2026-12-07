@@ -324,14 +324,14 @@ function ensureContainedPackage(prepare = containedControllerFixture): Contained
   }
   return containedPackage;
 }
-function test(
+const test = (
   name: string,
   body: () => Promise<void>,
   timeout: number,
   { sourceOnly = false }: { sourceOnly?: boolean } = {},
-): void {
+): void => {
   const ownedBody = async () => {
-    if (containedPreparationFailed) throw containedPreparationFailure;
+    if (!sourceOnly && containedPreparationFailed) throw containedPreparationFailure;
     containedCasesInFlight += 1;
     const priorDeferCleanup = deferFixtureCleanup,
       priorActiveRoots = activeConsumerRoots,
@@ -386,7 +386,7 @@ function test(
     }, 60000);
     bunTest(name, ownedBody, timeout);
   });
-}
+};
 afterAll(() => {
   if (containedCasesInFlight > 0) {
     containedPackage?.retain();
@@ -1607,6 +1607,8 @@ test(
   async () => {
     const previousPackage = containedPackage;
     const previousBinding = candidateBinding;
+    const previousPreparationFailed = containedPreparationFailed;
+    const previousPreparationFailure = containedPreparationFailure;
     const deadlineAt = performance.now() + 5000;
     try {
       for (const failure of [new Error('controlled controller setup failure'), undefined]) {
@@ -1637,8 +1639,8 @@ test(
     } finally {
       containedPackage = previousPackage;
       candidateBinding = previousBinding;
-      containedPreparationFailed = false;
-      containedPreparationFailure = undefined;
+      containedPreparationFailed = previousPreparationFailed;
+      containedPreparationFailure = previousPreparationFailure;
     }
   },
   5000,

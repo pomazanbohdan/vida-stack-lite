@@ -97,6 +97,7 @@ test('executable wave mapping preserves sparse original indexes, action order, a
           { role: 'b', profile: 'reviewer' },
         ]),
         stage('also-first', [{ role: 'c', profile: 'tester' }]),
+        stage('inactive-sibling', []),
       ],
       [stage('filtered', [])],
       [stage('last', [{ role: 'd', profile: 'delivery' }])],
@@ -105,6 +106,7 @@ test('executable wave mapping preserves sparse original indexes, action order, a
   expect(executableWorkflowWaveIndices(plan)).toEqual([1, 3]);
   expect(executableWorkflowWaveIndices(plan, ['last'])).toEqual([3]);
   expect(executableWorkflowWaveIndices(plan, ['also-first', 'last'])).toEqual([1, 3]);
+  expect(executableWorkflowWaveIndices(plan, ['inactive-sibling', 'last'])).toEqual([3]);
   expect(executableWorkflowWaveIndices(plan, [])).toEqual([]);
   expect(executableWorkflowWaveIndices({ waves: [] })).toEqual([]);
 });

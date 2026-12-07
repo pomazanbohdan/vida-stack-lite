@@ -40,14 +40,23 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
       const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
       try {
         if (terminal) {
-          expect(read()).toMatchObject({
-            runId: journal.state.run_id,
-            journal: journal.version,
-            sourceDigest: journal.state.source_scope?.digest,
-            writers: 1,
-            validationReports: 2,
-            testReports: 1,
-          });
+          const queries = spyOn(f.database, 'query');
+          try {
+            expect(read()).toMatchObject({
+              runId: journal.state.run_id,
+              journal: journal.version,
+              sourceDigest: journal.state.source_scope?.digest,
+              writers: 1,
+              validationReports: 2,
+              testReports: 1,
+            });
+            const gateReads = queries.mock.calls.filter(([sql]) =>
+              sql.endsWith(' FROM agent_host_reconciliation WHERE workspace_id=?'),
+            ).length;
+            expect(gateReads).toBe(1);
+          } finally {
+            queries.mockRestore();
+          }
           expect(readRows()).toEqual(rows);
           expect(() =>
             f.store.inspectExpiredTerminalAssurance({

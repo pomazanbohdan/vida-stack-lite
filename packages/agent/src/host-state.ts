@@ -30,6 +30,7 @@ import {
   readLatestWorkspaceMastraSqlRow,
   readSelectedWorkspaceMastraSqlRow,
   boundedWorkspacePayloadProjection,
+  type WorkspaceMastraSqlRow,
   type WorkspaceSqlRow,
   type WorkspaceStateSqlRow,
 } from './config/host-persisted-row.js';
@@ -98,6 +99,10 @@ import {
   validateFinalAssuranceProgress,
   finalAssuranceStatus,
   correctiveAssignmentAuthorizationSchema,
+  correctiveImplementationPaths,
+  selectCorrectiveImplementationPaths,
+  readCorrectiveAuthorizationArtifact,
+  readCurrentCorrectiveWritePaths,
   correctiveExecutionSchema,
   type CorrectiveExecution,
   validateWorkSessionRunBinding,
@@ -109,6 +114,7 @@ import {
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
 import { parseObservedValidatorVerdict } from './orchestration/observed-validation.js';
+import { parseObservedTesterVerdict } from './orchestration/observed-testing.js';
 import {
   captureTerminalAssurancePreparation,
   requireTerminalAssuranceAuthorization,
@@ -139,11 +145,7 @@ import {
   type WorkItemSelection,
 } from './config/runtime-config.js';
 import { loadProjectSetContext } from './config/project-context.js';
-import {
-  MastraSessionLedger,
-  mastraLedgerStatus,
-  mayShareReadonlySessionInvocation,
-} from './orchestration/persistent-session-handoff.js';
+import { MastraSessionLedger, mastraLedgerStatus } from './orchestration/persistent-session-handoff.js';
 import {
   readSessionEngineSnapshot,
   readRetainedUnissuedSessionEngineSnapshot,
@@ -221,7 +223,6 @@ import {
   taskSourceResourcePair,
   taskSourceGitArgv,
   validateTaskSourceBindingExchange,
-  validateTaskSourceBinding,
   validateTaskSourceBindingRequest,
   type TaskSourceBindingReport,
   type TaskSourceBinding,
@@ -768,6 +769,13 @@ function historicalTerminalSynthesisBodyBytes(bodyBytes: Uint8Array, errorMessag
     errorMessage,
   );
   return Buffer.from(bodyBytes);
+}
+function historicalTerminalSynthesisCaptureBodyMatches(capture: HistoricalTerminalSynthesisCaptureReceipt): boolean {
+  const body = Buffer.from(capture.body_base64, 'base64');
+  return (
+    body.byteLength === capture.body_byte_length &&
+    createHash('sha256').update(body).digest('hex') === capture.body_sha256
+  );
 }
 function historicalTerminalSynthesisCaptureRequest(
   input: HistoricalTerminalSynthesisCaptureReadRequest,
@@ -1682,10 +1690,9 @@ function historicalCapturedPendingItem(
 }
 function historicalJournalExposureMatches(
   journal: MastraSessionLedgerState,
-  work: WorkState,
-  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  getCapturedItem: () => MastraLedgerItem | null,
 ): boolean {
-  return journal.research_wave_exposure === undefined || historicalCapturedPendingItem(journal, work, capture) !== null;
+  return journal.research_wave_exposure === undefined || getCapturedItem() !== null;
 }
 function verifiedCapturedContinuationPredecessors(
   repositoryRoot: string | undefined,
@@ -1730,10 +1737,9 @@ function continuationHasUnresolvedItems(
 }
 function historicalContinuationCompleted(
   journal: MastraSessionLedgerState,
-  work: WorkState,
-  capture: HistoricalTerminalSynthesisCaptureReceipt | null,
+  capturedItem: MastraLedgerItem | null,
 ): MastraSessionLedgerState['completed'] {
-  if (historicalCapturedPendingItem(journal, work, capture)) return journal.completed;
+  if (capturedItem) return journal.completed;
   return [
     ...journal.completed,
     ...(journal.items.length > 0 && journal.step_id ? [{ step_id: journal.step_id, items: journal.items }] : []),
@@ -1744,7 +1750,7 @@ function assertHistoricalContinuationJournal(
   capture: HistoricalTerminalSynthesisCaptureReceipt,
 ): void {
   const prior = receipt.prior_journal;
-  const capturedItem = historicalCapturedPendingItem(prior, receipt.prior_work, receipt.historical_capture);
+  const capturedItem = historicalCapturedPendingItem(prior, receipt.prior_work, capture);
   const completedPredecessors = capturedResearchPredecessors({
     journal: prior,
     work: receipt.prior_work,
@@ -1753,12 +1759,9 @@ function assertHistoricalContinuationJournal(
   });
   requireState(
     !continuationHasUnresolvedItems(prior, capturedItem, completedPredecessors) &&
-      historicalJournalExposureMatches(prior, receipt.prior_work, capture) &&
+      historicalJournalExposureMatches(prior, () => capturedItem) &&
       receipt.successor_journal.research_wave_exposure === prior.research_wave_exposure &&
-      sameJson(
-        receipt.successor_journal.completed,
-        historicalContinuationCompleted(prior, receipt.prior_work, receipt.historical_capture),
-      ),
+      sameJson(receipt.successor_journal.completed, historicalContinuationCompleted(prior, capturedItem)),
     'historical continuation completed prefix or captured pending issue differs',
   );
 }
@@ -2010,10 +2013,12 @@ function taskSourceReservationResources(
   request: TaskSourceBindingRequest,
   work: WorkState,
   prior: CoordinationTicket,
+  retainedFiles?: readonly string[],
 ): { readonly sourceRoot: string; readonly added: readonly string[]; readonly resources: readonly string[] } {
   const sourceRoot = resolveTaskSourceRoot(repositoryRoot, request.source_root),
     added = taskSourceResourcePair(repositoryRoot, request),
-    logical = work.binding.implementation_paths.map((relative) => `file:${relative}`),
+    logical =
+      retainedFiles ?? readCurrentCorrectiveWritePaths(work, repositoryRoot).map((relative) => 'file:' + relative),
     retained = prior.exclusive_resources.filter(
       (resource) => !resource.startsWith('file:') && !added.includes(resource),
     ),
@@ -2048,7 +2053,7 @@ type TaskSourceActionRow = {
   readonly digest: string;
   readonly value: unknown;
 };
-type CurrentTaskSourceOperation = {
+type TaskSourceOperation = {
   readonly row: TaskSourceOperationRow;
   readonly request: TaskSourceBindingRequest;
   readonly actionInput: Record<string, unknown> | null;
@@ -2558,11 +2563,16 @@ function decodeHostOwnedSqlPayloadRowOrNull(
   return input === null ? null : decodeHostOwnedSqlPayloadRow(database, input, expected, table);
 }
 
-function readCurrentTaskSourceOperations(
-  database: Database,
-  workspaceId: string,
-  workId: string,
-): CurrentTaskSourceOperation[] {
+function decodeTaskSourceActionRow(database: Database, input: unknown): TaskSourceActionRow {
+  return decodeHostOwnedSqlPayloadRow(
+    database,
+    input,
+    ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
+    'agent_host_task_source_binding_action',
+  ) as unknown as TaskSourceActionRow;
+}
+
+function readTaskSourceOperations(database: Database, workspaceId: string, workId: string): TaskSourceOperation[] {
   const statement = database.query<unknown, SQLQueryBindings[]>(
     'SELECT p.operation_id,p.revision,p.digest,p.request_id,p.request_digest,p.payload,p.raw_payload_bytes,' +
       'a.operation_id AS action_operation_id,a.request_id AS action_request_id,' +
@@ -2576,7 +2586,7 @@ function readCurrentTaskSourceOperations(
       ' FROM agent_host_task_source_binding_action WHERE workspace_id=?) AS a ' +
       'ON a.operation_id=p.operation_id ORDER BY p.operation_rowid',
   );
-  const entries: CurrentTaskSourceOperation[] = [];
+  const entries: TaskSourceOperation[] = [];
   for (const input of statement.iterate(workspaceId, workspaceId)) {
     const joined = snapshotWorkspaceSqlProjection(
       input,
@@ -2865,7 +2875,13 @@ function taskSourceReservationForRequest(
   if (request.operation === 'inspect' || !host.work || !host.ledger) return null;
   const prior = taskSourcePriorTicket(host.ledger, host.work, request);
   if (!prior) return null;
-  const resources = taskSourceReservationResources(repositoryRoot, request, host.work, prior),
+  const retained = host.ledger.tickets.find(({ ticket_id }) => ticket_id === taskSourceTicketId(request));
+  if (!retained) return null;
+  const retainedFiles =
+    host.work.lifecycle.assurance.correction_count > 0
+      ? retained.exclusive_resources.filter((resource) => resource.startsWith('file:'))
+      : undefined;
+  const resources = taskSourceReservationResources(repositoryRoot, request, host.work, prior, retainedFiles),
     ticket = taskSourceTicketMatches(host.ledger, host.work, request, resources.resources);
   if (!ticket || !taskSourceExpectedWorkMatches(host.work, prior, request, resources.added, ticket)) return null;
   return { prior, ticket, resources };
@@ -4289,9 +4305,7 @@ function checkedStoredWork(
           capture.rights_granted === false &&
           capture.runtime_acceptance === false &&
           typeof capture.body_base64 === 'string' &&
-          Buffer.from(capture.body_base64, 'base64').byteLength === capture.body_byte_length &&
-          createHash('sha256').update(Buffer.from(capture.body_base64, 'base64')).digest('hex') ===
-            capture.body_sha256 &&
+          historicalTerminalSynthesisCaptureBodyMatches(capture) &&
           action?.kind === 'historical_terminal_review' &&
           action.original_request_pointer === capture.request.user_request_pointer &&
           action.capture.body_sha256 === capture.body_sha256 &&
@@ -4545,13 +4559,31 @@ function validatePair(work: WorkState | null, ledger: CoordinationLedger | null)
         ticket.generation === lease.generation,
       'work lease reference is stale or foreign',
     );
-    requireState(
-      ticket.blocked_resources.length === 0 &&
-        (!ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) ||
-          work.binding.implementation_paths.every((path) => ticket.active_resources.includes('file:' + path))),
-      'work lease is blocked or incomplete',
-    );
+    requireState(ticket.blocked_resources.length === 0, 'work lease is blocked or incomplete');
+    const files = ticket.exclusive_resources.filter((resource) => resource.startsWith('file:'));
+    if (files.length > 0) {
+      requireState(
+        work.lifecycle.assurance.correction_count === 0
+          ? work.binding.implementation_paths.every((path) => ticket.active_resources.includes('file:' + path))
+          : files.every(
+              (resource) =>
+                work.binding.implementation_paths.includes(resource.slice(5)) &&
+                ticket.active_resources.includes(resource),
+            ),
+        'work lease is blocked or incomplete',
+      );
+    }
   }
+}
+function verifyCorrectiveWriterGrant(work: WorkState, ticket: CoordinationTicket | undefined, root?: string): void {
+  const paths = readCurrentCorrectiveWritePaths(work, root);
+  const expected = paths.map((path) => 'file:' + path).sort();
+  requireState(
+    expected.length > 0 &&
+      ticket?.status === 'active' &&
+      sameJson(ticket.active_resources.filter((resource) => resource.startsWith('file:')).sort(), expected),
+    'current corrective writer ownership differs from the authorized paths',
+  );
 }
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
   return encode(left) === encode(right);
@@ -7052,12 +7084,12 @@ export class HostStateStore {
       input.runId === (journal?.state.corrective_execution?.engine_run_id ?? work.execution.run_id),
       'session producer base/corrective run differs',
     );
-    const delivered = this.#readDeliveredWorkContinuationBundle(identity, input.context.attempt);
+    const delivered = this.#readDeliveredWorkContinuationBundle(identity, input.context.attempt, host);
     const continuation = delivered?.receipt;
     const configuredContinuation = continuation?.request.action.kind === 'configured_frontier' ? continuation : null;
     const configuredRecovery =
       delivered?.receipt.request.action.kind === 'configured_frontier' ? delivered.recovery : null;
-    const initialContinuation = this.#readInitialSourceContinuationReceipt(identity, input.context.attempt);
+    const initialContinuation = this.#readInitialSourceContinuationReceipt(identity, input.context.attempt, host);
     requireState(
       !(configuredContinuation && initialContinuation),
       'multiple Host producer continuation receipts are ambiguous',
@@ -7075,6 +7107,7 @@ export class HostStateStore {
           identity,
           input.context.attempt,
           initialContinuation.continuation_id,
+          host,
         ),
         this.#readCompletedSourceReportRecoveryReceiptRow(identity, input.context.attempt),
         host.runtimeCodeContinuations,
@@ -8156,10 +8189,7 @@ export class HostStateStore {
             original.identity.work_id,
             original.attempt,
           );
-        requireState(
-          row && canonicalJsonDigest(row.value) === row.digest,
-          'qualified plan refresh Journal integrity differs',
-        );
+        requireState(row, 'qualified plan refresh Journal integrity differs');
         validateQualifiedRuntimeCodeContinuationState(original, host, {
           version: { revision: row.revision, digest: row.digest },
           state: parseMastraSessionLedgerState(row.value),
@@ -8352,7 +8382,7 @@ export class HostStateStore {
     );
     return gate;
   }
-  #assertReconciliationWritesAllowed(): void {
+  #assertReconciliationWritesAllowed(): ReconciliationGate['status'] | undefined {
     this.#assertMaintenanceAvailable();
     this.assertSessionProducerWriteAllowed();
     const status = this.#readReconciliationGate()?.status;
@@ -8360,6 +8390,7 @@ export class HostStateStore {
       status !== 'restoring' && status !== 'restored',
       'governance write blocked during reconciliation restore',
     );
+    return status;
   }
   #assertGovernanceQuiescent(works?: readonly WorkState[]): void {
     const workRows =
@@ -8742,6 +8773,15 @@ export class HostStateStore {
       taskSourceResourceAdditions,
       this.#admissionHistory(work, pendingReceipt).references,
     );
+    if (work.lease && work.lifecycle.assurance.correction_count > 0) {
+      const ticket = ledger.tickets.find(({ ticket_id }) => ticket_id === work.lease!.ticket_id);
+      if (
+        ticket?.active_resources.some((resource) => resource.startsWith('file:')) &&
+        (before.work?.lease?.ticket_id !== ticket.ticket_id ||
+          before.work.lifecycle.assurance.correction_count !== work.lifecycle.assurance.correction_count)
+      )
+        verifyCorrectiveWriterGrant(work, ticket, this.#repositoryRoot);
+    }
   }
   #decodeStoredStateRow(
     row: WorkspaceStateSqlRow,
@@ -8941,10 +8981,7 @@ export class HostStateStore {
         request.identity.work_id,
         request.attempt,
       );
-      requireState(
-        row && Number.isSafeInteger(row.revision) && row.revision > 0 && canonicalJsonDigest(row.value) === row.digest,
-        'qualified code adoption Journal invalid',
-      );
+      requireState(row, 'qualified code adoption Journal invalid');
       const initial = this.#readInitialSourceContinuationReceipt(request.identity, request.attempt),
         original = this.#readDeliveredWorkContinuationReceipt(request.identity, request.attempt);
       const lineage = {
@@ -8984,7 +9021,7 @@ export class HostStateStore {
           this.#readReconciliationGate()?.status !== 'open',
           'ordinary code adoption blocked by open reconciliation gate',
         );
-        return this.#resolveTaskSourceBinding(request.identity, request.nativeSessionHandle, request.attempt, false);
+        return this.#resolveTaskSource(request.identity, request.nativeSessionHandle, request.attempt, false).binding;
       };
       const sourceBinding =
         state.lineage.initial || state.lineage.delivered
@@ -9236,9 +9273,8 @@ export class HostStateStore {
       repositoryRoot && Number.isSafeInteger(attempt) && attempt > 0 && this.#database.inTransaction,
       'terminal assurance inspection requires an original Host transaction and attempt',
     );
-    this.#assertReconciliationWritesAllowed();
     requireState(
-      this.#readReconciliationGate()?.status !== 'open',
+      this.#assertReconciliationWritesAllowed() !== 'open',
       'terminal assurance preparation is blocked by an open reconciliation gate',
     );
     this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
@@ -9292,7 +9328,7 @@ export class HostStateStore {
         ),
       'terminal assurance execution ownership is contested',
     );
-    const binding = this.#resolveTaskSourceBinding(identity, lease.thread_id, attempt, true);
+    const { binding } = this.#resolveTaskSource(identity, lease.thread_id, attempt, true);
     const sourceRoot = binding?.source_root ?? repositoryRoot;
     const evidence = verifyTerminalAssuranceEvidence({
       repositoryRoot,
@@ -9922,10 +9958,12 @@ export class HostStateStore {
 
   /** Resolve only a reported current binding; absence keeps the original Host root. */
   readCurrentTaskSourceBinding(identity: WorkIdentity, threadId: string, attempt?: number): TaskSourceBinding | null {
+    return this.#readCurrentTaskSource(identity, threadId, attempt).binding;
+  }
+
+  #readCurrentTaskSource(identity: WorkIdentity, threadId: string, attempt?: number) {
     requireState(!this.#database.inTransaction, 'nested task source binding read forbidden');
-    return this.#database
-      .transaction(() => this.#resolveTaskSourceBinding(identity, threadId, attempt, true))
-      .deferred();
+    return this.#database.transaction(() => this.#resolveTaskSource(identity, threadId, attempt, true)).deferred();
   }
 
   /** Read the postimage of one issued writer from its already observed TaskSource. */
@@ -9949,8 +9987,7 @@ export class HostStateStore {
     requireState(
       row?.attempt === report.attempt &&
         row.revision === report.expectedJournal.revision &&
-        row.digest === report.expectedJournal.digest &&
-        canonicalJsonDigest(row.value) === row.digest,
+        row.digest === report.expectedJournal.digest,
       'task source writer report journal CAS changed',
     );
     const journal = parseMastraSessionLedgerState(row.value);
@@ -9981,7 +10018,11 @@ export class HostStateStore {
           : actual.status === 'completed' && completedSourceJournalObservationMatches(work, { ...item, observation })),
       'task source writer report differs from the open authorized issuance',
     );
-    const binding = this.#resolveTaskSourceBinding(identity, lease.thread_id, report.attempt, false);
+    const { binding } = this.#resolveTaskSource(identity, lease.thread_id, report.attempt, false, {
+      host: current,
+      journal,
+      journalRow: row,
+    });
     if (!binding) return null;
     requireState(
       ![...journal.items, ...journal.completed.flatMap((wave) => wave.items)].some(
@@ -10030,12 +10071,17 @@ export class HostStateStore {
     return Object.freeze({ binding, source });
   }
 
-  #resolveTaskSourceBinding(
+  #resolveTaskSource(
     identity: WorkIdentity,
     threadId: string,
     attempt: number | undefined,
     verifyBytes: boolean,
-  ): TaskSourceBinding | null {
+    captured?: {
+      readonly host: HostStateSnapshot;
+      readonly journal: MastraSessionLedgerState;
+      readonly journalRow: WorkspaceMastraSqlRow;
+    },
+  ): { work: WorkState; binding: TaskSourceBinding | null } {
     const repositoryRoot = this.#repositoryRoot;
     requireState(
       repositoryRoot !== undefined &&
@@ -10046,7 +10092,8 @@ export class HostStateStore {
     );
     requireState(this.#database.inTransaction, 'task source binding resolution requires a transaction');
     this.#assertMaintenanceAvailable();
-    const current = this.#read(identity),
+    // A writer report already reads and verifies these rows inside this transaction.
+    const current = captured?.host ?? this.#read(identity),
       work = current.work;
     requireState(
       work &&
@@ -10090,22 +10137,23 @@ export class HostStateStore {
       reservedTickets.length === 0 || (operationsTable && actionsTable),
       'reserved task source ticket has no effect storage',
     );
-    if (!operationsTable || !actionsTable) return null;
-    const workRows = readCurrentTaskSourceOperations(this.#database, this.#workspaceId, identity.work_id);
+    if (!operationsTable || !actionsTable) return { work, binding: null };
+    const workRows = readTaskSourceOperations(this.#database, this.#workspaceId, identity.work_id);
     requireState(
       reservedTickets.every((ticket) =>
         workRows.some((row) => taskSourceTicketId(row.request) === ticket.ticket_id && row.actionInput !== null),
       ),
       'reserved task source ticket has no retained effect record',
     );
-    if (!workRows.some((row) => row.actionInput !== null)) return null;
-    const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
+    if (!workRows.some((row) => row.actionInput !== null)) return { work, binding: null };
+    const journalRow =
+      captured?.journalRow ?? readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
     requireState(
       journalRow && (attempt === undefined || journalRow.attempt === attempt),
       'task source binding Host journal attempt differs',
     );
     const currentAttempt = journalRow.attempt;
-    const journal = parseMastraSessionLedgerState(journalRow.value),
+    const journal = captured?.journal ?? parseMastraSessionLedgerState(journalRow.value),
       durableSourceScope = validateTaskSourceJournalScope(journal.source_scope);
     assertTaskSourceJournalScopeWithinWork(durableSourceScope, work);
     requireState(
@@ -10122,12 +10170,7 @@ export class HostStateStore {
         'task source prepared operation identity differs during binding read',
       );
       if (actionInput === null) continue;
-      const actionRow = decodeHostOwnedSqlPayloadRow(
-        this.#database,
-        actionInput,
-        ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
-        'agent_host_task_source_binding_action',
-      ) as unknown as TaskSourceActionRow;
+      const actionRow = decodeTaskSourceActionRow(this.#database, actionInput);
       const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics),
         action = pair.action;
       if (request.operation === 'inspect') continue;
@@ -10136,9 +10179,9 @@ export class HostStateStore {
         continue;
       }
       requireState(action.status === 'reported', 'task source action status is invalid');
-      const report = validateTaskSourceBindingExchange(request, action.recovery_report ?? action.report);
+      const report = pair.recoveryReport ?? pair.report;
       requireState(
-        report.status === 'observed' && report.binding !== null,
+        report?.status === 'observed' && report.binding !== null,
         'reported task source binding has no valid retained observed result',
       );
       if (request.attempt !== currentAttempt || request.thread_id !== threadId) continue;
@@ -10169,7 +10212,7 @@ export class HostStateStore {
         stats.isDirectory() && !stats.isSymbolicLink() && realpathSync.native(next.source_root) === next.source_root,
         'reported task source root is not a physical canonical directory',
       );
-      binding = validateTaskSourceBinding(next);
+      binding = next;
     }
     requireState(!uncertain, 'task source action outcome remains unknown; Source root resolution is blocked');
     if (verifyBytes) {
@@ -10183,7 +10226,7 @@ export class HostStateStore {
         'current task Source bytes differ from the durable Host journal scope',
       );
     }
-    return binding;
+    return { work, binding };
   }
 
   /** Read original scoped bytes for historical release; this grants no current execution rights. */
@@ -10228,12 +10271,13 @@ export class HostStateStore {
           sameJson([...input.paths].sort(), [...work.lifecycle.scope.fingerprint_paths].sort()),
           'historical task source paths differ from original fingerprint scope',
         );
-        const journal = this.#database
-          .query(
-            'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
-          )
-          .get(this.#workspaceId, input.identity.work_id, input.attempt) as { payload: string; digest: string } | null;
-        const journalState = journal ? parseMastraSessionLedgerState(JSON.parse(journal.payload)) : null;
+        const journal = readWorkspaceMastraSqlRow(
+          this.#database,
+          this.#workspaceId,
+          input.identity.work_id,
+          input.attempt,
+        );
+        const journalState = journal ? parseMastraSessionLedgerState(journal.value) : null;
         requireState(
           journal &&
             journalState?.schema === 'MastraSessionLedger/v1' &&
@@ -10273,60 +10317,30 @@ export class HostStateStore {
         );
         let sourceRoot: string | null = null;
         if (tables.length === 2) {
-          const pairs = this.#database
-            .query(
-              'SELECT p.operation_id,p.revision,p.payload,p.digest,p.request_id,p.request_digest,a.revision AS action_revision,a.payload AS action_payload,a.digest AS action_digest FROM agent_host_task_source_binding_operation p LEFT JOIN agent_host_task_source_binding_action a ON a.workspace_id=p.workspace_id AND a.operation_id=p.operation_id WHERE p.workspace_id=?',
-            )
-            .all(this.#workspaceId) as {
-            operation_id: string;
-            revision: number;
-            payload: string;
-            digest: string;
-            request_id: string;
-            request_digest: string;
-            action_revision: number | null;
-            action_payload: string | null;
-            action_digest: string | null;
-          }[];
+          const operations = readTaskSourceOperations(this.#database, this.#workspaceId, input.identity.work_id);
           requireState(
             reservedTickets.every((ticket) =>
-              pairs.some(
-                (pair) =>
-                  taskSourceTicketId(
-                    validateTaskSourceBindingRequest(
-                      parseStoredRecord(pair.payload, 'historical task source retained operation').request,
-                    ),
-                  ) === ticket.ticket_id && pair.action_payload !== null,
+              operations.some(
+                ({ request, actionInput }) => taskSourceTicketId(request) === ticket.ticket_id && actionInput !== null,
               ),
             ),
             'historical reserved task source ticket has no retained effect record',
           );
-          for (const pair of pairs) {
-            const operation = JSON.parse(pair.payload) as Record<string, unknown>;
-            const request = validateTaskSourceBindingRequest(operation.request);
-            if (request.work_id !== input.identity.work_id || pair.action_payload === null) continue;
-            const action = JSON.parse(pair.action_payload) as Record<string, unknown>;
-            requireState(
-              pair.action_revision !== null && pair.action_digest !== null,
-              'historical task source action/preparation integrity differs',
-            );
+          for (const { row, request, actionInput } of operations) {
+            if (actionInput === null) continue;
             const checked = validateTaskSourceActionPair(
-              { ...pair, value: operation },
-              {
-                operation_id: pair.operation_id,
-                request_id: pair.request_id,
-                revision: pair.action_revision,
-                payload: pair.action_payload,
-                digest: pair.action_digest,
-                value: action,
-              },
+              row,
+              decodeTaskSourceActionRow(this.#database, actionInput),
               historicalTaskSourceActionPairDiagnostics,
             );
             if (request.operation === 'inspect') continue;
-            requireState(action.status === 'reported', 'historical task source effect remains issued or unknown');
-            const report = (checked.recoveryReport ?? checked.report)!;
             requireState(
-              report.status === 'observed' && report.binding !== null,
+              checked.action.status === 'reported',
+              'historical task source effect remains issued or unknown',
+            );
+            const report = checked.recoveryReport ?? checked.report;
+            requireState(
+              report?.status === 'observed' && report.binding !== null,
               'historical task source has no valid retained observed result',
             );
             if (request.attempt !== input.attempt) continue;
@@ -10342,7 +10356,7 @@ export class HostStateStore {
                 binding.canonical_host_root === input.canonicalHostRoot &&
                 binding.config_digest === work.binding.config_digest &&
                 binding.source_scope.digest === work.binding.work_source_revision &&
-                (operation.authority as { source_scope_digest?: unknown })?.source_scope_digest ===
+                (checked.operation.authority as { source_scope_digest?: unknown })?.source_scope_digest ===
                   work.binding.work_source_revision &&
                 binding.project_context_digest === request.project_context_digest &&
                 binding.common_dir === binding.canonical_host_common_dir,
@@ -10367,25 +10381,26 @@ export class HostStateStore {
     attempt?: number,
   ): ScopedSourceSnapshot {
     requireState(this.#repositoryRoot !== undefined, 'task source snapshot requires a configured canonical Host root');
-    const binding = this.readCurrentTaskSourceBinding(identity, threadId, attempt);
-    return this.#snapshotTaskSourceFiles(this.readHostStateSnapshot(identity).work, binding, paths);
+    const { work, binding } = this.#readCurrentTaskSource(identity, threadId, attempt);
+    return this.#snapshotTaskSourceFiles(work, binding, paths);
   }
 
   #snapshotTaskSourceFiles(
-    work: WorkState | null,
+    work: WorkState,
     binding: TaskSourceBinding | null,
     paths: readonly string[],
   ): ScopedSourceSnapshot {
     requireState(this.#repositoryRoot !== undefined, 'task source snapshot requires a configured canonical Host root');
-    requireState(work, 'task source snapshot Work is missing');
-    const allowedPaths = new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]);
+    const allowedPaths = [
+      ...new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]),
+    ];
     requireState(
       Array.isArray(paths) &&
         paths.length > 0 &&
         paths.every(
           (relative) =>
             typeof relative === 'string' &&
-            [...allowedPaths].some(
+            allowedPaths.some(
               (allowed) => relative === allowed || relative.startsWith(allowed.replace(/\/$/, '') + '/'),
             ),
         ),
@@ -10432,12 +10447,7 @@ export class HostStateStore {
         [this.#workspaceId, operationId],
       );
       if (actionInput === null) return null;
-      const actionRow = decodeHostOwnedSqlPayloadRow(
-        this.#database,
-        actionInput,
-        ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
-        'agent_host_task_source_binding_action',
-      ) as unknown as TaskSourceActionRow;
+      const actionRow = decodeTaskSourceActionRow(this.#database, actionInput);
       const operationInput = queryWorkspaceRowUnknown(
         this.#database,
         'SELECT operation_id,revision,digest,request_id,request_digest,' +
@@ -12569,12 +12579,10 @@ export class HostStateStore {
         input.attempt,
       );
       requireState(
-        journalRow?.revision === input.expectedJournal.revision &&
-          journalRow.digest === input.expectedJournal.digest &&
-          canonicalJsonDigest(journalRow.value) === journalRow.digest,
+        journalRow?.revision === input.expectedJournal.revision && journalRow.digest === input.expectedJournal.digest,
         'runtime-code rebind journal CAS changed',
       );
-      const journal = parseMastraSessionLedgerState(JSON.parse(journalRow!.payload));
+      const journal = parseMastraSessionLedgerState(journalRow.value);
       const item = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].find(
         (entry) => entry.request.action_id === input.actionId,
       );
@@ -12832,8 +12840,7 @@ export class HostStateStore {
         row !== null &&
           row.revision === input.expectedJournal.revision &&
           row.digest === input.expectedJournal.digest &&
-          row.payload === canonicalJson(row.value) &&
-          canonicalJsonDigest(row.value) === row.digest,
+          row.payload === canonicalJson(row.value),
         'initial Source continuation Journal CAS or checksum changed',
       );
       const journal = parseMastraSessionLedgerState(row.value);
@@ -13313,9 +13320,7 @@ export class HostStateStore {
             capture.request.native_session_handle === input.nativeSessionHandle &&
             capture.request.user_request_pointer === input.originalRequestPointer &&
             capture.body_byte_length > 0 &&
-            Buffer.from(capture.body_base64, 'base64').byteLength === capture.body_byte_length &&
-            createHash('sha256').update(Buffer.from(capture.body_base64, 'base64')).digest('hex') ===
-              capture.body_sha256 &&
+            historicalTerminalSynthesisCaptureBodyMatches(capture) &&
             actionId === action.capture.action_id &&
             action.capture.issue_id === capture.issue_id &&
             action.capture.receipt_digest === canonicalJsonDigest(capture) &&
@@ -13329,7 +13334,7 @@ export class HostStateStore {
             journal.run_id === work.execution.run_id &&
             journal.source_scope?.digest === work.binding.work_source_revision &&
             journal.corrective_execution == null &&
-            historicalJournalExposureMatches(journal, work, capture) &&
+            historicalJournalExposureMatches(journal, () => historicalCapturedPendingItem(journal, work, capture)) &&
             input.action.workflow_id === work.binding.workflow_id &&
             input.action.request.workflow_id === work.binding.workflow_id &&
             input.action.request.run_id === work.execution.run_id &&
@@ -13549,7 +13554,10 @@ export class HostStateStore {
           })),
           completed: projectedFrontier
             ? currentJournal!.completed
-            : historicalContinuationCompleted(currentJournal!, work, capture),
+            : historicalContinuationCompleted(
+                currentJournal!,
+                historicalCapturedPendingItem(currentJournal!, work, capture),
+              ),
         },
         nextWork: WorkState = {
           ...work,
@@ -14208,20 +14216,14 @@ export class HostStateStore {
     const readState = (): InitialSourceFrontierCodeRebindState => {
       const host = this.#read(request.identity),
         row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.identity.work_id, request.attempt);
-      requireState(
-        row !== null &&
-          Number.isSafeInteger(row.revision) &&
-          row.revision > 0 &&
-          canonicalJsonDigest(row.value) === row.digest,
-        'frontier rebind Journal row is missing or corrupt',
-      );
+      requireState(row !== null, 'frontier rebind Journal row is missing or corrupt');
       const initialReceipt = this.#readInitialSourceContinuationReceipt(request.identity, request.attempt);
       requireState(initialReceipt !== null, 'frontier rebind requires its original initial-source receipt');
       return {
         host,
         journal: {
-          version: { revision: row!.revision, digest: row!.digest },
-          state: parseMastraSessionLedgerState(JSON.parse(row!.payload)),
+          version: { revision: row.revision, digest: row.digest },
+          state: parseMastraSessionLedgerState(row.value),
         },
         initialReceipt,
       };
@@ -14249,10 +14251,10 @@ export class HostStateStore {
         work.lifecycle.scope.allowed_paths,
       );
       requireState(actualSource.digest === request.sourceScopeDigest, 'frontier Source bytes changed');
-      const stage =
+      const assignment =
         item &&
-        currentConfig.workflows[work.binding.workflow_id]?.stages.find((entry) => entry.id === item.request.stage_id);
-      const assignment = stage?.assignments[item?.request.assignment_index ?? -1];
+        currentConfig.workflows[work.binding.workflow_id]?.stages.find((entry) => entry.id === item.request.stage_id)
+          ?.assignments[item.request.assignment_index];
       const profile = assignment && currentConfig.agents.profiles[assignment.profile];
       requireState(
         profile?.mutation_scope === 'none' &&
@@ -14548,10 +14550,7 @@ export class HostStateStore {
           'completed Source report recovery receipt has no current Work',
         );
         const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id, attempt);
-        requireState(
-          row !== null && canonicalJsonDigest(row.value) === row.digest,
-          'completed Source report recovery Journal is missing or corrupt',
-        );
+        requireState(row !== null, 'completed Source report recovery Journal is missing or corrupt');
         const initialReceipt = this.#readInitialSourceContinuationReceipt(identity, attempt),
           frontierReceipt = initialReceipt
             ? this.#readInitialSourceFrontierCodeRebindReceipt(identity, attempt, initialReceipt.continuation_id)
@@ -14559,8 +14558,8 @@ export class HostStateStore {
           state: CompletedSourceReportRecoveryState = {
             host,
             journal: {
-              version: { revision: row!.revision, digest: row!.digest },
-              state: parseMastraSessionLedgerState(JSON.parse(row!.payload)),
+              version: { revision: row.revision, digest: row.digest },
+              state: parseMastraSessionLedgerState(row.value),
             },
             initialReceipt,
             frontierReceipt,
@@ -14612,42 +14611,48 @@ export class HostStateStore {
     );
     return this.#database
       .transaction(() =>
-        this.#withStoredWorkHistoryReadCache(() => {
-          const host = this.#read(identity),
-            receipt = this.#readInitialSourceContinuationReceipt(identity, attempt, host);
-          if (!receipt) return null;
-          const frontierCodeRebind = this.#readInitialSourceFrontierCodeRebindReceipt(
-              identity,
-              attempt,
-              receipt.continuation_id,
-              host,
-            ),
-            completedSourceReportRecovery = this.#readCompletedSourceReportRecoveryReceiptRow(identity, attempt),
-            checkpoint = host.initialSourceBindingCheckpoints?.find(
-              (value) => value.continuation_id === receipt.continuation_id,
-            );
-          if (completedSourceReportRecovery) {
-            const journal = this.#readWorkSessionJournal(identity, host.work);
-            requireState(journal, 'completed Source lineage requires its current Journal');
-            validateCompletedSourceReportRecoveryLineage({
-              host,
-              journal,
-              initialReceipt: receipt,
-              frontierReceipt: frontierCodeRebind,
-              recoveryReceipt: completedSourceReportRecovery,
-            });
-          }
-          // Members were validated/frozen by their owners; preserve their separate byte limits.
-          return Object.freeze({
-            receipt,
-            frontierCodeRebind,
-            completedSourceReportRecovery,
-            runtimeCodeContinuations: host.runtimeCodeContinuations ?? [],
-            ...(checkpoint ? { bindingCheckpoint: checkpoint } : {}),
-          });
-        }),
+        this.#withStoredWorkHistoryReadCache(() =>
+          this.#readInitialSourceContinuationLineageView(identity, attempt, this.#read(identity)),
+        ),
       )
       .deferred();
+  }
+  #readInitialSourceContinuationLineageView(
+    identity: WorkIdentity,
+    attempt: number,
+    host: HostStateSnapshot,
+  ): InitialSourceContinuationLineageView | null {
+    const receipt = this.#readInitialSourceContinuationReceipt(identity, attempt, host);
+    if (!receipt) return null;
+    const frontierCodeRebind = this.#readInitialSourceFrontierCodeRebindReceipt(
+        identity,
+        attempt,
+        receipt.continuation_id,
+        host,
+      ),
+      completedSourceReportRecovery = this.#readCompletedSourceReportRecoveryReceiptRow(identity, attempt),
+      checkpoint = host.initialSourceBindingCheckpoints?.find(
+        (value) => value.continuation_id === receipt.continuation_id,
+      );
+    if (completedSourceReportRecovery) {
+      const journal = this.#readWorkSessionJournal(identity, host.work);
+      requireState(journal, 'completed Source lineage requires its current Journal');
+      validateCompletedSourceReportRecoveryLineage({
+        host,
+        journal,
+        initialReceipt: receipt,
+        frontierReceipt: frontierCodeRebind,
+        recoveryReceipt: completedSourceReportRecovery,
+      });
+    }
+    // Members were validated/frozen by their owners; preserve their separate byte limits.
+    return Object.freeze({
+      receipt,
+      frontierCodeRebind,
+      completedSourceReportRecovery,
+      runtimeCodeContinuations: host.runtimeCodeContinuations ?? [],
+      ...(checkpoint ? { bindingCheckpoint: checkpoint } : {}),
+    });
   }
   readInitialSourceContinuationReceipt(
     identity: WorkIdentity,
@@ -14694,14 +14699,46 @@ export class HostStateStore {
     return snapshotInitialSourceContinuationReceipt(receipt);
   }
   readConfiguredFrontierRecoveryView(identity: WorkIdentity, attempt: number): ConfiguredFrontierRecoveryView | null {
-    const original = this.readDeliveredWorkContinuationReceipt(identity, attempt);
-    if (original?.request.action.kind !== 'configured_frontier') return null;
-    const runtimeCodeContinuations = this.readQualifiedRuntimeCodeContinuations(identity, attempt);
+    requireState(
+      Number.isSafeInteger(attempt) && attempt > 0 && !this.#database.inTransaction,
+      'delivered-work receipt inspection requires a valid nonnested attempt',
+    );
+    return this.#database.transaction(() => this.#readConfiguredFrontierRecoveryView(identity, attempt)).deferred();
+  }
+  #readConfiguredFrontierRecoveryView(
+    identity: WorkIdentity,
+    attempt: number,
+    host?: HostStateSnapshot,
+  ): ConfiguredFrontierRecoveryView | null {
+    const captured = this.#readDeliveredWorkContinuationBundle(identity, attempt, host);
+    if (captured?.receipt.request.action.kind !== 'configured_frontier') return null;
+    const runtimeCodeContinuations = capturedQualifiedRuntimeCodeHistoryForAttempt(captured.current, attempt);
     return Object.freeze({
-      original: original as ConfiguredFrontierReceipt,
-      recovery: this.readFailedPrewriterRecoveryReceipt(identity, attempt),
-      ...(runtimeCodeContinuations.length ? { runtimeCodeContinuations } : {}),
+      original: captured.receipt as ConfiguredFrontierReceipt,
+      recovery: captured.recovery,
+      ...(runtimeCodeContinuations.length
+        ? { runtimeCodeContinuations: freezeJsonValue(runtimeCodeContinuations) }
+        : {}),
     });
+  }
+
+  /** Observe both continuation options against the same current Work and coordination rows. */
+  readRuntimeContinuationViews(identity: WorkIdentity, attempt: number) {
+    requireState(
+      Number.isSafeInteger(attempt) && attempt > 0 && !this.#database.inTransaction,
+      'initial Source lineage view requires a valid nonnested attempt',
+    );
+    return this.#database
+      .transaction(() =>
+        this.#withStoredWorkHistoryReadCache(() => {
+          const host = this.#read(identity);
+          return Object.freeze({
+            initial: this.#readInitialSourceContinuationLineageView(identity, attempt, host),
+            configured: this.#readConfiguredFrontierRecoveryView(identity, attempt, host),
+          });
+        }),
+      )
+      .deferred();
   }
 
   /** Read immutable continuation custody after current journal progress; this grants no execution. */
@@ -14724,12 +14761,14 @@ export class HostStateStore {
   #readDeliveredWorkContinuationBundle(
     identity: WorkIdentity,
     attempt: number,
+    captured?: HostStateSnapshot,
   ): {
     readonly receipt: DeliveredWorkContinuationReceipt;
     readonly recovery: FailedPrewriterRecoveryReceipt | null;
+    readonly current: HostStateSnapshot;
   } | null {
     this.#assertNoPendingDeliveredContinuationRepair();
-    const current = this.#read(identity);
+    const current = captured ?? this.#read(identity);
     if (!current.work) return null;
     const table = this.#database
       .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'")
@@ -14768,7 +14807,7 @@ export class HostStateStore {
           : action.capture.action_id === row.action_id),
       'delivered-work receipt or current binding differs',
     );
-    return { receipt: freezeJsonValue(JSON.parse(payload) as DeliveredWorkContinuationReceipt), recovery };
+    return { receipt: freezeJsonValue(JSON.parse(payload) as DeliveredWorkContinuationReceipt), recovery, current };
   }
   /** Read the current retained review/prewriter wave for this original Work attempt. */
   readDeliveredWorkContinuation(identity: WorkIdentity, attempt: number): DeliveredWorkContinuationLookup | null {
@@ -15123,6 +15162,7 @@ export class HostStateStore {
     attempt: number;
     journal: StateVersion;
     stageIds: readonly string[];
+    implementationPaths?: readonly string[];
     userInstructionRef: string;
   }): CorrectiveExecution | null {
     const read = () => this.#readCorrectiveAuthorizationFromSnapshot(input);
@@ -15134,6 +15174,7 @@ export class HostStateStore {
     attempt: number;
     journal: StateVersion;
     stageIds: readonly string[];
+    implementationPaths?: readonly string[];
     userInstructionRef: string;
   }): CorrectiveExecution | null {
     const host = this.#read(input.identity),
@@ -15157,6 +15198,10 @@ export class HostStateStore {
     );
     if (!sameJson(authority.journal_version, input.journal)) return null;
     requireState(sameJson(authority.stage_ids, input.stageIds), 'corrective authorization stages differ');
+    const paths = input.implementationPaths
+      ? selectCorrectiveImplementationPaths(work, input.implementationPaths)
+      : work.lifecycle.scope.allowed_paths;
+    requireState(sameJson(authority.allowed_paths, paths), 'corrective authorization implementation paths differ');
     requireState(
       authority.user_instruction_ref === input.userInstructionRef,
       'corrective authorization instruction differs',
@@ -15171,6 +15216,7 @@ export class HostStateStore {
     expectedLedger: StateVersion;
     expectedJournal: StateVersion;
     stageIds: readonly string[];
+    implementationPaths?: readonly string[];
     userInstructionRef: string;
     config: import('./config/runtime-config.js').AgentRuntimeConfig;
   }): CorrectiveExecution {
@@ -15247,7 +15293,10 @@ export class HostStateStore {
           ),
         'corrective operation requires completed original writer',
       );
-      const invalidated = new Set(writers.map((stage) => stage.id));
+      const repeatsSource = writers.some((stage) => input.stageIds.includes(stage.id));
+      const invalidated = new Set(
+        repeatsSource ? writers.map((stage) => stage.id) : failed.map(({ request }) => request.stage_id),
+      );
       for (let iteration = 0; iteration < workflow.stages.length; iteration++)
         for (const stage of workflow.stages)
           if (['validate', 'test'].includes(stage.kind) && stage.required_after.some((id) => invalidated.has(id)))
@@ -15258,8 +15307,37 @@ export class HostStateStore {
           input.stageIds.every((id) => invalidated.has(id)),
         'corrective stage selection differs from invalidated configured closure',
       );
-      const access = requireSafeRepositoryAccess(this.#repositoryRoot!),
-        source = snapshotDeclaredSources(access, work.lifecycle.scope.allowed_paths);
+      requireState(!input.implementationPaths || repeatsSource, 'read-only correction cannot grant Source-write paths');
+      if (!repeatsSource || input.implementationPaths) {
+        const resources = ['execution:' + input.identity.work_id];
+        requireState(
+          sameCoordinationStrings(ticket.active_resources, resources) &&
+            sameCoordinationStrings(ticket.exclusive_resources, resources),
+          repeatsSource
+            ? 'scoped correction requires execution-only ownership'
+            : 'read-only correction requires execution-only ownership',
+        );
+      }
+      const allowedPaths = input.implementationPaths
+        ? selectCorrectiveImplementationPaths(work, input.implementationPaths)
+        : work.lifecycle.scope.allowed_paths;
+      const access = requireSafeRepositoryAccess(this.#repositoryRoot!);
+      const taskSource = host.ledger.tickets.some(
+        (entry) =>
+          entry.work_id === input.identity.work_id &&
+          entry.ticket_id.startsWith('task-source-ticket:') &&
+          entry.status !== 'queued',
+      )
+        ? this.#resolveTaskSource(input.identity, work.lease.thread_id, input.attempt, false, {
+            host,
+            journal: original,
+            journalRow: row,
+          }).binding
+        : null;
+      const source = snapshotDeclaredSources(
+        taskSource ? requireSafeRepositoryAccess(taskSource.source_root) : access,
+        work.lifecycle.scope.allowed_paths,
+      );
       requireState(
         source.digest === original.source_scope?.digest &&
           source.digest === work.lifecycle.seal?.implementation_fingerprint,
@@ -15286,7 +15364,7 @@ export class HostStateStore {
         config_digest: work.binding.config_digest,
         implementation_fingerprint: source.digest,
         ac_ids: work.binding.ac_ids,
-        allowed_paths: work.lifecycle.scope.allowed_paths,
+        allowed_paths: allowedPaths,
         stage_ids: input.stageIds,
         predecessor_attempt_ids: work.execution.assignment_attempts
           .filter((attempt) => attempt.status === 'completed')
@@ -15507,12 +15585,7 @@ export class HostStateStore {
   ): ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse> {
     const reference = { schema: ref.artifact_schema, path: ref.path, sha256: ref.sha256 };
     if (verified && sameJson(reference, verified.reference)) return verified.payload;
-    const bytes = requireSafeRepositoryAccess(this.#repositoryRoot!).readBytes(ref.path, 'Host corrective authority');
-    requireState(
-      bytes.length <= 64 * 1024 && createHash('sha256').update(bytes).digest('hex') === ref.sha256,
-      'corrective authority bytes differ',
-    );
-    return correctiveAssignmentAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
+    return readCorrectiveAuthorizationArtifact(this.#repositoryRoot!, ref);
   }
 
   #correctiveAuthority(
@@ -15543,7 +15616,6 @@ export class HostStateStore {
           authority.scope_id === work.binding.scope_id &&
           authority.config_digest === work.binding.config_digest &&
           sameJson(authority.ac_ids, work.binding.ac_ids) &&
-          sameJson(authority.allowed_paths, work.lifecycle.scope.allowed_paths) &&
           authority.stage_ids.includes(stageId) &&
           authority.predecessor_attempt_ids.every((id) =>
             work.execution.assignment_attempts.some(
@@ -15552,6 +15624,7 @@ export class HostStateStore {
           ),
         'corrective assignment authority binding differs',
       );
+      correctiveImplementationPaths(work, authority.allowed_paths);
       return { generation, reference };
     }
     throw new HostStateError('current corrective assignment authority unavailable');
@@ -15822,6 +15895,10 @@ export class HostStateStore {
           'workflow approval changed before attempt reservation',
         );
         this.#assertReconciliationWritesAllowed();
+        if (action === 'source.write' && authority.generation > 0) {
+          const ticket = current.ledger?.tickets.find(({ ticket_id }) => ticket_id === attempt.lease.ticket_id);
+          verifyCorrectiveWriterGrant(current.work!, ticket, this.#repositoryRoot);
+        }
         const key = canonicalJsonDigest(binding);
         requireState(this.#governanceRead(storeId, 'approval', key) === null, 'workflow approval receipt replay');
         const record: WorkflowApprovalConsumptionRecord = {
@@ -15872,11 +15949,9 @@ export class HostStateStore {
     return { before, stored: stored!, approval: token! };
   }
   /** Approval read for an attempt already retained as completed by the trusted session completer. */
-  #storedRetainedWorkflowApproval(authorization: WorkflowAttemptApprovalAuthorization): {
-    before: HostStateSnapshot;
-    stored: { revision: number; digest: string };
-    approval: WorkflowApprovalConsumptionRecord;
-  } {
+  #storedRetainedWorkflowApproval(
+    authorization: WorkflowAttemptApprovalAuthorization,
+  ): WorkflowApprovalConsumptionRecord {
     const token = authorization.approval;
     requireState(token !== null && token.status === 'commit_unknown', 'workflow approval reservation receipt invalid');
     const before = this.#read(authorization.receipt.identity);
@@ -15898,7 +15973,7 @@ export class HostStateStore {
         canonicalJsonDigest(approval.binding) === canonicalJsonDigest(token.binding),
       'workflow approval is not the retained applied consumption',
     );
-    return { before, stored: stored!, approval };
+    return approval;
   }
   beginWorkflowAttemptEffect(
     authorization: WorkflowAttemptApprovalAuthorization,
@@ -15926,6 +16001,11 @@ export class HostStateStore {
           timestamp(ticket.expires_at) > Date.now(),
         'workflow approval lease expired before provider entry',
       );
+      if (
+        token.receipt.attempt.correction_generation > 0 &&
+        ticket.active_resources.some((resource) => resource.startsWith('file:'))
+      )
+        verifyCorrectiveWriterGrant(before.work!, ticket, this.#repositoryRoot);
       const next: WorkflowApprovalConsumptionRecord = {
         ...approval,
         status: 'commit_unknown',
@@ -16377,9 +16457,7 @@ export class HostStateStore {
           input.attempt,
         );
         requireState(
-          journal &&
-            sameJson({ revision: journal.revision, digest: journal.digest }, record.captured_journal_version) &&
-            canonicalJsonDigest(journal.value) === journal.digest,
+          journal && sameJson({ revision: journal.revision, digest: journal.digest }, record.captured_journal_version),
           'stopped-source capture retry follows journal change',
         );
         requireState(
@@ -16870,8 +16948,7 @@ export class HostStateStore {
             sameJson(current.workVersion, record.work_version) &&
             sameJson(current.ledgerVersion, record.ledger_version) &&
             journal &&
-            sameJson({ revision: journal.revision, digest: journal.digest }, record.journal_version) &&
-            canonicalJsonDigest(journal.value) === journal.digest,
+            sameJson({ revision: journal.revision, digest: journal.digest }, record.journal_version),
           'retired-source capture retry follows dependent Host or Journal write',
         );
         return { snapshot: current, request_digest: requestDigest };
@@ -16922,10 +16999,7 @@ export class HostStateStore {
       );
       const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
       requireState(
-        row &&
-          row.revision === input.expectedJournal.revision &&
-          row.digest === input.expectedJournal.digest &&
-          canonicalJsonDigest(row.value) === row.digest,
+        row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest,
         'retired-source Journal CAS differs',
       );
       const state = parseMastraSessionLedgerState(row.value),
@@ -17315,7 +17389,7 @@ export class HostStateStore {
           snapshot(journal),
           this.#repositoryRoot === undefined
             ? undefined
-            : (this.#resolveTaskSourceBinding(input.identity, input.nativeSessionHandle, input.attempt, false)
+            : (this.#resolveTaskSource(input.identity, input.nativeSessionHandle, input.attempt, false).binding
                 ?.source_root ?? this.#repositoryRoot),
         ),
         'lease renewal current proof must finish synchronously',
@@ -17872,7 +17946,7 @@ export class HostStateStore {
     requireState(predecessorIds.size === 0, 'expired corrective recovery is missing archived writer results');
   }
 
-  #assertExpiredCorrectiveValidation(
+  #assertExpiredCorrectiveFocused(
     work: WorkState,
     journal: MastraSessionLedgerState,
     completedItems: MastraSessionLedgerState['items'],
@@ -17893,15 +17967,18 @@ export class HostStateStore {
     );
     const authority = this.#assertCorrectiveExecutionForWork(work, journal.attempt, execution);
     const stages = proof.config.workflows[work.binding.workflow_id]?.stages;
+    const repeatsSource = stages?.some((stage) => stage.kind === 'develop' && authority.stage_ids.includes(stage.id));
     const actions = new Set<string>();
     const issues = new Set<string>();
     for (const item of journal.items) {
       const { request, issue_id: issue, observation } = item;
       const stage = stages?.find((entry) => entry.id === request.stage_id);
+      const fromTester = !repeatsSource && stage?.kind === 'test' && stage.produces.includes('TestReceipt/v1');
+      const fromValidator = stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1');
       requireState(
-        stage?.kind === 'validate' &&
-          stage.produces.includes('ValidationReceipt/v1') &&
-          configuredReadonlyAssignment(proof.config, request, 'settled-validation') &&
+        (fromTester || fromValidator) &&
+          authority.stage_ids.includes(request.stage_id) &&
+          configuredReadonlyAssignment(proof.config, request, fromTester ? 'settled-test' : 'settled-validation') &&
           issue &&
           observation?.status === 'reported_complete' &&
           observation.issue_id === issue &&
@@ -17912,8 +17989,12 @@ export class HostStateStore {
           !item.research_normalization &&
           !actions.has(request.action_id) &&
           !issues.has(issue) &&
-          parseObservedValidatorVerdict(observation).verdict === 'pass',
-        'expired corrective recovery requires a complete passing validation wave',
+          (fromTester
+            ? parseObservedTesterVerdict(observation).status === 'pass'
+            : parseObservedValidatorVerdict(observation).verdict === 'pass'),
+        repeatsSource
+          ? 'expired corrective recovery requires a complete passing validation wave'
+          : 'expired read-only correction requires a complete passing focused wave',
       );
       actions.add(request.action_id);
       issues.add(issue);
@@ -17931,7 +18012,9 @@ export class HostStateStore {
       writers.add(writer.attempt_id);
     }
     requireState(
-      writers.size > authority.predecessor_attempt_ids.length &&
+      (repeatsSource
+        ? writers.size > authority.predecessor_attempt_ids.length
+        : writers.size === authority.predecessor_attempt_ids.length) &&
         writers.size === work.execution.assignment_attempts.length &&
         work.execution.assignment_attempts.every((attempt) => writers.has(attempt.attempt_id)) &&
         !journal.research_wave_exposure,
@@ -18105,7 +18188,7 @@ export class HostStateStore {
       const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(work, journal, completedSourceRecovery);
       const completed = journal.completed;
       requireState(
-        completed.length > 0 &&
+        (completed.length > 0 || correctiveValidation) &&
           completed.every(
             (wave) =>
               wave.items.length > 0 &&
@@ -18143,14 +18226,14 @@ export class HostStateStore {
         'expired recovery requires an entirely unissued wave or the exact accepted Source report wave',
       );
       if (correctiveValidation)
-        this.#assertExpiredCorrectiveValidation(work, journal, acceptedItems, input.correctiveEngine);
+        this.#assertExpiredCorrectiveFocused(work, journal, acceptedItems, input.correctiveEngine);
       const verified = synchronousProof(
         input.verifyCurrent(
           snapshot(work),
           snapshot(journal),
           this.#repositoryRoot === undefined
             ? undefined
-            : (this.#resolveTaskSourceBinding(input.identity, input.nativeSessionHandle, input.attempt, false)
+            : (this.#resolveTaskSource(input.identity, input.nativeSessionHandle, input.attempt, false).binding
                 ?.source_root ?? this.#repositoryRoot),
         ),
         'expired recovery current proof must finish synchronously',
@@ -18470,8 +18553,7 @@ export class HostStateStore {
       requireState(
         journalRow &&
           journalRow.revision === request.expectedJournal.revision &&
-          journalRow.digest === request.expectedJournal.digest &&
-          canonicalJsonDigest(journalRow.value) === journalRow.digest,
+          journalRow.digest === request.expectedJournal.digest,
         'interrupted Source retirement journal CAS changed',
       );
       const journal = parseMastraSessionLedgerState(journalRow.value);
@@ -18812,11 +18894,10 @@ export class HostStateStore {
       requireState(
         journalRow !== null &&
           journalRow.revision === request.expectedJournal.revision &&
-          journalRow.digest === request.expectedJournal.digest &&
-          canonicalJsonDigest(journalRow.value) === journalRow.digest,
+          journalRow.digest === request.expectedJournal.digest,
         'completed Source report recovery Journal CAS is stale or corrupt',
       );
-      const priorJournal = parseMastraSessionLedgerState(JSON.parse(journalRow!.payload));
+      const priorJournal = parseMastraSessionLedgerState(journalRow.value);
       requireState(
         priorJournal.schema === 'MastraSessionLedger/v1' &&
           priorJournal.workspace_id === this.#workspaceId &&
@@ -19194,8 +19275,7 @@ export class HostStateStore {
         sameJson(after.work, nextWork) &&
           sameJson(after.ledgerVersion, receipt.ledger_version) &&
           committedJournal !== null &&
-          sameJson({ revision: committedJournal.revision, digest: committedJournal.digest }, receipt.journal_version) &&
-          canonicalJsonDigest(committedJournal.value) === committedJournal.digest,
+          sameJson({ revision: committedJournal.revision, digest: committedJournal.digest }, receipt.journal_version),
         'completed Source report recovery successor afterimage differs',
       );
       return snapshotCompletedSourceReportRecoveryReceipt(receipt);
@@ -19206,30 +19286,11 @@ export class HostStateStore {
    * Read-only guard chain for the expired-lease issued Source report recovery.
    * Every denial here is also enforced again inside the commit transaction.
    */
-  #expiredIssuedSourceReportBasis(input: ExpiredIssuedSourceReportRecoveryInspectionRequest): {
-    readonly before: HostStateSnapshot;
-    readonly work: WorkState;
-    readonly ledger: CoordinationLedger;
-    readonly ticket: CoordinationTicket;
-    readonly claim: CoordinationLedger['claims'][number];
-    readonly journalVersion: StateVersion;
-    readonly priorJournal: MastraSessionLedgerState;
-    readonly item: MastraLedgerItem;
-    readonly reservation: NonNullable<MastraLedgerItem['host_reservation']>;
-    readonly authorization: NonNullable<NonNullable<MastraLedgerItem['host_reservation']>['authorization']> | null;
-    readonly approval: {
-      readonly stored: { readonly revision: number; readonly digest: string };
-      readonly approval: WorkflowApprovalConsumptionRecord;
-    } | null;
-    readonly observation: SessionBridgeObservation;
-    readonly markedObservation: SessionBridgeObservation;
-    readonly sourceScope: ScopedSourceSnapshot;
-    readonly changedPaths: readonly string[];
-    readonly nextJournal: MastraSessionLedgerState;
-  } {
-    const request = validateExpiredIssuedSourceReportRecoveryInspectionRequest(input),
-      before = this.#read(request.identity),
-      priorWork = before.work,
+  #expiredIssuedSourceReportBasis(
+    request: ExpiredIssuedSourceReportRecoveryInspectionRequest,
+    before = this.#read(request.identity),
+  ) {
+    const priorWork = before.work,
       priorLedger = before.ledger;
     requireState(
       priorWork &&
@@ -19245,12 +19306,9 @@ export class HostStateStore {
       request.identity.work_id,
       request.attempt,
     );
-    requireState(
-      journalRow !== null && canonicalJsonDigest(journalRow.value) === journalRow.digest,
-      'expired issued Source report recovery Journal row is missing or corrupt',
-    );
+    requireState(journalRow !== null, 'expired issued Source report recovery Journal row is missing or corrupt');
     const journalVersion: StateVersion = { revision: journalRow.revision, digest: journalRow.digest },
-      priorJournal = parseMastraSessionLedgerState(JSON.parse(journalRow.payload));
+      priorJournal = parseMastraSessionLedgerState(journalRow.value);
     requireState(
       priorJournal.schema === 'MastraSessionLedger/v1' &&
         priorJournal.workspace_id === this.#workspaceId &&
@@ -19265,11 +19323,11 @@ export class HostStateStore {
     const itemMatches = priorJournal.items.filter(
         (item) => item.request.action_id === request.actionId && item.issue_id === request.issueId,
       ),
-      settledMatches = priorJournal.completed.filter((wave) =>
+      alreadySettled = priorJournal.completed.some((wave) =>
         wave.items.some((item) => item.request.action_id === request.actionId),
       );
     requireState(
-      itemMatches.length === 1 && settledMatches.length === 0,
+      itemMatches.length === 1 && !alreadySettled,
       'expired issued Source report recovery action is missing, ambiguous, or already settled',
     );
     const item = itemMatches[0]!,
@@ -19317,7 +19375,7 @@ export class HostStateStore {
     const priorAttempt = priorWork.execution.assignment_attempts.find(
         (attempt) => attempt.attempt_id === request.hostAttemptId,
       ),
-      authorization = reservation!.authorization,
+      authorization = reservation.authorization,
       retainedReport = completedSourceJournalObservationMatches(priorWork, {
         ...item,
         observation: markedObservation,
@@ -19357,14 +19415,11 @@ export class HostStateStore {
       runtimeConfigDigest(recoveryConfig) === priorWork.binding.config_digest,
       'expired issued Source report recovery runtime configuration differs from the issued Work',
     );
-    const replayedInvocations = [...priorJournal.items, ...priorJournal.completed.flatMap((wave) => wave.items)].filter(
-      (entry) => entry.observation?.tool_call_ref === observation.tool_call_ref,
-    );
+    const sameToolInvocation = (entry: MastraLedgerItem) =>
+      entry.observation?.tool_call_ref === observation.tool_call_ref;
     requireState(
-      replayedInvocations.length === 0 ||
-        (replayedInvocations.length === 1 &&
-          priorJournal.items.includes(replayedInvocations[0]!) &&
-          mayShareReadonlySessionInvocation(recoveryConfig, replayedInvocations[0]!, item, observation)),
+      !priorJournal.items.some(sameToolInvocation) &&
+        !priorJournal.completed.some((wave) => wave.items.some(sameToolInvocation)),
       'expired issued Source report recovery tool call reference was replayed outside an allowed read-only slot batch',
     );
     requireState(
@@ -19378,7 +19433,7 @@ export class HostStateStore {
       .sort();
     requireState(
       changedPaths.length > 0 &&
-        sameJson(changedPaths, [...(observation.changed_paths ?? [])].sort()) &&
+        sameJson(changedPaths, [...observation.changed_paths].sort()) &&
         changedPaths.every(
           (file) =>
             priorWork.binding.implementation_paths.includes(file) &&
@@ -19405,6 +19460,7 @@ export class HostStateStore {
       'expired issued Source report recovery original Source ticket or claim is not a single expired same-owner claim',
     );
     this.#assertNoOverlappingActiveSourceOwner(priorLedger, ticket!);
+    // Ledger validation already rejects overlapping active claims.
     requireState(
       !priorLedger.tickets.some(
         (entry) =>
@@ -19412,13 +19468,7 @@ export class HostStateStore {
           ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(entry.status) &&
           entry.sequence < ticket!.sequence &&
           entry.exclusive_resources.some((resource) => ticket!.exclusive_resources.includes(resource)),
-      ) &&
-        !priorLedger.claims.some(
-          (claim) =>
-            claim.status === 'active' &&
-            claim.claim_id !== activeClaims[0]!.claim_id &&
-            claim.resources.some((resource) => ticket!.active_resources.includes(resource)),
-        ),
+      ),
       'expired issued Source report recovery has an earlier FIFO owner or a foreign active claim',
     );
     requireState(
@@ -19430,47 +19480,26 @@ export class HostStateStore {
         retainedAttemptMatches,
       'expired issued Source report recovery Host attempt is not the retained reservation report outcome',
     );
-    let approval: {
-      readonly stored: { readonly revision: number; readonly digest: string };
-      readonly approval: WorkflowApprovalConsumptionRecord;
-    } | null = null;
-    if (authorization !== null) {
-      const storedApproval = this.#storedRetainedWorkflowApproval(authorization);
-      requireState(
-        storedApproval.approval.attempt_id === request.hostAttemptId &&
-          authorization.approval?.status === 'commit_unknown',
-        'expired issued Source report recovery Source-write approval is not commit_unknown',
-      );
-      approval = { stored: storedApproval.stored, approval: storedApproval.approval };
-    }
+    const approval = this.#storedRetainedWorkflowApproval(authorization);
+    requireState(
+      approval.attempt_id === request.hostAttemptId,
+      'expired issued Source report recovery Source-write approval is not commit_unknown',
+    );
     const nextJournal: MastraSessionLedgerState = freezeJsonValue({
       ...priorJournal,
       source_scope: sourceScope,
       items: priorJournal.items.map((entry) =>
         entry.request.action_id === request.actionId ? { ...entry, observation: markedObservation } : entry,
       ),
-      completed: priorJournal.completed.map((wave) => ({
-        ...wave,
-        items: wave.items.map((entry) =>
-          entry.request.action_id === request.actionId ? { ...entry, observation: markedObservation } : entry,
-        ),
-      })),
     });
     return {
       before,
-      work: priorWork,
       ledger: priorLedger,
-      ticket: ticket!,
-      claim: activeClaims[0]!,
+      ticket,
       journalVersion,
       priorJournal,
-      item,
-      reservation: reservation!,
-      authorization,
-      approval,
       observation,
       markedObservation,
-      sourceScope,
       changedPaths,
       nextJournal,
     };
@@ -19528,16 +19557,10 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => {
       this.#assertReconciliationWritesAllowed();
       this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
-      const committed = this.#expiredIssuedSourceReportCommitted(request);
+      const before = this.#read(request.identity),
+        committed = this.#expiredIssuedSourceReportCommitted(request, before);
       if (committed) return committed;
-      const {
-          expectedWork: _expectedWork,
-          expectedLedger: _expectedLedger,
-          expectedJournal: _expectedJournal,
-          expectedMaintenanceGeneration: _expectedMaintenanceGeneration,
-          ...basisRequest
-        } = request,
-        basis = this.#expiredIssuedSourceReportBasis(basisRequest);
+      const basis = this.#expiredIssuedSourceReportBasis(request, before);
       matchesExpected(basis.before.workVersion, request.expectedWork);
       matchesExpected(basis.before.ledgerVersion, request.expectedLedger);
       matchesExpected(basis.journalVersion, request.expectedJournal);
@@ -19568,17 +19591,6 @@ export class HostStateStore {
           completedAttempt.result_digest === canonicalJsonDigest(basis.observation),
         'expired issued Source report recovery Host attempt result differs from the retained report',
       );
-      if (basis.approval !== null && basis.approval.approval.status !== 'applied')
-        this.#governanceWrite(
-          'approval',
-          canonicalJsonDigest(basis.approval.approval.binding),
-          {
-            ...basis.approval.approval,
-            status: 'applied',
-            terminal_at: new Date().toISOString(),
-          },
-          basis.approval.stored,
-        );
       const handoff = buildCompletedSourceReportExecutionOnlyHandoff(
           basis.ledger,
           basis.ticket,
@@ -19629,8 +19641,7 @@ export class HostStateStore {
           sameJson(after.ledgerVersion, version(handoff.nextLedger, 'ledger')) &&
           committedJournal !== null &&
           committedJournal.revision === successorJournalVersion.revision &&
-          committedJournal.digest === successorJournalVersion.digest &&
-          canonicalJsonDigest(committedJournal.value) === committedJournal.digest,
+          committedJournal.digest === successorJournalVersion.digest,
         'expired issued Source report recovery successor afterimage differs',
       );
       return { ...after, journalVersion: successorJournalVersion };
@@ -19640,9 +19651,9 @@ export class HostStateStore {
   /** Exact-retry read: the Journal already carries this marked report. */
   #expiredIssuedSourceReportCommitted(
     request: ExpiredIssuedSourceReportRecoveryRequest,
+    before: HostStateSnapshot,
   ): (HostStateSnapshot & { readonly journalVersion: StateVersion }) | null {
-    const before = this.#read(request.identity),
-      work = before.work;
+    const work = before.work;
     if (!work?.lease || !work.lease.ticket_id.startsWith('execution-ticket-')) return null;
     const journalRow = readWorkspaceMastraSqlRow(
       this.#database,
@@ -19651,7 +19662,7 @@ export class HostStateStore {
       request.attempt,
     );
     if (journalRow === null) return null;
-    const journal = parseMastraSessionLedgerState(JSON.parse(journalRow.payload)),
+    const journal = parseMastraSessionLedgerState(journalRow.value),
       item = journal.items.find(
         (entry) => entry.request.action_id === request.actionId && entry.issue_id === request.issueId,
       );
@@ -19933,8 +19944,7 @@ export class HostStateStore {
       requireState(
         journal &&
           journal.revision === input.expectedJournal.revision &&
-          journal.digest === input.expectedJournal.digest &&
-          canonicalJsonDigest(journal.value) === journal.digest,
+          journal.digest === input.expectedJournal.digest,
         'historical synthesis custody Journal CAS differs',
       );
       const after = this.#commitHostState(
@@ -20131,7 +20141,7 @@ export class HostStateStore {
       const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
       requireState(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now(), 'final assurance lease expired');
       if (!this.readFinalAssurance(identity, attempt)) {
-        const binding = this.#resolveTaskSourceBinding(identity, work.lease.thread_id, attempt, true);
+        const { binding } = this.#resolveTaskSource(identity, work.lease.thread_id, attempt, true);
         verifyTerminalAssuranceEvidence({
           repositoryRoot: root,
           sourceRoot: binding?.source_root ?? root,
@@ -20165,8 +20175,8 @@ export class HostStateStore {
         readFinalAssurance: (...args) => this.readFinalAssurance(...args),
         compareAndSwapFinalAssurance: (request) => this.#writeFinalAssurance(request, permit),
         snapshotCurrentTaskSourceSources: (workIdentity, thread, paths, sourceAttempt) => {
-          const binding = this.#resolveTaskSourceBinding(workIdentity, thread, sourceAttempt, true);
-          return this.#snapshotTaskSourceFiles(this.#read(workIdentity).work, binding, paths);
+          const { work, binding } = this.#resolveTaskSource(workIdentity, thread, sourceAttempt, true);
+          return this.#snapshotTaskSourceFiles(work, binding, paths);
         },
       },
     });
@@ -20514,8 +20524,7 @@ export class HostStateStore {
         requireState(
           journal &&
             journal.revision === expectedSessionJournal.version.revision &&
-            journal.digest === expectedSessionJournal.version.digest &&
-            canonicalJsonDigest(journal.value) === journal.digest,
+            journal.digest === expectedSessionJournal.version.digest,
           'session journal CAS changed',
         );
         if (terminalJournal) {

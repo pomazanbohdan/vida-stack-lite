@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -14,6 +15,23 @@ function report(second: 'passed' | 'skipped' | 'empty'): string {
   const n = second === 'empty' ? 1 : 2;
   return `<testsuites name="bun test" tests="${n}" assertions="${n}" failures="0" errors="0" skipped="${second === 'skipped' ? 1 : 0}">${suite(files[0]!, 'passed')}${suite(files[1]!, second)}</testsuites>`;
 }
+
+test('release assurance never directs child Git at the hook repository or index', () => {
+  const pkg = path.resolve(import.meta.dir, '..');
+  const program = `
+    import { releaseAssuranceEnvironment } from './tooling/git-quality-hooks.ts';
+    const child = releaseAssuranceEnvironment(process.cwd(), process.execPath);
+    console.log(JSON.stringify({ gitDirectory: child.GIT_DIR, index: child.GIT_INDEX_FILE }));
+  `;
+  const result = spawnSync(process.execPath, ['--no-env-file', '-e', program], {
+    cwd: pkg,
+    env: { ...process.env, GIT_DIR: 'parent-repository', GIT_INDEX_FILE: 'parent-index' },
+    encoding: 'utf8',
+    timeout: 3_000,
+  });
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({});
+});
 
 test('profile digest binds canonical commands independent of installation path', () => {
   const commands = [

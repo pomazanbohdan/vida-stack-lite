@@ -246,6 +246,7 @@ const { createCoverageMap } = coverageApi;
 const baselineRef = 'b549951';
 // Published task review, fixed before the scoped candidate measurements; never caller-supplied correspondence.
 const scopedBudgetReviews = new Map([
+  ['96b84a35491761ac85ed54b92d0ade0058b93acb:bun-cli-installer', 'scope_review_bun_cli_installer_20261206'],
   ['ebf74615669c6ecdc0d754fdc3ad6eaf6e954c56', 'scope_review_v1033'],
   ['6f687506464048a0360f3fb8932eb7b77c7fc005', 'scope_review_main_host_20261015'],
   ['6e4655b1db2a32d08ae722940ff50b10d9e56ca6', 'scope_review_main_runtime_timing_20261015'],

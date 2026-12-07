@@ -17,16 +17,29 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, spyOn, test } from 'bun:test';
-import { install, main, readPortableLock } from '../bin/install.ts';
 import * as toolchain from '../bin/bun.ts';
+import { assertCliSubprocess } from '../tooling/mutation-cli-child.ts';
 import agentPackage from '../package.json' with { type: 'json' };
+
+type InstallerModule = typeof import('../bin/install.ts');
+const requireInstaller = createRequire(import.meta.url);
+const installerModulePath = requireInstaller.resolve('../bin/install.ts');
+function installer(): InstallerModule {
+  return requireInstaller(installerModulePath) as InstallerModule;
+}
+
+const install: InstallerModule['install'] = (...args) => installer().install(...args);
+const main: InstallerModule['main'] = (...args) => installer().main(...args);
+const readPortableLock: InstallerModule['readPortableLock'] = (...args) => installer().readPortableLock(...args);
 
 const temporaryRoots = new Set<string>();
 afterEach(() => {
+  delete requireInstaller.cache[installerModulePath];
   for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
   temporaryRoots.clear();
 });
@@ -740,26 +753,32 @@ test('the direct installer entrypoint returns help, prerequisites and a usage fa
   const pin = toolchain.readPin();
   const entry = fileURLToPath(new URL('../bin/install.ts', import.meta.url));
   const config = fileURLToPath(new URL('../bunfig.toml', import.meta.url));
-  const launch = (flag: string) =>
-    spawnSync(process.execPath, ['--no-env-file', '--no-install', '--config=' + config, entry, flag], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000,
-    });
-  const help = launch('--help');
-  assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /"schema":"VidaAgentCommandResult\/v1"/);
-  assert.match(help.stdout, /"status":"help"/);
-  assert.match(help.stdout, /"command":"install"/);
-  const check = launch('--check');
-  assert.equal(check.status, 0, check.stderr);
-  assert.match(check.stdout, /"status":"prerequisites_valid"/);
-  assert.match(check.stdout, /"runtime":"bun"/);
-  assert.ok(check.stdout.includes(`"bun_pin":"${pin}"`));
-  const invalid = launch('--invalid');
-  assert.equal(invalid.status, 1, invalid.stderr);
-  assert.equal(invalid.stdout, '');
-  assert.match(invalid.stderr, /^Usage: vida-agent install /);
+  const launch = (flag: string, check: Parameters<typeof assertCliSubprocess>[1]) =>
+    assertCliSubprocess(
+      {
+        executable: process.execPath,
+        argv: ['--no-env-file', '--no-install', '--config=' + config, entry, flag],
+        options: { encoding: 'utf8', windowsHide: true, timeout: 4000 },
+      },
+      check,
+    );
+  launch('--help', (help) => {
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /"schema":"VidaAgentCommandResult\/v1"/);
+    assert.match(help.stdout, /"status":"help"/);
+    assert.match(help.stdout, /"command":"install"/);
+  });
+  launch('--check', (check) => {
+    assert.equal(check.status, 0, check.stderr);
+    assert.match(check.stdout, /"status":"prerequisites_valid"/);
+    assert.match(check.stdout, /"runtime":"bun"/);
+    assert.ok(check.stdout.includes(`"bun_pin":"${pin}"`));
+  });
+  launch('--invalid', (invalid) => {
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.equal(invalid.stdout, '');
+    assert.match(invalid.stderr, /^Usage: vida-agent install /);
+  });
 });
 
 test('the installer CLI preserves dependency exit status and formats thrown values', async () => {
@@ -854,32 +873,40 @@ test('embedded public install --check stays in the running dispatcher', () => {
   mkdirSync(cwd);
   writeFileSync(path.join(root, 'bin/install.ts'), 'throw new Error("unexpected forwarded installation check");\n');
   for (const command of ['install', 'vida-agent-install']) {
-    const child = spawnSync(executable, ['--no-env-file', '--no-install', entrypoint, command, '--check'], {
-      cwd,
-      env: {
-        ...process.env,
-        BUN_BE_BUN: '1',
-        VIDA_STANDALONE_ROOT: path.resolve(root),
-        VIDA_STANDALONE_EXECUTABLE: executable,
+    assertCliSubprocess(
+      {
+        executable,
+        argv: ['--no-env-file', '--no-install', entrypoint, command, '--check'],
+        options: {
+          cwd,
+          env: {
+            ...process.env,
+            BUN_BE_BUN: '1',
+            VIDA_STANDALONE_ROOT: path.resolve(root),
+            VIDA_STANDALONE_EXECUTABLE: executable,
+          },
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 5_000,
+        },
       },
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 5_000,
-    });
-    if (child.error || child.signal || child.status === null) {
-      temporaryRoots.delete(root);
-      console.error('Retained embedded installation check fixture: ' + root);
-    }
-    assert.equal(child.error, undefined);
-    assert.equal(child.signal, null);
-    assert.equal(child.status, 0, child.stderr);
-    assert.deepEqual(JSON.parse(child.stdout), {
-      status: 'prerequisites_valid',
-      bun_pin: pin,
-      runtime: 'embedded',
-      initialization: 'not_requested',
-    });
-    assert.deepEqual(readdirSync(cwd), []);
+      (child) => {
+        if (child.error || child.signal || child.status === null) {
+          temporaryRoots.delete(root);
+          console.error('Retained embedded installation check fixture: ' + root);
+        }
+        assert.equal(child.error, undefined);
+        assert.equal(child.signal, null);
+        assert.equal(child.status, 0, child.stderr);
+        assert.deepEqual(JSON.parse(child.stdout), {
+          status: 'prerequisites_valid',
+          bun_pin: pin,
+          runtime: 'embedded',
+          initialization: 'not_requested',
+        });
+        assert.deepEqual(readdirSync(cwd), []);
+      },
+    );
   }
 });
 

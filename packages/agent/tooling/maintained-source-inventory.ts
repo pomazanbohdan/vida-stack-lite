@@ -2,14 +2,14 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 
-export const installerProtectedFiles = [
+export const installerProtectedFiles = Object.freeze<readonly ['package.json', ...string[]]>([
   'package.json',
   'bun.lock',
   '.bun-version',
   'bin/bun.ts',
   'bin/init.ts',
   'bin/install.ts',
-];
+]);
 
 /** Dispatcher/install-check local modules; the same exact set selects index and archive members. */
 export const standaloneDiscoveryFiles = [

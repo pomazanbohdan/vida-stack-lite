@@ -29,14 +29,27 @@ import {
 } from '../bin/development-controller.ts';
 import { readPortableLock } from '../bin/install.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
-import { configuredTestRepositoryRoot } from './configured-context.ts';
+import { createInitializationBundle } from './helpers/init-bundle.ts';
 import * as controllerObservation from '../bin/development-controller-observation.ts';
 import * as controllerFilesystem from 'node:fs';
 import * as controllerInstall from '../bin/install.ts';
 import { initializeProject } from '../bin/init.ts';
+import { initializeProjectFromBundle } from '../bin/init-core.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
-const sourceRoot = process.env.VIDA_CONTROLLER_TEST_TARGET ?? configuredTestRepositoryRoot();
+
+async function initializeSourceTarget(scratch: string): Promise<string> {
+  const configuredTarget = process.env.VIDA_CONTROLLER_TEST_TARGET;
+  if (configuredTarget !== undefined) return configuredTarget;
+  const target = path.join(scratch, 'source');
+  const bundle = createInitializationBundle(packageRoot, target, undefined, 'packages/agent');
+  const initialized = await initializeProjectFromBundle(
+    { projectRoot: target, repository: 'controller-source-fixture', projectMappings: ['agent=packages/agent'] },
+    bundle,
+  );
+  assert.equal(initialized.status, 'initialized');
+  return target;
+}
 
 function cleanupOwnedFixture(scratch: string): void {
   const tempRoot = realpathSync(tmpdir());
@@ -73,6 +86,38 @@ async function withRestoredControllerMetadata(file: string, operation: () => Pro
     );
   }
 }
+
+test('controller checks the Bun pin against the manifest captured for package identity', async () => {
+  const manifestPath = path.join(realpathSync(packageRoot), 'package.json');
+  const manifest = readFileSync(manifestPath, 'utf8');
+  const wrongPin = manifest.replace(/"packageManager"\s*:\s*"bun@[^"]+"/u, '"packageManager": "bun@0.0.0"');
+  assert.notEqual(wrongPin, manifest);
+  const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-controller-manifest-')));
+  const target = path.join(scratch, 'source');
+  mkdirSync(target);
+  const originalRead = controllerFilesystem.readFileSync;
+  let manifestReads = 0;
+  const read = spyOn(controllerFilesystem, 'readFileSync').mockImplementation(((...args: unknown[]) => {
+    if (args[0] === manifestPath && args[1] === 'utf8' && ++manifestReads === 1) return wrongPin;
+    const captured: unknown = Reflect.apply(originalRead, undefined, args);
+    return captured;
+  }) as typeof readFileSync);
+  const lock = spyOn(controllerInstall, 'readPortableLock').mockImplementation(() => {
+    throw new Error(`Controller accepted a different manifest after ${manifestReads} reads.`);
+  });
+  try {
+    await assert.rejects(
+      () => prepareDevelopmentController({ target, controllerRoot: path.join(scratch, 'controller') }),
+      /Bun manifest mirrors differ/,
+    );
+    expect(manifestReads).toBe(1);
+    expect(lock).not.toHaveBeenCalled();
+  } finally {
+    lock.mockRestore();
+    read.mockRestore();
+    cleanupOwnedFixture(scratch);
+  }
+});
 
 test('controller failure diagnostics preserve bounded sanitized terminal fields without claiming no effects', () => {
   const diagnostic = developmentControllerChildDiagnostic(
@@ -206,6 +251,7 @@ test('controller construction rejects real private copy corruption before instal
   const copiedInputs: { file: string; bytes: Buffer }[] = [];
   let completed = false;
   try {
+    const sourceRoot = await initializeSourceTarget(scratch);
     const copy = spyOn(controllerFilesystem, 'copyFileSync').mockImplementation((source, destination, mode) => {
       nativeCopy(source, destination, mode);
       if (
@@ -247,6 +293,7 @@ test('controller construction rejects inconsistent lock observations without wri
   const sourceReads: Buffer[] = [];
   let completed = false;
   try {
+    const sourceRoot = await initializeSourceTarget(scratch);
     const lock = spyOn(controllerInstall, 'readPortableLock').mockImplementation((root) => {
       const bytes = nativeLock(root);
       if (root === packageRoot) {
@@ -280,6 +327,7 @@ test('qualified development controller preserves Source identity and accepts a s
   const scratch = mkdtempSync(path.join(tmpdir(), 'vida-controller-'));
   let completed = false;
   try {
+    const sourceRoot = await initializeSourceTarget(scratch);
     const installFaultRoot = path.join(scratch, 'install-lock-fault');
     const sourceLock = readPortableLock(packageRoot);
     const nativeInstall = controllerObservation.invokeObservedControllerChild;
@@ -929,6 +977,8 @@ test('development controller rejects an active selector and an overlapping or li
       ).rejects.toThrow('active-selector'),
     );
     const alias = path.join(scratch, 'source-alias');
+    const sourceRoot = path.join(scratch, 'source');
+    mkdirSync(sourceRoot);
     symlinkSync(sourceRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
     await Promise.resolve(
       expect(

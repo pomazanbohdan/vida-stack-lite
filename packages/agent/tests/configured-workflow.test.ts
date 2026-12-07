@@ -1232,7 +1232,12 @@ describe('semantic current-v1 work context and live permits (unit authority adap
     const first = requireFixtureValue(modified.projects[0]);
     setFixtureField(modified, 'projects', [
       first,
-      { ...structuredClone(first), project_id: 'a-project', title: 'Additional configured project' },
+      {
+        ...structuredClone(first),
+        project_id: 'a-project',
+        prefix: 'APROJECT',
+        title: 'Additional configured project',
+      },
     ]);
     const integration = requireFixtureValue(modified.integrations.providers[0]);
     setFixtureField(modified.integrations, 'providers', [

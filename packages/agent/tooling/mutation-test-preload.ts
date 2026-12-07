@@ -11,9 +11,13 @@ const adapterTemplate = readFileSync(adapterSource, 'utf8');
 const bodyReceiptFile = process.env.AGENT_MUTATION_BODY_RECEIPTS;
 const adapterDirectorySetting = process.env.AGENT_MUTATION_ADAPTER_DIRECTORY;
 const perTestCapture = process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
+const nativeCliAssertion = process.env.AGENT_MUTATION_NATIVE_CLI_ASSERTION;
 delete process.env.AGENT_MUTATION_BODY_RECEIPTS;
 delete process.env.AGENT_MUTATION_ADAPTER_DIRECTORY;
 delete process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
+delete process.env.AGENT_MUTATION_NATIVE_CLI_ASSERTION;
+if (nativeCliAssertion !== undefined && nativeCliAssertion !== '1')
+  throw new Error('Mutation CLI assertion setting is invalid.');
 if (perTestCapture !== undefined && perTestCapture !== '1')
   throw new Error('Mutation per-test capture setting is invalid.');
 
@@ -79,6 +83,11 @@ function adapterFor(testFile: string): string {
   const adapterPath = path.join(adapterDirectory, `${createHash('sha256').update(testFile).digest('hex')}.ts`);
   const contents = adapterTemplate
     .replace("'./mutation-assertion-context.ts'", JSON.stringify(contextUrl))
+    .replace("'./mutation-cli-child.ts'", JSON.stringify(new URL('./mutation-cli-child.ts', import.meta.url).href))
+    .replace(
+      'const nativeCliDirectory: string | undefined = undefined;',
+      `const nativeCliDirectory = ${nativeCliAssertion === '1' ? JSON.stringify(adapterDirectory) : 'undefined'};`,
+    )
     .replace(
       "const file = new URL(import.meta.url).searchParams.get('file');",
       `const file = ${JSON.stringify(testFile)};`,
@@ -110,12 +119,20 @@ function rewriteTestImports(source: string, testFile: string, adapterUrl: string
     const specifier = sourceNode.value;
     if (specifier === 'vitest' || specifier === 'node:assert')
       throw new Error(`Mutation body adapter has no causal wrapper for ${specifier} in ${testFile}.`);
-    if (specifier !== 'bun:test' && specifier !== 'node:assert/strict') continue;
+    const cliAssertion = specifier === '../tooling/mutation-cli-child.ts';
+    if (specifier !== 'bun:test' && specifier !== 'node:assert/strict' && !cliAssertion) continue;
     if (isExport) throw new Error(`Mutation body adapter cannot bind re-exported assertions in ${testFile}.`);
     const imports = entry.specifiers;
     if (!Array.isArray(imports)) throw new Error(`Mutation preflight found an invalid import in ${testFile}.`);
     for (const imported of imports) {
       if (!record(imported)) throw new Error(`Mutation preflight found an invalid import in ${testFile}.`);
+      if (
+        cliAssertion &&
+        (imported.type !== 'ImportSpecifier' ||
+          !record(imported.imported) ||
+          imported.imported.name !== 'assertCliSubprocess')
+      )
+        throw new Error(`Mutation body adapter must import the named CLI assertion helper in ${testFile}.`);
       if (specifier === 'bun:test' && imported.type === 'ImportDefaultSpecifier')
         throw new Error(`Mutation body adapter cannot wrap a default bun:test import in ${testFile}.`);
       if (specifier === 'node:assert/strict' && imported.type !== 'ImportDefaultSpecifier')

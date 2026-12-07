@@ -64,16 +64,26 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
     risk_flags: [],
     labels: [],
   };
-  function prepare(id: string, pointer: string, thread = 'session'): MutableAdmissionInput {
+  function prepare(
+    id: string,
+    pointer: string,
+    thread = 'session',
+    implementationPaths: readonly string[] = ['AGENT.sidecar.md'],
+    allowedPaths = implementationPaths,
+  ): MutableAdmissionInput {
+    const declared =
+      allowedPaths.length === 1 && allowedPaths[0] === 'AGENT.sidecar.md'
+        ? source
+        : snapshotDeclaredSources(requireSafeRepositoryAccess(root), allowedPaths);
     mkdirSync(path.join(root, '.agent', 'work', id), { recursive: true });
     const scope = {
       schema: 'ImplementationScope/v1',
       scope_id: 'scope-' + id,
       work_id: id,
-      source_revision: source.digest,
+      source_revision: declared.digest,
       ac_ids: ['AC-SHARED'],
-      allowed_paths: ['AGENT.sidecar.md'],
-      implementation_paths: ['AGENT.sidecar.md'],
+      allowed_paths: allowedPaths,
+      implementation_paths: implementationPaths,
       documentation_paths: [],
       changed_symbols: [],
       non_goals: ['Source mutation'],
@@ -90,9 +100,9 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       id: 'acceptance-' + id,
       version: 1,
       ac_ids: scope.ac_ids,
-      source: 'AGENT.sidecar.md',
+      source: implementationPaths[0],
       scope: scope.scope_id,
-      source_revision: source.digest,
+      source_revision: declared.digest,
       contracts: [{ id: 'AC-SHARED', definition: 'Preserve unfinished scope', sr: 'SR-SHARED', evidence: ['fixture'] }],
     };
     const scopePath = `.agent/work/${id}/scope.json`,
@@ -104,7 +114,7 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       config,
       store,
       selection,
-      context: { work_id: id, attempt: 1, scope_digest: source.digest },
+      context: { work_id: id, attempt: 1, scope_digest: declared.digest },
       nativeSessionHandle: thread,
       workItem: {
         schema: 'WorkItem/v1',

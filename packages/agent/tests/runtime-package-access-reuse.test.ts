@@ -315,6 +315,21 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
         ledger = before.ledger;
       if (!work?.lease || !before.workVersion || !before.ledgerVersion || !journal || !ledger)
         throw new Error('Renewal fixture has no current lease, Host CAS versions, or journal version');
+      const nativeQuery = fixture.database.query.bind(fixture.database);
+      let runtimeHostReads = 0;
+      const observedQuery: typeof fixture.database.query = (sql) => {
+        if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) runtimeHostReads++;
+        return nativeQuery(sql);
+      };
+      const querySpy = spyOn(fixture.database, 'query').mockImplementation(observedQuery);
+      try {
+        expect(assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity).native_session_handle).toBe(
+          input.nativeSessionHandle,
+        );
+      } finally {
+        querySpy.mockRestore();
+      }
+      expect(runtimeHostReads).toBe(4);
       const ticketBefore = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id),
         claimBefore = ledger.claims.find(
           (claim) => claim.ticket_id === work.lease!.ticket_id && claim.status === 'active',

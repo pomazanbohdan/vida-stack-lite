@@ -33,7 +33,7 @@ import {
   prepareFinalAssurance,
   prepareLifecycleForCorrection,
   finalAssurancePreparationSchema,
-  readCorrectivePlanningJournal,
+  readCorrectivePacketJournals,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
 } from '../src/orchestration/final-assurance.ts';
 import { z } from 'zod';
@@ -1353,7 +1353,7 @@ test.each([
       expect(prepared.ledgerVersion).toEqual(persisted.ledgerVersion);
       expect(f.journal.state).toEqual(currentJournal.state);
       expect(f.journal.version).toEqual(currentJournal.version);
-      expect(() => readCorrectivePlanningJournal(f.root, work, f.journal)).toThrow(
+      expect(() => readCorrectivePacketJournals(f.root, work, f.journal)).toThrow(
         'corrective planning requested for base execution',
       );
 
@@ -1405,7 +1405,9 @@ test.each([
         ...journal,
         resume_status: mastraLedgerStatus(journal.state),
       };
-      const originalPlanning = readCorrectivePlanningJournal(f.root, authorizedWork, correctiveJournal);
+      const journals = readCorrectivePacketJournals(f.root, authorizedWork, correctiveJournal);
+      const originalPlanning = journals.planning;
+      expect(journals.predecessor).toBe(originalPlanning);
       assert.equal(canonicalJson(originalPlanning), canonicalJson(f.journal.state));
       expect(originalPlanning.corrective_execution ?? null).toBeNull();
       expect(originalPlanning.run_id).toBe(authorizedWork.execution.run_id);
@@ -1440,14 +1442,16 @@ test.each([
       };
       const recoveryRows = nativeDatabaseSnapshotReader(f.database);
       const beforeForeignGeneration = recoveryRows();
-      expect(() => readCorrectivePlanningJournal(f.root, foreignGenerationWork, correctiveJournal)).toThrow(
+      expect(() => readCorrectivePacketJournals(f.root, foreignGenerationWork, correctiveJournal)).toThrow(
         'immutable original planning recovery missing',
       );
       expect(recoveryRows()).toEqual(beforeForeignGeneration);
       expect(readFileSync(path.join(f.root, originalRecovery.path))).toEqual(recoveryBytes);
-      expect(readCorrectivePlanningJournal(f.root, authorizedWork, correctiveJournal)).toEqual(originalPlanning);
+      expect(readCorrectivePacketJournals(f.root, authorizedWork, correctiveJournal).planning).toEqual(
+        originalPlanning,
+      );
       expect(() =>
-        readCorrectivePlanningJournal(
+        readCorrectivePacketJournals(
           f.root,
           {
             ...authorizedWork,

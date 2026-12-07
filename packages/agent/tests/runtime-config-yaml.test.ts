@@ -796,6 +796,46 @@ describe('profiles, work items, teams, and workflow graphs', () => {
     expect(() => resolveProviderWorkItemKind(config, 'jira', 'Unknown')).toThrow(/not registered/);
   });
 
+  test('blocks duplicate post-write validator roles only when both assignments are effective', async () => {
+    const candidate = mutableClone(parseRuntimeConfigYaml(authorityText));
+    const workflow = required(candidate.workflows.task_execution, 'task workflow');
+    const validation = required(
+      workflow.stages.find(({ id }) => id === 'validate_focused'),
+      'focused validation stage',
+    );
+    const repeated = required(
+      validation.assignments.find(({ role }) => role === 'correctness-validator'),
+      'focused correctness validator',
+    );
+    const tester = required(
+      workflow.stages.find(({ id }) => id === 'test_task'),
+      'tester stage',
+    );
+    repeated.risk_flags = ['security'];
+    const followup: typeof validation = {
+      ...structuredClone(validation),
+      id: 'validate_followup',
+      mode: 'single',
+      assignments: [{ role: repeated.role, profile: repeated.profile }],
+      required_after: [validation.id],
+    };
+    workflow.stages.push(followup);
+    tester.required_after.push(followup.id);
+    workflow.edges.push([validation.id, followup.id], [followup.id, tester.id]);
+    const root = await fixtureRoot(stringifyYaml(candidate, { lineWidth: 0 }));
+    const config = loadRuntimeConfig(root);
+    const ordinary = compileDevelopmentWorkflow(config, 'default-development', 'task_execution');
+    expect(
+      ordinary.waves
+        .flat()
+        .filter((stage) => stage.produces.includes('ValidationReceipt/v1'))
+        .flatMap((stage) => stage.assignments.map(({ role }) => role)),
+    ).toEqual(['requirements-validator', 'correctness-validator']);
+    expect(() => compileDevelopmentWorkflow(config, 'default-development', 'task_execution', ['security'])).toThrow(
+      'workflow task_execution requires distinct effective validation receipt roles',
+    );
+  });
+
   test('selects each intent deterministically', () => {
     const config = expectReturned(() => loadRuntimeConfig(repositoryRoot));
     const cases: readonly [WorkItemKind, FlowIntent, string][] = [

@@ -137,6 +137,23 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
   });
   assert.equal(reported.status, 'reported');
   assert.equal(f.store.readCurrentTaskSourceBinding(f.identity, lease.thread_id, 1)?.source_root, sourceRoot);
+  const queries = spyOn(f.database, 'query');
+  try {
+    const captured = f.store.snapshotCurrentTaskSourceSources(
+      f.identity,
+      lease.thread_id,
+      scope.entries.map(({ path }) => path),
+      1,
+    );
+    expect(captured).toEqual(scope);
+    expect(
+      queries.mock.calls.filter(([sql]) =>
+        sql.endsWith(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?'),
+      ),
+    ).toHaveLength(2);
+  } finally {
+    queries.mockRestore();
+  }
   return sourceRoot;
 }
 
@@ -159,6 +176,27 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
       expect(() => owner.store.readCurrentTaskSourceBinding(owner.identity, lease.thread_id, 1)).toThrow(
         'current task Source bytes differ from the durable Host journal scope',
       );
+      const queries = spyOn(owner.database, 'query');
+      try {
+        const report = owner.store.readTaskSourceWriterReport(owner.identity, {
+          attempt: 1,
+          expectedJournal: before.journal.version,
+          observation,
+        });
+        expect(report?.binding.source_root).toBe(sourceRoot);
+        expect(report?.source.digest).not.toBe(before.journal.state.source_scope?.digest);
+        const states = queries.mock.calls.filter(([sql]) =>
+          sql.endsWith(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?'),
+        );
+        const journals = queries.mock.calls.filter(([sql]) =>
+          sql.endsWith(
+            ' FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? ORDER BY attempt DESC LIMIT 1',
+          ),
+        );
+        expect([states.length, journals.length]).toEqual([2, 1]);
+      } finally {
+        queries.mockRestore();
+      }
       await assert.rejects(
         submit({
           ...observation,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   contourAttempts,
+  fuzzContourAttempt,
   contourRecord,
   matchingContourProofs,
   mergeContourProgress,
@@ -19,6 +20,8 @@ import { mutationPartitions } from './mutation-partitions.ts';
 import { readNativeMutationPartitionProof } from './native-mutation-proof-reader.ts';
 import { isMutationInputDescriptorSchema } from './mutation-command-runner.ts';
 import { readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
+import { isFuzzRun, readRetainedFuzzRun } from './fuzz-evidence.ts';
+import { readCoverageTestCases, type CoverageTestCases } from './coverage-test-cases.ts';
 
 const empty = { schema: 'VidaContourProgress/v1', attempts: [] };
 const maximumBytes = 32 * 1024 * 1024;
@@ -144,7 +147,7 @@ function withSelections(value: unknown, selections: { file: string; value: unkno
 }
 
 /** Read a retained diagnostic/outcome pair without rescanning Source or promoting operation status. */
-function coverageRun(file: string, report: unknown): { file: string; value: unknown } {
+function coverageRun(file: string, report: unknown) {
   if (
     !isRecord(report) ||
     report.schema !== 'VidaBunFocusedCoverageDiagnostic/v1' ||
@@ -181,6 +184,7 @@ function coverageFileObservation(
   report: unknown,
   attempt: ReturnType<typeof contourAttempts>[number],
   operationStatus: string,
+  testCases?: CoverageTestCases,
 ) {
   const source = attempt.sources.find((row) => row.path === file);
   if (!source) return null;
@@ -215,6 +219,7 @@ function coverageFileObservation(
     coverage_status: attempt.status,
     coverage: attempt.accepted ? counts.coverage : null,
     functions,
+    ...(testCases ? { test_cases: testCases } : {}),
   };
 }
 
@@ -371,7 +376,8 @@ export function runContourProgress(
   }
   const target = path.join(output, 'CONTOUR-STATUS.json');
   if (snapshotPath && !existsSync(snapshotPath)) throw new Error('Missing explicit contour snapshot: ' + snapshotPath);
-  let snapshot = mergeContourProgress(!inspectedFile && existsSync(target) ? load(target) : empty, []);
+  const readTarget = snapshotPath === target || (!inspectedFile && existsSync(target));
+  let snapshot = mergeContourProgress(readTarget ? load(target) : empty, []);
   if (snapshotPath && snapshotPath !== target)
     snapshot = mergeContourProgress(snapshot, mergeContourProgress(load(snapshotPath), []).attempts);
   const incoming: ReturnType<typeof contourAttempts> = [...qualifiedNativeAttempts];
@@ -387,12 +393,19 @@ export function runContourProgress(
     }
   }
   const coverageRuns: unknown[] = [];
+  const testRuns: unknown[] = [];
   const fileObservations: {
     attempt: ReturnType<typeof contourAttempts>[number];
     observation: NonNullable<ReturnType<typeof coverageFileObservation>>;
   }[] = [];
   for (const { file, pair } of reports) {
     const { value, sha256 } = pair ? load(file, true) : { value: load(file), sha256: undefined };
+    if (!pair && isFuzzRun(value)) {
+      incoming.push(
+        fuzzContourAttempt(readRetainedFuzzRun(file, value), { artifact: file, commit, recorded_at: recordedAt }),
+      );
+      continue;
+    }
     const attempts = contourAttempts(
       withSelections(value, selections),
       {
@@ -403,6 +416,15 @@ export function runContourProgress(
       sha256,
     );
     incoming.push(...attempts);
+    if (
+      !pair &&
+      isRecord(value) &&
+      value.schema === 'VidaBunCoverageOperationOutcome/v1' &&
+      typeof value.run_id === 'string'
+    ) {
+      const testCases = readCoverageTestCases(value.test_cases, value.run_id);
+      if (testCases) testRuns.push({ run_id: value.run_id, operation_status: value.status, test_cases: testCases });
+    }
     if (pair) {
       const outcome = coverageRun(file, value);
       const outcomeAttempts = contourAttempts(outcome.value, {
@@ -413,8 +435,12 @@ export function runContourProgress(
       incoming.push(...outcomeAttempts);
       for (const attempt of attempts) {
         const operationStatus = outcomeAttempts[0]!.status;
+        const testCases = readCoverageTestCases(outcome.value.test_cases, attempt.run_id, {
+          manifest_sha256: attempt.coverage_binding?.manifest_sha256,
+          tests: attempt.selected_tests,
+        });
         if (inspectedFile) {
-          const observation = coverageFileObservation(inspectedFile, value, attempt, operationStatus);
+          const observation = coverageFileObservation(inspectedFile, value, attempt, operationStatus, testCases);
           if (observation) fileObservations.push({ attempt, observation });
           continue;
         }
@@ -425,6 +451,7 @@ export function runContourProgress(
           max_cc: attempt.max_cc,
           max_entry_crap: attempt.max_entry_crap,
           operation_status: operationStatus,
+          ...(testCases ? { test_cases: testCases } : {}),
         });
       }
     }
@@ -445,6 +472,7 @@ export function runContourProgress(
       attempts: snapshot.attempts.length,
       report,
       ...(coverageRuns.length ? { coverage_runs: coverageRuns } : {}),
+      ...(testRuns.length ? { test_runs: testRuns } : {}),
     }) + '\n'
   );
 }

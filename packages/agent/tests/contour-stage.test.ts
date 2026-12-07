@@ -30,6 +30,7 @@ import path from 'node:path';
 import { contourAttempts, mergeContourProgress, contourStageInputOutcome } from '../tooling/contour-progress.ts';
 import { runContourProgressWithNative, writeContourOutput } from '../tooling/contour-progress-cli.ts';
 import { executeMutationCommand, type MutationProcessResult } from '../tooling/mutation-evidence.ts';
+import { mutationPartitionSources, mutationPartitions } from '../tooling/mutation-partitions.ts';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 import { CampaignResourceError } from '../tooling/contour-campaign.ts';
 
@@ -260,11 +261,12 @@ test('trusted stage requires fresh owned output and writable image directories',
 
 test('trusted coverage candidate binds the declared contour and refuses altered inputs', () => {
   const classify = classifyTrustedCoverageSelectionCandidate;
+  const partition = mutationPartitions().find(({ name }) => name === 'bun-cli-run')!;
   const selection = {
     mode: 'focused-diagnostic',
-    contour: 'bun-cli-run',
-    sources: ['bin/run.ts'],
-    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+    contour: partition.name,
+    sources: mutationPartitionSources(partition),
+    tests: partition.tests!,
   };
   const request = {
     lane: 'coverage',
@@ -299,6 +301,7 @@ test('trusted coverage candidate binds the declared contour and refuses altered 
     { ...request, command: [...request.command.slice(0, 2), 'other-contour'] },
     { ...request, command: [...request.command, '--override'] },
     { ...request, selection: { ...selection, tests: [selection.tests[0]] } },
+    { ...request, selection: { ...selection, sources: ['bin/run.ts'] } },
     { ...request, selection: { ...selection, sources: ['bin/init.ts'] } },
     { ...request, selection: { ...selection, tests: [...selection.tests, selection.tests[0]] } },
     { ...request, selection: { ...selection, injected_override: true } },

@@ -121,6 +121,7 @@ async function runAdapterChild(
     pattern?: string;
     ci?: 'false' | 'true';
     activeMutantId?: string;
+    nativeCliAssertion?: boolean;
   } = {},
 ) {
   const sourceFiles = [{ suffix, body }, ...(options.additionalFiles ?? [])].map(
@@ -160,6 +161,7 @@ async function runAdapterChild(
         AGENT_MUTATION_BODY_RECEIPTS: receiptFile,
         AGENT_MUTATION_ADAPTER_DIRECTORY: path.join(root, `adapters-${suffix}`),
         AGENT_MUTATION_PER_TEST_CAPTURE: options.capture ? '1' : undefined,
+        AGENT_MUTATION_NATIVE_CLI_ASSERTION: options.nativeCliAssertion ? '1' : undefined,
         ...(options.activeMutantId === undefined ? {} : { __STRYKER_ACTIVE_MUTANT__: options.activeMutantId }),
         ...(options.ci === undefined ? {} : { CI: options.ci }),
       },
@@ -191,6 +193,87 @@ async function runAdapterChild(
     selectedTests: sourceFiles.map(({ file }) => path.relative(root, file)),
   };
 }
+
+test('native CLI activation belongs to the failing child assertion', async () => {
+  const source = Buffer.from("const allowed = true;\nconsole.log('child result');\nprocess.exit(allowed ? 0 : 17);\n");
+  const packageRoot = path.resolve(import.meta.dir, '..');
+  const image = await generateMutationImage(
+    packageRoot,
+    {
+      run_id: '00000000-0000-4000-8000-000000000003',
+      partition: 'cli-activation',
+      input_fingerprint: '1'.repeat(64),
+      source_fingerprint: '2'.repeat(64),
+      test_fingerprint: '3'.repeat(64),
+      tool_fingerprint: '4'.repeat(64),
+      partition_sources: [{ path: 'src/cli.ts', sha256: createHash('sha256').update(source).digest('hex') }],
+    },
+    { 'src/cli.ts': source },
+  );
+  const mutant = image.universe.mutants.find((row) => row.location.start.line === 1 && row.replacement === 'false');
+  if (!mutant) throw new Error('CLI condition mutation is missing.');
+
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vida-cli-activation-'));
+  let completed = false;
+  try {
+    await mkdir(path.join(root, 'src'));
+    await writeFile(path.join(root, 'src/cli.ts'), image.files[0]!.content);
+    await writeFile(path.join(root, 'src/missing-frame.ts'), "process.removeAllListeners('exit'); process.exit(17);\n");
+
+    const scenario = (assertions: string) => `import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { assertCliSubprocess } from '../tooling/mutation-cli-child.ts';
+const run = (entry: string, expected: number) => assertCliSubprocess(
+  {
+    executable: process.execPath,
+    argv: ['--no-env-file', '--no-install', entry],
+    options: { encoding: 'utf8', timeout: 1000 },
+  },
+  (result) => {
+    assert.equal(result.status, expected);
+    assert.equal(result.stdout, 'child result\\n');
+    assert.equal(result.stderr, '');
+  },
+);
+test('checks and attributes only the observed child', () => { ${assertions} });`;
+    const nativeCliAssertion = process.platform === 'linux';
+    const selected = { activeMutantId: mutant.local_id, nativeCliAssertion } as const;
+    const baseline = await runAdapterChild(root, scenario("run('src/cli.ts', 0);"), 'cli-baseline', {
+      exitCode: 0,
+      nativeCliAssertion,
+    });
+    expect(junitOutcome(baseline.junit, [baseline.selectedTest], [], baseline.events).outcome).toBe('passed');
+    const positive = await runAdapterChild(root, scenario("run('src/cli.ts', 0);"), 'cli-positive', selected);
+    const positiveHits = nativeMutationActivationHitCount(positive.events, mutant.local_id);
+    expect(positiveHits).toBe(nativeCliAssertion ? 1 : 0);
+    expect(junitOutcome(positive.junit, [positive.selectedTest], [], positive.events).outcome).toBe('killed');
+
+    for (const [name, commands] of [
+      ['other-assertion', "run('src/cli.ts', 17); assert.fail('unrelated');"],
+      ['caught-assertion', "try { run('src/cli.ts', 0); } catch {} assert.fail('later');"],
+    ] as const) {
+      const negative = await runAdapterChild(root, scenario(commands), name, selected);
+      expect(nativeMutationActivationHitCount(negative.events, mutant.local_id)).toBe(0);
+    }
+
+    if (nativeCliAssertion) {
+      const missing = await runAdapterChild(
+        root,
+        scenario("run('src/missing-frame.ts', 0);"),
+        'cli-missing-frame',
+        selected,
+      );
+      expect(missing.stderr).toContain('Mutation CLI activation frame has an invalid size.');
+      expect(nativeMutationActivationHitCount(missing.events, mutant.local_id)).toBeUndefined();
+      expect(() => junitOutcome(missing.junit, [missing.selectedTest], [], missing.events)).toThrow(
+        'JUnit failure is not proven to be a Bun assertion failure.',
+      );
+    }
+    completed = true;
+  } finally {
+    if (completed) await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('generated image activation records only the selected local ID at a failing body', async () => {
   const packageRoot = path.resolve(import.meta.dir, '..');

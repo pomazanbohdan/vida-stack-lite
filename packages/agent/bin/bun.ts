@@ -180,7 +180,7 @@ export function checkManifest(root: string, pin: string): void {
   assertManifestPin(parseManifest(readFileSync(path.join(root, 'package.json'), 'utf8')), pin);
 }
 
-function assertManifestPin(manifest: Record<string, unknown>, pin: string): void {
+export function assertManifestPin(manifest: Record<string, unknown>, pin: string): void {
   if (manifest.packageManager !== `bun@${pin}` || manifestEngines(manifest).bun !== pin) {
     throw new Error(
       'Bun manifest mirrors differ from .bun-version; run bun bin/bun.ts --sync-pin from packages/agent.',

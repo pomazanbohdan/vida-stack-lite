@@ -21,7 +21,6 @@ export type CoveragePhaseProducerObservation = {
   reservationSafeToRelease: boolean;
   unknown: boolean;
 };
-type TimeoutObservationOutcome = CoverageProducerOutcome & { timeout_observed?: boolean | null };
 type CoverageRunErrorDiagnostic = {
   kind: string;
   name: string | null;
@@ -43,6 +42,7 @@ export type CoverageRunOutcomeInput = {
   execution_complete: boolean | null;
   report_validated: boolean | null;
   report_rejected?: boolean;
+  test_cases?: CoverageTestCases;
   quality_complete: boolean;
   quality_passed: boolean | null;
   original_error?: unknown;
@@ -74,6 +74,7 @@ export type CoverageRunOutcome = {
   report_complete: boolean;
   report_validated: boolean | null;
   report_rejected: boolean;
+  test_cases?: CoverageTestCases;
   quality_complete: boolean;
   quality_passed: boolean | null;
   original_error_diagnostic: CoverageRunErrorDiagnostic | null;
@@ -123,27 +124,21 @@ function errorDiagnostic(error: unknown, depth = 0): CoverageRunErrorDiagnostic 
   };
 }
 
-function producerSucceeded(outcome: CoverageProducerOutcome): boolean {
-  return (
-    !!outcome.shard_id &&
+export function observedCoverageProducerExit(outcome: CoverageProducerOutcome): number | null {
+  return outcome.shard_id &&
     outcome.launch_attempted &&
     outcome.producerTerminalKnown &&
     outcome.directProducerAccounted &&
-    successfulNativeTerminal(outcome)
-  );
-}
-
-function successfulNativeTerminal(outcome: CoverageProducerOutcome): boolean {
-  return (
     !outcome.unknown &&
-    outcome.status === 0 &&
+    Number.isSafeInteger(outcome.status) &&
     outcome.signal === null &&
     outcome.error === null &&
-    (outcome as TimeoutObservationOutcome).timeout_observed !== true &&
+    outcome.timeout_observed !== true &&
     Number.isSafeInteger(outcome.producer_pid) &&
     outcome.producer_pid !== null &&
     outcome.producer_pid > 0
-  );
+    ? outcome.status
+    : null;
 }
 
 function producersSucceeded(group: CoverageProducerGroup | undefined, expected: number): boolean {
@@ -151,7 +146,11 @@ function producersSucceeded(group: CoverageProducerGroup | undefined, expected: 
   const shardIds = new Set<string>();
   const producerPids = new Set<number>();
   for (const outcome of group.outcomes) {
-    if (!producerSucceeded(outcome) || shardIds.has(outcome.shard_id) || producerPids.has(outcome.producer_pid!))
+    if (
+      observedCoverageProducerExit(outcome) !== 0 ||
+      shardIds.has(outcome.shard_id) ||
+      producerPids.has(outcome.producer_pid!)
+    )
       return false;
     shardIds.add(outcome.shard_id);
     producerPids.add(outcome.producer_pid!);
@@ -228,7 +227,7 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
     producer_outcomes: outcomes,
     producer_observations: outcomes.map((outcome) => ({
       shard_id: outcome.shard_id,
-      timeout_observed: (outcome as TimeoutObservationOutcome).timeout_observed ?? null,
+      timeout_observed: outcome.timeout_observed ?? null,
       sigkill_observed: outcome.signal === 'SIGKILL',
       unknown: outcome.unknown,
     })),
@@ -250,6 +249,7 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
     report_complete: input.report_validated === true,
     report_validated: input.report_validated,
     report_rejected: input.report_rejected === true,
+    ...(input.test_cases ? { test_cases: input.test_cases } : {}),
     quality_complete: input.quality_complete,
     quality_passed: input.quality_passed,
     original_error_diagnostic: Object.hasOwn(input, 'original_error') ? errorDiagnostic(input.original_error) : null,
@@ -258,3 +258,4 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
     Object.defineProperty(result, 'original_error', { value: input.original_error, enumerable: false });
   return result;
 }
+import type { CoverageTestCases } from './coverage-test-cases.ts';

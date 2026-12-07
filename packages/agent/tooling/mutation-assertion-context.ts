@@ -7,6 +7,7 @@ export interface MutationBodyState {
   testFile: string;
   active: boolean;
   activationHits: number;
+  childAssertion?: { error: unknown; hitCount: number };
   assertionError: unknown;
   assertionSource: 'bun-expect' | 'node-assert' | null;
 }

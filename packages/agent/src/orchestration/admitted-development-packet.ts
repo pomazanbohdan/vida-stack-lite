@@ -64,7 +64,7 @@ import { buildDevelopmentTaskPacket, type DevelopmentTaskPacket } from './mastra
 import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
 import {
   validateWorkSessionBinding,
-  readCorrectivePlanningJournal,
+  readCorrectivePacketJournals,
   selectCorrectiveEvidence,
 } from './final-assurance.js';
 import { parseObservedValidatorVerdict } from './observed-validation.js';
@@ -124,11 +124,29 @@ export interface AdmittedDevelopmentPacketInput {
   readonly ledger: MastraSessionLedgerSnapshot;
   readonly workItem: LocalWorkAdmissionInput['workItem'];
   readonly selection: WorkItemSelection;
+  /** Earlier contract captures to compare with the current files when a caller already has them. */
+  readonly scopeBytes?: Buffer;
+  readonly acceptanceBytes?: Buffer;
+  readonly configuredContext: ConfiguredContext | null;
+}
+
+interface AdmittedDevelopmentPacketCapture {
+  readonly packet: DevelopmentTaskPacket;
+  readonly planningJournal: MastraSessionLedgerState;
+  readonly retained: ReturnType<typeof readCorrectivePacketJournals>['retained'];
   readonly scopeBytes: Buffer;
   readonly acceptanceBytes: Buffer;
-  readonly configuredContext: ConfiguredContext | null;
-  /** Trusted composition receives the already authenticated planning state after successful packet construction. */
-  readonly onValidatedPlanningJournal?: (state: MastraSessionLedgerState) => void;
+}
+
+/** The packet describes writer rights while the Journal retains the entire Source inventory. */
+export function developmentPacketPaths(
+  work: WorkState,
+  implementationPaths?: readonly string[],
+): Pick<DevelopmentTaskPacket, 'in_scope' | 'owned_paths'> {
+  return {
+    in_scope: [...(implementationPaths ?? work.binding.implementation_paths)],
+    owned_paths: [...(implementationPaths ?? work.lifecycle.scope.allowed_paths)],
+  };
 }
 
 function requirePacket(condition: unknown, message: string): asserts condition {
@@ -786,7 +804,47 @@ export function correctivePacketEvidence(
 }
 
 /** Builds a packet only from admitted, current and observed local evidence. */
-export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketInput): DevelopmentTaskPacket {
+function readAdmittedPacketContracts(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  work: WorkState,
+  expected: Pick<AdmittedDevelopmentPacketInput, 'scopeBytes' | 'acceptanceBytes'>,
+) {
+  const maxContractBytes = 64 * 1024;
+  requirePacket(
+    (expected.scopeBytes === undefined ||
+      (Buffer.isBuffer(expected.scopeBytes) && expected.scopeBytes.length <= maxContractBytes)) &&
+      (expected.acceptanceBytes === undefined ||
+        (Buffer.isBuffer(expected.acceptanceBytes) && expected.acceptanceBytes.length <= maxContractBytes)),
+    'scope and acceptance bytes must be bounded',
+  );
+  const scopeBytes = access.readBytes(work.contracts.scope.path, 'packet current scope');
+  requirePacket(
+    expected.scopeBytes === undefined || expected.scopeBytes.equals(scopeBytes),
+    'scope or acceptance bytes differ from admission',
+  );
+  const acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'packet current acceptance');
+  requirePacket(
+    scopeBytes.length <= maxContractBytes && acceptanceBytes.length <= maxContractBytes,
+    'scope and acceptance bytes must be bounded',
+  );
+  requirePacket(
+    (expected.acceptanceBytes === undefined || expected.acceptanceBytes.equals(acceptanceBytes)) &&
+      sha256(scopeBytes) === work.binding.scope_contract_digest &&
+      sha256(acceptanceBytes) === work.binding.acceptance_manifest_digest,
+    'scope or acceptance bytes differ from admission',
+  );
+  return { scopeBytes, acceptanceBytes };
+}
+
+export function buildAdmittedDevelopmentPacket(
+  input: AdmittedDevelopmentPacketInput,
+  output: 'capture',
+): AdmittedDevelopmentPacketCapture;
+export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketInput): DevelopmentTaskPacket;
+export function buildAdmittedDevelopmentPacket(
+  input: AdmittedDevelopmentPacketInput,
+  output?: 'capture',
+): DevelopmentTaskPacket | AdmittedDevelopmentPacketCapture {
   const { repositoryRoot: root, config, host, ledger, workItem, selection, configuredContext } = input;
   assertLoadedRuntimeConfig(config, root);
   const work = host.work;
@@ -835,22 +893,9 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
     Math.min(Date.parse(claim.lease_expires_at), Date.parse(ticket.expires_at)),
   ).toISOString();
   const access = requireSafeRepositoryAccess(root);
-  requirePacket(
-    Buffer.isBuffer(input.scopeBytes) &&
-      Buffer.isBuffer(input.acceptanceBytes) &&
-      input.scopeBytes.length <= 64 * 1024 &&
-      input.acceptanceBytes.length <= 64 * 1024,
-    'scope and acceptance bytes must be bounded',
-  );
-  requirePacket(
-    input.scopeBytes.equals(access.readBytes(work.contracts.scope.path, 'packet current scope')) &&
-      input.acceptanceBytes.equals(access.readBytes(work.contracts.acceptance.path, 'packet current acceptance')) &&
-      sha256(input.scopeBytes) === binding.scope_contract_digest &&
-      sha256(input.acceptanceBytes) === binding.acceptance_manifest_digest,
-    'scope or acceptance bytes differ from admission',
-  );
-  const scope = JSON.parse(input.scopeBytes.toString('utf8')) as Scope;
-  const acceptance = JSON.parse(input.acceptanceBytes.toString('utf8')) as Acceptance;
+  const { scopeBytes, acceptanceBytes } = readAdmittedPacketContracts(access, work, input);
+  const scope = JSON.parse(scopeBytes.toString('utf8')) as Scope;
+  const acceptance = JSON.parse(acceptanceBytes.toString('utf8')) as Acceptance;
   const identity: WorkIdentity = {
     repository_id: binding.repository_id,
     project_ids: binding.project_ids,
@@ -935,9 +980,11 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
       (stage) => stage.kind === 'research' || stage.kind === 'synthesize',
     ).map((stage) => stage.id),
   );
-  let planning = ledger.state;
-  if (planning.corrective_execution) planning = readCorrectivePlanningJournal(root, work, ledger);
-  else validateWorkSessionBinding(work, planning, root);
+  const correctiveJournals = ledger.state.corrective_execution
+    ? readCorrectivePacketJournals(root, work, ledger, config.workflows[workflowId], scopeBytes)
+    : null;
+  const planning = correctiveJournals?.planning ?? ledger.state;
+  if (!correctiveJournals) validateWorkSessionBinding(work, planning, root);
   const observed = planning.completed
     .flatMap((wave) => wave.items)
     .filter((item) => prerequisiteStages.has(item.request.stage_id));
@@ -1092,8 +1139,8 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
     taskSynthesisStageIds.size === 0 || taskSynthesisConstraints.length >= taskSynthesisStageIds.size,
     'task synthesis workflow needs one current observed summary per configured stage',
   );
-  const correction = ledger.state.corrective_execution
-    ? correctivePacketEvidence(planning, config.workflows[workflowId]!)
+  const correction = correctiveJournals
+    ? correctivePacketEvidence(correctiveJournals.predecessor, config.workflows[workflowId]!)
     : { diagnostics: [], failed_approaches: [], security_constraints: [] };
   if (configuredContext !== null) {
     requirePacket(
@@ -1138,6 +1185,7 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
     .map((entry) => entry.path);
   const documentationRefs =
     configuredContext?.entries.filter((entry) => entry.kind === 'local').map((entry) => entry.location) ?? [];
+  const packetPaths = developmentPacketPaths(work, correctiveJournals?.implementationPaths);
   const packet = buildDevelopmentTaskPacket(config, {
     packet_id: packetId,
     work_item_id: workItem.id,
@@ -1154,9 +1202,8 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
     risk_flags: [...selection.risk_flags],
     objective: (workItem.description.trim() || workItem.title).replace(/[\r\n\t]/g, ' '),
     acceptance: contracts.map((entry) => `${entry.id}: ${entry.definition}`),
-    in_scope: [...scope.implementation_paths],
+    ...packetPaths,
     out_of_scope: [...scope.non_goals],
-    owned_paths: [...scope.allowed_paths],
     affected_symbols: [...scope.changed_symbols],
     skill_refs:
       configuredContext?.entries.filter((entry) => entry.kind === 'skill').map((entry) => entry.location) ?? [],
@@ -1167,7 +1214,7 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
     failed_approaches: [...correction.failed_approaches],
     prohibited_patterns: [],
     implementation_constraints: [
-      `Modify only admitted implementation paths: ${scope.implementation_paths.join(', ')}`,
+      `Modify only admitted implementation paths: ${packetPaths.in_scope.join(', ')}`,
       ...researchConstraints,
       ...synthesisConstraints,
       ...taskSynthesisConstraints,
@@ -1180,6 +1227,7 @@ export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketI
     source_revision: binding.work_source_revision,
     lease_expires_at: leaseExpiresAt,
   });
-  input.onValidatedPlanningJournal?.(planning);
-  return packet;
+  return output === 'capture'
+    ? { packet, planningJournal: planning, retained: correctiveJournals?.retained ?? null, scopeBytes, acceptanceBytes }
+    : packet;
 }

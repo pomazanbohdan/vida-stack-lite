@@ -595,7 +595,11 @@ export async function verifyInputDescriptor(
   }
 }
 
-export function mutationTestEnvironment(logs: RunnerLogs, perTestCapture?: 'diagnostic-v2'): Record<string, string> {
+export function mutationTestEnvironment(
+  logs: RunnerLogs,
+  perTestCapture?: 'diagnostic-v2',
+  nativeCliAssertion = false,
+): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) if (typeof value === 'string') environment[name] = value;
   for (const name of [
@@ -616,6 +620,9 @@ export function mutationTestEnvironment(logs: RunnerLogs, perTestCapture?: 'diag
   // Ambient capture settings are never authoritative; the validated descriptor is.
   delete environment.AGENT_MUTATION_PER_TEST_CAPTURE;
   delete environment.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
+  delete environment.AGENT_MUTATION_NATIVE_CLI_ASSERTION;
+  delete environment.AGENT_MUTATION_CLI_TOKEN;
+  if (nativeCliAssertion) environment.AGENT_MUTATION_NATIVE_CLI_ASSERTION = '1';
   if (perTestCapture === 'diagnostic-v2') environment.AGENT_MUTATION_PER_TEST_CAPTURE = '1';
   delete environment.AGENT_RUNTIME_TEST_CONTEXT_ROOT;
   if (logs.testContext !== null) environment.AGENT_RUNTIME_TEST_CONTEXT_ROOT = logs.testContext.root;
@@ -627,7 +634,8 @@ async function executeChild(
   inputsMatch: boolean,
   logs: RunnerLogs,
   contextInputs: ReadonlyMap<string, Buffer>,
-  perTestCapture?: 'diagnostic-v2',
+  perTestCapture: 'diagnostic-v2' | undefined,
+  nativeCliAssertion: boolean,
 ): Promise<MutationProcessResult> {
   if (!inputsMatch)
     return { exitCode: null, signal: null, spawnError: 'input-drift', timedOut: false, processCustody: null };
@@ -636,7 +644,7 @@ async function executeChild(
     return await executeMutationCommand(command, process.cwd(), mutationLimits.commandMs, {
       stdoutFile: logs.stdout,
       stderrFile: logs.stderr,
-      env: mutationTestEnvironment(logs, perTestCapture),
+      env: mutationTestEnvironment(logs, perTestCapture, nativeCliAssertion),
     });
   } catch (error) {
     return { exitCode: null, signal: null, spawnError: errorCode(error), timedOut: false, processCustody: null };
@@ -817,6 +825,7 @@ async function run(): Promise<void> {
     logs,
     contextInputs ?? new Map(),
     perTestCapture,
+    descriptor?.schema === 'MutationInputDescriptor/v4',
   );
   let afterIdentity: RunnerIdentity;
   try {

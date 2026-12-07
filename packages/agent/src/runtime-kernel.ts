@@ -707,7 +707,10 @@ export interface TrustedHostServices {
   };
   readonly resolveWorkflowWorkItem?: (workItemId: string, project: ProjectContext) => unknown;
   readonly dispatchWorkflowAssignment?: (invocation: TrustedWorkflowAssignment) => unknown;
-  readonly resolveWorkExecutionContext?: (request: WorkExecutionContextRequest) => unknown;
+  readonly resolveWorkExecutionContext?: (
+    request: WorkExecutionContextRequest,
+    liveHost?: HostStateSnapshot,
+  ) => unknown;
   readonly validateWorkflowAssignmentResult?: (
     invocation: TrustedWorkflowAssignment,
     result: unknown,
@@ -966,7 +969,7 @@ export function requireLiveLocalSessionAdmission(input: {
     (entry) =>
       entry.ticket_id === lease?.ticket_id && entry.thread_id === nativeSessionHandle && entry.status === 'active',
   );
-  const resources = work?.binding.implementation_paths.map((item) => 'file:' + item).sort() ?? [];
+  const resources = ticket?.exclusive_resources.filter((resource) => resource.startsWith('file:')) ?? [];
   requireCondition(
     Boolean(
       work &&
@@ -1115,9 +1118,12 @@ export async function createTrustedLocalSessionComposition(input: {
             requireLiveAdmission(workId);
             return input.services.resolveWorkflowWorkItem?.(workId, context);
           },
-          resolveWorkExecutionContext: (request) => {
-            requireLiveAdmission(request.workItem.id);
-            return input.services.resolveWorkExecutionContext?.(request);
+          resolveWorkExecutionContext: async (request) => {
+            const live = requireLiveAdmission(request.workItem.id);
+            const context = await input.services.resolveWorkExecutionContext?.(request, live);
+            if (live.work!.lifecycle.assurance.correction_count > 0 && typeof context === 'object' && context !== null)
+              localCorrectiveWorkContexts.set(context, live);
+            return context;
           },
           dispatchWorkflowAssignment: (invocation) => {
             requireLiveAdmission(invocation.workItem.id);
@@ -1331,6 +1337,8 @@ function requireWorkflowAssignmentRequest(request: WorkflowAssignmentRequest): v
   );
 }
 
+const localCorrectiveWorkContexts = new WeakMap<object, HostStateSnapshot>();
+
 function validateWorkExecutionContext(
   context: WorkExecutionContext,
   authentication: TrustedHostAuthentication,
@@ -1341,6 +1349,7 @@ function validateWorkExecutionContext(
   stageId: string | null,
   assignmentIndex: number | null,
   sourceWriter: boolean,
+  localCorrectiveHost?: HostStateSnapshot,
 ): void {
   const { binding, permit } = context;
   requireCondition(
@@ -1385,11 +1394,27 @@ function validateWorkExecutionContext(
     lease.blocked_resources.length === 0 &&
       Date.parse(lease.expires_at) > Date.now() &&
       new Set(lease.active_resources).size === lease.active_resources.length &&
-      lease.active_resources.every((resource) => binding.allowed_resources.includes(resource)) &&
-      (!sourceWriter ||
-        binding.implementation_paths.every((value) => lease.active_resources.includes('file:' + value))),
+      lease.active_resources.every((resource) => binding.allowed_resources.includes(resource)),
     'workflow live ownership lease is blocked, expired or incomplete',
   );
+  if (sourceWriter)
+    requireCondition(
+      localCorrectiveHost
+        ? localCorrectiveHost.workVersion?.revision === permit.checkpoint_revision &&
+            localCorrectiveHost.workVersion.digest === permit.checkpoint_digest &&
+            localCorrectiveHost.ledgerVersion?.revision === lease.ledger_revision &&
+            localCorrectiveHost.work?.lease?.ticket_id === lease.ticket_id &&
+            localCorrectiveHost.work.lease.thread_id === lease.thread_id &&
+            localCorrectiveHost.work.lease.generation === lease.generation &&
+            lease.active_resources.some((resource) => resource.startsWith('file:')) &&
+            localCorrectiveHost.ledger?.tickets.some(
+              (ticket) =>
+                ticket.ticket_id === lease.ticket_id &&
+                canonicalJsonDigest(ticket.active_resources) === canonicalJsonDigest(lease.active_resources),
+            ) === true
+        : binding.implementation_paths.every((value) => lease.active_resources.includes('file:' + value)),
+      'workflow live ownership lease is blocked, expired or incomplete',
+    );
 }
 
 function assertWorkContextProgress(previous: WorkExecutionContext, current: WorkExecutionContext): void {
@@ -1684,6 +1709,7 @@ function issueWorkflowExecutionCapability(
             current.agents.tool_policies[profile.tools_policy]?.source_write,
           );
         })(),
+      typeof rawContext === 'object' && rawContext !== null ? localCorrectiveWorkContexts.get(rawContext) : undefined,
     );
     readStableRuntimeConfig(root, configDigest);
     return {

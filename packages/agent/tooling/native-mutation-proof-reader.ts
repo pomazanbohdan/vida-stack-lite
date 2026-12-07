@@ -501,7 +501,6 @@ export async function readNativeMutationPartitionProof(input: {
   const report = input.report;
   if (report.binding.partition !== input.expectedPartition.name || !same(report.tests, input.expectedPartition.tests))
     throw new Error('Candidate report does not bind the selected declared partition.');
-  const cache = new Map<string, Promise<Buffer>>();
   let retainedBudget = 0;
   const reserveBytes = (bytes: number) => {
     if (!Number.isSafeInteger(bytes) || bytes < 0 || retainedBudget + bytes > readerAggregateByteLimit)
@@ -510,19 +509,13 @@ export async function readNativeMutationPartitionProof(input: {
       );
     retainedBudget += bytes;
   };
-  const readRef = (ref: NativeMutationArtifactRef) => {
+  const readRef = async (ref: NativeMutationArtifactRef) => {
     assertArtifactRef(ref);
-    let pending = cache.get(ref.file);
-    if (!pending) {
-      reserveBytes(ref.bytes);
-      pending = readBoundedMutationArtifact(input.artifactDirectory, ref.file, mutationArtifactByteLimit);
-      cache.set(ref.file, pending);
-    }
-    return pending.then((bytes) => {
-      if (bytes.length !== ref.bytes || sha256(bytes) !== ref.sha256)
-        throw new Error(`Native mutation artifact ${ref.file} differs from its recorded size or digest.`);
-      return bytes;
-    });
+    reserveBytes(ref.bytes);
+    const bytes = await readBoundedMutationArtifact(input.artifactDirectory, ref.file, mutationArtifactByteLimit);
+    if (bytes.length !== ref.bytes || sha256(bytes) !== ref.sha256)
+      throw new Error(`Native mutation artifact ${ref.file} differs from its recorded size or digest.`);
+    return bytes;
   };
   const reportProofBytes = await readRef(report.native_partition_proof);
   const proofValue = parseJson(reportProofBytes, 'partition proof');
@@ -620,14 +613,9 @@ export async function readNativeMutationPartitionProof(input: {
     if (!isMutationProcessResult(value)) throw new Error(`Native mutation ${label} structure is malformed.`);
     return value;
   };
-  const readBytes = async (file: string, expectedBytes: number, limit = 4 * 1024 * 1024): Promise<Buffer> => {
-    let pending = cache.get(file);
-    if (!pending) {
-      reserveBytes(expectedBytes);
-      pending = readBoundedMutationArtifact(input.artifactDirectory, file, limit, true);
-      cache.set(file, pending);
-    }
-    const bytes = await pending;
+  const readBytes = async (file: string, expectedBytes: number): Promise<Buffer> => {
+    reserveBytes(expectedBytes);
+    const bytes = await readBoundedMutationArtifact(input.artifactDirectory, file, 4 * 1024 * 1024, true);
     if (bytes.length !== expectedBytes)
       throw new Error(`Native mutation artifact ${file} differs from its captured byte count.`);
     return bytes;

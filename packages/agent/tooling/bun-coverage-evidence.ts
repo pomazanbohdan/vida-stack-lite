@@ -9,6 +9,7 @@ import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-sa
 import type { instrumentSource as instrumentCapturedSource } from './source-instrumentation.ts';
 import {
   expectedJavascriptFiles,
+  installerProtectedFiles,
   maintainedSourceInventory,
   selectMaintainedSourcePaths,
 } from './maintained-source-inventory.ts';
@@ -136,6 +137,7 @@ export const coverageToolInputs: string[] = [
   'tooling/source-instrumentation.ts',
   'tooling/coverage-gate.ts',
   'tooling/bun-coverage-preload.ts',
+  'tooling/coverage-test-cases.ts',
   'tooling/captured-json-module.ts',
   'tooling/captured-module-contents.ts',
   'tooling/bun-coverage-report-validator.ts',
@@ -283,6 +285,7 @@ function compilerRepositoryRelativePath(logical: string): string | null {
   const relative = logical.slice(prefix.length);
   return compilerRepositoryPath(relative) ? relative : null;
 }
+const installerToolchainTest = 'tests/install-toolchain.test.ts';
 // Computed module loads are invisible to Bun's static import scanner. Keep
 // their test-owned entrypoints explicit, then let the shared bounded closure
 // capture each entrypoint's literal transitive imports and freshness inputs.
@@ -290,6 +293,7 @@ const computedModuleEntryPointsByTest: Readonly<Record<string, readonly string[]
   'tests/envelopes-boundary.test.ts': ['src/contracts/envelopes.ts'],
   'tests/fs-safe-attestation.test.ts': ['src/config/fs-safe-attestation.ts'],
   'tests/host-capability-boundary.test.ts': ['src/config/host-capability.ts'],
+  [installerToolchainTest]: ['bin/vida-agent.ts'],
   'tests/project-upgrade-existing-storage.test.ts': ['src/config/project-upgrade-existing-storage.ts'],
   'tests/runtime-facade-boundary.test.ts': ['src/lifecycle/runtime-facade.ts'],
   'tests/work-item-cli.test.ts': ['bin/vida-agent.ts'],
@@ -1345,6 +1349,8 @@ async function captureQualityInputBase(
       ['schemas', 'templates', 'instructions'].map((directory) => walkFiles(root, path.join(root, directory))),
     )
   ).flat();
+  if (selectionMode === 'current' && testSelection.tests.includes(installerToolchainTest))
+    contractInputs.push(...installerProtectedFiles);
   const repositoryToolInputs = selectionMode === 'current' ? await repositoryToolingInputPaths(root) : [];
   const sdkFormationTools = sdkFormationToolInputPaths(selectionMode, testSelection);
   const tools = qualityToolInputPaths(

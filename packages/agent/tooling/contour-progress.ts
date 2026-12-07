@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import { Ajv } from 'ajv';
 import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { mutationPartitionSources, mutationPartitions } from './mutation-partitions.ts';
+import {
+  maintainedFuzzSelections,
+  mutationPartitionSources,
+  mutationPartitions,
+  type MutationPartition,
+} from './mutation-partitions.ts';
+import { readCoverageTestCases, type CoverageTestCases } from './coverage-test-cases.ts';
+import type { FuzzRun, readRetainedFuzzRun } from './fuzz-evidence.ts';
 import type { NativeMutationPartitionRead } from './native-mutation-proof-reader.ts';
 import type { NativeMutationArtifactRef } from './mutation-map.ts';
 import {
@@ -23,6 +30,7 @@ type Attempt = {
     | 'mutation'
     | 'native-mutation'
     | 'coverage-outcome'
+    | 'fuzz'
     | 'stage-outcome';
   run_id: string;
   coverage_run_id?: string;
@@ -48,6 +56,12 @@ type Attempt = {
   mutants: number | null;
   confirmed_killed?: number;
   coverage_binding?: { report_sha256: string; manifest_sha256: string };
+  fuzz?: Pick<
+    FuzzRun,
+    'manifest_sha256' | 'operation_sha256' | 'results_sha256' | 'execution_complete' | 'measured'
+  > & {
+    cases?: CoverageTestCases;
+  };
   native_provenance?: {
     binding_fingerprints: {
       input_fingerprint: string;
@@ -78,6 +92,7 @@ const counterSchema = {
   properties: { covered: { type: 'integer', minimum: 0 }, total: { type: 'integer', minimum: 0 } },
 };
 const metrics = ['functions', 'lines', 'statements', 'branches'] as const;
+const fuzzCounters = ['properties', 'trials', 'skips', 'shrinks', 'failures', 'interrupted', 'replays', 'incomplete'];
 const nativeArtifactRefSchema = {
   type: 'object',
   additionalProperties: false,
@@ -133,6 +148,7 @@ const validateSnapshot = new Ajv().compile<Snapshot>({
               'mutation',
               'native-mutation',
               'coverage-outcome',
+              'fuzz',
               'stage-outcome',
             ],
           },
@@ -152,6 +168,7 @@ const validateSnapshot = new Ajv().compile<Snapshot>({
             enum: [
               'VidaBunFocusedCoverageDiagnostic/v1',
               'VidaBunCoverageOperationOutcome/v1',
+              'VidaFuzzRun/v1',
               'VidaScopedCrapBudgetReport/v1',
               'VidaScopedCrapBudgetReport/v2',
               'VidaScopedCrapBudgetReport/v3',
@@ -166,6 +183,27 @@ const validateSnapshot = new Ajv().compile<Snapshot>({
           },
           selection_artifact: { type: ['string', 'null'] },
           tool_fingerprint: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$' },
+          fuzz: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['manifest_sha256', 'operation_sha256', 'results_sha256', 'execution_complete', 'measured'],
+            properties: {
+              manifest_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+              operation_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+              results_sha256: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$' },
+              execution_complete: { type: ['boolean', 'null'] },
+              cases: { type: 'object' },
+              measured: {
+                type: 'object',
+                additionalProperties: false,
+                required: [...fuzzCounters, 'seeds'],
+                properties: {
+                  ...Object.fromEntries(fuzzCounters.map((name) => [name, { type: 'integer', minimum: 0 }])),
+                  seeds: { type: 'array', uniqueItems: true, items: { type: 'integer' } },
+                },
+              },
+            },
+          },
           status: { type: 'string', minLength: 1 },
           accepted: { type: 'boolean' },
           coverage: {
@@ -410,19 +448,45 @@ function inputClosure(...groups: Digest[][]): Digest[] {
   }
   return [...merged.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
-function declaredSources(contour: string): string[] {
-  const partition = mutationPartitions({ includeRetired: true }).find((row) => row.name === contour);
-  if (!partition || partition.environment === 'static')
-    throw new Error('Unknown or static executable contour: ' + contour);
-  return mutationPartitionSources(partition).sort();
+type ContourScope = { partition: MutationPartition; sources: Set<string> };
+
+const contourRegistry = mutationPartitions({ includeRetired: true });
+const fuzzScopes = new Map(maintainedFuzzSelections().map((selection) => [selection.contour, selection.tests]));
+const reportScopes = new Map<string, ContourScope>();
+const archivedScopes = new Map<string, Map<string, ContourScope>>();
+for (const partition of contourRegistry) {
+  const scope = { partition, sources: new Set(mutationPartitionSources(partition)) };
+  const archived = partition.archivedSelection;
+  if (!archived) {
+    reportScopes.set(partition.name, scope);
+    continue;
+  }
+  const hashes = archivedScopes.get(archived.reportContour) ?? new Map<string, ContourScope>();
+  for (const hash of archived.registrySha256) hashes.set(hash, scope);
+  archivedScopes.set(archived.reportContour, hashes);
 }
-function checkedSources(contour: string, value: unknown, complete = true): Digest[] {
+
+function reportScope(contour: string): ContourScope {
+  const scope = reportScopes.get(contour);
+  if (!scope || scope.partition.environment === 'static')
+    throw new Error('Unknown or static executable contour: ' + contour);
+  return scope;
+}
+
+function snapshotScope(attempt: Attempt): ContourScope {
+  const archived = archivedScopes.get(attempt.contour);
+  if (archived) {
+    const registry = attempt.tools.find((tool) => tool.path === 'tooling/mutation-partitions.ts');
+    const scope = registry && archived.get(registry.sha256);
+    if (scope) return scope;
+  }
+  return reportScope(attempt.contour);
+}
+
+function checkedSources(contour: string, value: unknown, complete = true, scope?: ContourScope): Digest[] {
   const result = digests(value);
-  const declared = declaredSources(contour);
-  if (
-    result.some((row) => !declared.includes(row.path)) ||
-    (complete && canonicalJson(result.map((row) => row.path).sort()) !== canonicalJson(declared))
-  )
+  const declared = (scope ?? reportScope(contour)).sources;
+  if ((complete && result.length !== declared.size) || result.some(({ path }) => !declared.has(path)))
     throw new Error('Contour Source selection differs from its registry: ' + contour);
   return result;
 }
@@ -529,11 +593,50 @@ function selectedTests(
       return input;
     })
     .sort((a, b) => a.path.localeCompare(b.path));
-  const expected = mutationPartitions({ includeRetired: true }).find((row) => row.name === contour)?.tests ?? [];
+  const expected = reportScopes.get(contour)?.partition.tests ?? [];
   return {
     selected_tests,
     selection_complete:
       expected.length > 0 && canonicalJson([...selected].sort()) === canonicalJson([...expected].sort()),
+  };
+}
+
+export function fuzzContourAttempt(observed: ReturnType<typeof readRetainedFuzzRun>, receipt: Receipt): Attempt {
+  const { report, manifest, cases } = observed;
+  const sources = checkedSources(report.contour, manifest.sources);
+  const tests = digests(manifest.test_inputs);
+  const tools = digests(manifest.tool_inputs);
+  const expected = fuzzScopes.get(report.contour);
+  const selected_tests = tests.filter(({ path: file }) => expected?.some((candidate) => candidate === file));
+  return {
+    ...receipt,
+    contour: report.contour,
+    lane: 'fuzz',
+    run_id: report.run_id,
+    sources,
+    tests,
+    tools,
+    closure: inputClosure(sources, tests, tools, digests(manifest.module_inputs)),
+    selected_tests,
+    selection_complete: Boolean(cases?.cases.length),
+    producer_schema: report.schema,
+    selection_artifact: receipt.artifact,
+    tool_fingerprint: text(manifest.tool_fingerprint),
+    status: report.status,
+    accepted: report.status === 'PASS',
+    coverage: null,
+    max_cc: null,
+    max_entry_crap: null,
+    killed: null,
+    mutants: null,
+    fuzz: {
+      manifest_sha256: report.manifest_sha256,
+      operation_sha256: report.operation_sha256,
+      results_sha256: report.results_sha256,
+      execution_complete: report.execution_complete,
+      measured: report.measured,
+      ...(cases ? { cases } : {}),
+    },
   };
 }
 
@@ -637,7 +740,7 @@ function stageOutcomeAttempt(
   contour: string,
   status: string,
 ): Attempt[] {
-  declaredSources(contour);
+  reportScope(contour);
   return [
     {
       ...receipt,
@@ -763,7 +866,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
   }
   if (report.schema === 'VidaBunCoverageOperationOutcome/v1') {
     const contour = text(object(report.selection).contour);
-    declaredSources(contour);
+    reportScope(contour);
     if (!['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'].includes(text(report.status)))
       throw new Error('Invalid coverage operation outcome.');
     return [
@@ -1392,13 +1495,22 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
     throw new Error('Invalid contour attempts: ' + JSON.stringify(validateSnapshot.errors));
   const merged = new Map<string, Attempt>();
   for (const attempt of [...previous.attempts, ...candidate.attempts]) {
-    checkedSources(attempt.contour, attempt.sources, attempt.accepted);
+    const scope = snapshotScope(attempt);
+    checkedSources(attempt.contour, attempt.sources, attempt.accepted, scope);
     digests(attempt.tests);
     digests(attempt.tools);
     digests(attempt.closure);
     digests(attempt.selected_tests);
     if (attempt.selection_complete && !attempt.selected_tests.length)
       throw new Error('Complete selection requires captured executed tests.');
+    if (scope.partition.archivedSelection && attempt.selection_complete) {
+      const expected = scope.partition.tests ?? [];
+      if (
+        expected.length !== attempt.selected_tests.length ||
+        attempt.selected_tests.some(({ path }) => !expected.includes(path))
+      )
+        throw new Error('Archived contour executed tests differ from its registry: ' + attempt.contour);
+    }
     if (
       (attempt.lane === 'coverage') !== (attempt.coverage !== null) ||
       (attempt.lane === 'coverage' &&
@@ -1488,6 +1600,45 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
         attempt.max_entry_crap !== null)
     )
       throw new Error('Parent outcome is not metric evidence.');
+    if (attempt.lane === 'fuzz' || attempt.fuzz || attempt.producer_schema === 'VidaFuzzRun/v1') {
+      const { fuzz } = attempt;
+      const expected = fuzzScopes.get(attempt.contour);
+      if (
+        attempt.lane !== 'fuzz' ||
+        attempt.producer_schema !== 'VidaFuzzRun/v1' ||
+        !fuzz ||
+        !expected ||
+        !['PASS', 'FAIL', 'UNKNOWN'].includes(attempt.status) ||
+        attempt.selected_tests.length !== expected.length ||
+        expected.some((file) => !attempt.selected_tests.some((row) => row.path === file)) ||
+        attempt.coverage !== null ||
+        attempt.killed !== null ||
+        attempt.mutants !== null ||
+        attempt.max_cc !== null ||
+        attempt.max_entry_crap !== null ||
+        attempt.accepted !== (attempt.status === 'PASS')
+      )
+        throw new Error('Invalid fuzz attempt binding.');
+      const cases = readCoverageTestCases(fuzz.cases, attempt.run_id, {
+        manifest_sha256: fuzz.manifest_sha256,
+        tests: attempt.selected_tests,
+      });
+      if (
+        attempt.selection_complete !== Boolean(cases?.cases.length) ||
+        (attempt.accepted &&
+          (!fuzz.results_sha256 ||
+            !fuzz.execution_complete ||
+            !cases?.cases.length ||
+            cases.cases.some((test) => test.site === null || test.outcome !== 'passed') ||
+            fuzz.measured.properties === 0 ||
+            fuzz.measured.trials < fuzz.measured.properties ||
+            fuzz.measured.failures !== 0 ||
+            fuzz.measured.interrupted !== 0 ||
+            fuzz.measured.incomplete !== 0 ||
+            fuzz.measured.replays !== 0))
+      )
+        throw new Error('Invalid fuzz attempt outcome.');
+    }
     if (
       attempt.lane === 'stage-outcome' ||
       ['VidaContourStagePublicationError/v1', 'VidaContourStagePrelaunchResourceRefusal/v1'].includes(
@@ -1614,7 +1765,10 @@ function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean {
 }
 
 export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
-  const attempts = coverage.accepted ? snapshot.attempts.filter((attempt) => attempt.contour === coverage.contour) : [];
+  const scope = coverage.accepted ? snapshotScope(coverage) : undefined;
+  const attempts = scope
+    ? snapshot.attempts.filter((attempt) => attempt.contour === coverage.contour && snapshotScope(attempt) === scope)
+    : [];
   const frozen_crap = attempts
     .filter((attempt) => compatibleFrozenCrap(coverage, attempt))
     .map((attempt) => ({
@@ -1633,10 +1787,23 @@ export function matchingContourProofs(coverage: Attempt, snapshot: Snapshot) {
       artifact: attempt.artifact,
       status: attempt.status,
       accepted: attempt.accepted,
-      confirmed_killed: attempt.confirmed_killed ?? null,
+      confirmed_killed: attempt.lane === 'native-mutation' ? attempt.killed : (attempt.confirmed_killed ?? null),
       mutants: attempt.mutants,
     }));
-  return { frozen_crap, mutation };
+  const coverageInputs = new Map(coverage.closure.map(({ path, sha256 }) => [path, sha256]));
+  const fuzz = attempts
+    .filter((attempt) => attempt.lane === 'fuzz' && attempt.fuzz)
+    .map((attempt) => ({
+      run_id: attempt.run_id,
+      artifact: attempt.artifact,
+      status: attempt.status,
+      accepted: attempt.accepted,
+      inputs_match:
+        canonicalJson(attempt.sources) === canonicalJson(coverage.sources) &&
+        attempt.closure.every(({ path, sha256 }) => !coverageInputs.has(path) || coverageInputs.get(path) === sha256),
+      ...attempt.fuzz!,
+    }));
+  return { frozen_crap, mutation, fuzz };
 }
 
 function maximum(attempt: Attempt): boolean {
@@ -1704,6 +1871,10 @@ function counts(attempt: Attempt | undefined): string {
         : 'raw runner Killed; unqualified';
     return `${attempt.confirmed_killed ?? attempt.killed}/${attempt.mutants} (${attempt.status}; ${qualification})`;
   }
+  if (attempt.lane === 'fuzz')
+    return attempt.fuzz
+      ? attempt.fuzz.measured.trials + ' trials across ' + attempt.fuzz.measured.properties + ' properties'
+      : 'unknown';
   if (attempt.lane === 'frozen-crap')
     return `${attempt.max_cc} / ${attempt.max_entry_crap} (scoped proof; owner measured)`;
   if (attempt.lane === 'crap-applicability') return 'N/A (reviewed data-only applicability; no numeric score)';
@@ -1798,13 +1969,19 @@ export function selectContourCampaign(
     mode === 'unclosed'
       ? Map.groupBy(
           snapshot.attempts.filter((row) => row.commit === commit),
-          (row) => row.contour,
+          (row) => snapshotScope(row).partition.name,
         )
       : undefined;
   return mutationPartitions().filter((partition) => {
     if (partition.environment === 'static') return false;
     if (mode === 'all') return true;
-    const current = currentByContour?.get(partition.name) ?? [];
+    const expectedTests = new Set(partition.tests ?? []);
+    const current = (currentByContour?.get(partition.name) ?? []).filter(
+      (row) =>
+        row.selection_complete &&
+        row.selected_tests.length === expectedTests.size &&
+        row.selected_tests.every(({ path: file }) => expectedTests.has(file)),
+    );
     const coverage = current.filter((row) => row.lane === 'coverage');
     if (phase === 'coverage-only') {
       const exactCoverage = coverage.some(
@@ -1833,9 +2010,8 @@ function attemptRow(row: Attempt): string {
 }
 
 export function renderContourProgress(snapshot: Snapshot): string {
-  const registry = mutationPartitions({ includeRetired: true });
-  const partitions = registry.filter((row) => row.environment !== 'retired');
-  const retiredPartitions = registry.filter((row) => row.environment === 'retired');
+  const partitions = contourRegistry.filter((row) => row.environment !== 'retired');
+  const retiredPartitions = contourRegistry.filter((row) => row.environment === 'retired');
   const executableCount = partitions.filter((row) => row.environment !== 'static').length;
   let completed = 0;
   let tripleCompleted = 0;
@@ -1844,7 +2020,7 @@ export function renderContourProgress(snapshot: Snapshot): string {
   let reviewedDataOnlyCompleted = 0;
   const body: string[] = [];
   const details: string[] = [];
-  const attemptsByContour = Map.groupBy(snapshot.attempts, (row) => row.contour);
+  const attemptsByContour = Map.groupBy(snapshot.attempts, (row) => snapshotScope(row).partition.name);
   for (const partition of partitions) {
     const attempts = attemptsByContour.get(partition.name) ?? [];
     const coverage = attempts.filter((row) => row.lane === 'coverage');
@@ -1908,6 +2084,15 @@ export function renderContourProgress(snapshot: Snapshot): string {
     details.push(
       `### ${partition.name} (retired historical contour)\n`,
       'Original observations remain unchanged and are excluded from active closure counts. Child results never synthesize a parent result.',
+      ...(partition.archivedSelection
+        ? [
+            `Original report contour \`${partition.archivedSelection.reportContour}\`. Selection bound by its captured registry digest.`,
+          ]
+        : []),
+      `Source paths ${mutationPartitionSources(partition)
+        .map((file) => `\`${file}\``)
+        .join(', ')}.`,
+      `Test paths ${partition.tests?.map((file) => `\`${file}\``).join(', ') ?? 'unrecorded'}.`,
       '',
       '| Lane | Run | Commit | Recorded UTC | Status | Measurements | Artifact |',
       '| --- | --- | --- | --- | --- | --- | --- |',
@@ -1941,6 +2126,8 @@ export function renderContourProgress(snapshot: Snapshot): string {
       ...body,
       '',
       ...details,
-    ].join('\n') + '\n'
+    ]
+      .join('\n')
+      .trimEnd() + '\n'
   );
 }

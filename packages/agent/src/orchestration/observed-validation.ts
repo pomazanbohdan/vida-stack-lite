@@ -4,7 +4,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
 import { sessionActionsForWave } from './session-handoff.js';
-import { validateWorkSessionBinding } from './final-assurance.js';
+import { validateWorkSessionBinding, type RetainedCorrectiveObservation } from './final-assurance.js';
 import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
 import {
   validateImplementationResult,
@@ -59,6 +59,7 @@ export function issueObservedValidationReceipt(input: {
   packet: DevelopmentTaskPacket;
   implementationResult: ImplementationResult;
   journal: MastraSessionLedgerSnapshot;
+  retainedValidation?: RetainedCorrectiveObservation;
   actionId: string;
   authority: DeliveryEvidenceAuthority;
   host?: HostStateSnapshot;
@@ -69,18 +70,31 @@ export function issueObservedValidationReceipt(input: {
     requireValidation(input.host?.work, 'corrective receipt requires current Host binding');
     validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
   }
-  const matches = journal.state.completed
-    .flatMap((entry) => entry.items)
-    .filter((item) => item.request.action_id === actionId && item.issue_id && item.observation);
+  const { retainedValidation } = input;
+  requireValidation(
+    !retainedValidation ||
+      (journal.state.corrective_execution &&
+        !journal.state.corrective_execution.stage_ids.includes(retainedValidation.item.request.stage_id)),
+    'retained validation cannot replace a current corrective assignment',
+  );
+  const observedJournal = retainedValidation?.journal ?? journal;
+  const completed = observedJournal.state.completed.flatMap((entry) => entry.items);
+  const matches = (retainedValidation ? [...completed, ...observedJournal.state.items] : completed).filter(
+    (item) => item.request.action_id === actionId && item.issue_id && item.observation,
+  );
   requireValidation(matches.length === 1, 'validator has no unique persisted observation');
   const item = matches[0]!;
+  requireValidation(!retainedValidation || retainedValidation.item === item, 'retained validation item differs');
   const request: SessionBridgeRequest = item.request;
   const issueId = item.issue_id!;
   const observation: SessionBridgeObservation = item.observation!;
   requireValidation(
     journal.state.work_id === packet.work_item_id &&
       journal.state.attempt === packet.attempt &&
-      journal.state.run_id === request.run_id &&
+      observedJournal.state.work_id === journal.state.work_id &&
+      observedJournal.state.attempt === journal.state.attempt &&
+      observedJournal.state.run_id === request.run_id &&
+      observedJournal.state.source_scope?.digest === implementationResult.implementation_fingerprint &&
       journal.state.source_scope?.digest === implementationResult.implementation_fingerprint,
     'persisted validation source or work binding differs',
   );
@@ -89,16 +103,19 @@ export function issueObservedValidationReceipt(input: {
     'packet binding differs',
   );
   validateImplementationResult(packet, implementationResult);
+  const scope = journal.state.source_scope;
+  requireValidation(scope, 'full recorded Source scope is required');
+  const paths = scope.entries.map(({ path }) => path);
   const source =
     input.sourceStore && input.host
       ? snapshotAdmittedTaskSources({
           store: input.sourceStore,
           host: input.host,
           canonicalHostRoot: repositoryRoot,
-          paths: packet.owned_paths,
+          paths,
           attempt: journal.state.attempt,
         })
-      : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), packet.owned_paths);
+      : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
   requireValidation(
     source.digest === implementationResult.implementation_fingerprint,
     'source changed after implementation evidence',
@@ -111,7 +128,7 @@ export function issueObservedValidationReceipt(input: {
     packet.workflow_id,
     request.wave_index,
     [],
-    journal.state.corrective_execution ?? undefined,
+    observedJournal.state.corrective_execution ?? undefined,
   );
   const action = actions.find((item) => item.action_id === request.action_id);
   requireValidation(
@@ -148,6 +165,6 @@ export function issueObservedValidationReceipt(input: {
     validator_role: action.role,
     verdict: verdict.verdict,
     findings: verdict.findings,
-    evidence_refs: [observedReceiptEvidenceReference(journal, request.action_id, observation.output_digest)],
+    evidence_refs: [observedReceiptEvidenceReference(observedJournal, request.action_id, observation.output_digest)],
   });
 }

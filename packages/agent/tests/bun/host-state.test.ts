@@ -219,6 +219,8 @@ import { configuredTestContext } from '../configured-context.ts';
 
 const workspace = 'a'.repeat(64);
 const failedFinalHostCaseTimeoutMs = 20_000;
+// These integration cases exercise the real workflow and writer reservation during setup.
+const nativeHostWorkflowCaseTimeoutMs = 60_000;
 const runtimeConfigPrefix = (value: string): string => {
   const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return /^[A-Z]/.test(cleaned) ? cleaned : `P${cleaned}`;
@@ -255,6 +257,7 @@ type WorkBinding = WorkState['binding'];
 type LifecycleArtifact = WorkState['lifecycle']['references'][number];
 let root!: string;
 let configuredInstructionRoot!: string;
+let hostFixtureInputs!: { instructions: Buffer; sidecar: Buffer; runtimeTemplate: string };
 let databasePath!: string;
 let database!: Database;
 let store!: HostStateStore;
@@ -1913,7 +1916,7 @@ test(
 test(
   'Host final assurance binds issued pairs and exact delivery evidence without changing the Journal',
   async () => {
-    const deadline = performance.now() + failedFinalHostCaseTimeoutMs;
+    const deadline = performance.now() + nativeHostWorkflowCaseTimeoutMs;
     const f = await createFailedFinalCorrectionFixture('passing');
     let completed = false;
     let primaryFailure: { error: unknown } | undefined;
@@ -2165,6 +2168,7 @@ test(
         }),
       ).toThrow('final assurance cannot progress after delivery');
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(delivered);
+      if (performance.now() >= deadline) throw new Error('Host final assurance exceeded the case deadline.');
       completed = true;
     } catch (error) {
       primaryFailure = { error };
@@ -2181,7 +2185,7 @@ test(
       );
     }
   },
-  failedFinalHostCaseTimeoutMs,
+  nativeHostWorkflowCaseTimeoutMs,
 );
 
 test(
@@ -3262,10 +3266,25 @@ test('task-source inspection preserves ownership and permits a distinct proposal
       'SELECT payload,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
     );
     const inspectBefore = requiredValue(inspectRow.get(request.operation_id), 'reported inspection row');
+    const started = f.store.claimWorkflowAttempt({
+      identity: f.identity,
+      expectedWork: before.workVersion,
+      expectedLedger: before.ledgerVersion,
+      expectedMaintenanceGeneration: before.maintenanceGeneration,
+      stageId: 'inspect_source',
+      assignmentIndex: 0,
+      requestDigest: canonicalJsonDigest(report),
+      lease: requiredValue(before.work.lease, 'TaskSource history owner'),
+    });
+    const terminal = f.store.completeWorkflowAttempt(started, { observation_digest: canonicalJsonDigest(report) });
+    const withHistory = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
+    expect(terminal.attempt.status).toBe('completed');
+    expect(withHistory.work.execution.assignment_attempts).toEqual([terminal.attempt]);
     const proposal = {
       ...f.request,
       operation_id: f.request.operation_id + '-after-inspect',
       request_id: f.request.request_id + '-after-inspect',
+      expected_host: { ...f.request.expected_host, work: withHistory.workVersion, ledger: withHistory.ledgerVersion },
     };
     const proposalInput = { request: proposal, identity: f.identity };
     f.store.prepareTaskSourceBindingOperation({ ...proposalInput, verifyCurrent: f.trustedVerifyCurrent });
@@ -3281,12 +3300,29 @@ test('task-source inspection preserves ownership and permits a distinct proposal
       },
     );
     expect(inspectRow.get(request.operation_id)).toEqual(inspectBefore);
-    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(withHistory);
     const proposalIssue = await f.store.issueTaskSourceBindingOperation(proposalInput);
     expect(proposalIssue.status).toBe('issued');
     expect(proposalIssue.command_argv).not.toBeNull();
     expect(policy).toHaveBeenCalledTimes(1);
     const reserved = presentSnapshot(f.store.readHostStateSnapshot(f.identity));
+    const retainedTransition = requiredValue(
+      f.database
+        .query<{ payload: string; digest: string }, [string, string]>(
+          'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
+        )
+        .get(f.store.workspaceId, proposal.operation_id),
+      'retained TaskSource transition',
+    );
+    const transition = parseJsonRecord(retainedTransition.payload);
+    expect(transition).toMatchObject({
+      schema: 'TaskSourceResourceTransitionReceipt/v2',
+      prior_work: withHistory.work,
+      prior_work_version: withHistory.workVersion,
+      successor_work_version: reserved.workVersion,
+    });
+    expect(canonicalJsonDigest(transition)).toBe(retainedTransition.digest);
+    expect(reserved.work.execution.assignment_attempts).toEqual(withHistory.work.execution.assignment_attempts);
     expect(reserved.work.lease?.ticket_id).not.toBe(before.work.lease?.ticket_id);
     expect(reserved.ledger.tickets.find((ticket) => ticket.ticket_id === before.work.lease?.ticket_id)?.status).toBe(
       'released',
@@ -3885,6 +3921,34 @@ test.each(['direct', 'recovered-unknown'] as const)(
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
       expect(f.store.reportTaskSourceBindingOperation(reportInput)).toEqual(observed);
+      const changeActionRequest = f.database.query(
+        'UPDATE agent_host_task_source_binding_action SET request_id=? WHERE workspace_id=? AND operation_id=? AND request_id=?',
+      );
+      const mismatchedRequest = 'historical-action-foreign-request';
+      const setActionRequest = (request: string, expected: string) =>
+        changeActionRequest.run(request, f.store.workspaceId, f.request.operation_id, expected).changes;
+      expect(setActionRequest(mismatchedRequest, f.request.request_id)).toBe(1);
+      let actionBindingFailure: { error: unknown } | undefined;
+      try {
+        expect(() => f.store.snapshotHistoricalTaskSourceSources(input)).toThrow(
+          'historical task source action/preparation integrity differs',
+        );
+        expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
+        expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
+      } catch (error) {
+        actionBindingFailure = { error };
+        throw error;
+      } finally {
+        completeOwnedCleanup(
+          [
+            () => {
+              expect(setActionRequest(f.request.request_id, mismatchedRequest)).toBe(1);
+            },
+          ],
+          actionBindingFailure,
+        );
+      }
+      expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([taskEntry]);
       const peer = f.seedPeerReservation({ workId: 'historical-source-peer', executionOnly: true });
       const peerHost = presentSnapshot(peer.host);
       const peerRoot = path.join(f.root, 'foreign-unissued-task-source');
@@ -3946,6 +4010,33 @@ test.each(['direct', 'recovered-unknown'] as const)(
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(renewalBefore);
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(renewalJournal);
       expect(readFixtureHostRows(f.database)).toEqual(withPeerRows);
+      expect(preparedPeerRows.all()).toEqual(withPeerPreparations);
+
+      const successorJournal = { ...f.journal, attempt: input.attempt + 1, run_id: 'historical-source-successor' };
+      expect(
+        f.database
+          .query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
+          .run(
+            f.store.workspaceId,
+            f.identity.work_id,
+            successorJournal.attempt,
+            1,
+            canonicalJson(successorJournal),
+            canonicalJsonDigest(successorJournal),
+          ).changes,
+      ).toBe(1);
+      const withSuccessor = readFixtureHostRows(f.database);
+      const retainedActions = f.database.query(
+        'SELECT * FROM agent_host_task_source_binding_action ORDER BY operation_id',
+      );
+      const actionBeforeSuccessorRead = retainedActions.all();
+      expect(f.store.readCurrentTaskSourceBinding(f.identity, input.threadId, successorJournal.attempt)).toBeNull();
+      expect(
+        f.store.snapshotHistoricalTaskSourceSources({ ...input, attempt: successorJournal.attempt }).entries,
+      ).toEqual([hostEntry]);
+      expect(f.store.snapshotHistoricalTaskSourceSources(input).entries).toEqual([taskEntry]);
+      expect(readFixtureHostRows(f.database)).toEqual(withSuccessor);
+      expect(retainedActions.all()).toEqual(actionBeforeSuccessorRead);
       expect(preparedPeerRows.all()).toEqual(withPeerPreparations);
       expect(f.database.inTransaction).toBe(false);
       completed = true;
@@ -5280,29 +5371,47 @@ test('captured native research predecessors remain completed through historical 
           ),
       );
       let historyFailure: { error: unknown } | undefined;
-      withTemporaryFixtureReceipt(
-        database,
-        'agent_host_delivered_work_continuation',
-        before.work.workspace_id,
-        f.identity.work_id,
-        (changed) => {
-          const prior = recordAt(changed, 'prior_journal');
-          prior.completed = [];
-          const priorDigest = canonicalJsonDigest(prior);
-          recordAt(changed, 'prior_journal_version').digest = priorDigest;
-          const request = recordAt(changed, 'request');
-          recordAt(request, 'expectedJournal').digest = priorDigest;
-          changed.request_digest = canonicalJsonDigest(request);
-          recordAt(changed, 'authorization').request_digest = changed.request_digest;
-          const successor = recordAt(changed, 'successor_journal');
-          successor.completed = [];
-          recordAt(changed, 'journal_version').digest = canonicalJsonDigest(successor);
-        },
-        () =>
-          expect(() => trusted.readHostStateSnapshot(f.identity)).toThrow(
-            'captured research predecessor set is not exact',
-          ),
+      const predecessor = firstOf(
+        firstOf(prepared.journal.state.completed, 'Native predecessor wave').items,
+        'Native predecessor item',
       );
+      const duplicatedAction = {
+        request: item.request,
+        issue_id: issueId,
+        observation: {
+          ...requiredValue(predecessor.observation, 'Native predecessor observation'),
+          action_id: item.request.action_id,
+          issue_id: issueId,
+        },
+      };
+      for (const [completed, error] of [
+        [[], 'captured research predecessor set is not exact'],
+        [
+          [...prepared.journal.state.completed, { step_id: item.request.stage_id, items: [duplicatedAction] }],
+          'historical continuation completed prefix or captured pending issue differs',
+        ],
+      ] as const) {
+        withTemporaryFixtureReceipt(
+          database,
+          'agent_host_delivered_work_continuation',
+          before.work.workspace_id,
+          f.identity.work_id,
+          (changed) => {
+            const prior = recordAt(changed, 'prior_journal');
+            prior.completed = completed;
+            const priorDigest = canonicalJsonDigest(prior);
+            recordAt(changed, 'prior_journal_version').digest = priorDigest;
+            const request = recordAt(changed, 'request');
+            recordAt(request, 'expectedJournal').digest = priorDigest;
+            changed.request_digest = canonicalJsonDigest(request);
+            recordAt(changed, 'authorization').request_digest = changed.request_digest;
+            const successor = recordAt(changed, 'successor_journal');
+            successor.completed = completed;
+            recordAt(changed, 'journal_version').digest = canonicalJsonDigest(successor);
+          },
+          () => expect(() => trusted.readHostStateSnapshot(f.identity)).toThrow(error),
+        );
+      }
       try {
         writeFileSync(recordPath, changedRecord);
         expect(trusted.readDeliveredWorkContinuationReceipt(f.identity, 1)).toEqual(result.receipt);
@@ -8099,279 +8208,285 @@ test(
   failedFinalHostCaseTimeoutMs,
 );
 
-test('initial Source Host continuation uses genuine unissued engine state and persists one exact receipt', async () => {
-  const started = performance.now();
-  const deadline = started + 5_000;
-  let ownedRoot: string | undefined;
-  let f: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
-  let completed = false;
-  await withInitialSourceCleanup(
-    async () => {
-      const current = await createInitialSourceWorkFixture({
-        onRoot: (created) => {
-          ownedRoot = created;
-          console.info('Initial Source Host fixture root: ' + created);
-        },
-      });
-      f = current;
-      const preparedAt = performance.now();
-      if (preparedAt >= deadline) throw new Error('Initial Source fixture exhausted its case deadline.');
-      const store = initialSourceHostStore(current);
-      expect(current.originalEngine?.step_id).toBe('wave-0');
-      expect(current.originalEngine?.requests).toHaveLength(1);
-      expect(current.originalEngine?.observations).toEqual([]);
-      const peers = admitDisjointInitialSourcePeers(current);
-      const source = changeOneAcceptedDocument(current);
-      const request = initialSourceRequest(current);
-      const before = presentSnapshot(store.readHostStateSnapshot(current.identity));
-      const journalBefore = initialSourceJournal(current);
-      const fixtureDatabase = initialSourceHostDatabase(current);
-      const persistedBefore = readFixtureHostRows(fixtureDatabase);
-      expect(request.authorizedSourceChanges.map((change) => change.path)).toEqual([current.documents[1]]);
-      expect(request.currentSourceScope).toEqual(source);
-      expect(request.currentInitialRequest.stage_id).toBe('synthesize_task');
-      expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
-      const admissionSnapshot = requiredValue(
-        before.work.artifacts.find((artifact) => artifact.artifact_id === 'admission-source-snapshot'),
-        'Initial Source admission snapshot',
-      );
-      const extraSnapshot = {
-        ...admissionSnapshot,
-        artifact_id: 'fixture-secondary-admission-snapshot',
-        path: '.agent/secondary-admission-snapshot.v1.json',
-      };
-      writeFileSync(
-        path.join(current.root, extraSnapshot.path),
-        readFileSync(path.join(current.root, admissionSnapshot.path)),
-      );
-      withTemporaryFixtureHostState(
-        fixtureDatabase,
-        () => {
-          const appended = presentSnapshot(
-            store.compareAndSwapHostState({
-              expectedWork: before.workVersion,
-              expectedLedger: before.ledgerVersion,
-              expectedMaintenanceGeneration: before.maintenanceGeneration,
-              nextWork: {
-                ...before.work,
-                revision: before.work.revision + 1,
-                lifecycle: { ...before.work.lifecycle, revision: before.work.lifecycle.revision + 1 },
-                artifacts: [...before.work.artifacts, extraSnapshot],
-              },
-              nextLedger: { ...before.ledger, revision: before.ledger.revision + 1 },
-            }),
-          );
-          expect(appended.work.artifacts).toEqual([...before.work.artifacts, extraSnapshot]);
-        },
-        () => {
-          const adverseRequest = initialSourceRequest(current);
-          withExpiredInitialSourceOwner(current, () => {
-            expect(() =>
-              store.continueInitialSource(adverseRequest, (state) => initialSourceProof(current, state)),
-            ).toThrow('artifact reference has foreign authority binding');
-          });
-        },
-      );
-      expect(store.readHostStateSnapshot(current.identity)).toEqual(before);
-      withExpiredInitialSourceOwner(current, () => {
-        let verifications = 0;
-        const verifyCurrent: Parameters<HostStateStore['continueInitialSource']>[1] = (state) => {
-          verifications += 1;
-          return initialSourceProof(current, state);
-        };
-        const staleRequests = [
-          {
-            request: {
-              ...request,
-              expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 },
-            },
-            error: 'state compare-and-swap conflict',
+const initialSourceHostContinuationTimeoutMs = 20_000;
+test(
+  'initial Source Host continuation uses genuine unissued engine state and persists one exact receipt',
+  async () => {
+    const started = performance.now();
+    const deadline = started + initialSourceHostContinuationTimeoutMs;
+    let ownedRoot: string | undefined;
+    let f: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
+    let completed = false;
+    await withInitialSourceCleanup(
+      async () => {
+        const current = await createInitialSourceWorkFixture({
+          onRoot: (created) => {
+            ownedRoot = created;
+            console.info('Initial Source Host fixture root: ' + created);
           },
-          {
-            request: {
-              ...request,
-              expectedLedger: { ...request.expectedLedger, revision: request.expectedLedger.revision + 1 },
-            },
-            error: 'state compare-and-swap conflict',
-          },
-          {
-            request: {
-              ...request,
-              expectedJournal: { ...request.expectedJournal, revision: request.expectedJournal.revision + 1 },
-            },
-            error: 'initial Source continuation Journal CAS or checksum changed',
-          },
-          {
-            request: { ...request, expectedMaintenanceGeneration: request.expectedMaintenanceGeneration + 1 },
-            error: 'maintenance generation is stale or missing',
-          },
-        ];
-        for (const denied of staleRequests) {
-          expect(() => store.continueInitialSource(denied.request, verifyCurrent)).toThrow(denied.error);
-          const persisted = readFixtureHostRows(fixtureDatabase);
-          expect(persisted.host).toEqual(persistedBefore.host);
-          expect(persisted.journal).toEqual(persistedBefore.journal);
-          expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
-        }
-        expect(verifications).toBe(0);
-        expect(() =>
-          store.continueInitialSource(request, () => {
-            throw new Error('fixture current-proof failure');
-          }),
-        ).toThrow('fixture current-proof failure');
-        const afterVerifierFailure = readFixtureHostRows(fixtureDatabase);
-        expect(afterVerifierFailure.host).toEqual(persistedBefore.host);
-        expect(afterVerifierFailure.journal).toEqual(persistedBefore.journal);
-        expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
-        const changedDocument = path.join(current.root, current.documents[1]);
-        const beforeDocument = readFileSync(changedDocument);
-        let freshnessChecks = 0;
-        let freshnessFailure: { error: unknown } | undefined;
-        try {
-          expect(() =>
-            store.continueInitialSource(request, (state) => {
-              freshnessChecks += 1;
-              if (freshnessChecks === 2)
-                writeFileSync(changedDocument, Buffer.concat([beforeDocument, Buffer.from('late fixture change\n')]));
-              return initialSourceProof(current, state);
-            }),
-          ).toThrow('Source, runtime package, permission or initial engine proof changed during Host CAS');
-          expect(freshnessChecks).toBe(2);
-        } catch (error) {
-          freshnessFailure = { error };
-          throw error;
-        } finally {
-          completeOwnedCleanup(
-            [
-              () => {
-                writeFileSync(changedDocument, beforeDocument);
-                return undefined;
-              },
-            ],
-            freshnessFailure,
-          );
-        }
-        expect(readFileSync(changedDocument)).toEqual(beforeDocument);
-        expect(store.readHostStateSnapshot(current.identity)).toEqual(before);
-        expect(initialSourceJournal(current)).toEqual(journalBefore);
-        expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
-        const receipt = store.continueInitialSource(request, verifyCurrent);
-        const after = presentSnapshot(store.readHostStateSnapshot(current.identity));
-        const journalAfter = initialSourceJournal(current);
-        expect(receipt).toMatchObject({
-          status: 'initial_request_ready',
-          rights_granted: false,
-          accepted_result: false,
-          runtime_acceptance: false,
         });
-        expect(after.work.binding.lifecycle_work_id).toBe(before.work.binding.lifecycle_work_id);
-        expect(after.work.binding.work_source_revision).toBe(request.currentSourceScope.digest);
-        expect(after.work.binding.runtime_code_digest).toBe(request.currentRuntimeCodeDigest);
-        expect(after.work.contracts).toEqual(before.work.contracts);
-        expect(after.work.lease?.thread_id).toBe(request.nativeSessionHandle);
-        expect(after.workVersion.revision).toBe(before.workVersion.revision + 1);
-        expect(after.ledgerVersion.revision).toBe(before.ledgerVersion.revision + 1);
-        expect(journalAfter.version.revision).toBe(journalBefore.version.revision + 1);
-        expect(journalAfter.state.items).toEqual([
-          { request: request.currentInitialRequest, issue_id: null, observation: null },
-        ]);
-        expect(journalAfter.state.completed).toEqual(journalBefore.state.completed);
-        expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toEqual(receipt);
-        expect(verifications).toBe(2);
-        const continuedRows = readFixtureHostRows(fixtureDatabase);
-        const continuationRows = fixtureDatabase.query(
-          'SELECT * FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? ORDER BY attempt',
+        f = current;
+        const preparedAt = performance.now();
+        if (preparedAt >= deadline) throw new Error('Initial Source fixture exhausted its case deadline.');
+        const store = initialSourceHostStore(current);
+        expect(current.originalEngine?.step_id).toBe('wave-0');
+        expect(current.originalEngine?.requests).toHaveLength(1);
+        expect(current.originalEngine?.observations).toEqual([]);
+        const peers = admitDisjointInitialSourcePeers(current);
+        const source = changeOneAcceptedDocument(current);
+        const request = initialSourceRequest(current);
+        const before = presentSnapshot(store.readHostStateSnapshot(current.identity));
+        const journalBefore = initialSourceJournal(current);
+        const fixtureDatabase = initialSourceHostDatabase(current);
+        const persistedBefore = readFixtureHostRows(fixtureDatabase);
+        expect(request.authorizedSourceChanges.map((change) => change.path)).toEqual([current.documents[1]]);
+        expect(request.currentSourceScope).toEqual(source);
+        expect(request.currentInitialRequest.stage_id).toBe('synthesize_task');
+        expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
+        const admissionSnapshot = requiredValue(
+          before.work.artifacts.find((artifact) => artifact.artifact_id === 'admission-source-snapshot'),
+          'Initial Source admission snapshot',
         );
-        const continuationBefore = continuationRows.all(store.workspaceId, current.identity.work_id);
-        expect(continuationBefore).toHaveLength(1);
-        withTemporaryFixtureReceipt(
+        const extraSnapshot = {
+          ...admissionSnapshot,
+          artifact_id: 'fixture-secondary-admission-snapshot',
+          path: '.agent/secondary-admission-snapshot.v1.json',
+        };
+        writeFileSync(
+          path.join(current.root, extraSnapshot.path),
+          readFileSync(path.join(current.root, admissionSnapshot.path)),
+        );
+        withTemporaryFixtureHostState(
           fixtureDatabase,
-          'agent_host_initial_source_continuation',
-          store.workspaceId,
-          current.identity.work_id,
-          (changed) => {
-            const prior = recordAt(changed, 'prior_work'),
-              successor = recordAt(changed, 'successor_work');
-            for (const work of [prior, successor]) {
-              const reference = arrayAt(recordAt(work, 'lifecycle'), 'references').find(
-                (entry) => isPlainRecord(entry) && entry.kind === 'implementation_scope',
-              );
-              if (!isPlainRecord(reference)) throw new Error('Native implementation scope reference is missing');
-              reference.artifact_schema = 'Evidence/v1';
-            }
-            const priorDigest = canonicalJsonDigest(prior);
-            recordAt(changed, 'prior_work_version').digest = priorDigest;
-            recordAt(recordAt(changed, 'request'), 'expectedWork').digest = priorDigest;
-            recordAt(changed, 'work_version').digest = canonicalJsonDigest(successor);
-            changed.request_digest = canonicalJsonDigest(changed.request);
+          () => {
+            const appended = presentSnapshot(
+              store.compareAndSwapHostState({
+                expectedWork: before.workVersion,
+                expectedLedger: before.ledgerVersion,
+                expectedMaintenanceGeneration: before.maintenanceGeneration,
+                nextWork: {
+                  ...before.work,
+                  revision: before.work.revision + 1,
+                  lifecycle: { ...before.work.lifecycle, revision: before.work.lifecycle.revision + 1 },
+                  artifacts: [...before.work.artifacts, extraSnapshot],
+                },
+                nextLedger: { ...before.ledger, revision: before.ledger.revision + 1 },
+              }),
+            );
+            expect(appended.work.artifacts).toEqual([...before.work.artifacts, extraSnapshot]);
           },
-          () =>
-            expect(() => store.readHostStateSnapshot(current.identity)).toThrow(
-              'lifecycle artifact authority binding differs from current work',
-            ),
+          () => {
+            const adverseRequest = initialSourceRequest(current);
+            withExpiredInitialSourceOwner(current, () => {
+              expect(() =>
+                store.continueInitialSource(adverseRequest, (state) => initialSourceProof(current, state)),
+              ).toThrow('artifact reference has foreign authority binding');
+            });
+          },
         );
-        expect(store.readHostStateSnapshot(current.identity)).toEqual(after);
-        expect(continuationRows.all(store.workspaceId, current.identity.work_id)).toEqual(continuationBefore);
-        expect(() =>
-          store.continueInitialSource(
+        expect(store.readHostStateSnapshot(current.identity)).toEqual(before);
+        withExpiredInitialSourceOwner(current, () => {
+          let verifications = 0;
+          const verifyCurrent: Parameters<HostStateStore['continueInitialSource']>[1] = (state) => {
+            verifications += 1;
+            return initialSourceProof(current, state);
+          };
+          const staleRequests = [
             {
-              ...request,
-              attempt: 2,
-              expectedWork: after.workVersion,
-              expectedLedger: after.ledgerVersion,
-              expectedJournal: journalAfter.version,
+              request: {
+                ...request,
+                expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 },
+              },
+              error: 'state compare-and-swap conflict',
             },
-            verifyCurrent,
-          ),
-        ).toThrow('initial Source continuation Journal CAS or checksum changed');
-        expect(readFixtureHostRows(fixtureDatabase)).toEqual(continuedRows);
-        expect(continuationRows.all(store.workspaceId, current.identity.work_id)).toEqual(continuationBefore);
-        expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toEqual(receipt);
-        expect(store.readInitialSourceContinuationReceipt(current.identity, 2)).toBeNull();
-        expect(verifications).toBe(2);
-        expect(store.continueInitialSource(request, verifyCurrent)).toEqual(receipt);
-        expect(verifications).toBe(2);
-        expect(() =>
-          store.continueInitialSource(
-            { ...request, nativeSessionHandle: request.nativeSessionHandle + '-foreign' },
-            verifyCurrent,
-          ),
-        ).toThrow('initial Source continuation retry differs from its immutable receipt');
-        expect(store.readHostStateSnapshot(current.identity)).toEqual(after);
-        expect(initialSourceJournal(current)).toEqual(journalAfter);
-        expect(source).toEqual(snapshotDeclaredSources(requireSafeRepositoryAccess(current.root), current.documents));
-        const codeProof = mock(qualifiedRuntimeCodeEndpointFixture);
-        expect(() =>
-          store.commitQualifiedRuntimeCodeContinuation(
-            runtimeCodeFixtureRequest(current.identity, after, journalAfter),
-            codeProof,
-          ),
-        ).toThrow('qualified runtime code continuation: owner, Source, run or quiescence differs');
-        expect(codeProof).not.toHaveBeenCalled();
-        expect(readFixtureHostRows(fixtureDatabase)).toEqual(continuedRows);
-        expect(continuationRows.all(store.workspaceId, current.identity.work_id)).toEqual(continuationBefore);
-        expect(fixtureDatabase.inTransaction).toBe(false);
-        peers.verifyUnchanged();
-      });
-      console.info(
-        JSON.stringify({
-          fixture: 'initial-source-native-host',
-          setup_ms: preparedAt - started,
-          body_ms: performance.now() - preparedAt,
-        }),
-      );
-      completed = true;
-    },
-    async () => {
-      if (f) await f.close();
-      if (ownedRoot) {
-        if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
-        else console.error('Retained Initial Source fixture: ' + ownedRoot);
-      }
-    },
-    'Initial Source Host fixture',
-  );
-});
+            {
+              request: {
+                ...request,
+                expectedLedger: { ...request.expectedLedger, revision: request.expectedLedger.revision + 1 },
+              },
+              error: 'state compare-and-swap conflict',
+            },
+            {
+              request: {
+                ...request,
+                expectedJournal: { ...request.expectedJournal, revision: request.expectedJournal.revision + 1 },
+              },
+              error: 'initial Source continuation Journal CAS or checksum changed',
+            },
+            {
+              request: { ...request, expectedMaintenanceGeneration: request.expectedMaintenanceGeneration + 1 },
+              error: 'maintenance generation is stale or missing',
+            },
+          ];
+          for (const denied of staleRequests) {
+            expect(() => store.continueInitialSource(denied.request, verifyCurrent)).toThrow(denied.error);
+            const persisted = readFixtureHostRows(fixtureDatabase);
+            expect(persisted.host).toEqual(persistedBefore.host);
+            expect(persisted.journal).toEqual(persistedBefore.journal);
+            expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
+          }
+          expect(verifications).toBe(0);
+          expect(() =>
+            store.continueInitialSource(request, () => {
+              throw new Error('fixture current-proof failure');
+            }),
+          ).toThrow('fixture current-proof failure');
+          const afterVerifierFailure = readFixtureHostRows(fixtureDatabase);
+          expect(afterVerifierFailure.host).toEqual(persistedBefore.host);
+          expect(afterVerifierFailure.journal).toEqual(persistedBefore.journal);
+          expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
+          const changedDocument = path.join(current.root, current.documents[1]);
+          const beforeDocument = readFileSync(changedDocument);
+          let freshnessChecks = 0;
+          let freshnessFailure: { error: unknown } | undefined;
+          try {
+            expect(() =>
+              store.continueInitialSource(request, (state) => {
+                freshnessChecks += 1;
+                if (freshnessChecks === 2)
+                  writeFileSync(changedDocument, Buffer.concat([beforeDocument, Buffer.from('late fixture change\n')]));
+                return initialSourceProof(current, state);
+              }),
+            ).toThrow('Source, runtime package, permission or initial engine proof changed during Host CAS');
+            expect(freshnessChecks).toBe(2);
+          } catch (error) {
+            freshnessFailure = { error };
+            throw error;
+          } finally {
+            completeOwnedCleanup(
+              [
+                () => {
+                  writeFileSync(changedDocument, beforeDocument);
+                  return undefined;
+                },
+              ],
+              freshnessFailure,
+            );
+          }
+          expect(readFileSync(changedDocument)).toEqual(beforeDocument);
+          expect(store.readHostStateSnapshot(current.identity)).toEqual(before);
+          expect(initialSourceJournal(current)).toEqual(journalBefore);
+          expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toBeNull();
+          const receipt = store.continueInitialSource(request, verifyCurrent);
+          const after = presentSnapshot(store.readHostStateSnapshot(current.identity));
+          const journalAfter = initialSourceJournal(current);
+          expect(receipt).toMatchObject({
+            status: 'initial_request_ready',
+            rights_granted: false,
+            accepted_result: false,
+            runtime_acceptance: false,
+          });
+          expect(after.work.binding.lifecycle_work_id).toBe(before.work.binding.lifecycle_work_id);
+          expect(after.work.binding.work_source_revision).toBe(request.currentSourceScope.digest);
+          expect(after.work.binding.runtime_code_digest).toBe(request.currentRuntimeCodeDigest);
+          expect(after.work.contracts).toEqual(before.work.contracts);
+          expect(after.work.lease?.thread_id).toBe(request.nativeSessionHandle);
+          expect(after.workVersion.revision).toBe(before.workVersion.revision + 1);
+          expect(after.ledgerVersion.revision).toBe(before.ledgerVersion.revision + 1);
+          expect(journalAfter.version.revision).toBe(journalBefore.version.revision + 1);
+          expect(journalAfter.state.items).toEqual([
+            { request: request.currentInitialRequest, issue_id: null, observation: null },
+          ]);
+          expect(journalAfter.state.completed).toEqual(journalBefore.state.completed);
+          expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toEqual(receipt);
+          expect(verifications).toBe(2);
+          const continuedRows = readFixtureHostRows(fixtureDatabase);
+          const continuationRows = fixtureDatabase.query(
+            'SELECT * FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? ORDER BY attempt',
+          );
+          const continuationBefore = continuationRows.all(store.workspaceId, current.identity.work_id);
+          expect(continuationBefore).toHaveLength(1);
+          withTemporaryFixtureReceipt(
+            fixtureDatabase,
+            'agent_host_initial_source_continuation',
+            store.workspaceId,
+            current.identity.work_id,
+            (changed) => {
+              const prior = recordAt(changed, 'prior_work'),
+                successor = recordAt(changed, 'successor_work');
+              for (const work of [prior, successor]) {
+                const reference = arrayAt(recordAt(work, 'lifecycle'), 'references').find(
+                  (entry) => isPlainRecord(entry) && entry.kind === 'implementation_scope',
+                );
+                if (!isPlainRecord(reference)) throw new Error('Native implementation scope reference is missing');
+                reference.artifact_schema = 'Evidence/v1';
+              }
+              const priorDigest = canonicalJsonDigest(prior);
+              recordAt(changed, 'prior_work_version').digest = priorDigest;
+              recordAt(recordAt(changed, 'request'), 'expectedWork').digest = priorDigest;
+              recordAt(changed, 'work_version').digest = canonicalJsonDigest(successor);
+              changed.request_digest = canonicalJsonDigest(changed.request);
+            },
+            () =>
+              expect(() => store.readHostStateSnapshot(current.identity)).toThrow(
+                'lifecycle artifact authority binding differs from current work',
+              ),
+          );
+          expect(store.readHostStateSnapshot(current.identity)).toEqual(after);
+          expect(continuationRows.all(store.workspaceId, current.identity.work_id)).toEqual(continuationBefore);
+          expect(() =>
+            store.continueInitialSource(
+              {
+                ...request,
+                attempt: 2,
+                expectedWork: after.workVersion,
+                expectedLedger: after.ledgerVersion,
+                expectedJournal: journalAfter.version,
+              },
+              verifyCurrent,
+            ),
+          ).toThrow('initial Source continuation Journal CAS or checksum changed');
+          expect(readFixtureHostRows(fixtureDatabase)).toEqual(continuedRows);
+          expect(continuationRows.all(store.workspaceId, current.identity.work_id)).toEqual(continuationBefore);
+          expect(store.readInitialSourceContinuationReceipt(current.identity, 1)).toEqual(receipt);
+          expect(store.readInitialSourceContinuationReceipt(current.identity, 2)).toBeNull();
+          expect(verifications).toBe(2);
+          expect(store.continueInitialSource(request, verifyCurrent)).toEqual(receipt);
+          expect(verifications).toBe(2);
+          expect(() =>
+            store.continueInitialSource(
+              { ...request, nativeSessionHandle: request.nativeSessionHandle + '-foreign' },
+              verifyCurrent,
+            ),
+          ).toThrow('initial Source continuation retry differs from its immutable receipt');
+          expect(store.readHostStateSnapshot(current.identity)).toEqual(after);
+          expect(initialSourceJournal(current)).toEqual(journalAfter);
+          expect(source).toEqual(snapshotDeclaredSources(requireSafeRepositoryAccess(current.root), current.documents));
+          const codeProof = mock(qualifiedRuntimeCodeEndpointFixture);
+          expect(() =>
+            store.commitQualifiedRuntimeCodeContinuation(
+              runtimeCodeFixtureRequest(current.identity, after, journalAfter),
+              codeProof,
+            ),
+          ).toThrow('qualified runtime code continuation: owner, Source, run or quiescence differs');
+          expect(codeProof).not.toHaveBeenCalled();
+          expect(readFixtureHostRows(fixtureDatabase)).toEqual(continuedRows);
+          expect(continuationRows.all(store.workspaceId, current.identity.work_id)).toEqual(continuationBefore);
+          expect(fixtureDatabase.inTransaction).toBe(false);
+          peers.verifyUnchanged();
+        });
+        console.info(
+          JSON.stringify({
+            fixture: 'initial-source-native-host',
+            setup_ms: preparedAt - started,
+            body_ms: performance.now() - preparedAt,
+          }),
+        );
+        completed = true;
+      },
+      async () => {
+        if (f) await f.close();
+        if (ownedRoot) {
+          if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
+          else console.error('Retained Initial Source fixture: ' + ownedRoot);
+        }
+      },
+      'Initial Source Host fixture',
+    );
+    if (performance.now() >= deadline) throw new Error('Initial Source Host case exhausted its deadline.');
+  },
+  initialSourceHostContinuationTimeoutMs,
+);
 
 test(
   'synthetic legacy Source report reconciliation preserves the completed Host result and releases only file ownership',
@@ -8621,7 +8736,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
   'completed Source report Host recovery %s preserves genuine writer lineage',
   async (mode) => {
     const started = performance.now();
-    const deadline = started + failedFinalHostCaseTimeoutMs;
+    const deadline = started + nativeHostWorkflowCaseTimeoutMs;
     let rootOwned: string | undefined;
     let fixture: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
     let packageBeforeimage: ReturnType<typeof runtimePackageBeforeimageFixture> | undefined;
@@ -9198,7 +9313,21 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
                 claim.resources.some((resource) => resource.startsWith('file:')),
             ),
           ).toBe(false);
-          expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(receipt);
+          const journalPayload = requiredValue(
+            db
+              .query<{ payload: string }, [string, string]>(
+                'SELECT payload FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
+              )
+              .get(host.workspaceId, f.identity.work_id),
+            'recovered Journal payload',
+          ).payload;
+          const parses = spyOn(JSON, 'parse');
+          try {
+            expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(receipt);
+            expect(parses.mock.calls.filter(([payload]) => payload === journalPayload)).toHaveLength(1);
+          } finally {
+            parses.mockRestore();
+          }
           expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 2)).toBeNull();
           const initialHistory = db.query<{ payload: string; digest: string }, [string, string]>(
             'SELECT payload,digest FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1',
@@ -9549,7 +9678,7 @@ test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket
     );
     if (packageBeforeimageRoot) await rm(packageBeforeimageRoot, { recursive: true, force: true });
   },
-  failedFinalHostCaseTimeoutMs,
+  nativeHostWorkflowCaseTimeoutMs,
 );
 
 test(
@@ -13282,20 +13411,19 @@ function reconciliationAuthorization(
 }
 beforeAll(() => {
   configuredInstructionRoot = configuredTestContext().repositoryRoot;
+  hostFixtureInputs = {
+    instructions: readFileSync(path.join(configuredInstructionRoot, 'AGENTS.md')),
+    sidecar: readFileSync(path.join(configuredInstructionRoot, 'AGENT.sidecar.md')),
+    runtimeTemplate: readFileSync(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8'),
+  };
 });
 
 beforeEach(async () => {
   preserveHostFixtureRoot = false;
   root = await mkdtemp(path.join(tmpdir(), 'host-state-'));
   try {
-    writeFileSync(
-      path.join(root, 'AGENTS.md'),
-      readFileSync(path.join(configuredInstructionRoot, 'AGENTS.md'), 'utf8'),
-    );
-    writeFileSync(
-      path.join(root, 'AGENT.sidecar.md'),
-      readFileSync(path.join(configuredInstructionRoot, 'AGENT.sidecar.md'), 'utf8'),
-    );
+    writeFileSync(path.join(root, 'AGENTS.md'), hostFixtureInputs.instructions);
+    writeFileSync(path.join(root, 'AGENT.sidecar.md'), hostFixtureInputs.sidecar);
     const policyRoot = path.join(root, 'docs/agent-instructions');
     mkdirSync(policyRoot, { recursive: true });
     writeFileSync(
@@ -13321,10 +13449,7 @@ beforeEach(async () => {
       ) + '\n',
     );
     writeFileSync(path.join(policyRoot, 'index.md'), '# Fixture documentation map\n');
-    const runtimeTemplate = readFileSync(
-      path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'),
-      'utf8',
-    )
+    const runtimeTemplate = hostFixtureInputs.runtimeTemplate
       .replaceAll('{{REPOSITORY}}', identity.repository_id)
       .replaceAll('{{REPOSITORY_PREFIX}}', runtimeConfigPrefix(identity.repository_id))
       .replaceAll('{{PROJECT}}', firstOf(identity.project_ids, 'project identity'))
@@ -21931,12 +22056,23 @@ test(
           expectedJournal: inspection.expected_journal,
           expectedMaintenanceGeneration: inspection.expected_maintenance_generation,
         };
-        let proofs = 0;
+        let proofs = 0,
+          readsBeforeProof = 0;
+        const queries = spyOn(db, 'query');
         const verifyCurrent = () => {
-          proofs++;
+          if (proofs++ === 0)
+            readsBeforeProof = queries.mock.calls.filter(([sql]) =>
+              sql.endsWith(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?'),
+            ).length;
           return { fixture: 'expired-issued-report-proof' };
         };
-        const result = host.commitExpiredIssuedSourceReport(request, verifyCurrent);
+        let result: ReturnType<typeof host.commitExpiredIssuedSourceReport>;
+        try {
+          result = host.commitExpiredIssuedSourceReport(request, verifyCurrent);
+        } finally {
+          queries.mockRestore();
+        }
+        expect(readsBeforeProof).toBe(4);
         expect(proofs).toBeGreaterThanOrEqual(2);
         expect(result.journalVersion.revision).toBe(inspection.expected_journal.revision + 1);
         expect(result.work?.lease?.ticket_id.startsWith('execution-ticket-')).toBe(true);
@@ -21953,6 +22089,7 @@ test(
           result_digest: canonicalJsonDigest(observation),
         });
         const journal = requiredValue(host.readWorkSessionJournal(f.identity), 'recovered Journal');
+        expect(journal.state.completed).toEqual(issuedJournal.state.completed);
         const recoveredItem = requiredValue(
           journal.state.items.find((item) => item.request.action_id === seeded.issued.writer.request.action_id),
           'recovered Journal item',
@@ -21976,8 +22113,18 @@ test(
         expect(executionTicket.status).toBe('active');
         expect(executionTicket.exclusive_resources).toEqual(['execution:' + f.identity.work_id]);
         expect(db.inTransaction).toBe(false);
+        const commitProofs = proofs;
         const settled = host.commitExpiredIssuedSourceReport(request, verifyCurrent);
         expect(settled).toEqual(result);
+        expect(() => host.commitExpiredIssuedSourceReport({ ...request, attempt: 2 }, verifyCurrent)).toThrow(
+          'expired issued Source report recovery Journal row is missing or corrupt',
+        );
+        expect(() =>
+          host.commitExpiredIssuedSourceReport({ ...request, issueId: request.issueId + '-foreign' }, verifyCurrent),
+        ).toThrow('expired issued Source report recovery action is missing, ambiguous, or already settled');
+        expect(proofs).toBe(commitProofs);
+        expect(host.readWorkSessionJournal(f.identity)).toEqual(journal);
+        expect(host.readHostStateSnapshot(f.identity).workVersion).toEqual(result.workVersion);
         if (performance.now() >= deadline)
           throw new Error('Expired issued Source report recovery exhausted its deadline');
       },

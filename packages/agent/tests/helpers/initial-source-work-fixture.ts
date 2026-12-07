@@ -659,9 +659,13 @@ export function continuationState(f: InitialWorkFixture): InitialSourceContinuat
   };
 }
 
-export function changeOneAcceptedDocument(f: InitialWorkFixture): ScopedSourceSnapshot {
+function appendAcceptedDocument(f: InitialWorkFixture): void {
   const relative = f.documents[1];
   writeFileSync(path.join(f.root, relative), readFileSync(path.join(f.root, relative), 'utf8') + 'authorized update\n');
+}
+
+export function changeOneAcceptedDocument(f: InitialWorkFixture): ScopedSourceSnapshot {
+  appendAcceptedDocument(f);
   return snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
 }
 
@@ -690,10 +694,11 @@ export function currentProof(
   const work = state.work;
   const input = admittedInput(f);
   const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents);
+  const packageAccess = runtimePackageAccess();
   const runtimeScope = snapshotRuntimePackageSources(
-    runtimePackageAccess(),
+    packageAccess,
     f.config.runtime.bundle,
-    runtimePackageCodePaths(f.config.runtime.bundle),
+    runtimePackageCodePaths(f.config.runtime.bundle, packageAccess),
   );
   const reference = work.lifecycle.references.find(
     (entry) =>
@@ -784,8 +789,9 @@ export function withExpiredOwner<T>(f: InitialWorkFixture, callback: () => T) {
 
 /** Real Host continuation and controlled readonly preparation; no native Source effect is claimed. */
 export async function prepareInitialSourceFrontier(f: InitialWorkFixture, frontier: 'readonly' | 'writer') {
-  const source = changeOneAcceptedDocument(f);
+  appendAcceptedDocument(f);
   const request = initialRequest(f);
+  const source = request.currentSourceScope;
   const receipt = withExpiredOwner(f, () =>
     hostStore(f).continueInitialSource(request, (state) => currentProof(f, state)),
   );

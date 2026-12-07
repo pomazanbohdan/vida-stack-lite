@@ -1,4 +1,8 @@
-import { eligibleReadonlyRelinquishment } from './final-assurance.js';
+import {
+  correctiveImplementationPaths,
+  eligibleReadonlyRelinquishment,
+  validateWorkSessionBindingAndReturnCorrectiveAuthority,
+} from './final-assurance.js';
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
 import { createHash } from 'node:crypto';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
@@ -734,6 +738,13 @@ export function acquireLocalSourceWriterLease(input: {
   const correctiveJournal =
     work.lifecycle.assurance.correction_count > 0 ? input.store.readWorkSessionJournal(input.identity) : null;
   const correctiveState = correctiveJournal?.state;
+  const authority = correctiveState
+    ? validateWorkSessionBindingAndReturnCorrectiveAuthority(work, correctiveState, input.repositoryRoot)
+    : null;
+  requireAdmission(
+    work.lifecycle.assurance.correction_count === 0 || authority?.stage_ids.includes(input.stageId),
+    'source writer stage is outside the current correction',
+  );
   requireAdmission(
     correctiveState
       ? correctiveState.corrective_execution?.correction_generation === work.lifecycle.assurance.correction_count &&
@@ -770,8 +781,11 @@ export function acquireLocalSourceWriterLease(input: {
       prior.source_revision === work.binding.work_source_revision,
     'source writer lease ticket changed',
   );
+  const paths = authority
+    ? correctiveImplementationPaths(work, authority.allowed_paths)
+    : work.binding.implementation_paths;
   const resources = [
-    ...work.binding.implementation_paths.map((item) => 'file:' + item),
+    ...paths.map((item) => 'file:' + item),
     ...prior.exclusive_resources.filter((resource) => !resource.startsWith('file:')),
   ].sort();
   if (prior.exclusive_resources.some((resource) => resource.startsWith('file:'))) {
