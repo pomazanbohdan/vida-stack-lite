@@ -3227,7 +3227,9 @@ completed archived file survives the next recovery. It resumes using fresh hashe
 and retries exact retired metadata against the released Host row. One monotonic
 case clock includes fixture allocation/setup, body, owned wrapper restoration,
 close and retained-root recording. It allows150000ms on Windows and120000ms
-elsewhere. Two Windows runs of the two-fault fixture measured117327ms and
+elsewhere. The Bun test timeout is150000ms on both platforms; the explicit
+monotonic case check enforces the120000ms non-Windows ceiling. Two Windows
+runs of the two-fault fixture measured117327ms and
 117616ms within the former120000ms ceiling, leaving under three seconds for host
 variation. The adjustment applies to this case alone and does not establish
 product latency. Use at most four named C3 cases and at most two per parent. A
