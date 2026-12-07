@@ -51,6 +51,20 @@ bootstrap, explicit-profile procedure, local commands and product checks. This
 sidecar owns project roots, shared ownership/policy and pointers only. Product
 instructions do not define Agent runtime consumption or shared-root changes.
 
+## Research delegation
+
+At bootstrap, identify questions that can be researched independently. For
+substantial work, delegate those questions while Root continues work that is
+ready. Use the lowest-cost available model suited to the question. For VIDA
+Runtime, prefer Luna (`gpt-6-luna`, `max`) for scoped code research and Devin
+(`swe-2-flash-medium`) for independent evidence and closeout checks.
+
+Give each researcher the repository, worktree, revision, question, relevant
+paths, applicable instructions, read-only scope and expected evidence. Root
+checks the findings and owns implementation and closeout. Keep routine
+lookups local and reuse current evidence. Use the configured profile and
+lifecycle owner for issued Runtime assignments.
+
 ## Environment
 
 These are current-host observations, not product contracts. Recheck them when
