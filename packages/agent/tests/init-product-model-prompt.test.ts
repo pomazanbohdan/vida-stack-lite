@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import path from 'node:path';
 import { resolveSetupInput, type SetupPromptPort, type SetupPromptRequest } from '../bin/init-prompt.js';
 import type { SetupInputDraft } from '../bin/init-product-input.js';
 
@@ -45,7 +46,7 @@ class ScriptedPromptPort implements SetupPromptPort {
 test('wrong-type model fields refuse before asking for corrections', async () => {
   const port = new ScriptedPromptPort(true, []);
   const result = await resolveSetupInput(
-    { projectRoot: 'C:\\work\\vida', model: { ...model, repository: 42 }, reconcile: false },
+    { projectRoot: path.resolve('fixture-work-vida'), model: { ...model, repository: 42 }, reconcile: false },
     port,
   );
   expect(result).toMatchObject({ status: 'refused', reason: 'invalid_model' });
@@ -75,7 +76,7 @@ test('prompt mutation cannot replace explicit values or mutate the caller draft'
     },
   };
   const result = await resolveSetupInput(
-    { projectRoot: 'C:\\work\\vida', model: partialModel, reconcile: false },
+    { projectRoot: path.resolve('fixture-work-vida'), model: partialModel, reconcile: false },
     port,
   );
   expect(result).toMatchObject({ status: 'refused', reason: 'explicit_value_changed' });
@@ -85,12 +86,17 @@ test('prompt mutation cannot replace explicit values or mutate the caller draft'
 test('complete input returns without invoking the prompt port', async () => {
   const port = new ScriptedPromptPort(true, []);
   const result = await resolveSetupInput(
-    { projectRoot: 'C:\\work\\vida', model, reconcile: false, legacyProjectIdMap: { 'old-agent': 'agent' } },
+    {
+      projectRoot: path.resolve('fixture-work-vida'),
+      model,
+      reconcile: false,
+      legacyProjectIdMap: { 'old-agent': 'agent' },
+    },
     port,
   );
   expect(result.status).toBe('ready');
   if (result.status === 'ready') {
-    expect(result.input.projectRoot).toBe('C:\\work\\vida');
+    expect(result.input.projectRoot).toBe(path.resolve('fixture-work-vida'));
     expect(result.input.reconcile).toBe(false);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(model));
     expect(result.input.legacyProjectIdMap).toEqual({ 'old-agent': 'agent' });
@@ -114,7 +120,7 @@ test('interactive completion preserves every supplied model value and asks only 
     repository: { repository_id: 'vida', prefix: 'VIDA' },
     projects: [{ project_id: 'agent', title: 'Agent' }],
   };
-  const draft: SetupInputDraft = { projectRoot: 'C:\\custom\\repo', model: partialModel };
+  const draft: SetupInputDraft = { projectRoot: path.resolve('fixture-custom-repo'), model: partialModel };
   const port = new ScriptedPromptPort(true, [
     { kind: 'value', value: model },
     { kind: 'value', value: true },
@@ -122,7 +128,7 @@ test('interactive completion preserves every supplied model value and asks only 
   const result = await resolveSetupInput(draft, port);
   expect(result.status).toBe('ready');
   if (result.status === 'ready') {
-    expect(result.input.projectRoot).toBe('C:\\custom\\repo');
+    expect(result.input.projectRoot).toBe(path.resolve('fixture-custom-repo'));
     expect(result.input.reconcile).toBe(true);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(model));
   }
@@ -139,14 +145,14 @@ test('interactive completion preserves every supplied model value and asks only 
 
 test('missing project root and model are collected through separate asynchronous prompts', async () => {
   const port = new ScriptedPromptPort(true, [
-    { kind: 'value', value: 'C:\\work\\repo' },
+    { kind: 'value', value: path.resolve('fixture-work-repo') },
     { kind: 'value', value: model },
     { kind: 'value', value: false },
   ]);
   const result = await resolveSetupInput({}, port);
   expect(result.status).toBe('ready');
   if (result.status === 'ready') {
-    expect(result.input.projectRoot).toBe('C:\\work\\repo');
+    expect(result.input.projectRoot).toBe(path.resolve('fixture-work-repo'));
     expect(result.input.reconcile).toBe(false);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(model));
   }
@@ -162,7 +168,7 @@ test('cancellation, changed explicit values, invalid prompted data and prompt ex
   expect(
     await resolveSetupInput(
       {
-        projectRoot: 'C:\\work\\repo',
+        projectRoot: path.resolve('fixture-work-repo'),
         model: { schema: 'ProductModel/v1', version: 1, repository: { repository_id: 'vida' } },
       },
       changed,
@@ -177,7 +183,9 @@ test('cancellation, changed explicit values, invalid prompted data and prompt ex
     projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
   };
   const invalidPort = new ScriptedPromptPort(true, [{ kind: 'value', value: invalid }]);
-  expect(await resolveSetupInput({ projectRoot: 'C:\\work\\repo', reconcile: true }, invalidPort)).toMatchObject({
+  expect(
+    await resolveSetupInput({ projectRoot: path.resolve('fixture-work-repo'), reconcile: true }, invalidPort),
+  ).toMatchObject({
     status: 'refused',
     reason: 'invalid_model',
   });
@@ -200,14 +208,22 @@ test('invalid input and malformed prompt responses stop before further prompt ca
     projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
   };
   expect(
-    await resolveSetupInput({ projectRoot: 'C:\\work\\repo', model: invalidModel, reconcile: true }, invalidModelPort),
+    await resolveSetupInput(
+      { projectRoot: path.resolve('fixture-work-repo'), model: invalidModel, reconcile: true },
+      invalidModelPort,
+    ),
   ).toMatchObject({ status: 'refused', reason: 'invalid_model' });
   expect(invalidModelPort.requests).toEqual([]);
 
   const invalidMapPort = new ScriptedPromptPort(true, []);
   expect(
     await resolveSetupInput(
-      { projectRoot: 'C:\\work\\repo', model, reconcile: true, legacyProjectIdMap: { 'old-agent': 'unknown' } },
+      {
+        projectRoot: path.resolve('fixture-work-repo'),
+        model,
+        reconcile: true,
+        legacyProjectIdMap: { 'old-agent': 'unknown' },
+      },
       invalidMapPort,
     ),
   ).toMatchObject({ status: 'refused', reason: 'invalid_legacy_project_id_map' });
@@ -236,7 +252,7 @@ test('invalid input and malformed prompt responses stop before further prompt ca
 test('repeated scripted resolution produces the same result and prompt sequence', async () => {
   const resolve = async () => {
     const port = new ScriptedPromptPort(true, [
-      { kind: 'value', value: 'C:\\work\\repo' },
+      { kind: 'value', value: path.resolve('fixture-work-repo') },
       { kind: 'value', value: model },
       { kind: 'value', value: true },
     ]);

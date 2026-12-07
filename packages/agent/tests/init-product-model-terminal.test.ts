@@ -6,6 +6,7 @@ import { productModelSchema } from '../src/config/product-model.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { createTerminalSetupPort } from '../bin/init-terminal.ts';
 import { resolveCliSetup } from '../bin/init-cli-input.ts';
+import { resolveSetupInput } from '../bin/init-prompt.ts';
 
 function model() {
   const value: unknown = parse(
@@ -147,6 +148,119 @@ test('complete model bypasses terminal questions and explicit invalid values ref
       (await resolveCliSetup({ projectRoot: path.resolve('.'), model: current, reconcile: false }, port)).status,
     ).toBe('refused');
     expect(calls).toBe(0);
+  } finally {
+    port.close();
+  }
+});
+
+function withFirstHierarchy(current: ReturnType<typeof model>, hierarchy: unknown) {
+  const [first, ...remaining] = current.projects;
+  if (!first) throw Error('Fixture must contain a first product');
+  return {
+    ...current,
+    projects: [{ ...first, work_items: { ...first.work_items, hierarchy } }, ...remaining],
+  };
+}
+
+test.each(['allowed_children', 'mode', 'both'] as const)(
+  'setup completes partial hierarchy fields (%s)',
+  async (missingField) => {
+    const expected = model();
+    const hierarchy = expected.projects[0]?.work_items.hierarchy;
+    if (hierarchy?.mode !== 'custom') throw Error('Fixture must supply a custom hierarchy');
+    const initial = {
+      ...(missingField === 'allowed_children' ? { mode: hierarchy.mode } : {}),
+      ...(missingField === 'mode' ? { allowed_children: hierarchy.allowed_children } : {}),
+    };
+    const draft = { projectRoot: path.resolve('.'), model: withFirstHierarchy(expected, initial), reconcile: false };
+    expect(await resolveSetupInput(draft)).toEqual({
+      status: 'input_required',
+      missing: [
+        '/model/projects/0/work_items/hierarchy/' + (missingField === 'allowed_children' ? missingField : 'mode'),
+      ],
+    });
+
+    const prompts: string[] = [];
+    const port = createTerminalSetupPort(async (label) => {
+      prompts.push(label);
+      return label.startsWith('Hierarchy mode') ? hierarchy.mode : JSON.stringify(hierarchy.allowed_children);
+    });
+    try {
+      expect(await resolveCliSetup(draft, port)).toEqual({ status: 'ready', input: { ...draft, model: expected } });
+      expect(prompts).toEqual([
+        ...(missingField === 'allowed_children' ? [] : ['Hierarchy mode (any or custom): ']),
+        ...(missingField === 'mode' ? [] : ['Allowed children by type (JSON object of arrays): ']),
+      ]);
+    } finally {
+      port.close();
+    }
+  },
+);
+
+test('setup completes absent model identity literals', async () => {
+  const expected = model();
+  const draft = {
+    projectRoot: path.resolve('.'),
+    model: { repository: expected.repository, projects: expected.projects },
+    reconcile: false,
+  };
+  expect(await resolveSetupInput(draft)).toEqual({
+    status: 'input_required',
+    missing: ['/model/schema', '/model/version'],
+  });
+  const port = createTerminalSetupPort(async () => {
+    throw Error('Fixed schema identity needs no question');
+  });
+  try {
+    expect(await resolveCliSetup(draft, port)).toEqual({ status: 'ready', input: { ...draft, model: expected } });
+  } finally {
+    port.close();
+  }
+});
+
+test.each([
+  { mode: 'unknown' },
+  { mode: 'any', allowed_children: {} },
+  { mode: 'custom', allowed_children: { TASK: false } },
+  { allowed_children: { TASK: false } },
+])('setup refuses a malformed hierarchy before prompting (%j)', async (hierarchy) => {
+  const port = createTerminalSetupPort(async () => {
+    throw Error('Malformed supplied fields must be refused');
+  });
+  try {
+    expect(
+      await resolveCliSetup(
+        { projectRoot: path.resolve('.'), model: withFirstHierarchy(model(), hierarchy), reconcile: false },
+        port,
+      ),
+    ).toMatchObject({ status: 'refused', reason: 'invalid_model' });
+  } finally {
+    port.close();
+  }
+});
+
+test('setup rejects unknown hierarchy rules after completing their missing mode', async () => {
+  const prompts: string[] = [];
+  const port = createTerminalSetupPort(async (label) => {
+    prompts.push(label);
+    return 'custom';
+  });
+  try {
+    expect(
+      await resolveCliSetup(
+        {
+          projectRoot: path.resolve('.'),
+          model: withFirstHierarchy(model(), { allowed_children: { UNKNOWN: [] } }),
+          reconcile: false,
+        },
+        port,
+      ),
+    ).toMatchObject({
+      status: 'refused',
+      reason: 'invalid_model',
+      issues: [{ pointer: '/model/projects/0/work_items/hierarchy/allowed_children/UNKNOWN' }],
+    });
+    expect(prompts).toEqual(['Hierarchy mode (any or custom): ']);
   } finally {
     port.close();
   }

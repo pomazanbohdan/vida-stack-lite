@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import type { ZodIssue } from 'zod';
 import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.js';
 
 export type LegacyProjectIdMap = Readonly<Record<string, string>>;
@@ -38,6 +39,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function jsonPointer(path: readonly PropertyKey[]): string {
   if (path.length === 0) return '/model';
   return `/model/${path.map((part) => String(part).replaceAll('~', '~0').replaceAll('/', '~1')).join('/')}`;
+}
+
+function isMissingModelIssue(issue: ZodIssue): boolean {
+  return (issue.code === 'invalid_type' || issue.code === 'invalid_value') && issue.input === undefined;
+}
+
+function missingModelPointers(issue: ZodIssue): string[] {
+  if (isMissingModelIssue(issue)) return [jsonPointer(issue.path)];
+  if (issue.code !== 'invalid_union') return [];
+
+  const possible = issue.errors
+    .filter((branch) => branch.length > 0 && branch.every(isMissingModelIssue))
+    .map((branch) => new Set(branch.map((detail) => jsonPointer([...issue.path, ...detail.path]))));
+  const [first, ...alternatives] = possible;
+  return first ? [...first].filter((pointer) => alternatives.every((branch) => branch.has(pointer))) : [];
 }
 
 function validateLegacyProjectIdMap(
@@ -106,8 +122,9 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
     } else {
       let hasInvalidModelIssue = false;
       for (const issue of parsed.error.issues) {
-        if (issue.code === 'invalid_type' && issue.input === undefined) {
-          missing.add(jsonPointer(issue.path));
+        const pointers = missingModelPointers(issue);
+        if (pointers.length > 0) {
+          pointers.forEach((pointer) => missing.add(pointer));
         } else if (
           issue.code === 'too_small' &&
           issue.path.length === 1 &&
@@ -149,13 +166,8 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
     legacyProjectIdMap = checkedMap.value;
   }
 
-  if (missing.size > 0) return { status: 'missing', pointers: [...missing] };
-  if (!projectRoot || !model || reconcile === undefined) {
-    return {
-      status: 'refused',
-      reason: 'invalid_model',
-      issues: [{ pointer: '/', message: 'input did not resolve to a complete model' }],
-    };
+  if (projectRoot === undefined || model === undefined || reconcile === undefined) {
+    return { status: 'missing', pointers: [...missing] };
   }
   return {
     status: 'ready',

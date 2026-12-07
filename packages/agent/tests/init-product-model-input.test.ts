@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import path from 'node:path';
 import { validateSetupInput, type SetupInputDraft } from '../bin/init-product-input.js';
 
 const completeModel = {
@@ -39,7 +40,7 @@ const completeModel = {
 } as const;
 
 const completeDraft: SetupInputDraft = {
-  projectRoot: 'C:\\work\\vida',
+  projectRoot: path.resolve('fixture-work-vida'),
   model: completeModel,
   reconcile: false,
   legacyProjectIdMap: { plugin: 'codex' },
@@ -63,7 +64,7 @@ test('complete model round-trips every explicit product value and explicit legac
   const result = validateSetupInput(completeDraft);
   expect(result.status).toBe('ready');
   if (result.status === 'ready') {
-    expect(result.input.projectRoot).toBe('C:\\work\\vida');
+    expect(result.input.projectRoot).toBe(path.resolve('fixture-work-vida'));
     expect(result.input.reconcile).toBe(false);
     expect(JSON.stringify(result.input.model)).toBe(JSON.stringify(completeModel));
     expect(result.input.legacyProjectIdMap).toEqual({ plugin: 'codex' });
@@ -91,7 +92,7 @@ test('missing fields have stable JSON pointers in fixed order', () => {
   });
   expect(
     validateSetupInput({
-      projectRoot: 'C:\\work\\vida',
+      projectRoot: path.resolve('fixture-work-vida'),
       model: {
         schema: 'ProductModel/v1',
         version: 1,
@@ -108,7 +109,7 @@ test('relative and malformed project roots refuse', () => {
     status: 'refused',
     reason: 'invalid_project_root',
   });
-  expect(validateSetupInput({ ...completeDraft, projectRoot: 'C:\\bad\u0000path' })).toMatchObject({
+  expect(validateSetupInput({ ...completeDraft, projectRoot: path.resolve('fixture-bad\u0000path') })).toMatchObject({
     status: 'refused',
     reason: 'invalid_project_root',
   });
@@ -202,4 +203,34 @@ test('repeated resolution is deterministic and does not mutate caller input', ()
   const second = validateSetupInput(completeDraft);
   expect(first).toEqual(second);
   expect(completeDraft).toEqual(before);
+});
+
+test('an invalid model root uses the model pointer', () => {
+  expect(validateSetupInput({ ...completeDraft, model: null })).toMatchObject({
+    status: 'refused',
+    reason: 'invalid_model',
+    issues: [{ pointer: '/model' }],
+  });
+});
+
+test('setup refuses a mapping with a non-string target', () => {
+  expect(validateSetupInput({ ...completeDraft, legacyProjectIdMap: { plugin: false } })).toMatchObject({
+    status: 'refused',
+    reason: 'invalid_legacy_project_id_map',
+    issues: [{ pointer: '/legacyProjectIdMap/plugin', message: 'mapped project id must be a valid identifier' }],
+  });
+});
+
+test('setup checks mapping targets against projects after the model is complete', () => {
+  const partial = {
+    ...completeDraft,
+    model: { ...completeModel, repository: { repository_id: completeModel.repository.repository_id } },
+    legacyProjectIdMap: { plugin: 'other' },
+  };
+  expect(validateSetupInput(partial)).toEqual({ status: 'missing', pointers: ['/model/repository/prefix'] });
+  expect(validateSetupInput({ ...partial, model: completeModel })).toMatchObject({
+    status: 'refused',
+    reason: 'invalid_legacy_project_id_map',
+    issues: [{ pointer: '/legacyProjectIdMap/plugin', message: 'mapped project id must exist in the product model' }],
+  });
 });
