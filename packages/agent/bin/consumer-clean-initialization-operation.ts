@@ -786,20 +786,14 @@ async function withAcquiredPendingCleanInitialization<T>(
           pending.operation.workspace_id,
           pending.operation.operation_id,
         );
-        const current = assertExactPending(root, pending.bytes);
-        const currentContext = assertCurrentOperation(root, current, pending.bytes);
+        const { operation, bytes } = pending;
+        const currentContext = assertCurrentOperation(root, operation, bytes);
         requireOperation(
-          canonicalJsonDigest(maintenanceBinding(root, current, currentContext.config, currentContext.mappings)) ===
-            canonicalJsonDigest(maintenanceBinding(root, pending.operation, context.config, context.mappings)),
+          canonicalJsonDigest(maintenanceBinding(root, operation, currentContext.config, currentContext.mappings)) ===
+            canonicalJsonDigest(maintenanceBinding(root, operation, context.config, context.mappings)),
           'admitted operation identities changed',
         );
-        return operationCallback(
-          { operation: current, bytes: pending.bytes },
-          capability,
-          proof,
-          acquired.receipt,
-          acquired.hostRelative,
-        );
+        return operationCallback({ operation, bytes }, capability, proof, acquired.receipt, acquired.hostRelative);
       },
     });
     reportCleanInitializationPhase('acquire-host-admission-and-callback', startedAt);

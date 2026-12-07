@@ -24,7 +24,7 @@ import {
   validateCleanInitializationOperationV2,
   type ConsumerCleanInitializationOperationV2,
 } from '../bin/consumer-clean-initialization-v2.ts';
-import { assertCleanInitializationHostAdmission } from '../src/config/clean-initialization-admission.ts';
+import * as cleanInitializationAdmission from '../src/config/clean-initialization-admission.ts';
 import {
   acquireStorageReadAdmission,
   closeWorkspaceDatabaseWithAdmission,
@@ -39,9 +39,11 @@ import {
   type MaintenanceFenceBinding,
 } from '../src/host-state.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
-import { deriveWorkspaceId } from '../src/workspace-identity.ts';
+import * as workspaceIdentity from '../src/workspace-identity.ts';
 import { makeFreshRepository } from './helpers/project-upgrade-fixture.ts';
 
+const { assertCleanInitializationHostAdmission } = cleanInitializationAdmission;
+const { deriveWorkspaceId } = workspaceIdentity;
 const pendingPath = '.agent/consumer-clean-initialization.pending.v1.json';
 const HISTORY_ROOT = '.agent/clean-initialization-history';
 const WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS = 45_000;
@@ -1171,6 +1173,42 @@ test(
   CLEAN_INIT_CASE_TIMEOUT_MS,
 );
 
+function observeAdmittedPendingReads(repositoryRoot: string) {
+  let admitted = false;
+  let reads = 0;
+  const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+  const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+    const access = originalRequire(root);
+    const capture = access.readVerifiedCaptureBytes;
+    if (root !== repositoryRoot || !capture) return access;
+    return {
+      ...access,
+      readVerifiedCaptureBytes: Object.assign((...args: Parameters<typeof capture>) => {
+        if (admitted && args[0] === pendingPath) reads++;
+        return capture(...args);
+      }, capture),
+    };
+  });
+  const admissionSpy = spyOn(cleanInitializationAdmission, 'assertCleanInitializationHostAdmission').mockImplementation(
+    (...args) => {
+      assertCleanInitializationHostAdmission(...args);
+      if (args[1] === repositoryRoot) admitted = true;
+    },
+  );
+  return {
+    get admitted() {
+      return admitted;
+    },
+    get reads() {
+      return reads;
+    },
+    restore() {
+      admissionSpy.mockRestore();
+      accessSpy.mockRestore();
+    },
+  };
+}
+
 test('publishes exact v2 bytes and reattaches the same real Host fence without effects', async () => {
   const owner = await loadOperationOwner();
   expect(owner).not.toBeNull();
@@ -1191,14 +1229,23 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
     ).toBeNull();
     expect(existsSync(path.join(fixture.root, operation!.archive_root))).toBe(false);
 
-    const run = () =>
-      owner.withAcquiredConsumerCleanInitialization(
-        { repositoryRoot: fixture.root, operationId },
-        async (current, capability) => {
-          assertCleanInitializationHostAdmission(capability, fixture.root, fixture.workspaceId, operationId);
-          return current.binding;
-        },
-      );
+    const run = async () => {
+      const observation = observeAdmittedPendingReads(fixture.root);
+      try {
+        return await owner.withAcquiredConsumerCleanInitialization(
+          { repositoryRoot: fixture.root, operationId },
+          async (current, capability, _proof, admittedBytes) => {
+            assertCleanInitializationHostAdmission(capability, fixture.root, fixture.workspaceId, operationId);
+            expect(observation.admitted).toBe(true);
+            expect(observation.reads).toBe(1);
+            expect(Buffer.from(admittedBytes)).toEqual(pendingBefore);
+            return current.binding;
+          },
+        );
+      } finally {
+        observation.restore();
+      }
+    };
     expect(await run()).toBe(operation?.binding);
     const firstFence = await readFence(
       fixture.root,
@@ -1218,6 +1265,58 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
     expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
     expect(operation?.phase).toBe('intent');
     expect(operation?.initialization).toBe('not-started');
+    passed = true;
+  } finally {
+    await finishFixture(fixture.root, passed);
+  }
+});
+
+test('clean-init rejects pending byte drift inside live Host admission', async () => {
+  const owner = await loadOperationOwner();
+  if (!owner) throw new Error('Expected the clean-init operation owner');
+  const fixture = await makeFixture('clean-init-admitted-pending-drift-');
+  let passed = false;
+  try {
+    const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
+    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    if (!operation) throw new Error('Expected the published pending operation');
+    const pendingFile = path.join(fixture.root, pendingPath);
+    const pendingBefore = readFileSync(pendingFile);
+    const configBefore = readFileSync(fixture.configPath);
+    const drift = Buffer.concat([pendingBefore, Buffer.from('\n')]);
+    const observation = observeAdmittedPendingReads(fixture.root);
+    let readsBeforeDrift: number | undefined;
+    let callbackEntered = false;
+    const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
+      const id = deriveWorkspaceId(repository, root);
+      if (observation.admitted && root === fixture.root && readsBeforeDrift === undefined) {
+        readsBeforeDrift = observation.reads;
+        writeFileSync(pendingFile, drift);
+      }
+      return id;
+    });
+    try {
+      await Promise.resolve(
+        expect(
+          owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
+            callbackEntered = true;
+          }),
+        ).rejects.toThrow('exact pending bytes changed'),
+      );
+      if (readsBeforeDrift === undefined) throw new Error('Expected drift after Host admission');
+      expect(observation.reads).toBe(readsBeforeDrift + 1);
+    } finally {
+      workspaceSpy.mockRestore();
+      observation.restore();
+    }
+    expect(callbackEntered).toBe(false);
+    expect(readFileSync(pendingFile)).toEqual(drift);
+    expect(readFileSync(fixture.configPath)).toEqual(configBefore);
+    expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
+    writeFileSync(pendingFile, pendingBefore);
+    expect(
+      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
+    ).toMatchObject({ status: 'held', generation: 1, revision: 1 });
     passed = true;
   } finally {
     await finishFixture(fixture.root, passed);
