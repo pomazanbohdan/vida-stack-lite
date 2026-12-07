@@ -12,7 +12,7 @@ import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { observeOwnedProcessGroup } from './owned-process-group.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
-import { installerContour } from './mutation-partitions.ts';
+import { installerContour, mutationPartitions } from './mutation-partitions.ts';
 import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 
@@ -327,6 +327,22 @@ function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
     return { role: 'controller-inspect', source, argument: 'inspect', exit_code: 1 };
   if (manifest.schema !== 'VidaBunCoverageRun/v2' || manifest.test_selection.mode !== 'focused-diagnostic')
     return undefined;
+  if (manifest.test_selection.contour === 'bun-clean-initialization') {
+    const partition = mutationPartitions().find((entry) => entry.name === 'bun-clean-initialization');
+    if (
+      partition?.sources?.includes('bin/clean-init.ts') &&
+      partition.tests?.includes('tests/clean-initialization-cli.test.ts') &&
+      samePaths(
+        manifest.sources.map((row) => row.path),
+        partition.sources,
+      ) &&
+      samePaths(manifest.test_selection.sources, partition.sources) &&
+      samePaths(manifest.tests, partition.tests) &&
+      samePaths(manifest.test_selection.tests, partition.tests)
+    )
+      return { role: 'clean-init-help', source: 'bin/clean-init.ts', argument: '--help', exit_code: 0 };
+    return undefined;
+  }
   for (const profile of cliProfiles)
     if (
       manifest.test_selection.contour === profile.contour &&
@@ -347,6 +363,8 @@ function cliSubject(manifest: CliCoverageManifest): CliSubject | undefined {
 function cliSubjects(manifest: CliCoverageManifest): CliSubject[] {
   const subject = cliSubject(manifest);
   if (!subject) return [];
+  if (subject.role === 'clean-init-help')
+    return [subject, { role: 'clean-init-no-mode', source: subject.source, exit_code: 1 }];
   if (subject.workItem) return workItemSubjects;
   if (subject.source === installerContour.source) return installerSubjects;
   if (subject.source === 'bin/documentation-clear.ts')
@@ -661,6 +679,11 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
     assert.deepEqual(row.native_options, workItemNativeOptions(String(row.cwd)));
     assertWorkItemInputs(row.work_item_inputs, subject.workItem);
   } else assert.equal(row.work_item_inputs, undefined);
+  if (subject.source === 'bin/clean-init.ts')
+    assert.ok(
+      isDeepStrictEqual(row.native_options, { encoding: 'utf8', windowsHide: true, timeout: 4000 }),
+      'Clean-init CLI native options differ.',
+    );
   if (subject.source === 'bin/documentation-clear.ts')
     assert.ok(
       isDeepStrictEqual(row.native_options, { cwd: context.root, encoding: 'utf8', timeout: 30_000 }),
@@ -1780,6 +1803,16 @@ export function cliCoverageChildMaps(
       assert.equal(help.command, 'run');
       assert.equal(help.syntax, cliCommandContracts.run.syntax);
       assert.deepEqual(help.options, runOptionDetails());
+    } else if (subject.role === 'clean-init-help') {
+      assert.equal(stderr.length, 0);
+      assert.deepEqual(JSON.parse(stdout.toString('utf8')), cliMetadataResult(['clean-init', '--help'], {}));
+    } else if (subject.role === 'clean-init-no-mode') {
+      assert.equal(stdout.length, 0);
+      assert.deepEqual(JSON.parse(stderr.toString('utf8')), {
+        schema: 'VidaAgentCommandResult/v1',
+        status: 'blocked',
+        message: 'Invalid clean-init mode',
+      });
     } else if (subject.role === 'installer-help') {
       assert.equal(stderr.length, 0);
       assert.deepEqual(JSON.parse(stdout.toString('utf8')), cliMetadataResult(['install', '--help'], {}));

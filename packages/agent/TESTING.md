@@ -2991,7 +2991,8 @@ function execution from statement counters or replace them with field closures.
 
 ### Focused controller CLI counter custody
 
-Only five serial v2 focused selections may carry `cli_children`:
+The following serial v2 focused selections may carry `cli_children`; additional
+WorkItem and installer profiles are documented with their own contours:
 
 - `bun-development-controller`, with its one declared Source and test, observes
   one native missing-option `inspect` invocation.
@@ -3008,6 +3009,14 @@ Only five serial v2 focused selections may carry `cli_children`:
   and exactly `Execution budget exhausted before child launch.` plus newline.
   The fresh import computes finite ancestor clock policy before the spent
   budget refuses runtime resolution; it never starts a coverage suite.
+
+- `bun-clean-initialization`, with the exact declared Source and test sets from
+  `mutation-partitions.ts`, observes two additional real read-only invocations:
+  `bin/clean-init.ts --help` and `bin/clean-init.ts` without a mode. Their
+  exact help and blocked JSON results, stdout/stderr and exit codes are bound to
+  the existing child receipt owner. The three existing asynchronous CLI tests
+  retain their own bounded output, timeout and direct-close assertions; these
+  synchronous counter observations do not prove those launches or group custody.
 
 - `bun-doc-clear`, with exactly `src/documentation/clear.ts`,
   `src/documentation/policy.ts`, `src/documentation/clear-checkpoint-validator.ts`,

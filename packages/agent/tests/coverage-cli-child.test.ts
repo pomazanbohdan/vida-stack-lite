@@ -42,6 +42,7 @@ import {
 } from '../tooling/coverage-cli-child.ts';
 import { createPreparedReadCapture } from '../tooling/coverage-cli-prepared-inputs.ts';
 import { createFixtureChildObserver } from '../tooling/fixture-child-observation.ts';
+import { mutationPartitions } from '../tooling/mutation-partitions.ts';
 import { mergeCoverageShardCounters } from '../tooling/coverage-shard-evidence.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
@@ -437,6 +438,119 @@ test('documentation CLEAR CLI custody requires its complete focused selection', 
     { ...manifest, tests: tests.slice(1) },
   ])
     expect(focusedCliCoverage(changed)).toBe(false);
+});
+
+test('clean-init CLI counters require the exact registered focused contour', () => {
+  const base = preparedObserverContext('/tmp');
+  const partition = mutationPartitions().find((entry) => entry.name === 'bun-clean-initialization');
+  assert.ok(partition?.sources && partition.tests);
+  const sources = partition.sources;
+  const tests = partition.tests;
+  const manifest = {
+    ...base.manifest,
+    sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+    tests,
+    test_selection: { mode: 'focused-diagnostic', contour: partition.name, sources, tests },
+  };
+  expect(focusedCliCoverage(manifest)).toBe(true);
+  for (const changed of [
+    { ...manifest, test_selection: { ...manifest.test_selection, contour: 'foreign' } },
+    { ...manifest, test_selection: { ...manifest.test_selection, mode: 'full-current-test-set' } },
+    { ...manifest, test_selection: { ...manifest.test_selection, sources: sources.slice(1) } },
+    { ...manifest, test_selection: { ...manifest.test_selection, tests: tests.slice(1) } },
+    { ...manifest, sources: manifest.sources.slice(1) },
+    { ...manifest, tests: tests.slice(1) },
+  ])
+    expect(focusedCliCoverage(changed)).toBe(false);
+});
+
+test('clean-init CLI collector fences foreign, duplicate and incomplete launches', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'clean-cli-observer-'));
+  let passed = false;
+  try {
+    const base = preparedObserverContext(directory);
+    const partition = mutationPartitions().find((entry) => entry.name === 'bun-clean-initialization');
+    assert.ok(partition?.sources && partition.tests);
+    const sources = partition.sources;
+    const tests = partition.tests;
+    const manifest = {
+      ...base.manifest,
+      sources: sources.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+      tests,
+      test_selection: { mode: 'focused-diagnostic', contour: partition.name, sources, tests },
+    };
+    const context = { ...base, manifest };
+    let launched = 0;
+    let helpLaunch = '';
+    const native = ((...call: unknown[]) => {
+      const settings = call[2] as { env?: NodeJS.ProcessEnv };
+      const launch = settings.env?.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+      if (!launch) throw new Error('ordinary unobserved child');
+      launched++;
+      const role = (JSON.parse(readFileSync(launch, 'utf8')) as { subject_role: string }).subject_role;
+      if (role === 'clean-init-help') helpLaunch = launch;
+      writeFileSync(path.join(path.dirname(launch), 'receipt.json'), '{}');
+      const stdout = Buffer.from('');
+      const stderr = Buffer.from('');
+      return {
+        pid: 42,
+        status: role === 'clean-init-help' ? 0 : 1,
+        signal: null,
+        stdout,
+        stderr,
+        output: [null, stdout, stderr],
+      };
+    }) as typeof spawnSync;
+    const args = [
+      '--no-env-file',
+      '--no-install',
+      '--config=' + path.join(base.root, 'bunfig.toml'),
+      path.join(base.root, 'bin/clean-init.ts'),
+    ];
+    const options = { encoding: 'utf8', windowsHide: true, timeout: 4000 };
+    const observer = createCliCoverageObserver(context, { spawnSync: native });
+    expect(() => observer.spawnSync(process.execPath, [...args, '--unexpected'], options)).toThrow(
+      'ordinary unobserved child',
+    );
+    expect(() => observer.finish()).toThrow('Focused CLI launches were not all observed.');
+    const invalid = createCliCoverageObserver(context, { spawnSync: native });
+    expect(() => invalid.spawnSync(process.execPath, [...args, '--help'], { ...options, env: {} })).toThrow(
+      'CLI observation requires the exact scenario environment.',
+    );
+    expect(launched).toBe(0);
+    observer.spawnSync(process.execPath, [...args, '--help'], options);
+    expect(launched).toBe(1);
+    const original = readFileSync(helpLaunch, 'utf8');
+    const oldEnvironment = process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+    try {
+      process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = helpLaunch;
+      const launch = JSON.parse(original) as Record<string, unknown>;
+      for (const changed of [
+        { ...launch, subject_role: 'foreign' },
+        { ...launch, original_argv: [...args, '--extra'] },
+        { ...launch, entry: { path: 'bin/run.ts', sha256: '0'.repeat(64) } },
+      ]) {
+        writeFileSync(helpLaunch, JSON.stringify(changed));
+        expect(() => readCliCoverageLaunch(context)).toThrow('Foreign focused CLI subject.');
+      }
+      writeFileSync(helpLaunch, JSON.stringify({ ...launch, native_options: { ...options, timeout: 1 } }));
+      expect(() => readCliCoverageLaunch(context)).toThrow('Clean-init CLI native options differ.');
+    } finally {
+      writeFileSync(helpLaunch, original);
+      if (oldEnvironment === undefined) delete process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
+      else process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH = oldEnvironment;
+    }
+    expect(() => observer.spawnSync(process.execPath, [...args, '--help'], options)).toThrow(
+      'Duplicate focused CLI launch.',
+    );
+    expect(() => observer.finish()).toThrow('Focused CLI launches were not all observed.');
+    observer.spawnSync(process.execPath, args, options);
+    expect(observer.finish().map((row) => row.subject_role)).toEqual(['clean-init-help', 'clean-init-no-mode']);
+    passed = true;
+  } finally {
+    if (passed) rmSync(directory, { recursive: true, force: true });
+    else console.error('Retained clean-init CLI observer fixture: ' + directory);
+  }
 });
 
 test('WorkItem CLI custody rejects a partial selection and unexpected operation before launching', () => {
