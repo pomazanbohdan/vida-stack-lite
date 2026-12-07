@@ -461,10 +461,23 @@ test('repeated initialization accepts the complete configured multi-project set'
   let completed = false;
   try {
     await mkdir(path.join(projectRoot, 'nested'));
-    const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, source));
+    const templatePath = path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml');
+    const templateWithArea = originalTemplate.replace(
+      '        areas: {}',
+      [
+        '        areas:',
+        '          runtime:',
+        '            business: docs/internal/business.md',
+        '            system: docs/internal/system.md',
+        '            acceptance: docs/internal/acceptance.md',
+        '            test_cases: docs/internal/test-cases.md',
+      ].join('\n'),
+    );
+    await writeFile(templatePath, templateWithArea);
+    const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, bundle));
     expect(initialized.status).toBe('initialized');
     const configBytes = await readFile(path.join(projectRoot, 'agent-runtime.config.v1.yaml'));
-    const existing = await expectAsyncReturned(() => initializeProjectFromBundle(request, source));
+    const existing = await expectAsyncReturned(() => initializeProjectFromBundle(request, bundle));
     expect(existing).toMatchObject({
       status: 'existing',
       existing: [
@@ -482,6 +495,24 @@ test('repeated initialization accepts the complete configured multi-project set'
       { project_id: 'alpha', project_root: '.' },
       { project_id: 'beta', project_root: 'nested' },
     ]);
+    expect(config.projects.map(({ documents }) => documents.requirements.areas)).toEqual([
+      {
+        runtime: {
+          business: 'docs/internal/business.md',
+          system: 'docs/internal/system.md',
+          acceptance: 'docs/internal/acceptance.md',
+          test_cases: 'docs/internal/test-cases.md',
+        },
+      },
+      {
+        runtime: {
+          business: 'nested/docs/internal/business.md',
+          system: 'nested/docs/internal/system.md',
+          acceptance: 'nested/docs/internal/acceptance.md',
+          test_cases: 'nested/docs/internal/test-cases.md',
+        },
+      },
+    ]);
     const protectedPaths = [
       'AGENT.sidecar.md',
       'agent-runtime.config.v1.yaml',
@@ -490,7 +521,7 @@ test('repeated initialization accepts the complete configured multi-project set'
     ];
     const protectedBytes = await Promise.all(protectedPaths.map((file) => readFile(path.join(projectRoot, file))));
     await rm(path.join(projectRoot, 'AGENTS.md'));
-    const failure = await rejectionReason(initializeProjectFromBundle(request, source));
+    const failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
     if (!(failure instanceof Error)) throw new Error('Partial initialization must return a structured failure.');
     expect(parseJsonRecord(failure.message, 'partial initialization')).toEqual({
       status: 'partial_not_ready',
