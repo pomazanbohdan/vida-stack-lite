@@ -23,4 +23,4 @@ title: Дозвіл на чистий init нашого repository
 
 Пов’язано: [погоджена модель](runtime-project-model.md). Поточний operational work record: `.agent/work/runtime-project-model-implementation-20261102/WORK.md` під repository root; цей evidence store не є обов’язковою частиною кожного Source checkout.
 
-Поточний Source planner ще включає `.agent/work` у capture allowlist. Це implementation gap щодо наведеного preservation contract, а не дозвіл на такий move; effect owner ще не реалізовано. [Поточне дослідження owner](../../research/configuration/clean-initialization.md) визначає межі наступної реалізації.
+Планувальник V2 додає `.agent/work` до захищених шляхів. Застосування та відновлення виконує [власник операції](../../../bin/consumer-clean-initialization-operation.ts). [Дослідження](../../research/configuration/clean-initialization.md) фіксує перехід від початкового планувальника та чинні межі захисту.
