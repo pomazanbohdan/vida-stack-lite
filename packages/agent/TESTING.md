@@ -1214,13 +1214,14 @@ and an affected caller pass do not establish a complete-run timing improvement.
 
 `bun run test` selects four disjoint agent phases: ordinary tests, repair, HostState and run entrypoint. It does not build or install. `verify` is a local subset. It does not install dependencies or a bundle. `ci:pinned` is delivery preparation; run it only through the delivery lane.
 
-`tests/clean-initialization-cli.test.ts` covers only strict plan/inspect argument
-parsing and public command registration under the ordinary5000ms default. It
-does not exercise a clean-init filesystem or Host effect. No C3 coupled case is
-qualified by this test; archive/init/release cases need fresh disposable roots,
-an owned close receipt and separately declared full-clock ceilings before they
-run. Keep the existing four R8 Windows45s/non-Windows5s cases and all numeric
-and product walls unchanged.
+`tests/clean-initialization-cli.test.ts` covers strict argument admission, public
+command registration, and direct CLI help, blocked output and read-only inspect
+under the ordinary5000ms per-case ceiling. The direct children use a4000ms
+deadline and check terminal status and output channels. Inspect verifies absence
+without creating state in a disposable root. Archive/init/release C3 cases
+require their own fresh disposable roots, an owned close receipt and separately
+declared full-clock ceilings. The R8 Windows45s/non-Windows5s cases retain their
+existing ceilings.
 
 Launch `test:mutation:pinned` only with its separate manual authorization. An inventory check does not prove that mutants ran or were killed.
 

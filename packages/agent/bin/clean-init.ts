@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import type { UUID } from 'node:crypto';
 import path from 'node:path';
 import { cleanInitializationModes, cliCommandContracts, cliOptionsForMode } from './cli-command-contracts.ts';
 import { projectMappings as validateProjectMappings } from './project-mapping-contract.ts';
@@ -17,17 +18,23 @@ type Parsed =
       readonly projectRoot: string;
       readonly repository: string;
       readonly projectMappings: string[];
-      readonly operationId: string;
+      readonly operationId: UUID;
       readonly planBinding: string;
       readonly executorModel?: string;
     }
   | {
       readonly mode: 'resume' | 'retire';
       readonly projectRoot: string;
-      readonly operationId: string;
+      readonly operationId: UUID;
       readonly planBinding: string;
       readonly pendingSha256: string;
     };
+
+const sha256Pattern = /^[a-f0-9]{64}$/u;
+
+function isOperationId(value: string | undefined): value is UUID {
+  return value !== undefined && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value);
+}
 
 export function cleanInitializationArguments(args: readonly string[]): Parsed {
   const mode = cleanInitializationModes.find((candidate) => candidate === args[0]);
@@ -61,14 +68,11 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
     const planBinding = scalar.get('--approve-plan');
     const pendingSha256 = scalar.get('--pending-sha256');
     if (
-      mappings.length ||
-      scalar.size !== 4 ||
-      !operationId ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId) ||
+      !isOperationId(operationId) ||
       !planBinding ||
-      !/^[a-f0-9]{64}$/u.test(planBinding) ||
+      !sha256Pattern.test(planBinding) ||
       !pendingSha256 ||
-      !/^[a-f0-9]{64}$/u.test(pendingSha256)
+      !sha256Pattern.test(pendingSha256)
     )
       throw Error(`${mode} requires --operation-id, --approve-plan and exact --pending-sha256`);
     return { mode, projectRoot, operationId, planBinding, pendingSha256 };
@@ -90,13 +94,7 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
     };
   const operationId = scalar.get('--operation-id');
   const planBinding = scalar.get('--approve-plan');
-  if (
-    !operationId ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId) ||
-    !planBinding ||
-    !/^[a-f0-9]{64}$/u.test(planBinding) ||
-    scalar.size !== (executorModel === undefined ? 4 : 5)
-  )
+  if (!isOperationId(operationId) || !planBinding || !sha256Pattern.test(planBinding))
     throw Error('apply requires --operation-id and --approve-plan from the exact reviewed plan');
   return {
     mode,
@@ -134,7 +132,7 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
         projectMappings: parsed.projectMappings,
         ...(parsed.executorModel === undefined ? {} : { executorModel: parsed.executorModel }),
       },
-      parsed.operationId as `${string}-${string}-${string}-${string}-${string}`,
+      parsed.operationId,
     );
     if (plan.operation.binding !== parsed.planBinding) throw Error('Approved plan binding differs from current inputs');
     return applyConsumerCleanInitialization({

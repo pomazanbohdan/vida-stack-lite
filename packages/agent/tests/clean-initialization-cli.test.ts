@@ -1,9 +1,13 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pinnedEnvironment } from '../bin/bun.ts';
 import { cleanInitializationArguments } from '../bin/clean-init.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliCommandEntrypoint, cliMetadataResult } from '../bin/cli-metadata.ts';
-import path from 'node:path';
 import { maintainedSourceInventory, standaloneDiscoveryFiles } from '../tooling/maintained-source-inventory.ts';
+import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 
 const fixtureRoot = path.resolve('clean-init-argument-fixture');
 
@@ -221,4 +225,95 @@ test('clean-init entrypoint is complete in the maintained package inventory', ()
   expect(standaloneDiscoveryFiles).toContain('bin/clean-init.ts');
   expect(inventory.missingPackageSources).toEqual([]);
   expect(inventory.missingBunCoverageSources).toEqual([]);
+});
+
+test('clean-init parser preserves required-input and error-order diagnostics', () => {
+  const plan = ['plan', '--project-root', fixtureRoot];
+  const apply = ['apply', '--project-root', fixtureRoot, '--repository', 'vida', '--project', 'agent=.'];
+  const resume = ['resume', '--project-root', fixtureRoot];
+  const operationId = '00000000-0000-4000-8000-000000000001';
+  const binding = 'a'.repeat(64);
+  const pending = [...resume, '--operation-id', operationId, '--approve-plan', binding];
+  const failures = [
+    [['archive'], 'Invalid clean-init mode'],
+    [[...plan, '--project', 'agent'], 'Invalid --project mapping'],
+    [[...plan, '--repository', 'vida'], 'plan requires --repository and one or more --project'],
+    [[...resume, '--project', 'agent=.'], 'Invalid clean-init option'],
+    [
+      [...pending, '--pending-sha256', 'short'],
+      'resume requires --operation-id, --approve-plan and exact --pending-sha256',
+    ],
+    [pending, 'resume requires --operation-id, --approve-plan and exact --pending-sha256'],
+    [
+      [...apply, '--approve-plan', binding],
+      'apply requires --operation-id and --approve-plan from the exact reviewed plan',
+    ],
+    [
+      [...apply, '--operation-id', 'invalid', '--approve-plan', binding],
+      'apply requires --operation-id and --approve-plan from the exact reviewed plan',
+    ],
+    [[...apply, '--approve-plan', binding, '--approve-plan', binding], 'Invalid or duplicate --approve-plan'],
+  ] as const;
+
+  for (const [args, message] of failures) expect(() => cleanInitializationArguments(args)).toThrow(new Error(message));
+});
+
+async function runCleanInitCli(args: readonly string[], exitCode: number) {
+  const packageRoot = path.resolve(import.meta.dirname, '..');
+  const result = await runBoundedSubprocess(
+    process.execPath,
+    ['--no-env-file', '--no-install', '--config=bunfig.toml', 'bin/clean-init.ts', ...args],
+    {
+      cwd: packageRoot,
+      env: pinnedEnvironment(process.execPath, process.env, packageRoot),
+      timeoutMs: 4000,
+      terminateOnOutputLimit: true,
+    },
+  );
+  expect(result).toMatchObject({
+    closeObserved: true,
+    exitCode,
+    signal: null,
+    childError: null,
+    timedOut: false,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  });
+  return { stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') };
+}
+
+test('public clean-init inspect help emits one success result', async () => {
+  const args = ['--help', 'inspect'];
+  const { stdout, stderr } = await runCleanInitCli(args, 0);
+
+  expect(stdout).toBe(JSON.stringify(cliMetadataResult(['clean-init', ...args], {})) + '\n');
+  expect(stderr).toBe('');
+});
+
+test('public clean-init inspect reports absent without creating state', async () => {
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'vida-clean-init-cli-')));
+  const { stdout, stderr } = await runCleanInitCli(['inspect', '--project-root', root], 0);
+
+  expect(JSON.parse(stdout)).toEqual({
+    status: 'absent',
+    operation: null,
+    plan_binding: null,
+    expectedState: { pending_sha256: null },
+  });
+  expect(stderr).toBe('');
+  expect(readdirSync(root)).toEqual([]);
+  rmdirSync(root);
+});
+
+test('public clean-init emits a blocked result for an unsupported help mode', async () => {
+  const { stdout, stderr } = await runCleanInitCli(['--help', 'archive'], 1);
+
+  expect(stdout).toBe('');
+  expect(stderr).toBe(
+    JSON.stringify({
+      schema: 'VidaAgentCommandResult/v1',
+      status: 'blocked',
+      message: 'unsupported clean-init help mode',
+    }) + '\n',
+  );
 });
