@@ -1531,9 +1531,9 @@ function assertPreparedAdmission(proof: InitConfigAdmissionProof, request: Initi
 }
 
 type CleanInitializationWitness = {
-  readonly bytes: Buffer;
   readonly archivedConfig: AgentRuntimeConfig | null;
   readonly preserved: readonly CleanInitializationPreservedFile[];
+  readonly assertUnchanged: (current: SafeRepositoryObservation) => void;
 };
 
 function assertCleanWitness(
@@ -1543,10 +1543,13 @@ function assertCleanWitness(
   expectedPrepared?: PreparedInitialization,
 ): CleanInitializationWitness {
   if (!/^[a-f0-9]{64}$/u.test(expectedHash)) throw new Error('Invalid clean pending witness');
-  const bytes = access.readBytes(
-    requireRuntimeModule(projectPaths).CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
-    'clean initialization intent',
-  );
+  const pendingPath = requireRuntimeModule(projectPaths).CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH;
+  const readPending = (current: SafeRepositoryObservation) =>
+    current.readBytes(pendingPath, 'clean initialization intent');
+  const bytes = readPending(access);
+  const assertPendingUnchanged = (current: SafeRepositoryObservation) => {
+    if (!readPending(current).equals(bytes)) throw new Error('Clean initialization pending witness differs');
+  };
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (hash(bytes) !== expectedHash || typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Clean initialization pending witness differs');
@@ -1562,7 +1565,7 @@ function assertCleanWitness(
     request.executorModel === undefined &&
     (!expectedPrepared || (expectedPrepared.preserved ?? []).length === 0)
   )
-    return { bytes, archivedConfig: null, preserved: [] };
+    return { archivedConfig: null, preserved: [], assertUnchanged: assertPendingUnchanged };
   const operationRequest = record.request;
   if (
     record.schema === 'ConsumerCleanInitializationOperation/v2' &&
@@ -1583,17 +1586,22 @@ function assertCleanWitness(
     const preserved = record.preserved as readonly CleanInitializationPreservedFile[];
     const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
     const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');
-    let archivedConfig: AgentRuntimeConfig | null = null;
-    if (original !== undefined && move !== undefined && move.state === 'completed') {
-      const archived = access.readBytes(move.target, 'archived initialization configuration witness');
-      if (archived.length !== original.size || hash(archived) !== original.sha256)
+    const readArchive = (current: SafeRepositoryObservation): Buffer | undefined => {
+      if (original === undefined || move === undefined || move.state !== 'completed') return undefined;
+      const bytes = current.readBytes(move.target, 'archived initialization configuration witness');
+      if (bytes.length !== original.size || hash(bytes) !== original.sha256)
         throw new Error('Archived initialization configuration witness changed');
-      archivedConfig = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(
-        new TextDecoder('utf-8', { fatal: true }).decode(archived),
-      );
-    }
+      return bytes;
+    };
+    const archived = readArchive(access);
+    const archivedConfig =
+      archived === undefined
+        ? null
+        : requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(
+            new TextDecoder('utf-8', { fatal: true }).decode(archived),
+          );
     if (request.productModel !== undefined) {
-      if (original === undefined || move === undefined || move.state !== 'completed' || archivedConfig === null)
+      if (archivedConfig === null)
         throw new Error('Product initialization requires the completed original configuration archive');
       const model = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(archivedConfig);
       if (
@@ -1602,13 +1610,21 @@ function assertCleanWitness(
       )
         throw new Error('Product initialization differs from the clean operation configuration');
     }
+    const witness: CleanInitializationWitness = {
+      archivedConfig,
+      preserved,
+      assertUnchanged(current) {
+        assertPendingUnchanged(current);
+        readArchive(current);
+      },
+    };
     if (
       !expectedPrepared &&
       record.phase === 'archive_complete' &&
       record.prepared === null &&
       record.initialization === 'not-started'
     )
-      return { bytes, archivedConfig, preserved };
+      return witness;
     const stored = record.prepared;
     if (
       expectedPrepared &&
@@ -1626,7 +1642,7 @@ function assertCleanWitness(
         JSON.stringify(expectedPrepared.projectIdentities) &&
       JSON.stringify(preserved) === JSON.stringify(expectedPrepared.preserved ?? [])
     )
-      return { bytes, archivedConfig, preserved };
+      return witness;
   }
   throw new Error('Clean initialization pending witness differs');
 }
@@ -1642,7 +1658,7 @@ export function prepareInitializationUnderAdmission(
   const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(
     requireRuntimeModule(repositoryAccess).requireSafeRepositoryAccess(request.projectRoot),
   );
-  const { bytes, archivedConfig, preserved } = assertCleanWitness(access, cleanPendingHash, request);
+  const { archivedConfig, preserved, assertUnchanged } = assertCleanWitness(access, cleanPendingHash, request);
   if (access.fileExists(pendingReceiptPath, 'pending initialization intent'))
     throw new Error('Legacy initialization intent already exists');
   const preservedPaths = new Set(preserved.map((entry) => entry.path));
@@ -1653,10 +1669,8 @@ export function prepareInitializationUnderAdmission(
     throw new Error('Fresh initialization receipt already exists');
   const prepared = preparedInputs(request, new Date().toISOString(), preserved, archivedConfig);
   assertPreparedAdmission(proof, request);
-  if (
-    !assertCleanWitness(access, cleanPendingHash, request).bytes.equals(bytes) ||
-    access.fileExists(pendingReceiptPath, 'pending initialization intent')
-  )
+  assertUnchanged(access);
+  if (access.fileExists(pendingReceiptPath, 'pending initialization intent'))
     throw new Error('Clean initialization pending witness changed');
   return prepared;
 }
@@ -1724,7 +1738,7 @@ export async function finishPreparedInitializationUnderAdmission(
     };
     if (!samePreparedInitialization(current, prepared)) throw new Error('Prepared initialization inputs changed');
     const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(currentContext.access);
-    assertCleanWitness(access, cleanPendingHash, request, prepared);
+    witness.assertUnchanged(access);
     for (const entry of prepared.preserved ?? []) assertPreservedOutput(currentContext.access, entry);
     validateGeneratedReferences(
       { ...access, assertDirectory: currentContext.access.assertDirectory },

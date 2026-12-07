@@ -25,6 +25,7 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import * as repositoryAccess from '../src/config/safe-repository-access.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { parseRuntimeConfigYaml, validateRuntimeConfigRepairTargetBytes } from '../src/config/runtime-config.ts';
+import * as runtimeConfig from '../src/config/runtime-config.ts';
 import {
   withExclusiveInitConfigAdmission,
   type InitConfigAdmissionProof,
@@ -378,6 +379,8 @@ test(
         );
         assertWithinBudget();
         let journalReads = 0;
+        let archiveReads = 0;
+        let archiveParses = 0;
         const attemptedWrites: { target: string; reads: number }[] = [];
         const observe = repositoryAccess.repositoryReadOnlyObservation;
         const observationSpy = spyOn(repositoryAccess, 'repositoryReadOnlyObservation').mockImplementation((owner) => {
@@ -387,9 +390,16 @@ test(
             ...observation,
             readBytes: (target, label) => {
               if (target === CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH) journalReads++;
+              if (target === archiveTarget) archiveReads++;
               return observation.readBytes(target, label);
             },
           };
+        });
+        const parseConfig = runtimeConfig.parseRuntimeConfigYaml;
+        const archiveText = archiveConfig.toString('utf8');
+        const parserSpy = spyOn(runtimeConfig, 'parseRuntimeConfigYaml').mockImplementation((text) => {
+          if (text === archiveText) archiveParses++;
+          return parseConfig(text);
         });
         const realAccess = repositoryAccess.requireSafeRepositoryAccess;
         const writerSpy = spyOn(repositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
@@ -417,6 +427,7 @@ test(
           );
         } finally {
           writerSpy.mockRestore();
+          parserSpy.mockRestore();
           observationSpy.mockRestore();
         }
         const firstOutput = readFileSync(path.join(root, 'AGENTS.md'));
@@ -465,18 +476,60 @@ test(
           completedBytes,
           'publish completed fixture',
         );
-        const retried = await finishPreparedInitializationUnderAdmission(
-          proof,
-          request,
-          prepared,
-          digest(completedBytes),
-        );
+        const completedDigest = digest(completedBytes);
+        const retried = await finishPreparedInitializationUnderAdmission(proof, request, prepared, completedDigest);
         expect(retried).toEqual({ ...result, status: 'already_completed' });
         expect(readFileSync(path.join(root, result.receipt), 'utf8')).toBe(prepared.intent);
         expect(readFileSync(path.join(root, 'AGENT.sidecar.md'))).toEqual(sidecar);
+        for (const drift of [
+          {
+            target: CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
+            original: Buffer.from(completedBytes),
+            changed: Buffer.from(completedBytes + ' '),
+            reason: 'Clean initialization pending witness differs',
+          },
+          {
+            target: archiveTarget,
+            original: archiveConfig,
+            changed: changedArchive,
+            reason: 'Archived initialization configuration witness changed',
+          },
+        ]) {
+          const file = path.join(root, drift.target);
+          let reads = 0;
+          const driftSpy = spyOn(repositoryAccess, 'repositoryReadOnlyObservation').mockImplementation((owner) => {
+            const observation = observe(owner);
+            if (owner.repository_root !== root) return observation;
+            return {
+              ...observation,
+              readBytes: (target, label) => {
+                if (target === drift.target && ++reads === 2) writeFileSync(file, drift.changed);
+                return observation.readBytes(target, label);
+              },
+            };
+          });
+          try {
+            await expectRejection(
+              finishPreparedInitializationUnderAdmission(proof, request, prepared, completedDigest),
+              drift.reason,
+            );
+            expect(reads).toBe(2);
+            expect(readFileSync(file)).toEqual(drift.changed);
+            expect(readFileSync(path.join(root, result.receipt), 'utf8')).toBe(prepared.intent);
+            expect(existsSync(path.join(root, pendingPath))).toBe(false);
+          } finally {
+            driftSpy.mockRestore();
+            writeFileSync(file, drift.original);
+          }
+        }
         expect(attemptedWrites.slice(1).map(({ reads }, index) => reads - attemptedWrites[index]!.reads)).toEqual([
           1, 1,
         ]);
+        expect({ journalReads, archiveReads, archiveParses }).toEqual({
+          journalReads: 8,
+          archiveReads: 8,
+          archiveParses: 1,
+        });
       });
     } catch (error) {
       failed = true;
