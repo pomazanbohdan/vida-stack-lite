@@ -3124,6 +3124,13 @@ Keep aggregate process budgets separate and preserve their cleanup/report
 allowance. The product operation target remains 2 seconds; neither test defaults
 nor exceptions change it. Do not shorten protocol quarantine to fit a test.
 
+The exact case `refuses unavailable or changed native capture observations without effects`
+in `tests/consumer-clean-initialization-capture.test.ts` has a 30,000 ms Windows case
+limit. It exercises verified local file reads and root observations under explicit
+capability and identity refusals. Its Windows execution measured 22,052 ms after
+isolating runtime package attestation from the fault fixture. Other cases and
+non-Windows execution keep the ordinary 5,000 ms default.
+
 The exact case `sealed native pair stage-observe binds the committed Source
 and ignores working-tree WIP` in `tests/release-retarget-state.test.ts` has a
 30,000 ms isolated integration ceiling. It covers a provider-response drift
