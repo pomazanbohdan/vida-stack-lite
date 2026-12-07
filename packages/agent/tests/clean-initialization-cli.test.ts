@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pinnedEnvironment } from '../bin/bun.ts';
 import { cleanInitializationArguments } from '../bin/clean-init.ts';
-import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
+import { cliCommandContracts, cliOptionsForMode } from '../bin/cli-command-contracts.ts';
 import { cliCommandEntrypoint, cliMetadataResult } from '../bin/cli-metadata.ts';
 import { maintainedSourceInventory, standaloneDiscoveryFiles } from '../tooling/maintained-source-inventory.ts';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
@@ -225,6 +225,20 @@ test('clean-init entrypoint is complete in the maintained package inventory', ()
   expect(standaloneDiscoveryFiles).toContain('bin/clean-init.ts');
   expect(inventory.missingPackageSources).toEqual([]);
   expect(inventory.missingBunCoverageSources).toEqual([]);
+});
+
+test('clean-init mutation modes allow exactly the options their parsers consume', () => {
+  const recoveryOptions = ['--project-root', '--operation-id', '--approve-plan', '--pending-sha256'];
+  const expectedOptions = {
+    apply: ['--project-root', '--repository', '--project', '--operation-id', '--approve-plan', '--executor-model'],
+    resume: recoveryOptions,
+    retire: recoveryOptions,
+  };
+
+  for (const [mode, names] of Object.entries(expectedOptions)) {
+    const options = cliOptionsForMode(cliCommandContracts['clean-init'].options, mode);
+    expect(options.map(({ name }) => name).sort()).toEqual([...names].sort());
+  }
 });
 
 test('clean-init parser preserves required-input and error-order diagnostics', () => {
