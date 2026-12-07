@@ -13,21 +13,13 @@ import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-ide
 import { captureInitializationRuntimeBinding } from './init-core.ts';
 import { projectMappings } from './project-mapping-contract.ts';
 import {
+  CLEAN_INITIALIZATION_ARCHIVE_SOURCES,
+  CLEAN_INITIALIZATION_PRESERVABLE_SOURCES,
+  cleanInitializationArchiveContainerPaths,
   sealCleanInitializationOperationV2,
   type ConsumerCleanInitializationOperationV2,
 } from './consumer-clean-initialization-v2.ts';
 
-const archiveSources = [
-  'AGENTS.md',
-  'agent-runtime.config.v1.yaml',
-  'docs/agent-instructions/documentation-policy.v1.json',
-  '.agent/runtime-initialization.v1.json',
-] as const;
-const preservedSources = [
-  'AGENT.sidecar.md',
-  'AGENTS.md',
-  'docs/agent-instructions/documentation-policy.v1.json',
-] as const;
 const maxFileBytes = 8 * 1024 * 1024;
 
 function fail(message: string): never {
@@ -35,29 +27,29 @@ function fail(message: string): never {
 }
 
 function ordered(values: readonly string[]): string[] {
-  return [...new Set(values)].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return [...new Set(values)].sort();
 }
 
 function exactPathExists(
-  root: string,
   relative: string,
   access: ReturnType<typeof requireSafeRepositoryAccess>,
   view: ReturnType<typeof repositoryReadOnlyObservation>,
 ): boolean {
+  const segments = relative.split('/');
   if (
     !relative ||
     relative.includes('\\') ||
     relative.includes(':') ||
-    relative.split('/').some((part) => !part || part === '.' || part === '..')
+    segments.some((part) => !part || part === '.' || part === '..')
   )
     fail('unsafe relative path');
   let parent = '.';
-  const segments = relative.split('/');
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]!;
+    const foldedSegment = segment.toLowerCase();
     const matches = view
       .listFiles(parent, 'clean initialization path parent')
-      .filter((name) => name.toLowerCase() === segment.toLowerCase());
+      .filter((name) => name.toLowerCase() === foldedSegment);
     if (matches.length > 1 || (matches.length === 1 && matches[0] !== segment)) fail('path case or alias collision');
     if (matches.length === 0) return false;
     parent = parent === '.' ? segment : `${parent}/${segment}`;
@@ -181,20 +173,20 @@ export function captureConsumerCleanInitializationV2(
   const view = repositoryReadOnlyObservation(access);
   const rootIdentity = access.directoryIdentity('.', 'clean initialization root');
   for (const target of [CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH, RUNTIME_INITIALIZATION_PENDING_PATH])
-    if (exactPathExists(root, target, access, view)) fail('an initialization operation is already pending');
+    if (exactPathExists(target, access, view)) fail('an initialization operation is already pending');
 
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId))
     fail('operation identity is invalid');
   const history = `.agent/clean-initialization-history/${operationId}`;
-  if (exactPathExists(root, history, access, view)) fail('operation history path is occupied');
+  if (exactPathExists(history, access, view)) fail('operation history path is occupied');
   const archiveRoot = `${history}/payload`;
-  const preserved = ordered(preservedSources.filter((source) => exactPathExists(root, source, access, view))).map(
-    (source) => fileObservation(root, source, access),
-  );
+  const preserved = ordered(
+    CLEAN_INITIALIZATION_PRESERVABLE_SOURCES.filter((source) => exactPathExists(source, access, view)),
+  ).map((source) => fileObservation(root, source, access));
   const inventory = ordered(
-    archiveSources
-      .filter((source) => !preserved.some((entry) => entry.path === source))
-      .filter((source) => exactPathExists(root, source, access, view)),
+    CLEAN_INITIALIZATION_ARCHIVE_SOURCES.filter((source) => !preserved.some((entry) => entry.path === source)).filter(
+      (source) => exactPathExists(source, access, view),
+    ),
   ).map((source) => fileObservation(root, source, access));
   const protected_paths = protectedPaths(
     config,
@@ -210,15 +202,9 @@ export function captureConsumerCleanInitializationV2(
     type: 'file' as const,
     state: 'not-started' as const,
   }));
-  const containers = ordered(
-    moves.flatMap((move) => {
-      const parts = move.target.split('/');
-      return parts.slice(1, -1).flatMap((_part, index) => {
-        const value = parts.slice(0, index + 2).join('/');
-        return value === '.agent' ? [] : [value];
-      });
-    }),
-  ).map((containerPath) => ({ path: containerPath, state: 'not-started' as const, identity: null }));
+  const containers = [...cleanInitializationArchiveContainerPaths(moves.map((move) => move.target))]
+    .sort()
+    .map((containerPath) => ({ path: containerPath, state: 'not-started' as const, identity: null }));
   const runtime = captureInitializationRuntimeBinding();
   if (access.directoryIdentity('.', 'clean initialization root') !== rootIdentity)
     fail('project root changed during capture');

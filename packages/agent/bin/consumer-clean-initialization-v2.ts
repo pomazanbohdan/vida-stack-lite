@@ -72,17 +72,17 @@ const validateShape = new Constructor({
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_NODES = 32 * 10000 + 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const ARCHIVE_SOURCES = [
+export const CLEAN_INITIALIZATION_ARCHIVE_SOURCES = Object.freeze([
   'AGENTS.md',
   'agent-runtime.config.v1.yaml',
   'docs/agent-instructions/documentation-policy.v1.json',
   '.agent/runtime-initialization.v1.json',
-] as const;
-const PRESERVABLE_SOURCES = [
+] as const);
+export const CLEAN_INITIALIZATION_PRESERVABLE_SOURCES = Object.freeze([
   'AGENT.sidecar.md',
   'AGENTS.md',
   'docs/agent-instructions/documentation-policy.v1.json',
-] as const;
+] as const);
 const REQUIRED_PROTECTED_PATHS = ['.agent/coordination', '.agent/work'] as const;
 
 function fail(message: string): never {
@@ -156,12 +156,22 @@ function ordered(paths: readonly string[]): void {
   if (paths.some((entry, index) => index > 0 && paths[index - 1]! >= entry)) fail('path order');
 }
 
-function isArchiveSource(value: string): value is (typeof ARCHIVE_SOURCES)[number] {
-  return ARCHIVE_SOURCES.some((source) => source === value);
+function isArchiveSource(value: string): value is (typeof CLEAN_INITIALIZATION_ARCHIVE_SOURCES)[number] {
+  return CLEAN_INITIALIZATION_ARCHIVE_SOURCES.some((source) => source === value);
 }
 
-function isPreservableSource(value: string): value is (typeof PRESERVABLE_SOURCES)[number] {
-  return PRESERVABLE_SOURCES.some((source) => source === value);
+function isPreservableSource(value: string): value is (typeof CLEAN_INITIALIZATION_PRESERVABLE_SOURCES)[number] {
+  return CLEAN_INITIALIZATION_PRESERVABLE_SOURCES.some((source) => source === value);
+}
+
+/** Ancestors below .agent for the owned V2 archive targets. */
+export function cleanInitializationArchiveContainerPaths(targets: readonly string[]): ReadonlySet<string> {
+  const paths = new Set<string>();
+  for (const target of targets) {
+    const parts = target.split('/');
+    for (let count = 2; count < parts.length; count += 1) paths.add(parts.slice(0, count).join('/'));
+  }
+  return paths;
 }
 
 function immutablePlan(record: ConsumerCleanInitializationOperationV2): unknown {
@@ -248,14 +258,7 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     if (!isPreservableSource(entry.path)) fail('preserved source');
   }
 
-  const expectedContainers = new Set<string>();
-  for (const target of targets) {
-    const parts = target.split('/');
-    for (let count = 1; count < parts.length; count += 1) {
-      const parent = parts.slice(0, count).join('/');
-      if (parent !== '.agent') expectedContainers.add(parent);
-    }
-  }
+  const expectedContainers = cleanInitializationArchiveContainerPaths(targets);
   const actualContainers = record.containers.map((entry) => entry.path);
   if (
     actualContainers.length !== expectedContainers.size ||

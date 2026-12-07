@@ -1,5 +1,15 @@
 import { expect, test } from 'bun:test';
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -147,6 +157,61 @@ test('captures approved file observations and protected project paths without ef
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error('Retained failed clean-init capture fixture: ' + root);
+  }
+});
+
+test('refuses mismatched clean-init bindings and occupied history without writing', async () => {
+  const root = await makeFreshRepository('clean-init-capture-binding-');
+  let passed = false;
+  try {
+    const request = { projectRoot: root, repository: 'lifecycle-fixture', projectMappings: ['fixture=.'] };
+    const operationId = '00000000-0000-4000-8000-000000000014';
+    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+    const managed = path.join(root, 'AGENTS.md');
+    const configBefore = readFileSync(configPath);
+    const managedBefore = readFileSync(managed);
+    expect(() =>
+      captureConsumerCleanInitializationV2({ ...request, projectRoot: root + path.sep + '.' }, operationId),
+    ).toThrow('project root must be canonical and physical');
+    expect(() =>
+      captureConsumerCleanInitializationV2({ ...request, repository: 'other-repository' }, operationId),
+    ).toThrow('repository identity differs from validated config');
+    expect(() =>
+      captureConsumerCleanInitializationV2({ ...request, projectMappings: ['fixture=packages/fixture'] }, operationId),
+    ).toThrow('requested project mapping differs from current binding');
+    expect(() => captureConsumerCleanInitializationV2(request, 'xxxxxxxx-0000-4000-8000-000000000014')).toThrow(
+      'operation identity is invalid',
+    );
+
+    const temporary = path.join(root, 'agents-fixture-temporary.md');
+    const caseAlias = path.join(root, 'agents.md');
+    renameSync(managed, temporary);
+    renameSync(temporary, caseAlias);
+    try {
+      expect(() => captureConsumerCleanInitializationV2(request, operationId)).toThrow('path case or alias collision');
+      expect(readFileSync(caseAlias)).toEqual(managedBefore);
+    } finally {
+      renameSync(caseAlias, temporary);
+      renameSync(temporary, managed);
+    }
+    expectNoInitializationEffects(root);
+
+    const occupied = path.join(root, '.agent/clean-initialization-history', operationId);
+    mkdirSync(occupied, { recursive: true });
+    const marker = path.join(occupied, 'retained.txt');
+    writeFileSync(marker, 'retained operation');
+    expect(() => captureConsumerCleanInitializationV2(request, operationId)).toThrow(
+      'operation history path is occupied',
+    );
+    expect(readdirSync(occupied)).toEqual(['retained.txt']);
+    expect(readFileSync(marker, 'utf8')).toBe('retained operation');
+    expect(readFileSync(configPath)).toEqual(configBefore);
+    expect(readFileSync(managed)).toEqual(managedBefore);
+    for (const relative of pendingPaths.slice(0, 2)) expect(existsSync(path.join(root, relative))).toBe(false);
+    passed = true;
+  } finally {
+    if (passed) rmSync(root, { recursive: true, force: true });
+    else console.error('Retained failed clean-init binding fixture: ' + root);
   }
 });
 
