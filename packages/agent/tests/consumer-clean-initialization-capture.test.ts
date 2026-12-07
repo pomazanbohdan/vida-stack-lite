@@ -18,6 +18,7 @@ import {
   captureConsumerCleanInitializationV2,
   consumerCleanInitializationProtectedPaths,
 } from '../bin/consumer-clean-initialization-capture.ts';
+import * as initCore from '../bin/init-core.ts';
 import { makeFreshRepository } from './helpers/project-upgrade-fixture.ts';
 
 type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
@@ -236,6 +237,11 @@ test('refuses mismatched clean-init bindings and occupied history without writin
 
 test('refuses unavailable or changed native capture observations without effects', async () => {
   const root = await makeFreshRepository('clean-init-capture-freshness-');
+  const packageBinding = spyOn(initCore, 'captureInitializationRuntimeBinding').mockReturnValue({
+    version: '1.0.0',
+    bundle_identity: 'fixture-runtime-package',
+    resource_digest: 'a'.repeat(64),
+  });
   let passed = false;
   try {
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
@@ -320,6 +326,7 @@ test('refuses unavailable or changed native capture observations without effects
     expectNoInitializationEffects(root);
     passed = true;
   } finally {
+    packageBinding.mockRestore();
     if (passed) rmSync(root, { recursive: true, force: true });
     else console.error('Retained failed clean-init freshness fixture: ' + root);
   }
