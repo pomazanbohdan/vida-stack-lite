@@ -1876,7 +1876,9 @@ and static complexity for budget planning. Its `MaintainedFunctionInventory/v1`
 output declares `mode: static-inventory-only` and
 `qualification: not-performed`. Its additive `files` entries bind each selected
 path to its byte length and SHA-256 from the same buffer decoded for the existing
-function inventory; no second Source read or AST pass is needed. These bindings
+function inventory; no second Source read or AST pass is needed. Successful
+inventory output is fully written before exit, including through a slow pipe;
+a failed stdout write does not report success. These bindings
 do not establish exhaustive baseline/current correspondence or freshness after
 capture. It does not measure coverage, check a frozen
 CRAP plan, or establish a numeric quality PASS. The coverage and CRAP gates run

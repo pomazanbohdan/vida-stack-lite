@@ -845,7 +845,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         };
       }),
     );
-    process.stdout.write(
+    const output =
       JSON.stringify({
         schema: 'MaintainedFunctionInventory/v1',
         mode: 'static-inventory-only',
@@ -853,8 +853,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         sources: selected,
         files: captured.map(({ binding }) => binding),
         functions: captured.flatMap(({ functions }) => functions),
-      }) + '\n',
-    );
+      }) + '\n';
+    await new Promise<void>((resolve, reject) => {
+      process.stdout.write(output, (error) => (error ? reject(error) : resolve()));
+    });
     process.exit(0);
   }
   const scopedArguments = process.argv.slice(2);

@@ -71,6 +71,68 @@ test('native CRAP inventory binds each selected source to its own bytes and func
     expect(output).toHaveProperty('functions', expect.arrayContaining([expect.objectContaining({ file })]));
 });
 
+test('native CRAP inventory completes a large JSON response under pipe backpressure', () => {
+  const files = [
+    'bin/clean-init.ts',
+    'bin/consumer-clean-initialization-capture.ts',
+    'bin/consumer-clean-initialization-operation.ts',
+    'bin/consumer-clean-initialization-v2.ts',
+    'bin/consumer-clean-initialization.ts',
+    'src/config/clean-initialization-admission.ts',
+    'bin/init-core.ts',
+  ];
+  const command = process.platform === 'win32' ? process.execPath : '/bin/sh';
+  const args =
+    process.platform === 'win32'
+      ? [script, '--inventory', ...files]
+      : [
+          '-c',
+          '("$@"; printf "\\nwriter-status:%s\\n" "$?" >&2) | (sleep 1; cat)',
+          'inventory-reader',
+          process.execPath,
+          script,
+          '--inventory',
+          ...files,
+        ];
+  const result = spawnSync(command, args, {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 4000,
+    maxBuffer: 1024 * 1024,
+    env: { ...process.env, BUN_OPTIONS: '' },
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe(process.platform === 'win32' ? '' : '\nwriter-status:0\n');
+  expect(Buffer.byteLength(result.stdout)).toBeGreaterThan(65_536);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    schema: 'MaintainedFunctionInventory/v1',
+    qualification: 'not-performed',
+    sources: files,
+    files: files.map(expectedSourceBinding),
+  });
+  if (process.platform !== 'win32') {
+    const closed = spawnSync(
+      '/bin/sh',
+      [
+        '-c',
+        '("$@"; printf "\\nwriter-status:%s\\n" "$?" >&2) | head -c 1',
+        'inventory-reader',
+        process.execPath,
+        script,
+        '--inventory',
+        ...files,
+      ],
+      { cwd: root, encoding: 'utf8', timeout: 4000, maxBuffer: 1024 * 1024, env: { ...process.env, BUN_OPTIONS: '' } },
+    );
+    expect(closed.error).toBeUndefined();
+    expect(closed.signal).toBeNull();
+    expect(closed.stdout).toBe('{');
+    expect(closed.stderr).toMatch(/writer-status:[1-9][0-9]*\n$/u);
+  }
+});
+
 test('native CRAP inventory denies duplicate or foreign sources and unsupported options', () => {
   for (const args of [
     ['--inventory', 'src/contracts/canonical-json-core.ts', 'src/contracts/canonical-json-core.ts'],
