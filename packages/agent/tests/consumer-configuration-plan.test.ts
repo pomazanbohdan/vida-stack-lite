@@ -10,6 +10,7 @@ import {
   derivePendingConfigurationReceipt,
   initializationObservationContext,
 } from '../bin/init-core.ts';
+import * as initCore from '../bin/init-core.ts';
 import { captureConsumerConfiguration, planConsumerConfiguration } from '../bin/init-configuration.ts';
 import { configure } from '../bin/configure.ts';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
@@ -146,6 +147,98 @@ test('plans two to three projects without writing and preserves unrelated YAML',
   } finally {
     console.info('Retained consumer fixture: ' + root);
     if (completed) expect(performance.now() - started).toBeLessThanOrEqual(30000);
+  }
+}, 30000);
+
+test('relocation planning reads one projected file inventory and validates target references', async () => {
+  const { root, request } = await fixture();
+  try {
+    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+    const document = parseDocument(await readFile(configPath, 'utf8'));
+    const projectedMarker = 'three/nested/marker.md';
+    const projectedSource = {
+      id: 'project-note',
+      kind: 'local' as const,
+      title: 'Project note',
+      location: 'three/nested/note.md',
+    };
+    const retainedSource = {
+      id: 'retained-note',
+      kind: 'local' as const,
+      title: 'Retained note',
+      location: 'one-neighbor.md',
+    };
+    await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
+    await mkdir(path.join(root, 'one/nested'));
+    await writeFile(path.join(root, 'one/nested/marker.md'), 'marker');
+    await writeFile(path.join(root, 'one/nested/note.md'), 'private projected bytes');
+    await writeFile(path.join(root, retainedSource.location), 'retained bytes');
+    document.addIn(['repository', 'root_markers'], projectedMarker);
+    document.addIn(['knowledge', 'sources'], document.createNode(projectedSource));
+    document.addIn(['knowledge', 'sources'], document.createNode(retainedSource));
+    await writeFile(configPath, String(document));
+    const desired = { ...request, projectMappings: ['one=three', 'two=two'], projectMoves: ['one=one:three'] };
+    const before = await inventory(root);
+    const observeContext = initCore.initializationObservationContext;
+    let inventoryReads = 0;
+    const spy = spyOn(initCore, 'initializationObservationContext').mockImplementation((input) => {
+      const context = observeContext(input);
+      return {
+        ...context,
+        validateReferences: (config, projection) =>
+          context.validateReferences(
+            config,
+            projection?.map((move) => ({
+              ...move,
+              get files() {
+                inventoryReads++;
+                return move.files;
+              },
+            })),
+          ),
+      };
+    });
+    try {
+      const capture = captureConsumerConfiguration(desired);
+      const target = parseRuntimeConfigYaml(capture.targetConfig);
+      expect(target.projects.map((project) => [project.project_id, project.project_root])).toEqual([
+        ['one', 'three'],
+        ['two', 'two'],
+      ]);
+      expect(target.repository.root_markers).toContain(projectedMarker);
+      expect(target.knowledge.sources).toContainEqual(projectedSource);
+      expect(target.knowledge.sources).toContainEqual(retainedSource);
+      expect(capture.plan.changes.relocation).toMatchObject({ files: 2, projection: 'plan_only' });
+      expect(JSON.stringify(capture.plan)).not.toContain('private projected bytes');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await inventory(root)).toEqual(before);
+
+    const sourceIndex = parseRuntimeConfigYaml(String(document)).knowledge.sources.findIndex(
+      (source) => source.id === projectedSource.id,
+    );
+    expect(sourceIndex).toBeGreaterThanOrEqual(0);
+    document.setIn(['knowledge', 'sources', sourceIndex, 'location'], 'one/nested/note.md');
+    await writeFile(configPath, String(document));
+    const beforeOldSource = await inventory(root);
+    expect(() => planConsumerConfiguration(desired)).toThrow('Projected source path is unavailable');
+    expect(await inventory(root)).toEqual(beforeOldSource);
+
+    document.setIn(['knowledge', 'sources', sourceIndex, 'location'], projectedSource.location);
+    await writeFile(configPath, String(document));
+    await writeFile(path.join(root, 'one/nested/note.md'), Buffer.from([0xff]));
+    const beforeInvalidEncoding = await inventory(root);
+    expect(() => planConsumerConfiguration(desired)).toThrow(TypeError);
+    expect(await inventory(root)).toEqual(beforeInvalidEncoding);
+
+    await rm(path.join(root, 'one/nested/marker.md'));
+    const beforeMissingMarker = await inventory(root);
+    expect(() => planConsumerConfiguration(desired)).toThrow('Missing configured root marker');
+    expect(await inventory(root)).toEqual(beforeMissingMarker);
+    expect(inventoryReads).toBe(1);
+  } finally {
+    console.info('Retained consumer fixture: ' + root);
   }
 }, 30000);
 

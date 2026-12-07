@@ -384,33 +384,34 @@ export function initializationObservationContext(request: {
     },
     validateReferences: (
       config: AgentRuntimeConfig,
-      projection?: readonly {
+      projection: readonly {
         readonly oldRoot: string;
         readonly newRoot: string;
         readonly directories: readonly { readonly path: string }[];
         readonly files: readonly { readonly destination: string; readonly bytes: Buffer }[];
-      }[],
+      }[] = [],
     ) => {
-      const under = (value: string, root: string) => value === root || value.startsWith(root + '/');
-      const hidden = (value: string) => projection?.some((move) => under(value, move.oldRoot)) ?? false;
-      const file = (value: string) =>
-        projection?.flatMap((move) => move.files).find((entry) => entry.destination === value);
-      const directory = (value: string) =>
-        projection?.some((move) =>
-          move.directories.some((entry) => move.newRoot + entry.path.slice(move.oldRoot.length) === value),
-        ) ?? false;
+      const projectedFiles = new Map<string, Buffer>();
+      const projectedDirectories = new Set<string>();
+      for (const move of projection) {
+        for (const file of move.files) projectedFiles.set(file.destination, file.bytes);
+        for (const directory of move.directories)
+          projectedDirectories.add(move.newRoot + directory.path.slice(move.oldRoot.length));
+      }
+      const hidden = (value: string) =>
+        projection.some(({ oldRoot }) => value === oldRoot || value.startsWith(oldRoot + '/'));
       validateGeneratedReferences(
         {
           fileExists: (target, label) =>
-            file(target) ? true : hidden(target) ? false : observation.fileExists(target, label),
+            projectedFiles.has(target) || (!hidden(target) && observation.fileExists(target, label)),
           readText: (target, label) => {
-            const entry = file(target);
-            if (entry) return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(entry.bytes);
+            const bytes = projectedFiles.get(target);
+            if (bytes !== undefined) return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
             if (hidden(target)) throw new Error('Projected source path is unavailable');
             return observation.readText(target, label);
           },
           assertDirectory: (target, label) => {
-            if (directory(target)) return;
+            if (projectedDirectories.has(target)) return;
             if (hidden(target)) throw new Error('Projected source directory is unavailable');
             context.access.assertDirectory(target, label);
           },
