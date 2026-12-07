@@ -71,6 +71,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 У clean-init на 25c4f3c4 прибрано повторні перевірки фази й форми запису після перевірки журналу v2. Складність і діагностичний CRAP assertCleanWitness знизилися з 53 до 47. Пройшли 206/206 тестів bun-cli-init та окремі відмови для неузгодженої фази й підміненого порядку даних. У ширшому прогоні один сценарій Host-reader перевищив ліміт 5 с на базі й кандидатові. [Перевірки свідка clean-init](../../../.agent/work/task6-clean-witness-guards-r200/WORK.md)
 
+У clean-init на `090e30b4` журнал pending після допуску Host читається один раз замість двох. У WSL і Windows пройшли по два цільові тести, зокрема відмова до робочого callback при зміні байтів. Числова кваліфікація `bun-clean-initialization` відкрита. [Перевірки читань clean-init](../../../.agent/work/task6-clean-post-admission-read-r201/WORK.md)
+
 Локальна кваліфікація цієї пари зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у кроці 4. [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
 
 Ізольовані перевірки підтвердили читання історичної квитанції після зміни CAS. Встановлений Runtime окремо відновив історичний пілот після коригувальної валідації. [Перевірки переходу](../tests/delivered-work-continuation.test.ts) · [Перевірки відновлення](../tests/automatic-work-absorption.test.ts)
