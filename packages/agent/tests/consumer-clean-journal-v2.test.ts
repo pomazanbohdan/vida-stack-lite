@@ -281,6 +281,14 @@ describe('clean initialization v2 contract', () => {
     ]) {
       expect(() => validateCleanInitializationOperationV2(changed)).toThrow();
     }
+    const unmatched = draft();
+    unmatched.inventory[0]!.path = 'agent-runtime.config.v1.yaml';
+    expect(() => sealCleanInitializationOperationV2(unmatched)).toThrow('move inventory identity');
+    const changedIdentity = {
+      ...record,
+      inventory: record.inventory.map((entry, index) => (index === 0 ? { ...entry, identity: 'other-id' } : entry)),
+    };
+    expect(() => validateCleanInitializationOperationV2(changedIdentity)).toThrow('move inventory identity');
     const progressed = {
       ...record,
       phase: 'archiving',

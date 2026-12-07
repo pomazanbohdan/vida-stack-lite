@@ -252,10 +252,6 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     )
       fail('protected archive source or target');
   }
-  for (const entry of record.inventory) {
-    if (!record.moves.some((move) => move.source === entry.path && move.source_identity === entry.identity))
-      fail('unmatched inventory entry');
-  }
   for (const entry of record.preserved) {
     if (!isPreservableSource(entry.path)) fail('preserved source');
     if (sources.some((source) => overlap(folded(source), folded(entry.path)))) fail('preserved and moved overlap');
@@ -314,10 +310,15 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     fail('prepared facts differ');
 }
 
-/** Data validity only; does not establish physical identity, authority, or effect completion. */
-export function validateCleanInitializationOperationV2(value: unknown): ConsumerCleanInitializationOperationV2 {
+function captureOperationShape(value: unknown): ConsumerCleanInitializationOperationV2 {
   const { image, json } = capture(value);
   if (Buffer.byteLength(json, 'utf8') > MAX_BYTES || !validateShape(image)) fail('shape or serialized size');
+  return image;
+}
+
+/** Data validity only; does not establish physical identity, authority, or effect completion. */
+export function validateCleanInitializationOperationV2(value: unknown): ConsumerCleanInitializationOperationV2 {
+  const image = captureOperationShape(value);
   checkSemantics(image);
   if (immutableBinding(image) !== image.binding) fail('binding');
   return freezeJsonValue(image);
@@ -331,7 +332,7 @@ export function sealCleanInitializationOperationV2(value: unknown): ConsumerClea
   const candidate = { ...image, binding: '0'.repeat(64) };
   if (!validateShape(candidate)) fail('draft shape');
   checkSemantics(candidate);
-  return validateCleanInitializationOperationV2({ ...candidate, binding: immutableBinding(candidate) });
+  return freezeJsonValue(captureOperationShape({ ...candidate, binding: immutableBinding(candidate) }));
 }
 
 /** Pending-byte integrity and authority to act belong to a later operation owner. */
