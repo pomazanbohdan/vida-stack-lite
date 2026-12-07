@@ -41,6 +41,7 @@ import {
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import * as workspaceIdentity from '../src/workspace-identity.ts';
 import { makeFreshRepository } from './helpers/project-upgrade-fixture.ts';
+import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 
 const { assertCleanInitializationHostAdmission } = cleanInitializationAdmission;
 const { deriveWorkspaceId } = workspaceIdentity;
@@ -1168,10 +1169,46 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
     ).toMatchObject({ status: 'held' });
 
-    const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(async () => {
-      injected.add('release');
-      throw new Error('injected failure before native Host fence release');
-    });
+    const nativeRelease = Reflect.get(
+      HostStateStore.prototype,
+      'releaseMaintenanceFence',
+    ) as HostStateStore['releaseMaintenanceFence'];
+    const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(
+      async function (this: HostStateStore, receipt) {
+        const file = path.join(fixture.root, pendingPath);
+        const before = readFileSync(file);
+        const completed = JSON.parse(before.toString('utf8')) as ConsumerCleanInitializationOperationV2;
+        expect(completed.phase).toBe('complete');
+        const drift = Buffer.concat([before, Buffer.from('\n')]);
+        expect(JSON.parse(drift.toString('utf8'))).toEqual(JSON.parse(before.toString('utf8')));
+        writeFileSync(file, drift);
+        let primary: { error: unknown } | undefined;
+        try {
+          await Promise.resolve(
+            expect(nativeRelease.call(this, receipt)).rejects.toThrow(
+              'trusted maintenance closure verification failed',
+            ),
+          );
+          injected.add('terminal-drift');
+        } catch (error) {
+          primary = { error };
+          throw error;
+        } finally {
+          completeOwnedCleanup(
+            [
+              () => {
+                if (!readFileSync(file).equals(drift)) throw new Error('Pending drift changed; refusing restoration');
+                writeFileSync(file, before);
+                expect(readFileSync(file).equals(before)).toBe(true);
+              },
+            ],
+            primary,
+          );
+        }
+        injected.add('release');
+        throw new Error('injected failure before native Host fence release');
+      },
+    );
     const restoreAccess = restore;
     restore = () => {
       releaseSpy.mockRestore();
@@ -1192,6 +1229,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       expect(cleanInitializationResult(initializingResume)).rejects.toThrow('release result is not exact'),
     );
     assertBudget('held terminal fence');
+    expect(injected.has('terminal-drift')).toBe(true);
     expect(injected.has('release')).toBe(true);
     const terminalPending = readFileSync(path.join(fixture.root, pendingPath));
     const terminal = JSON.parse(terminalPending.toString('utf8')) as ConsumerCleanInitializationOperationV2;

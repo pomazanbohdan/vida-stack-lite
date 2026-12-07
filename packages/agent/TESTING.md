@@ -3232,8 +3232,9 @@ prove the current source-selection boundary, not empty-inventory success.
 The fourth and final C3 case `clean-init recovers real archive, initializer and
 retirement lost acknowledgements` injects failures after two native archive
 moves, initializer pending-intent write and no-replace metadata retirement. It
-also injects a failure before Host release. It observes the held fence and exact
-pending bytes, rejects stale resume and nonterminal retirement, and verifies a
+also injects a failure before Host release. A real Host release first rejects a
+bytewise journal change; the fixture restores only its exact injected bytes.
+It observes the held fence and exact pending bytes, rejects stale resume and nonterminal retirement, and verifies a
 completed archived file survives the next recovery. It resumes using fresh hashes
 and retries exact retired metadata against the released Host row. One monotonic
 case clock includes fixture allocation/setup, body, owned wrapper restoration,
