@@ -147,6 +147,37 @@ async function withInputFixture(run: (root: string) => Promise<void> | void): Pr
   }
 }
 
+test.each([{ parentExists: false }, { parentExists: true }])(
+  'real init names a missing configured project root %j',
+  async ({ parentExists }) => {
+    await withInputFixture(async (root) => {
+      const projectRoot = path.join(root, 'project');
+      mkdirSync(projectRoot);
+      if (parentExists) mkdirSync(path.join(projectRoot, 'packages'));
+      const sentinel = path.join(projectRoot, 'owned.txt');
+      writeFileSync(sentinel, 'existing bytes');
+      const existing = new Set(readdirSync(projectRoot, { recursive: true, encoding: 'utf8' }));
+      const file = path.join(root, 'setup.json');
+      writeFileSync(file, JSON.stringify({ projectRoot, model: approvedModel(), reconcile: false }));
+      const output: string[] = [],
+        errors: unknown[] = [];
+      const exit: { exitCode: number | undefined } = { exitCode: undefined };
+      await initMain({
+        isMain: true,
+        bunRuntime: true,
+        args: ['--input', file],
+        io: { log: (value) => output.push(value), error: (error) => errors.push(error) },
+        exit,
+      });
+      expect(exit.exitCode).toBe(1);
+      expect(output).toEqual([]);
+      expect(new Set(readdirSync(projectRoot, { recursive: true, encoding: 'utf8' }))).toEqual(existing);
+      expect(readFileSync(sentinel, 'utf8')).toBe('existing bytes');
+      expect(errors).toEqual(['Configured project root "packages/agent" for agent must exist.']);
+    });
+  },
+);
+
 test('real init persists the complete product model and receipt', async () => {
   await withInputFixture(async (root) => {
     const approved = approvedModel();

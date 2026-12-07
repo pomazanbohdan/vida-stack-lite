@@ -1,4 +1,5 @@
 import { projectMappings } from './project-mapping-contract.ts';
+import { readCliErrorProperty } from './cli-error-properties.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -638,8 +639,16 @@ function requireConfiguredDirectories(
   validatedConfig: AgentRuntimeConfig,
   packageAccess: SafeRepositoryAccess,
 ): void {
-  for (const project of validatedConfig.projects)
-    access.assertDirectory(project.project_root, 'configured project root ' + project.project_id);
+  for (const project of validatedConfig.projects) {
+    try {
+      access.assertDirectory(project.project_root, 'configured project root ' + project.project_id);
+    } catch (error: unknown) {
+      if (readCliErrorProperty(error, 'code') !== 'ENOENT') throw error;
+      throw new Error(`Configured project root "${project.project_root}" for ${project.project_id} must exist.`, {
+        cause: error,
+      });
+    }
+  }
   for (const instruction of requiredInstructions)
     packageAccess.readText(`instructions/${instruction}`, 'configured runtime instruction');
 }
