@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { validateDocumentationPolicy } from '../src/documentation/policy.ts';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -50,6 +51,28 @@ test('candidate inventory preserves files and rejects a nonempty destination and
     console.info('Retained consumer fixture: ' + root);
   }
 }, 30000);
+
+test.skipIf(process.platform !== 'win32')(
+  'legacy move remains synchronous, byte retaining and requires an empty destination',
+  () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-move-inventory-')));
+    try {
+      mkdirSync(path.join(root, 'source'));
+      writeFileSync(path.join(root, 'source', 'file'), 'contents');
+      const move = { id: 'test', oldRoot: 'source', newRoot: 'target' };
+      expect(() => captureConsumerProjectMoveInventory(root, move)).toThrow();
+      mkdirSync(path.join(root, 'target'));
+      const result = captureConsumerProjectMoveInventory(root, move);
+      expect(result).not.toBeInstanceOf(Promise);
+      expect(result.files[0]!.bytes.toString()).toBe('contents');
+      expect(result.files[0]!.identity).toBeTruthy();
+      writeFileSync(path.join(root, 'target', 'occupied'), 'x');
+      expect(() => captureConsumerProjectMoveInventory(root, move)).toThrow();
+    } finally {
+      console.info('Retained fixture:', root);
+    }
+  },
+);
 
 test('rejects root, metadata, overlaps and unselected identities', () => {
   for (const newRoot of ['.', '.agent/data', 'old/nested', 'other/nested', '../escape']) {

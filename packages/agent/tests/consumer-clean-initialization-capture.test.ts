@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -95,11 +95,12 @@ test('captures approved file observations and protected project paths without ef
     const before = new Map(
       managed.map((relative) => [relative, readFileSync(path.join(root, ...relative.split('/')))] as const),
     );
-    const plan = captureConsumerCleanInitializationV2({
+    const request = {
       projectRoot: root,
       repository: 'lifecycle-fixture',
       projectMappings: products.map((product) => `${product.id}=${product.root}`),
-    });
+    };
+    const plan = captureConsumerCleanInitializationV2(request);
     expect(plan.schema).toBe('ConsumerCleanInitializationOperation/v2');
     expect(plan.phase).toBe('intent');
     expect(plan.prepared).toBeNull();
@@ -126,6 +127,19 @@ test('captures approved file observations and protected project paths without ef
     expect(plan.protected_paths).toContain('.agent/work');
     expect(plan.protected_paths).toContain('.vida');
     expect(plan.protected_paths).not.toContain('.');
+
+    const protectedFile = path.join(root, 'AGENTS.md');
+    const alias = path.join(root, '.agent/work/linked-agents.md');
+    const protectedBytes = readFileSync(protectedFile);
+    linkSync(protectedFile, alias);
+    try {
+      expect(() => captureConsumerCleanInitializationV2(request)).toThrow();
+      expect(readFileSync(protectedFile)).toEqual(protectedBytes);
+      expect(readFileSync(alias)).toEqual(protectedBytes);
+    } finally {
+      unlinkSync(alias);
+    }
+
     for (const [relative, bytes] of before)
       expect(readFileSync(path.join(root, ...relative.split('/'))).equals(bytes)).toBe(true);
     expectNoInitializationEffects(root);
