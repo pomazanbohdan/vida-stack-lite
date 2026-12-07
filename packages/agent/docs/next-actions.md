@@ -73,6 +73,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 У clean-init на `090e30b4` журнал pending після допуску Host читається один раз замість двох. У WSL і Windows пройшли по два цільові тести, зокрема відмова до робочого callback при зміні байтів. Числова кваліфікація `bun-clean-initialization` відкрита. [Перевірки читань clean-init](../../../.agent/work/task6-clean-post-admission-read-r201/WORK.md)
 
+На приватному Windows-бінарнику з `5f56c476` звірено 16 нативних викликів. Повний і повторний `init`, два сценарії відсутніх каталогів, неповна модель без TTY та `configure plan` дали очікувані результати. Після контрольованого переривання `clean-init` пройшли точний `resume`, повтор і `retire` зі збереженням архіву й історії. Штатна збірка та перевірка артефакту пройшли. [Windows-кандидат і докази](../../../.agent/work/task6-current-native-windows-r202/WORK.md)
+
 Локальна кваліфікація цієї пари зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у кроці 4. [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
 
 Ізольовані перевірки підтвердили читання історичної квитанції після зміни CAS. Встановлений Runtime окремо відновив історичний пілот після коригувальної валідації. [Перевірки переходу](../tests/delivered-work-continuation.test.ts) · [Перевірки відновлення](../tests/automatic-work-absorption.test.ts)
