@@ -1628,28 +1628,18 @@ function assertCleanWitness(
         readArchive(current);
       },
     };
-    if (
-      !expectedPrepared &&
-      record.phase === 'archive_complete' &&
-      record.prepared === null &&
-      record.initialization === 'not-started'
-    )
-      return witness;
-    const stored = record.prepared;
+    if (!expectedPrepared && operation.phase === 'archive_complete') return witness;
+    const stored = operation.prepared;
     if (
       expectedPrepared &&
-      ((record.phase === 'initializing' &&
-        (record.initialization === 'issued' || record.initialization === 'completed')) ||
-        (record.phase === 'complete' && record.initialization === 'completed')) &&
-      typeof stored === 'object' &&
+      (operation.phase === 'complete' ||
+        (operation.phase === 'initializing' && operation.initialization !== 'not-started')) &&
       stored !== null &&
-      !Array.isArray(stored) &&
-      (stored as Record<string, unknown>).intent === expectedPrepared.intent &&
-      (stored as Record<string, unknown>).rootIdentity === expectedPrepared.rootIdentity &&
-      (stored as Record<string, unknown>).bundleIdentity === expectedPrepared.bundleIdentity &&
-      (stored as Record<string, unknown>).resourceDigest === expectedPrepared.resourceDigest &&
-      JSON.stringify((stored as Record<string, unknown>).projectIdentities) ===
-        JSON.stringify(expectedPrepared.projectIdentities) &&
+      stored.intent === expectedPrepared.intent &&
+      stored.rootIdentity === expectedPrepared.rootIdentity &&
+      stored.bundleIdentity === expectedPrepared.bundleIdentity &&
+      stored.resourceDigest === expectedPrepared.resourceDigest &&
+      JSON.stringify(stored.projectIdentities) === JSON.stringify(expectedPrepared.projectIdentities) &&
       JSON.stringify(preserved) === JSON.stringify(expectedPrepared.preserved ?? [])
     )
       return witness;
