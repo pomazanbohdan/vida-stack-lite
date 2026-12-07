@@ -10,7 +10,7 @@ title: Clean initialization — preservation та effect owner
 ## Поточний owner
 
 - [Публічний CLI](../../../bin/clean-init.ts) і [власник ефектів](../../../bin/consumer-clean-initialization-operation.ts) виконують V2 plan, inspect, apply, resume та retire. Операції перевіряють зв'язування з репозиторієм, згоду й точні байти журналу.
-- [Кодек V1](../../../bin/consumer-clean-initialization.ts) обслуговує збережені журнали ініціалізатора. [Спостереження V2](../../../bin/consumer-clean-initialization-capture.ts) захищає `.agent/work` і налаштовані продуктові шляхи. Переміщення проєктів має власний [контур конфігурації](../../../bin/consumer-project-relocation.ts).
+- [Кодек V1](../../../bin/consumer-clean-initialization.ts) валідує історичні записи. Ініціалізатор перевіряє точні байти журналу V1 та його прив’язку до робочої області. [Спостереження V2](../../../bin/consumer-clean-initialization-capture.ts) захищає `.agent/work` і налаштовані продуктові шляхи. Переміщення проєктів має власний [контур конфігурації](../../../bin/consumer-project-relocation.ts).
 - [Ініціалізатор](../../../bin/init-core.ts) готує і завершує конфігурацію під чинним допуском init/config і звіряє точний журнал.
 - Перевірки охоплюють [кодек V1](../../../tests/consumer-clean-journal.test.ts), [спостереження V2](../../../tests/consumer-clean-initialization-capture.test.ts) і [ефекти та відновлення V2](../../../tests/consumer-clean-initialization-apply.test.ts).
 
