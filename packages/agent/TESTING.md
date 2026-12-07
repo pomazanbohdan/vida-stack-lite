@@ -3217,11 +3217,12 @@ valid activated project fixture. A supported legacy plan captures
 prove the current source-selection boundary, not empty-inventory success.
 
 The fourth and final C3 case `clean-init recovers real archive, initializer and
-retirement lost acknowledgements` injects failures only after the native archive
-move, initializer pending-intent write and no-replace metadata retirement return.
-It observes the exact held fence and pending bytes, rejects stale resume and
-nonterminal retirement without changing them, resumes from freshly observed
-hashes, and retries exact retired metadata against the released Host row. One
+retirement lost acknowledgements` injects failures after two native archive
+moves, initializer pending-intent write and no-replace metadata retirement. It
+also injects a failure before Host release. It observes the held fence and exact
+pending bytes, rejects stale resume and nonterminal retirement, and verifies a
+completed archived file survives the next recovery. It resumes using fresh hashes
+and retries exact retired metadata against the released Host row. One
 monotonic120,000ms case clock includes fixture allocation/setup, body, owned
 wrapper restoration, close and retained-root recording. Use at most four named
 C3 cases, each at most120,000ms, with at most two in a270,000ms parent. The
