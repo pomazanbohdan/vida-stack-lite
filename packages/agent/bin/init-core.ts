@@ -161,21 +161,22 @@ function expandProjectSet(config: AgentRuntimeConfig, mappings: readonly Project
   const integrationTemplate = config.integrations.providers[0];
   if (!projectTemplate || !integrationTemplate) throw new Error('Neutral template must define one project integration');
   const projects = mappings.map(({ id: project, root }) => {
-    const documents = projectTemplate.documents;
+    const defaults = structuredClone(projectTemplate);
+    const { documents, work_items: workItems } = defaults;
     return {
-      ...structuredClone(projectTemplate),
+      ...defaults,
       project_id: project,
       title: project,
       prefix: configPrefix(project),
       delivery_group: project,
       project_root: root,
-      code_selectors: projectTemplate.code_selectors.map((selector) => withinProject(root, selector)),
+      code_selectors: defaults.code_selectors.map((selector) => withinProject(root, selector)),
       documents: {
-        ...structuredClone(documents),
+        ...documents,
         root: withinProject(root, documents.root),
         index: withinProject(root, documents.index),
         requirements: {
-          ...structuredClone(documents.requirements),
+          ...documents.requirements,
           root: withinProject(root, documents.requirements.root),
           areas: Object.fromEntries(
             Object.entries(documents.requirements.areas).map(([area, paths]) => [
@@ -193,8 +194,8 @@ function expandProjectSet(config: AgentRuntimeConfig, mappings: readonly Project
         decisions: withinProject(root, documents.decisions),
       },
       work_items: {
-        ...structuredClone(projectTemplate.work_items),
-        storage_root: withinProject(root, projectTemplate.work_items.storage_root),
+        ...workItems,
+        storage_root: withinProject(root, workItems.storage_root),
       },
     };
   });
