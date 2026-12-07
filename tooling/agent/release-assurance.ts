@@ -836,7 +836,8 @@ export async function qualifyApprovedGitHubPublication(input: {
     input.run_attempt <= 0
   )
     throw Error('Publication qualification selection invalid.');
-  const base = `.agent/work/agent-local-release/${input.operation}/publication-qualification/${input.run_id}-${input.run_attempt}`;
+  const operationPath = `.agent/work/agent-local-release/${input.operation}`;
+  const base = `${operationPath}/publication-qualification/${input.run_id}-${input.run_attempt}`;
   const markerPath = `${base}/qualification.json`;
   if (existsSync(releasePath(root, markerPath, true)))
     return readPublicationQualification(root, input.operation, input.run_id, input.run_attempt);
@@ -854,7 +855,7 @@ export async function qualifyApprovedGitHubPublication(input: {
     linux: { request_id: context.linux.request_id, artifact_id: '', transport_path: '' },
     windows: { request_id: context.windows.request_id, artifact_id: '', transport_path: '' },
   };
-  const journalPath = `.agent/work/agent-local-release/${input.operation}/release.json`;
+  const journalPath = `${operationPath}/release.json`;
   const pendingPath = '.agent/work/agent-local-release/pending.json';
   const formationPath = '.agent/work/agent-local-release/formed.json';
   const initialJournal = readReleaseBytes(root, journalPath);
@@ -879,8 +880,12 @@ export async function qualifyApprovedGitHubPublication(input: {
       sha(intentBefore) !== journalState.install_basis.intent_sha256)
   )
     throw Error('Existing install basis cannot be rebound; preserve UNKNOWN.');
+  const retarget = `${operationPath}/retarget`;
+  const incompleteRetarget = 'Qualification retarget is incomplete; preserve UNKNOWN.';
+  if (existsSync(releasePath(root, retarget, true)) && !existsSync(releasePath(root, retarget + '/plan.json', true)))
+    throw Error(incompleteRetarget);
   const initialFormation = qualificationMaybeBytes(root, formationPath);
-  const selectionBytes = readReleaseBytes(root, `.agent/work/agent-local-release/${input.operation}/native-pair.json`);
+  const selectionBytes = readReleaseBytes(root, `${operationPath}/native-pair.json`);
   const sealed = openNativePairSelection(root, selected);
   if (!sealed) throw Error('Sealed native pair disappeared.');
   return withWorkspaceDatabaseCloseAsync(
@@ -956,17 +961,16 @@ export async function qualifyApprovedGitHubPublication(input: {
       };
       let boundJournal = initialJournal;
       let retargetComplete = false;
-      const retarget = `.agent/work/agent-local-release/${input.operation}/retarget`;
       if (existsSync(releasePath(root, retarget, true))) {
         const completed = await verifyCompletedReleaseRetargetHandoff({
           root,
           operation: input.operation,
           sourceRoot: sealed.sourceRoot,
         });
-        if (!completed) throw Error('Qualification retarget is incomplete; preserve UNKNOWN.');
+        if (!completed) throw Error(incompleteRetarget);
         const original = observed.producers[0];
         const sdk = original?.sdk;
-        const sdkPath = `.agent/work/agent-local-release/${input.operation}/ci-sdk-intake.json`;
+        const sdkPath = `${operationPath}/ci-sdk-intake.json`;
         const sdkValue: unknown = JSON.parse(readReleaseBytes(root, sdkPath).toString('utf8'));
         if (
           !original ||
@@ -1012,9 +1016,7 @@ export async function qualifyApprovedGitHubPublication(input: {
         guard();
         if (
           !readReleaseBytes(root, journalPath).equals(initialJournal) ||
-          !readReleaseBytes(root, `.agent/work/agent-local-release/${input.operation}/native-pair.json`).equals(
-            selectionBytes,
-          ) ||
+          !readReleaseBytes(root, `${operationPath}/native-pair.json`).equals(selectionBytes) ||
           !isDeepStrictEqual(qualificationMaybeBytes(root, formationPath), initialFormation)
         )
           throw Error('Qualification preimage changed during observation; preserve UNKNOWN.');
@@ -1044,7 +1046,7 @@ export async function qualifyApprovedGitHubPublication(input: {
             sha(releaseJSON(unboundJournal)) !== raw.initial_journal_sha256 &&
             !retargetComplete
           ) {
-            const sdkPath = `.agent/work/agent-local-release/${input.operation}/ci-sdk-intake.json`;
+            const sdkPath = `${operationPath}/ci-sdk-intake.json`;
             const sdkValue: unknown = JSON.parse(readReleaseBytes(root, sdkPath).toString('utf8'));
             if (
               !isRecord(sdkValue) ||

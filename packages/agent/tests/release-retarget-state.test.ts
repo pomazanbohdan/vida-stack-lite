@@ -5673,6 +5673,82 @@ test(
   },
   pairedPublicationBudgetMs,
 );
+test('publication qualification refuses an existing archive-only retarget before provider access', async () => {
+  const { root } = await sealedRetargetFixture(true);
+  const stagedArchive = folder + '/retarget/candidate/archive.tgz';
+  write(root, stagedArchive, 'retained partial staging');
+  const protectedPaths = [stagedArchive, pending, folder + '/release.json', folder + '/native-pair.json'];
+  const before = protectedPaths.map((relative) => read(root, relative));
+  const previousFetch = globalThis.fetch;
+  const openSource = spyOn(ciEvidence, 'openNativePairCommittedSource');
+  let fetches = 0;
+  globalThis.fetch = mockedFetch(previousFetch, async () => {
+    fetches++;
+    throw Error('incomplete retarget reached the provider');
+  });
+  try {
+    await assert.rejects(
+      releaseAssurance.qualifyApprovedGitHubPublication({
+        root,
+        operation,
+        run_id: '123',
+        run_attempt: 2,
+        token: 'fixture',
+      }),
+      /Qualification retarget is incomplete; preserve UNKNOWN/,
+    );
+    assert.equal(fetches, 0);
+    assert.equal(openSource.mock.calls.length, 0);
+    assert.deepEqual(
+      protectedPaths.map((relative) => read(root, relative)),
+      before,
+    );
+    assert.deepEqual(readdirSync(path.join(root, folder, 'retarget')), ['candidate']);
+    assert.deepEqual(readdirSync(path.join(root, folder, 'retarget/candidate')), ['archive.tgz']);
+    assert.equal(existsSync(path.join(root, folder, 'publication-qualification')), false);
+  } finally {
+    globalThis.fetch = previousFetch;
+    openSource.mockRestore();
+  }
+});
+
+test(
+  'publication qualification rejects an incomplete retarget that appears during producer observation',
+  async () => {
+    const value = await sealedRetargetFixture(true);
+    const { root } = value;
+    const stagedArchive = folder + '/retarget/candidate/archive.tgz';
+    const protectedPaths = [pending, folder + '/release.json', folder + '/native-pair.json'];
+    const before = protectedPaths.map((relative) => read(root, relative));
+    const readMembers = ciEvidence.readCIProducerFormationMembers;
+    let observed = false;
+    const reader = spyOn(ciEvidence, 'readCIProducerFormationMembers').mockImplementation(async (input) => {
+      const members = await readMembers(input);
+      if (!observed) {
+        write(root, stagedArchive, 'retarget started during producer observation');
+        observed = true;
+      }
+      return members;
+    });
+    try {
+      await assert.rejects(
+        withPairProvider(value, operation, version, folder, pending, async () => {}),
+        /Qualification retarget is incomplete; preserve UNKNOWN/,
+      );
+      assert.equal(observed, true);
+      assert.deepEqual(
+        protectedPaths.map((relative) => read(root, relative)),
+        before,
+      );
+      assert.equal(read(root, stagedArchive).toString('utf8'), 'retarget started during producer observation');
+      assert.equal(existsSync(path.join(root, folder, 'publication-qualification')), false);
+    } finally {
+      reader.mockRestore();
+    }
+  },
+  pairedPublicationBudgetMs,
+);
+
 test('publication observer and qualification use independent single Source scopes', async () => {
   const value = await sealedRetargetFixture(true);
   await withPairProvider(value, operation, version, folder, pending, async () => {}, false, true);
