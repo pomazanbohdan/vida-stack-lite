@@ -1202,9 +1202,9 @@ async function publishInitialization(
   reportCleanInitializationPhase('publish-pending-receipt', startedAt);
   const preservedPaths = new Set(preserved.map((entry) => entry.path));
   for (const entry of rendered) {
-    assertActive();
     if (preservedPaths.has(entry.output)) continue;
     if (entry.output === requireEntry(outputs, 3, 'Documentation policy output')[1]) {
+      assertActive();
       await creator.ensureDirectory('docs', 'documentation directory');
       assertActive();
       await creator.ensureDirectory('docs/agent-instructions', 'documentation policy directory');
@@ -1235,11 +1235,7 @@ async function publishInitialization(
   if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(pendingBytes))
     throw new Error('Pending initialization intent changed before receipt publication');
   assertActive();
-  await creator.writeExclusive(
-    initializationReceiptPath(),
-    JSON.stringify(receipt, null, 2) + '\n',
-    'initialization receipt',
-  );
+  await creator.writeExclusive(initializationReceiptPath(), intent, 'initialization receipt');
   reportCleanInitializationPhase('publish-terminal-receipt', startedAt);
   await archivePendingIntent(access, pendingBytes, receipt, assertActive);
   reportCleanInitializationPhase('publish-archive-pending', startedAt);
