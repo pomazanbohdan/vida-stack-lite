@@ -1206,18 +1206,28 @@ describe('final quality input projections', () => {
     }
   });
 
+  const approvedProductModel = 'docs/decisions/configuration/project-config.proposed.yaml';
+
   test.each([
     ['tests/helpers/init-bundle.ts', ['TESTING.md']],
     ['tests/helpers/runtime-config-rebind-fixture.ts', ['TESTING.md']],
     ['tests/init-entrypoint-v8.test.ts', ['TESTING.md', 'README.md']],
     ['tests/session-handoff.test.ts', ['TESTING.md']],
     ['tests/audit-partial-init.test.ts', ['TESTING.md']],
+    ['tests/init-product-model-cli.test.ts', [approvedProductModel]],
+    ['tests/init-product-model-terminal.test.ts', [approvedProductModel]],
+    ['tests/product-runtime-config.test.ts', [approvedProductModel]],
+    ['tests/work-item-cli.test.ts', [approvedProductModel]],
   ] as const)('captures copied package data for %s without widening unrelated selections', async (reader, files) => {
     const root = fixtureRoot();
     const helper = path.join(root, reader);
     mkdirSync(path.dirname(helper), { recursive: true });
     writeFileSync(helper, 'export const fixture = true;\n');
-    for (const file of files) writeFileSync(path.join(root, file), '# Original fixture data\n');
+    for (const file of files) {
+      const target = path.join(root, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, '# Original fixture data\n');
+    }
     const selection = {
       mode: 'focused-diagnostic' as const,
       contour: 'copied-fixture-data',

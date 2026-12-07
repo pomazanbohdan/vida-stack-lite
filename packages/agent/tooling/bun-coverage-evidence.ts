@@ -1229,6 +1229,15 @@ function captureConfiguredTestContextInputs(
     }
   }
   if (visited.has('tests/init-entrypoint-v8.test.ts')) paths.push('README.md');
+  if (
+    [
+      'tests/init-product-model-cli.test.ts',
+      'tests/init-product-model-terminal.test.ts',
+      'tests/product-runtime-config.test.ts',
+      'tests/work-item-cli.test.ts',
+    ].some((reader) => visited.has(reader))
+  )
+    paths.push('docs/decisions/configuration/project-config.proposed.yaml');
   for (const file of paths) {
     if (inputBytes.has(file)) continue;
     if (inputBytes.size + 1 > maxInputPaths) throw new Error('Coverage input path limit exceeded.');
