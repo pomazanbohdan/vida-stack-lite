@@ -101,6 +101,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 На `acb6c813` кодек журналу clean-init V1 досяг 100% покриття функцій, рядків, операторів і гілок. Тести охоплюють точну межу 8 MiB, канонічний POSIX-корінь і відмови для неузгоджених шляхів, інвентарю та фаз. У WSL пройшли 92/92 `bun-clean-initialization` і 206/206 `bun-cli-init`, у Windows — 25/25 тестів кодеків. Діагностичний CRAP V1 становить не більше 10. Заморожені бюджети та мутаційна кваліфікація контурів залишаються відкритими. [Покриття V1 і квитанції](../../../.agent/work/task6-v1-coverage-r215/WORK.md)
 
+У `853cbbdb` сценарій clean-init перевіряє збій перед звільненням Host fence, стан `complete` із `held`, незмінність журналу та точне відновлення через `resume`. У WSL пройшли 92/92 `bun-clean-initialization` і 206/206 `bun-cli-init`, у Windows — цільовий сценарій за 102,32 с із 120 с. Покриття гілок clean-init становить 748/771. [Відновлення fence](../../../.agent/work/task6-release-fence-r216/WORK.md)
+
 Локальна кваліфікація цієї пари зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у кроці 4. [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
 
 Ізольовані перевірки підтвердили читання історичної квитанції після зміни CAS. Встановлений Runtime окремо відновив історичний пілот після коригувальної валідації. [Перевірки переходу](../tests/delivered-work-continuation.test.ts) · [Перевірки відновлення](../tests/automatic-work-absorption.test.ts)
