@@ -349,7 +349,6 @@ export function initializationObservationContext(request: {
     bundle: context.bundle,
     canonicalRoot: context.canonicalRoot,
     selectedProjects: context.selectedProjects,
-    assertProjectDirectory: (root: string) => context.access.assertDirectory(root, 'configured project root'),
     projectDirectoryIdentity: (root: string) => context.access.directoryIdentity(root, 'configured project root'),
     readPackageBytes: (target: string) => context.packageAccess.readBytes(target, 'executing package resource'),
     readPackageBinding: (paths: readonly string[]): readonly (readonly [string, string])[] => {

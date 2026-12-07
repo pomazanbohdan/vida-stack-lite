@@ -5,6 +5,7 @@ import { WORK_ITEM_TYPES } from '../src/work-items/catalog.ts';
 import type { SetupPromptPort, SetupPromptRequest, SetupPromptResponse } from './init-prompt.ts';
 
 type Question = (label: string) => Promise<string | undefined>;
+type TerminalStreams = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream };
 type Field = readonly [path: string, label: string, json?: boolean];
 class Cancelled extends Error {}
 
@@ -42,19 +43,6 @@ function valueAt(record: Record<string, unknown>, parts: readonly string[]): unk
   return value;
 }
 
-function setValue(record: Record<string, unknown>, parts: readonly string[], value: unknown): void {
-  const last = parts.at(-1);
-  if (last === undefined) throw Error('Missing prompt field');
-  let current = record;
-  for (const part of parts.slice(0, -1)) {
-    const existing = current[part];
-    const child = isPlainRecord(existing) ? existing : {};
-    current[part] = child;
-    current = child;
-  }
-  current[last] = value;
-}
-
 async function answer(question: Question, label: string, json = false): Promise<unknown> {
   const text = await question(`${label}: `);
   if (text === undefined) throw new Cancelled();
@@ -68,8 +56,19 @@ async function fillFields(
 ): Promise<void> {
   for (const [field, label, json] of fields) {
     const parts = field.split('.');
-    if (valueAt(record, parts) !== undefined) continue;
-    setValue(record, parts, await answer(question, label, json));
+    const key = parts.pop()!;
+    let parent = record;
+    for (const part of parts) {
+      const existing = parent[part];
+      if (isPlainRecord(existing)) {
+        parent = existing;
+      } else {
+        const child: Record<string, unknown> = {};
+        parent[part] = child;
+        parent = child;
+      }
+    }
+    if (parent[key] === undefined) parent[key] = await answer(question, label, json);
   }
 }
 
@@ -123,28 +122,23 @@ async function completeRequirementAreas(project: Record<string, unknown>, questi
   }
 }
 
-function terminalQuestion() {
-  let terminal: ReturnType<typeof createInterface> | undefined;
+function terminalQuestion(streams?: TerminalStreams) {
+  let terminal: ReturnType<typeof createInterface> | null | undefined;
   const question: Question = (label) => {
-    terminal ??= createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+    if (terminal === null) return Promise.resolve(undefined);
+    if (terminal === undefined) {
+      terminal = createInterface({ ...(streams ?? { input: process.stdin, output: process.stderr }), terminal: true });
+      terminal.once('close', () => {
+        terminal = null;
+      });
+      terminal.once('SIGINT', terminal.close.bind(terminal));
+    }
     const current = terminal;
     return new Promise((resolve) => {
-      const cleanup = () => {
-        current.removeListener('close', cancel);
-        current.removeListener('SIGINT', interrupt);
-      };
-      const cancel = () => {
-        cleanup();
-        resolve(undefined);
-      };
-      const interrupt = () => {
-        cancel();
-        current.close();
-      };
+      const cancel = () => resolve(undefined);
       current.once('close', cancel);
-      current.once('SIGINT', interrupt);
       current.question(label, (value) => {
-        cleanup();
+        current.removeListener('close', cancel);
         resolve(value);
       });
     });
@@ -152,8 +146,8 @@ function terminalQuestion() {
   return { question, close: () => terminal?.close() };
 }
 
-export function createTerminalSetupPort(question?: Question): SetupPromptPort & { close(): void } {
-  const owned = question ? { question, close: () => {} } : terminalQuestion();
+export function createTerminalSetupPort(source?: Question | TerminalStreams): SetupPromptPort & { close(): void } {
+  const owned = typeof source === 'function' ? { question: source, close: () => {} } : terminalQuestion(source);
   return {
     interactive: true,
     close: owned.close,

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { parse } from 'yaml';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
@@ -109,18 +110,19 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
       return kind === 'invalid JSON' ? '{' : '["NOT_A_TYPE"]';
     });
     try {
-      const draft =
-        kind === 'invalid catalog'
-          ? {
-              ...model(),
-              projects: model().projects.map((p) => ({
-                ...p,
-                work_items: { storage_root: p.work_items.storage_root, hierarchy: p.work_items.hierarchy },
-              })),
-            }
-          : kind === 'invalid JSON'
-            ? { ...model(), projects: [] }
-            : undefined;
+      let draft: unknown;
+      if (kind === 'invalid catalog') {
+        const current = model();
+        draft = {
+          ...current,
+          projects: current.projects.map((p) => ({
+            ...p,
+            work_items: { storage_root: p.work_items.storage_root, hierarchy: p.work_items.hierarchy },
+          })),
+        };
+      } else if (kind === 'invalid JSON') {
+        draft = { ...model(), projects: [] };
+      }
       const result = await resolveCliSetup(
         { ...(draft === undefined ? {} : { model: draft }), projectRoot: path.resolve('.'), reconcile: false },
         port,
@@ -131,6 +133,44 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
     }
   },
 );
+
+test.each([
+  ['EOF while waiting', '\x04'],
+  ['Ctrl+C while waiting', '\x03'],
+  ['EOF after an answer', 'vida-case\r\x04'],
+  ['Ctrl+C after an answer', 'vida-case\r\x03'],
+])('native terminal cancels on %s', async (_action, keys) => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const port = createTerminalSetupPort({ input, output });
+  try {
+    const result = resolveCliSetup({ projectRoot: path.resolve('.'), reconcile: false }, port);
+    input.write(keys);
+    expect(await result).toEqual({ status: 'cancelled' });
+  } finally {
+    port.close();
+    input.destroy();
+    output.destroy();
+  }
+});
+
+test('native terminal completes a valid final answer', async () => {
+  const expected = model();
+  const draft = { ...expected, repository: { repository_id: expected.repository.repository_id } };
+  const projectRoot = path.resolve('.');
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const port = createTerminalSetupPort({ input, output });
+  try {
+    const result = resolveCliSetup({ projectRoot, model: draft, reconcile: false }, port);
+    input.write(expected.repository.prefix + '\r');
+    expect(await result).toEqual({ status: 'ready', input: { projectRoot, model: expected, reconcile: false } });
+  } finally {
+    port.close();
+    input.destroy();
+    output.destroy();
+  }
+});
 
 test('complete model bypasses terminal questions and explicit invalid values refuse first', async () => {
   const current = model();
