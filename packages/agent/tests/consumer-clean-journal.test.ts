@@ -118,6 +118,9 @@ describe('clean initialization journal data', () => {
     const duplicate = workDraft(2);
     duplicate.inventory.push({ ...duplicate.inventory[1]! });
     expect(() => sealCleanInitializationOperation(duplicate)).toThrow();
+    const duplicateChild = workDraft(2);
+    (duplicateChild.inventory[0] as { children: string[] }).children = ['file-00000', 'FILE-00000'];
+    expect(() => sealCleanInitializationOperation(duplicateChild)).toThrow('duplicate paths');
     const collision = workDraft(3);
     collision.inventory[2]!.path = '.agent/work/FILE-00000';
     expect(() => sealCleanInitializationOperation(collision)).toThrow();
@@ -184,8 +187,84 @@ describe('clean initialization journal data', () => {
       'missing prepared initialization',
     );
   });
+
+  test('binds mixed archive and project moves to exact inventory roots and strict target ancestors', () => {
+    const input = draft();
+    const source = 'legacy/agent';
+    const target = 'packages/agent';
+    const projectMove = {
+      kind: 'project',
+      source,
+      target,
+      source_identity: 'legacy-agent',
+      type: 'directory',
+      state: 'not-started',
+    };
+    const value = {
+      ...input,
+      inventory: [...input.inventory, { type: 'directory', path: source, identity: 'legacy-agent', children: [] }],
+      moves: [...input.moves, projectMove],
+      containers: [...input.containers, { path: 'packages', state: 'not-started', identity: null }],
+    };
+
+    const sealed = sealCleanInitializationOperation(value);
+    expect(decodeCleanInitializationOperation(Buffer.from(JSON.stringify(sealed)))).toEqual(sealed);
+    expect(() => sealCleanInitializationOperation({ ...value, inventory: input.inventory })).toThrow(
+      'move inventory root',
+    );
+    expect(() =>
+      sealCleanInitializationOperation({
+        ...value,
+        request: { ...value.request, projectMappings: ['agent=packages/agent', 'powers=packages/agent'] },
+      }),
+    ).toThrow('project move');
+    expect(() =>
+      sealCleanInitializationOperation({
+        ...value,
+        moves: [...input.moves, { ...projectMove, target: '.vida/agent' }],
+      }),
+    ).toThrow('project move');
+    expect(() =>
+      sealCleanInitializationOperation({
+        ...value,
+        moves: [
+          { ...input.moves[0]!, source_identity: 'wrong-identity' },
+          { ...projectMove, target: '.vida/agent' },
+        ],
+      }),
+    ).toThrow('move inventory root');
+    expect(() =>
+      sealCleanInitializationOperation({
+        ...value,
+        containers: [...input.containers, { path: target, state: 'not-started', identity: null }],
+      }),
+    ).toThrow('container is not a target ancestor');
+    expect(() =>
+      sealCleanInitializationOperation({
+        ...value,
+        inventory: [...value.inventory, { ...input.inventory[0]! }],
+        moves: [{ ...input.moves[0]!, target: 'unexpected' }, projectMove],
+      }),
+    ).toThrow('duplicate paths');
+  });
+
+  test('checks missing preparation before the completed phase requirement', () => {
+    const input = draft();
+    const complete = {
+      ...input,
+      phase: 'complete',
+      moves: input.moves.map((move) => ({ ...move, state: 'completed' })),
+      containers: input.containers.map((container) => ({ ...container, state: 'completed', identity: 'container-id' })),
+    };
+    expect(() => sealCleanInitializationOperation({ ...complete, initialization: 'completed' })).toThrow(
+      'missing prepared initialization',
+    );
+    expect(() => sealCleanInitializationOperation(complete)).toThrow('incomplete initialization');
+  });
+
   test('enforces per-file and aggregate byte limits', () => {
     expect(() => sealCleanInitializationOperation(workDraft(2, 64 * 1024 * 1024 + 1))).toThrow();
+    expect(() => sealCleanInitializationOperation(workDraft(2, 0.5))).toThrow('draft shape');
     expect(() => sealCleanInitializationOperation(workDraft(10, 64 * 1024 * 1024))).toThrow();
     expect(sealCleanInitializationOperation(workDraft(9, 64 * 1024 * 1024)).inventory).toHaveLength(9);
   });

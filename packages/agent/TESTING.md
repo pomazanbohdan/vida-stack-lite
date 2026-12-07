@@ -1223,6 +1223,11 @@ require their own fresh disposable roots, an owned close receipt and separately
 declared full-clock ceilings. The R8 Windows45s/non-Windows5s cases retain their
 existing ceilings.
 
+The `bun-clean-initialization` selection includes the retained V1 journal codec
+tests in `tests/consumer-clean-journal.test.ts`. They exercise exact move and
+inventory binding, validation order, archive ancestry, and the 10,000-entry
+bound under the ordinary5000ms ceiling.
+
 Launch `test:mutation:pinned` only with its separate manual authorization. An inventory check does not prove that mutants ran or were killed.
 
 For an explicitly authorized bounded diagnostic, run

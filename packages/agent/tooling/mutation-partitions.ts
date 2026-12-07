@@ -448,6 +448,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/consumer-clean-initialization-apply.test.ts',
         'tests/consumer-clean-initialization-capture.test.ts',
         'tests/consumer-clean-journal-v2.test.ts',
+        'tests/consumer-clean-journal.test.ts',
         'tests/prepared-initialization-admission.test.ts',
       ],
       report: 'mutation-bun-clean-initialization.json',
