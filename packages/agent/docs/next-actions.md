@@ -103,6 +103,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 У `853cbbdb` сценарій clean-init перевіряє збій перед звільненням Host fence, стан `complete` із `held`, незмінність журналу та точне відновлення через `resume`. У WSL пройшли 92/92 `bun-clean-initialization` і 206/206 `bun-cli-init`, у Windows — цільовий сценарій за 102,32 с із 120 с. Покриття гілок clean-init становить 748/771. [Відновлення fence](../../../.agent/work/task6-release-fence-r216/WORK.md)
 
+У `16fdb4e4` тест clean-init перевіряє відновлення після двох послідовних втрачених підтверджень архівних переміщень, включно зі збереженням першого файла та точного Host fence. У WSL пройшли 92/92 clean-init і 206/206 CLI init, у Windows сценарій пройшов за 117,33 с із 120 с. Гілки clean-init — 753/771. Дані старої квитанції у фікстурі синтетичні. [Перевірки архіву](../../../.agent/work/task6-archive-replay-r217/WORK.md)
+
 Локальна кваліфікація цієї пари зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у кроці 4. [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
 
 Ізольовані перевірки підтвердили читання історичної квитанції після зміни CAS. Встановлений Runtime окремо відновив історичний пілот після коригувальної валідації. [Перевірки переходу](../tests/delivered-work-continuation.test.ts) · [Перевірки відновлення](../tests/automatic-work-absorption.test.ts)
