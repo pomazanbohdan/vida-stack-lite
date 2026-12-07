@@ -48,6 +48,7 @@ const pendingPath = '.agent/consumer-clean-initialization.pending.v1.json';
 const HISTORY_ROOT = '.agent/clean-initialization-history';
 const WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS = 45_000;
 const CLEAN_INIT_CASE_TIMEOUT_MS = process.platform === 'win32' ? WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS : 5_000;
+const CLEAN_INIT_FAULT_CASE_TIMEOUT_MS = process.platform === 'win32' ? 150_000 : 120_000;
 
 function assertCleanInitCaseWithinBudget(startedAt: number, label: string): void {
   const elapsedMs = performance.now() - startedAt;
@@ -935,382 +936,386 @@ test('clean-init publication refuses gate-only .vida without a Host database fil
   if (failed) throw failure;
 }, 120_000);
 
-test('clean-init recovers real archive, initializer and retirement lost acknowledgements', async () => {
-  const startedAt = performance.now();
-  const budgetMs = 120_000;
-  const assertBudget = (label: string) => {
-    if (performance.now() - startedAt > budgetMs)
-      throw new Error(`Clean-init injected-fault case exceeded 120000ms during ${label}`);
-  };
-  let fixtureRoot: string | undefined;
-  let failed = false;
-  let failure: unknown;
-  const injected = new Set<string>();
-  let faultStage: 'archive' | 'initializer' | 'retire' | null = null;
-  let restore: (() => void) | undefined;
-  try {
-    const fixture = await makeFixture('clean-init-injected-fault-', (root) => {
-      fixtureRoot = root;
-      retainCleanInitFixture(root);
-      assertBudget('fixture allocation');
-    });
-    assertBudget('fixture setup');
-    const previousReceipt = Buffer.from('retained initialization receipt bytes\n', 'utf8');
-    writeFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'), previousReceipt, { flag: 'wx' });
-    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
-    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
-      const nativeAccess = originalRequire(root);
-      if (path.resolve(root) !== path.resolve(fixture.root)) return nativeAccess;
-      const nativeMove = nativeAccess.moveNoReplaceAsync;
-      const nativePrepare = nativeAccess.prepareExclusiveCreation;
-      return {
-        ...nativeAccess,
-        moveNoReplaceAsync: async (source, target, expectedHash, label) => {
-          const result = await nativeMove.call(nativeAccess, source, target, expectedHash, label);
-          if (
-            (faultStage === 'archive' && label === 'clean initialization file archive') ||
-            (faultStage === 'retire' && label === 'retire completed clean initialization metadata')
-          ) {
-            const stage = faultStage;
-            faultStage = null;
-            injected.add(stage);
-            throw new Error(`injected lost acknowledgement after real ${stage} move`);
-          }
-          return result;
-        },
-        prepareExclusiveCreation: async () => {
-          const creator = await nativePrepare.call(nativeAccess);
-          return {
-            ...creator,
-            writeExclusive: async (target, contents, label) => {
-              await creator.writeExclusive(target, contents, label);
-              if (faultStage === 'initializer' && target === '.agent/runtime-initialization.pending.v1.json') {
-                faultStage = null;
-                injected.add('initializer');
-                throw new Error('injected lost acknowledgement after real initializer pending write');
-              }
-            },
-          };
-        },
+test(
+  'clean-init recovers real archive, initializer and retirement lost acknowledgements',
+  async () => {
+    const startedAt = performance.now();
+    const budgetMs = CLEAN_INIT_FAULT_CASE_TIMEOUT_MS;
+    const assertBudget = (label: string) => {
+      if (performance.now() - startedAt > budgetMs)
+        throw new Error(`Clean-init injected-fault case exceeded ${budgetMs}ms during ${label}`);
+    };
+    let fixtureRoot: string | undefined;
+    let failed = false;
+    let failure: unknown;
+    const injected = new Set<string>();
+    let faultStage: 'archive' | 'initializer' | 'retire' | null = null;
+    let restore: (() => void) | undefined;
+    try {
+      const fixture = await makeFixture('clean-init-injected-fault-', (root) => {
+        fixtureRoot = root;
+        retainCleanInitFixture(root);
+        assertBudget('fixture allocation');
+      });
+      assertBudget('fixture setup');
+      const previousReceipt = Buffer.from('retained initialization receipt bytes\n', 'utf8');
+      writeFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'), previousReceipt, { flag: 'wx' });
+      const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+      const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+        const nativeAccess = originalRequire(root);
+        if (path.resolve(root) !== path.resolve(fixture.root)) return nativeAccess;
+        const nativeMove = nativeAccess.moveNoReplaceAsync;
+        const nativePrepare = nativeAccess.prepareExclusiveCreation;
+        return {
+          ...nativeAccess,
+          moveNoReplaceAsync: async (source, target, expectedHash, label) => {
+            const result = await nativeMove.call(nativeAccess, source, target, expectedHash, label);
+            if (
+              (faultStage === 'archive' && label === 'clean initialization file archive') ||
+              (faultStage === 'retire' && label === 'retire completed clean initialization metadata')
+            ) {
+              const stage = faultStage;
+              faultStage = null;
+              injected.add(stage);
+              throw new Error(`injected lost acknowledgement after real ${stage} move`);
+            }
+            return result;
+          },
+          prepareExclusiveCreation: async () => {
+            const creator = await nativePrepare.call(nativeAccess);
+            return {
+              ...creator,
+              writeExclusive: async (target, contents, label) => {
+                await creator.writeExclusive(target, contents, label);
+                if (faultStage === 'initializer' && target === '.agent/runtime-initialization.pending.v1.json') {
+                  faultStage = null;
+                  injected.add('initializer');
+                  throw new Error('injected lost acknowledgement after real initializer pending write');
+                }
+              },
+            };
+          },
+        };
+      });
+      restore = () => accessSpy.mockRestore();
+
+      const executorModel = 'gpt-6.2-sol';
+      const planOptions = [
+        '--project-root',
+        fixture.root,
+        '--repository',
+        fixture.request.repository,
+        '--project',
+        fixture.request.projectMappings[0]!,
+        '--executor-model',
+        executorModel,
+      ];
+      const plan = (await cleanInitializationResult(['plan', ...planOptions])) as {
+        operation: ConsumerCleanInitializationOperationV2;
       };
-    });
-    restore = () => accessSpy.mockRestore();
+      assertBudget('public plan');
+      expect(plan.operation.moves.map((move) => move.source)).toEqual([
+        '.agent/runtime-initialization.v1.json',
+        'agent-runtime.config.v1.yaml',
+      ]);
+      faultStage = 'archive';
+      const applyArgs = [
+        'apply',
+        ...planOptions,
+        '--operation-id',
+        plan.operation.operation_id,
+        '--approve-plan',
+        plan.operation.binding,
+      ];
+      await Promise.resolve(expect(cleanInitializationResult(applyArgs)).rejects.toThrow('lost acknowledgement'));
+      assertBudget('archive fault');
+      expect(injected.has('archive')).toBe(true);
+      let pending = readFileSync(path.join(fixture.root, pendingPath));
+      let pendingOperation = JSON.parse(pending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
+      expect(pendingOperation.phase).toBe('archiving');
+      const moved = pendingOperation.moves.find((entry) => entry.state === 'issued');
+      expect(moved).toBeDefined();
+      if (!moved) throw new Error('lost archive acknowledgement had no issued move');
+      expect(existsSync(path.join(fixture.root, moved.source))).toBe(false);
+      expect(existsSync(path.join(fixture.root, moved.target))).toBe(true);
+      const exactFence = await readFence(
+        fixture.root,
+        fixture.hostRelative,
+        fixture.workspaceId,
+        plan.operation.operation_id,
+        pending,
+      );
+      expect(exactFence?.status).toBe('held');
+      let hash = createHash('sha256').update(pending).digest('hex');
+      expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
+        status: 'needs_reconciliation',
+        operation: pendingOperation,
+        plan_binding: plan.operation.binding,
+        expectedState: { pending_sha256: hash },
+      });
+      assertBudget('archiving inspection');
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'retire',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            plan.operation.binding,
+            '--pending-sha256',
+            hash,
+          ]),
+        ).rejects.toThrow(),
+      );
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'resume',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            plan.operation.binding,
+            '--pending-sha256',
+            '0'.repeat(64),
+          ]),
+        ).rejects.toThrow(),
+      );
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'resume',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            'f'.repeat(64),
+            '--pending-sha256',
+            hash,
+          ]),
+        ).rejects.toThrow(),
+      );
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pending);
+      expect(
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
+      ).toEqual(exactFence);
+      assertBudget('stale and nonterminal refusals');
 
-    const executorModel = 'gpt-6.2-sol';
-    const planOptions = [
-      '--project-root',
-      fixture.root,
-      '--repository',
-      fixture.request.repository,
-      '--project',
-      fixture.request.projectMappings[0]!,
-      '--executor-model',
-      executorModel,
-    ];
-    const plan = (await cleanInitializationResult(['plan', ...planOptions])) as {
-      operation: ConsumerCleanInitializationOperationV2;
-    };
-    assertBudget('public plan');
-    expect(plan.operation.moves.map((move) => move.source)).toEqual([
-      '.agent/runtime-initialization.v1.json',
-      'agent-runtime.config.v1.yaml',
-    ]);
-    faultStage = 'archive';
-    const applyArgs = [
-      'apply',
-      ...planOptions,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-    ];
-    await Promise.resolve(expect(cleanInitializationResult(applyArgs)).rejects.toThrow('lost acknowledgement'));
-    assertBudget('archive fault');
-    expect(injected.has('archive')).toBe(true);
-    let pending = readFileSync(path.join(fixture.root, pendingPath));
-    let pendingOperation = JSON.parse(pending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
-    expect(pendingOperation.phase).toBe('archiving');
-    const moved = pendingOperation.moves.find((entry) => entry.state === 'issued');
-    expect(moved).toBeDefined();
-    if (!moved) throw new Error('lost archive acknowledgement had no issued move');
-    expect(existsSync(path.join(fixture.root, moved.source))).toBe(false);
-    expect(existsSync(path.join(fixture.root, moved.target))).toBe(true);
-    const exactFence = await readFence(
-      fixture.root,
-      fixture.hostRelative,
-      fixture.workspaceId,
-      plan.operation.operation_id,
-      pending,
-    );
-    expect(exactFence?.status).toBe('held');
-    let hash = createHash('sha256').update(pending).digest('hex');
-    expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
-      status: 'needs_reconciliation',
-      operation: pendingOperation,
-      plan_binding: plan.operation.binding,
-      expectedState: { pending_sha256: hash },
-    });
-    assertBudget('archiving inspection');
-    await Promise.resolve(
+      const firstArchivedBytes = readFileSync(path.join(fixture.root, moved.target));
+      expect(firstArchivedBytes).toEqual(previousReceipt);
+      injected.delete('archive');
+      faultStage = 'archive';
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'resume',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            plan.operation.binding,
+            '--pending-sha256',
+            hash,
+          ]),
+        ).rejects.toThrow('lost acknowledgement'),
+      );
+      assertBudget('second archive fault');
+      expect(injected.has('archive')).toBe(true);
+      pending = readFileSync(path.join(fixture.root, pendingPath));
+      pendingOperation = JSON.parse(pending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
+      expect(pendingOperation.phase).toBe('archiving');
+      expect(pendingOperation.moves.find((entry) => entry.source === moved.source)?.state).toBe('completed');
+      const secondMove = pendingOperation.moves.find((entry) => entry.state === 'issued');
+      expect(secondMove).toBeDefined();
+      if (!secondMove) throw new Error('second lost acknowledgement had no issued move');
+      expect(secondMove.source).not.toBe(moved.source);
+      expect(existsSync(path.join(fixture.root, moved.source))).toBe(false);
+      expect(readFileSync(path.join(fixture.root, moved.target))).toEqual(firstArchivedBytes);
+      expect(existsSync(path.join(fixture.root, secondMove.source))).toBe(false);
+      expect(existsSync(path.join(fixture.root, secondMove.target))).toBe(true);
       expect(
-        cleanInitializationResult([
-          'retire',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow(),
-    );
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          '0'.repeat(64),
-        ]),
-      ).rejects.toThrow(),
-    );
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          'f'.repeat(64),
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow(),
-    );
-    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pending);
-    expect(
-      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
-    ).toEqual(exactFence);
-    assertBudget('stale and nonterminal refusals');
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
+      ).toEqual(exactFence);
+      hash = createHash('sha256').update(pending).digest('hex');
 
-    const firstArchivedBytes = readFileSync(path.join(fixture.root, moved.target));
-    expect(firstArchivedBytes).toEqual(previousReceipt);
-    injected.delete('archive');
-    faultStage = 'archive';
-    await Promise.resolve(
+      faultStage = 'initializer';
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'resume',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            plan.operation.binding,
+            '--pending-sha256',
+            hash,
+          ]),
+        ).rejects.toThrow('lost acknowledgement'),
+      );
+      assertBudget('initializer fault');
+      expect(injected.has('initializer')).toBe(true);
+      expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(true);
+      pending = readFileSync(path.join(fixture.root, pendingPath));
+      pendingOperation = JSON.parse(pending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
+      expect(pendingOperation.phase).toBe('initializing');
+      expect(pendingOperation.prepared).not.toBeNull();
       expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow('lost acknowledgement'),
-    );
-    assertBudget('second archive fault');
-    expect(injected.has('archive')).toBe(true);
-    pending = readFileSync(path.join(fixture.root, pendingPath));
-    pendingOperation = JSON.parse(pending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
-    expect(pendingOperation.phase).toBe('archiving');
-    expect(pendingOperation.moves.find((entry) => entry.source === moved.source)?.state).toBe('completed');
-    const secondMove = pendingOperation.moves.find((entry) => entry.state === 'issued');
-    expect(secondMove).toBeDefined();
-    if (!secondMove) throw new Error('second lost acknowledgement had no issued move');
-    expect(secondMove.source).not.toBe(moved.source);
-    expect(existsSync(path.join(fixture.root, moved.source))).toBe(false);
-    expect(readFileSync(path.join(fixture.root, moved.target))).toEqual(firstArchivedBytes);
-    expect(existsSync(path.join(fixture.root, secondMove.source))).toBe(false);
-    expect(existsSync(path.join(fixture.root, secondMove.target))).toBe(true);
-    expect(
-      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
-    ).toEqual(exactFence);
-    hash = createHash('sha256').update(pending).digest('hex');
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
+      ).toMatchObject({ status: 'held' });
 
-    faultStage = 'initializer';
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow('lost acknowledgement'),
-    );
-    assertBudget('initializer fault');
-    expect(injected.has('initializer')).toBe(true);
-    expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(true);
-    pending = readFileSync(path.join(fixture.root, pendingPath));
-    pendingOperation = JSON.parse(pending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
-    expect(pendingOperation.phase).toBe('initializing');
-    expect(pendingOperation.prepared).not.toBeNull();
-    expect(
-      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
-    ).toMatchObject({ status: 'held' });
-
-    const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(async () => {
-      injected.add('release');
-      throw new Error('injected failure before native Host fence release');
-    });
-    const restoreAccess = restore;
-    restore = () => {
-      releaseSpy.mockRestore();
-      restoreAccess?.();
-    };
-    const initializingResume = [
-      'resume',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      createHash('sha256').update(pending).digest('hex'),
-    ];
-    await Promise.resolve(
-      expect(cleanInitializationResult(initializingResume)).rejects.toThrow('release result is not exact'),
-    );
-    assertBudget('held terminal fence');
-    expect(injected.has('release')).toBe(true);
-    const terminalPending = readFileSync(path.join(fixture.root, pendingPath));
-    const terminal = JSON.parse(terminalPending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
-    expect(terminal.phase).toBe('complete');
-    const heldFence = await readFence(
-      fixture.root,
-      fixture.hostRelative,
-      fixture.workspaceId,
-      plan.operation.operation_id,
-      terminalPending,
-    );
-    expect(heldFence?.status).toBe('held');
-    const terminalHash = createHash('sha256').update(terminalPending).digest('hex');
-    expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
-      status: 'needs_reconciliation',
-      operation: terminal,
-      plan_binding: plan.operation.binding,
-      expectedState: { pending_sha256: terminalHash },
-    });
-    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(terminalPending);
-    expect(
-      await readFence(
+      const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(async () => {
+        injected.add('release');
+        throw new Error('injected failure before native Host fence release');
+      });
+      const restoreAccess = restore;
+      restore = () => {
+        releaseSpy.mockRestore();
+        restoreAccess?.();
+      };
+      const initializingResume = [
+        'resume',
+        '--project-root',
+        fixture.root,
+        '--operation-id',
+        plan.operation.operation_id,
+        '--approve-plan',
+        plan.operation.binding,
+        '--pending-sha256',
+        createHash('sha256').update(pending).digest('hex'),
+      ];
+      await Promise.resolve(
+        expect(cleanInitializationResult(initializingResume)).rejects.toThrow('release result is not exact'),
+      );
+      assertBudget('held terminal fence');
+      expect(injected.has('release')).toBe(true);
+      const terminalPending = readFileSync(path.join(fixture.root, pendingPath));
+      const terminal = JSON.parse(terminalPending.toString('utf8')) as ConsumerCleanInitializationOperationV2;
+      expect(terminal.phase).toBe('complete');
+      const heldFence = await readFence(
         fixture.root,
         fixture.hostRelative,
         fixture.workspaceId,
         plan.operation.operation_id,
         terminalPending,
-      ),
-    ).toEqual(heldFence);
-    const resumed = (await cleanInitializationResult([
-      'resume',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      terminalHash,
-    ])) as {
-      status: string;
-      operation: ConsumerCleanInitializationOperationV2;
-      expectedState: { pending_sha256: string };
-    };
-    assertBudget('witnessed resume and terminal release');
-    expect(resumed.status).toBe('complete');
-    expect(resumed.operation.phase).toBe('complete');
-    expect(
-      await readFence(
-        fixture.root,
-        fixture.hostRelative,
-        fixture.workspaceId,
-        plan.operation.operation_id,
-        readFileSync(path.join(fixture.root, pendingPath)),
-      ),
-    ).toMatchObject({ status: 'released' });
-
-    faultStage = 'retire';
-    await Promise.resolve(
+      );
+      expect(heldFence?.status).toBe('held');
+      const terminalHash = createHash('sha256').update(terminalPending).digest('hex');
+      expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
+        status: 'needs_reconciliation',
+        operation: terminal,
+        plan_binding: plan.operation.binding,
+        expectedState: { pending_sha256: terminalHash },
+      });
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(terminalPending);
       expect(
-        cleanInitializationResult([
-          'retire',
-          '--project-root',
+        await readFence(
           fixture.root,
-          '--operation-id',
+          fixture.hostRelative,
+          fixture.workspaceId,
           plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          resumed.expectedState.pending_sha256,
-        ]),
-      ).rejects.toThrow('lost acknowledgement'),
-    );
-    assertBudget('retirement fault');
-    expect(injected.has('retire')).toBe(true);
-    expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
-    const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
-    expect(existsSync(metadata)).toBe(true);
-    const retired = (await cleanInitializationResult([
-      'retire',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      resumed.expectedState.pending_sha256,
-    ])) as { status: string; operation: ConsumerCleanInitializationOperationV2 };
-    expect(retired.status).toBe('retired');
-    expect(JSON.parse(readFileSync(metadata, 'utf8'))).toEqual(retired.operation);
-    const exactRetry = await cleanInitializationResult([
-      'retire',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      resumed.expectedState.pending_sha256,
-    ]);
-    expect(exactRetry).toEqual(retired);
-    expect(loadRuntimeConfig(fixture.root).agents.profiles.executor?.model).toBe(executorModel);
-    assertBudget('exact retired metadata retry');
-  } catch (error) {
-    failed = true;
-    failure = error;
-  } finally {
-    restore?.();
-    if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
-  }
-  try {
-    assertBudget('owned wrapper restoration and retained-root recording');
-  } catch (budgetError) {
-    if (failed) throw new AggregateError([failure, budgetError], 'C3 fault body and full-case budget failed');
-    throw budgetError;
-  }
-  if (failed) throw failure;
-}, 120_000);
+          terminalPending,
+        ),
+      ).toEqual(heldFence);
+      const resumed = (await cleanInitializationResult([
+        'resume',
+        '--project-root',
+        fixture.root,
+        '--operation-id',
+        plan.operation.operation_id,
+        '--approve-plan',
+        plan.operation.binding,
+        '--pending-sha256',
+        terminalHash,
+      ])) as {
+        status: string;
+        operation: ConsumerCleanInitializationOperationV2;
+        expectedState: { pending_sha256: string };
+      };
+      assertBudget('witnessed resume and terminal release');
+      expect(resumed.status).toBe('complete');
+      expect(resumed.operation.phase).toBe('complete');
+      expect(
+        await readFence(
+          fixture.root,
+          fixture.hostRelative,
+          fixture.workspaceId,
+          plan.operation.operation_id,
+          readFileSync(path.join(fixture.root, pendingPath)),
+        ),
+      ).toMatchObject({ status: 'released' });
+
+      faultStage = 'retire';
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'retire',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            plan.operation.binding,
+            '--pending-sha256',
+            resumed.expectedState.pending_sha256,
+          ]),
+        ).rejects.toThrow('lost acknowledgement'),
+      );
+      assertBudget('retirement fault');
+      expect(injected.has('retire')).toBe(true);
+      expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
+      const metadata = path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id, 'operation.v2.json');
+      expect(existsSync(metadata)).toBe(true);
+      const retired = (await cleanInitializationResult([
+        'retire',
+        '--project-root',
+        fixture.root,
+        '--operation-id',
+        plan.operation.operation_id,
+        '--approve-plan',
+        plan.operation.binding,
+        '--pending-sha256',
+        resumed.expectedState.pending_sha256,
+      ])) as { status: string; operation: ConsumerCleanInitializationOperationV2 };
+      expect(retired.status).toBe('retired');
+      expect(JSON.parse(readFileSync(metadata, 'utf8'))).toEqual(retired.operation);
+      const exactRetry = await cleanInitializationResult([
+        'retire',
+        '--project-root',
+        fixture.root,
+        '--operation-id',
+        plan.operation.operation_id,
+        '--approve-plan',
+        plan.operation.binding,
+        '--pending-sha256',
+        resumed.expectedState.pending_sha256,
+      ]);
+      expect(exactRetry).toEqual(retired);
+      expect(loadRuntimeConfig(fixture.root).agents.profiles.executor?.model).toBe(executorModel);
+      assertBudget('exact retired metadata retry');
+    } catch (error) {
+      failed = true;
+      failure = error;
+    } finally {
+      restore?.();
+      if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
+    }
+    try {
+      assertBudget('owned wrapper restoration and retained-root recording');
+    } catch (budgetError) {
+      if (failed) throw new AggregateError([failure, budgetError], 'C3 fault body and full-case budget failed');
+      throw budgetError;
+    }
+    if (failed) throw failure;
+  },
+  CLEAN_INIT_FAULT_CASE_TIMEOUT_MS,
+);
 
 test(
   'initial intent refuses captured inventory byte drift before callback or fence creation',

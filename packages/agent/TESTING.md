@@ -3197,7 +3197,8 @@ inventory validation and checks that the rejected resume leaves the Host fence
 absent. It occupies one of the four C3 coupled cases and
 uses the existing120s complete-configuration precedent below; it does not qualify
 product latency. A single-case parent has150000ms including close/report reserve;
-at most two C3 coupled cases use270000ms. Other defaults, the four existing R8
+at most two C3 coupled cases use270000ms, or300000ms when paired with the
+Windows injected-fault case below. Other defaults, the four existing R8
 exceptions, product2s target and numeric/global walls remain unchanged.
 
 The named C3 case `clean-init applies and retires only verified completed state
@@ -3206,7 +3207,8 @@ fresh fixture drives the public apply and retire routes through real file-only
 archive moves, prepared initializer completion, exact released Host-fence proof,
 and metadata-only history retirement. The clock covers setup, effects, assertions,
 and retained-root reporting. This is the second of at most four coupled C3 cases;
-the serialized parent remains270000ms for at most two such cases.
+the serialized parent uses270000ms for at most two such cases, or300000ms
+when paired with the Windows injected-fault case below.
 
 The third C3 case `clean-init publication reuses the gate-only admission refusal
 for constructed .vida data` verifies the existing
@@ -3222,11 +3224,16 @@ moves, initializer pending-intent write and no-replace metadata retirement. It
 also injects a failure before Host release. It observes the held fence and exact
 pending bytes, rejects stale resume and nonterminal retirement, and verifies a
 completed archived file survives the next recovery. It resumes using fresh hashes
-and retries exact retired metadata against the released Host row. One
-monotonic120,000ms case clock includes fixture allocation/setup, body, owned
-wrapper restoration, close and retained-root recording. Use at most four named
-C3 cases, each at most120,000ms, with at most two in a270,000ms parent. The
-constructed `.vida` case is third; this injected-fault case is fourth.
+and retries exact retired metadata against the released Host row. One monotonic
+case clock includes fixture allocation/setup, body, owned wrapper restoration,
+close and retained-root recording. It allows150000ms on Windows and120000ms
+elsewhere. Two Windows runs of the two-fault fixture measured117327ms and
+117616ms within the former120000ms ceiling, leaving under three seconds for host
+variation. The adjustment applies to this case alone and does not establish
+product latency. Use at most four named C3 cases and at most two per parent. A
+parent including this Windows case allows300000ms including close/report
+reserve; other C3 parents retain270000ms. The constructed `.vida` case is third;
+this injected-fault case is fourth.
 
 Current apply-retire diagnostic runs retained their fixture roots and bounded
 phase output. They timed out before JUnit and observed close; do not count them
