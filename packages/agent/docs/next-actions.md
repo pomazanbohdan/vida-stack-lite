@@ -97,6 +97,8 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 У `398573b1` парсер публічного `clean-init` використовує чинні списки опцій і один предикат UUID. Тести звіряють точні списки для `apply`, `resume` і `retire`, help, `blocked` і `inspect` без створення стану. У WSL пройшли 76/76 `bun-clean-initialization` і 206/206 `bun-cli-init`. У Windows пройшли 13/13 фокусованих тестів. Діагностичний CRAP парсера знизився з 39 до 33, `bin/clean-init.ts` має 71/76 гілок. [Перевірки CLI](../../../.agent/work/task6-clean-cli-r213/WORK.md)
 
+У `f1332ead` кодек журналу clean-init V1 використовує індекси інвентарю та цілей проєктів. Найвища цикломатична складність і діагностичний CRAP кодека знизилися з 59 до 10. Зареєстровано 11 тестів V1. У WSL пройшли 87/87 `bun-clean-initialization` і 206/206 `bun-cli-init`, у Windows — 20/20 тестів кодеків. V1 має 44/44 функцій і 136/152 гілок. Обидва контури потребують огляду заморожених бюджетів від `b549951`. [Перевірки V1 і бюджетів](../../../.agent/work/task6-v1-journal-budget-r214/WORK.md)
+
 Локальна кваліфікація цієї пари зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у кроці 4. [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
 
 Ізольовані перевірки підтвердили читання історичної квитанції після зміни CAS. Встановлений Runtime окремо відновив історичний пілот після коригувальної валідації. [Перевірки переходу](../tests/delivered-work-continuation.test.ts) · [Перевірки відновлення](../tests/automatic-work-absorption.test.ts)
