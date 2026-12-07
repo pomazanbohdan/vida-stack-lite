@@ -1380,13 +1380,12 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
   if (input.legacyProjectIdMap !== undefined && model === undefined)
     throw new Error('Legacy project identity mapping requires a complete product model');
   if (model) {
-    const selected = requireRuntimeModule(publicIngress).canonicalJsonDigest(projectMappings(mappings));
-    const expected = requireRuntimeModule(publicIngress).canonicalJsonDigest(
-      model.projects
-        .map((project) => ({ id: project.project_id, root: project.project_root }))
-        .sort((left, right) => left.id.localeCompare(right.id)),
-    );
-    if (model.repository.repository_id !== repository || selected !== expected)
+    const rootsById = new Map(projectMappings(mappings).map(({ id, root }) => [id, root]));
+    if (
+      model.repository.repository_id !== repository ||
+      model.projects.length !== rootsById.size ||
+      model.projects.some((project) => rootsById.get(project.project_id) !== project.project_root)
+    )
       throw new Error('Initialization product model differs from explicit project mappings');
   }
   return Object.freeze({

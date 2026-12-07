@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -14,9 +15,15 @@ import path from 'node:path';
 import { parse as parseYaml, stringify } from 'yaml';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
-import { main as initMain } from '../bin/init.ts';
+import { initializeProject, main as initMain } from '../bin/init.ts';
+import {
+  productModelForRuntimeConfig,
+  readRuntimeConfigurationForObservation,
+  runtimeConfigDigest,
+} from '../src/config/runtime-config.ts';
 import { configure, main as configureMain, requestFromPlan } from '../bin/configure.ts';
 import { readSetupInput } from '../bin/init-cli-input.ts';
+import { expectRejection } from './helpers/expect-rejection.ts';
 
 function approvedModel() {
   const value: unknown = parseYaml(
@@ -139,6 +146,93 @@ async function withInputFixture(run: (root: string) => Promise<void> | void): Pr
     else console.error(`Retained input fixture: ${root}`);
   }
 }
+
+test('real init persists the complete product model and receipt', async () => {
+  await withInputFixture(async (root) => {
+    const approved = approvedModel();
+    const model = productModelSchema.parse({
+      ...approved,
+      repository: { ...approved.repository, prefix: 'MODEL' },
+      projects: [...approved.projects].reverse(),
+    });
+    const projectRoot = path.join(root, 'project');
+    for (const project of model.projects) mkdirSync(path.join(projectRoot, project.project_root), { recursive: true });
+    const file = path.join(root, 'setup.yaml');
+    writeFileSync(file, stringify({ projectRoot, model, reconcile: false }));
+    const output: string[] = [],
+      errors: unknown[] = [];
+    const exit: { exitCode: number | undefined } = { exitCode: undefined };
+    await initMain({
+      isMain: true,
+      args: ['--input', file],
+      io: { log: (value) => output.push(value), error: (error) => errors.push(error) },
+      exit,
+      setupPort: {
+        interactive: true,
+        prompt: () => {
+          throw new Error('Complete setup must not prompt');
+        },
+      },
+    });
+    expect(errors).toEqual([]);
+    expect(exit.exitCode).toBeUndefined();
+    expect(output).toHaveLength(1);
+    const receiptPath = '.agent/runtime-initialization.v1.json';
+    const configurationPath = path.join(projectRoot, 'agent-runtime.config.v1.yaml');
+    const configurationBytes = readFileSync(configurationPath);
+    const receiptFile = path.join(projectRoot, receiptPath);
+    const receiptBytes = readFileSync(receiptFile);
+    const { config } = readRuntimeConfigurationForObservation(projectRoot);
+    const digest = runtimeConfigDigest(config);
+    expect(config.schema).toBe('AgentRuntimeConfig/v1');
+    expect(productModelForRuntimeConfig(config)).toEqual(model);
+    expect(JSON.parse(output[0] ?? 'null')).toEqual({
+      status: 'initialized',
+      receipt: receiptPath,
+      config_digest: digest,
+    });
+    expect(JSON.parse(receiptBytes.toString('utf8'))).toMatchObject({
+      schema: 'RuntimeInitialization/v1',
+      config_digest: digest,
+      project_ids: model.projects.map((project) => project.project_id).sort(),
+      workspace_binding_status: 'pending',
+    });
+
+    const repeated = await initializeProject({
+      projectRoot,
+      repository: model.repository.repository_id,
+      projectMappings: approved.projects.map((project) => project.project_id + '=' + project.project_root + '/'),
+      productModel: model,
+      reconcileExisting: true,
+    });
+    expect(repeated).toEqual({ status: 'existing', receipt: receiptPath, config_digest: digest });
+    expect(readFileSync(configurationPath)).toEqual(configurationBytes);
+    expect(readFileSync(receiptFile)).toEqual(receiptBytes);
+    expect(existsSync(path.join(projectRoot, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
+  });
+}, 30_000);
+
+test('init refuses conflicting explicit model mappings before writing', async () => {
+  await withInputFixture(async (projectRoot) => {
+    const model = approvedModel();
+    for (const project of model.projects) mkdirSync(path.join(projectRoot, project.project_root), { recursive: true });
+    mkdirSync(path.join(projectRoot, 'extra'));
+    const projectMappings = model.projects.map((project) => project.project_id + '=' + project.project_root);
+    const request = { projectRoot, repository: model.repository.repository_id, projectMappings, productModel: model };
+    const before = readdirSync(projectRoot).sort();
+    for (const conflicting of [
+      { ...request, repository: 'different-repository' },
+      { ...request, projectMappings: [...projectMappings, 'extra=extra'] },
+      { ...request, projectMappings: ['agent=extra', ...projectMappings.slice(1)] },
+    ]) {
+      await expectRejection(
+        initializeProject(conflicting),
+        'Initialization product model differs from explicit project mappings',
+      );
+      expect(readdirSync(projectRoot).sort()).toEqual(before);
+    }
+  });
+}, 30_000);
 
 function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMain>[0]>['setupPort']) {
   const out: string[] = [],
