@@ -639,7 +639,9 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     };
     const published = await owner.publishReviewedConsumerCleanInitialization(acceptedInput);
     assertBudget();
-    const pending = readFileSync(path.join(fixture.root, pendingPath));
+    const pendingFile = path.join(fixture.root, pendingPath);
+    const archive = path.join(fixture.root, fresh.operation.archive_root);
+    const pending = readFileSync(pendingFile);
     expect(pending).toEqual(Buffer.from(canonicalJsonImageWithNodeLimit(fresh.operation, 0, MAX_CANONICAL_NODES).json));
     expect(published.operation).toEqual(fresh.operation);
     expect(published.plan_binding).toBe(fresh.operation.binding);
@@ -647,8 +649,8 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     expect(() => owner.planConsumerCleanInitialization(fixture.request)).toThrow();
     await Promise.resolve(expect(owner.publishReviewedConsumerCleanInitialization(acceptedInput)).rejects.toThrow());
     assertBudget();
-    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pending);
-    expect(existsSync(path.join(fixture.root, fresh.operation.archive_root))).toBe(false);
+    expect(readFileSync(pendingFile)).toEqual(pending);
+    expect(existsSync(archive)).toBe(false);
     expect(
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, fresh.operation.operation_id, pending),
     ).toBeNull();
@@ -668,7 +670,7 @@ test('clean-init reviewed publication binds approval and reports pristine intent
         readVerifiedCaptureBytes(target, label, limit) {
           const bytes = capture(target, label, limit);
           if (!pendingChanged && label === 'clean initialization input') {
-            writeFileSync(path.join(fixture.root, pendingPath), changedPending);
+            writeFileSync(pendingFile, changedPending);
             pendingChanged = true;
           }
           return bytes;
@@ -692,8 +694,14 @@ test('clean-init reviewed publication binds approval and reports pristine intent
     }
     assertBudget();
     expect(pendingChanged).toBe(true);
-    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(changedPending);
-    expect(existsSync(path.join(fixture.root, fresh.operation.archive_root))).toBe(false);
+    await Promise.resolve(
+      expect(owner.applyConsumerCleanInitialization(acceptedInput)).rejects.toThrow(
+        'already-published pending operation is not the exact reviewed plan',
+      ),
+    );
+    assertBudget();
+    expect(readFileSync(pendingFile)).toEqual(changedPending);
+    expect(existsSync(archive)).toBe(false);
     expect(
       await readFence(
         fixture.root,
@@ -703,6 +711,17 @@ test('clean-init reviewed publication binds approval and reports pristine intent
         changedPending,
       ),
     ).toBeNull();
+
+    writeFileSync(pendingFile, pending);
+    const applied = await owner.applyConsumerCleanInitialization(acceptedInput);
+    assertBudget();
+    expect(applied).toMatchObject({
+      status: 'complete',
+      plan_binding: fresh.operation.binding,
+      operation: { operation_id: fresh.operation.operation_id, phase: 'complete', initialization: 'completed' },
+      expectedState: { pending_sha256: createHash('sha256').update(readFileSync(pendingFile)).digest('hex') },
+    });
+    expect(readFileSync(path.join(archive, 'agent-runtime.config.v1.yaml'))).toEqual(originalConfig);
   } catch (error) {
     failed = true;
     failure = error;

@@ -1395,10 +1395,7 @@ export async function applyConsumerCleanInitialization(input: {
     inspection = await publishReviewedConsumerCleanInitialization(image);
   } else {
     requireOperation(
-      image.expectedState.pending_sha256 === null &&
-        current.bytes.equals(canonicalBytes(operation)) &&
-        current.operation.operation_id === operation.operation_id &&
-        current.operation.binding === operation.binding,
+      current.bytes.equals(canonicalBytes(operation)),
       'already-published pending operation is not the exact reviewed plan',
     );
     inspection = inspectConsumerCleanInitialization(repositoryRoot);
