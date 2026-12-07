@@ -96,7 +96,6 @@ test('prepared intent requires the live bound gate and resumes the exact journal
         ).rejects.toThrow('requires a fresh request'),
       );
       expect(readdirSync(path.join(root, '.agent')).sort()).toEqual(before);
-      expect(readdirSync(path.join(root, '.agent')).sort()).toEqual(before);
       expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(clean);
       await access.writeExclusiveAtomicAsync(pendingPath, prepared.intent, 'test handoff');
       const stale = { ...prepared, resourceDigest: '0'.repeat(64) };

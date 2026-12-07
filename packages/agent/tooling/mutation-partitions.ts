@@ -85,6 +85,24 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     'tests/standalone.test.ts',
     'tests/delivered-work-continuation.test.ts',
   ];
+  const initSources = [
+    'bin/init-cli-input.ts',
+    'bin/init-core.ts',
+    'bin/init-product-input.ts',
+    'bin/init-prompt.ts',
+    'bin/init-terminal.ts',
+    'bin/init.ts',
+    'src/config/product-model.ts',
+  ];
+  const originalInitTests = [
+    'tests/initialization.test.ts',
+    'tests/init-entrypoint-v8.test.ts',
+    'tests/init-product-model-cli.test.ts',
+    'tests/init-product-model-input.test.ts',
+    'tests/init-product-model-prompt.test.ts',
+    'tests/init-product-model-terminal.test.ts',
+    'tests/product-model.test.ts',
+  ];
   const mainSlices: MutationPartition[] = [
     {
       name: 'main-runtime-core',
@@ -287,23 +305,13 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-cli-init',
       environment: 'bun',
-      sources: [
-        'bin/init-cli-input.ts',
-        'bin/init-core.ts',
-        'bin/init-product-input.ts',
-        'bin/init-prompt.ts',
-        'bin/init-terminal.ts',
-        'bin/init.ts',
-        'src/config/product-model.ts',
-      ],
+      sources: initSources,
       tests: [
-        'tests/initialization.test.ts',
-        'tests/init-entrypoint-v8.test.ts',
-        'tests/init-product-model-cli.test.ts',
-        'tests/init-product-model-input.test.ts',
-        'tests/init-product-model-prompt.test.ts',
-        'tests/init-product-model-terminal.test.ts',
-        'tests/product-model.test.ts',
+        ...originalInitTests,
+        'tests/initialization-runtime-binding.test.ts',
+        'tests/prepared-initialization-admission.test.ts',
+        'tests/consumer-configuration-plan.test.ts',
+        'tests/consumer-configuration-operation.test.ts',
       ],
       report: 'mutation-bun-cli-init.json',
     },
@@ -754,6 +762,16 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         sources: ['bin/init-core.ts', 'bin/init.ts'],
         tests: ['tests/initialization.test.ts', 'tests/init-entrypoint-v8.test.ts'],
         archivedSelection: { reportContour: 'bun-cli-init', registrySha256: Object.values(archivedRegistry) },
+      },
+      {
+        name: 'bun-cli-init-seven-tests-retired',
+        environment: 'retired',
+        sources: [...initSources],
+        tests: originalInitTests,
+        archivedSelection: {
+          reportContour: 'bun-cli-init',
+          registrySha256: ['826470b6f29b32424d5ef3be1c88480549cef7b6baad05eff0b646355c7ba1d8'],
+        },
       },
       {
         name: 'bun-cli-run-retired',
