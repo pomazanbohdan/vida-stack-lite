@@ -1805,14 +1805,19 @@ export function cliCoverageChildMaps(
       assert.deepEqual(help.options, runOptionDetails());
     } else if (subject.role === 'clean-init-help') {
       assert.equal(stderr.length, 0);
-      assert.deepEqual(JSON.parse(stdout.toString('utf8')), cliMetadataResult(['clean-init', '--help'], {}));
+      assert.deepEqual(stdout, Buffer.from(JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n'));
     } else if (subject.role === 'clean-init-no-mode') {
       assert.equal(stdout.length, 0);
-      assert.deepEqual(JSON.parse(stderr.toString('utf8')), {
-        schema: 'VidaAgentCommandResult/v1',
-        status: 'blocked',
-        message: 'Invalid clean-init mode',
-      });
+      assert.deepEqual(
+        stderr,
+        Buffer.from(
+          JSON.stringify({
+            schema: 'VidaAgentCommandResult/v1',
+            status: 'blocked',
+            message: 'Invalid clean-init mode',
+          }) + '\n',
+        ),
+      );
     } else if (subject.role === 'installer-help') {
       assert.equal(stderr.length, 0);
       assert.deepEqual(JSON.parse(stdout.toString('utf8')), cliMetadataResult(['install', '--help'], {}));

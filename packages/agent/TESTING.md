@@ -2969,7 +2969,7 @@ appear there. Generated local modules outside `src`, `bin`, `tests` and `tooling
 may load live bytes; the receipt classifies and hashes those bytes separately.
 The runner process itself remains checkout-loaded and fingerprinted. The captured
 preload is passed as a Bun CLI option, so test-spawned child processes do not
-inherit the coverage preload. The two exact serial focused CLI cases below
+inherit the coverage preload. The serial focused CLI cases below
 add their captured preload explicitly. Installed
 npm dependencies, Bun runtime files, non-module filesystem reads, generated
 resources and inherited environment are outside byte-snapshot custody. Published

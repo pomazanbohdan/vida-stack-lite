@@ -297,27 +297,37 @@ async function runCleanInitCli(args: readonly string[], exitCode: number) {
   return { stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') };
 }
 
-test('public clean-init top-level help and missing mode return documented results', () => {
+function runCleanInitSync(args: readonly string[]) {
   const packageRoot = path.resolve(import.meta.dirname, '..');
-  const argv = [
-    '--no-env-file',
-    '--no-install',
-    '--config=' + path.join(packageRoot, 'bunfig.toml'),
-    path.join(packageRoot, 'bin/clean-init.ts'),
-  ];
-  const options = { encoding: 'utf8', windowsHide: true, timeout: 4000 } as const;
-  const help = spawnSync(process.execPath, [...argv, '--help'], options);
-  expect(help.error).toBeUndefined();
-  expect(help.signal).toBeNull();
-  expect(help.status).toBe(0);
-  expect(help.stdout).toBe(JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n');
-  expect(help.stderr).toBe('');
-  const missing = spawnSync(process.execPath, argv, options);
-  expect(missing.error).toBeUndefined();
-  expect(missing.signal).toBeNull();
-  expect(missing.status).toBe(1);
-  expect(missing.stdout).toBe('');
-  expect(missing.stderr).toBe(
+  return spawnSync(
+    process.execPath,
+    [
+      '--no-env-file',
+      '--no-install',
+      '--config=' + path.join(packageRoot, 'bunfig.toml'),
+      path.join(packageRoot, 'bin/clean-init.ts'),
+      ...args,
+    ],
+    { encoding: 'utf8', windowsHide: true, timeout: 4000 },
+  );
+}
+
+test('public clean-init top-level help returns documented result', () => {
+  const result = runCleanInitSync(['--help']);
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe(JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n');
+  expect(result.stderr).toBe('');
+});
+
+test('public clean-init missing mode returns a blocked result', () => {
+  const result = runCleanInitSync([]);
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe(
     JSON.stringify({ schema: 'VidaAgentCommandResult/v1', status: 'blocked', message: 'Invalid clean-init mode' }) +
       '\n',
   );

@@ -487,14 +487,50 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
       const launch = settings.env?.VIDA_BUN_COVERAGE_CLI_LAUNCH;
       if (!launch) throw new Error('ordinary unobserved child');
       launched++;
-      const role = (JSON.parse(readFileSync(launch, 'utf8')) as { subject_role: string }).subject_role;
-      if (role === 'clean-init-help') helpLaunch = launch;
-      writeFileSync(path.join(path.dirname(launch), 'receipt.json'), '{}');
-      const stdout = Buffer.from('');
-      const stderr = Buffer.from('');
+      const childLaunch = JSON.parse(
+        readFileSync(launch, 'utf8'),
+      ) as import('../tooling/coverage-cli-child.ts').CliChildLaunch;
+      const role = childLaunch.subject_role;
+      const isHelp = role === 'clean-init-help';
+      if (isHelp) helpLaunch = launch;
+      const entryIndex = childLaunch.original_argv.indexOf(path.join(base.root, 'bin/clean-init.ts'));
+      assert.ok(entryIndex >= 0);
+      const stdout = Buffer.from(isHelp ? JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n' : '');
+      const stderr = Buffer.from(
+        isHelp
+          ? ''
+          : JSON.stringify({
+              schema: 'VidaAgentCommandResult/v1',
+              status: 'blocked',
+              message: 'Invalid clean-init mode',
+            }) + '\n',
+      );
+      const status = isHelp ? 0 : 1;
+      const receipt = {
+        schema: 'VidaBunCoverageCliChild/v1',
+        subject_role: role,
+        id: childLaunch.id,
+        run_id: manifest.run_id,
+        pid: 42,
+        parent_pid: process.pid,
+        exit_code: status,
+        manifest_sha256: context.manifest_sha256,
+        runtime_executable_sha256: manifest.runtime_executable_sha256,
+        source_fingerprint: manifest.source_fingerprint,
+        test_fingerprint: manifest.test_fingerprint,
+        tool_fingerprint: manifest.tool_fingerprint,
+        module_inputs: manifest.module_inputs,
+        environment_sha256: childLaunch.environment_sha256,
+        argv: [process.execPath, ...childLaunch.original_argv.slice(entryIndex)],
+        exec_argv: childLaunch.effective_argv.slice(0, 2 + entryIndex),
+        loaded_inputs: [],
+        external_module_inputs: [],
+        coverage: { [path.join(base.root, 'bin/clean-init.ts')]: {} },
+      };
+      writeFileSync(path.join(path.dirname(launch), 'receipt.json'), JSON.stringify(receipt));
       return {
         pid: 42,
-        status: role === 'clean-init-help' ? 0 : 1,
+        status,
         signal: null,
         stdout,
         stderr,
@@ -545,7 +581,62 @@ test('clean-init CLI collector fences foreign, duplicate and incomplete launches
     );
     expect(() => observer.finish()).toThrow('Focused CLI launches were not all observed.');
     observer.spawnSync(process.execPath, args, options);
-    expect(observer.finish().map((row) => row.subject_role)).toEqual(['clean-init-help', 'clean-init-no-mode']);
+    const children = observer.finish();
+    expect(children.map((row) => row.subject_role)).toEqual(['clean-init-help', 'clean-init-no-mode']);
+    const loaded = () =>
+      new Set(['tooling/bun-coverage-preload.ts', 'tooling/coverage-cli-child.ts', 'bin/clean-init.ts']);
+    const admit = (rows: unknown) => cliCoverageChildMaps(context, rows, process.pid, 0, loaded);
+    expect(admit(children)).toHaveLength(2);
+    expect(() => admit([children[0]])).toThrow();
+    expect(() => admit([children[0], children[0]])).toThrow('Duplicate focused CLI');
+    expect(() => admit([{ ...children[0], complete: false }, children[1]])).toThrow();
+    expect(() =>
+      cliCoverageChildMaps(
+        context,
+        children,
+        process.pid,
+        0,
+        () => new Set(['tooling/bun-coverage-preload.ts', 'tooling/coverage-cli-child.ts']),
+      ),
+    ).toThrow('CLI counter Source was not loaded: bin/clean-init.ts');
+
+    const changedOutput = structuredClone(children);
+    const missing = changedOutput[1]!;
+    const stderrPath = path.join(directory, missing.stderr.path);
+    const terminalPath = path.join(directory, missing.terminal.path);
+    const oldStderr = readFileSync(stderrPath);
+    const oldTerminal = readFileSync(terminalPath);
+    try {
+      const bytes = Buffer.from(
+        JSON.stringify({ schema: 'VidaAgentCommandResult/v1', status: 'blocked', message: 'Invalid clean-init mode' }),
+      );
+      writeFileSync(stderrPath, bytes);
+      missing.stderr = { path: missing.stderr.path, bytes: bytes.length, sha256: sha256(bytes) };
+      const terminal = JSON.parse(oldTerminal.toString('utf8')) as Record<string, unknown>;
+      terminal.stderr = missing.stderr;
+      const encoded = Buffer.from(JSON.stringify(terminal));
+      writeFileSync(terminalPath, encoded);
+      missing.terminal = { path: missing.terminal.path, sha256: sha256(encoded) };
+      expect(() => admit(changedOutput)).toThrow();
+    } finally {
+      writeFileSync(stderrPath, oldStderr);
+      writeFileSync(terminalPath, oldTerminal);
+    }
+
+    const changedCounter = structuredClone(children);
+    const help = changedCounter[0]!;
+    const receiptPath = path.join(directory, help.receipt.path);
+    const oldReceipt = readFileSync(receiptPath);
+    try {
+      const receipt = JSON.parse(oldReceipt.toString('utf8')) as Record<string, unknown>;
+      receipt.coverage = { [path.join(base.root, 'bin/run.ts')]: {} };
+      const encoded = Buffer.from(JSON.stringify(receipt));
+      writeFileSync(receiptPath, encoded);
+      help.receipt = { path: help.receipt.path, sha256: sha256(encoded) };
+      expect(() => admit(changedCounter)).toThrow('Foreign or unloaded CLI Source counter.');
+    } finally {
+      writeFileSync(receiptPath, oldReceipt);
+    }
     passed = true;
   } finally {
     if (passed) rmSync(directory, { recursive: true, force: true });
