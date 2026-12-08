@@ -3173,13 +3173,15 @@ proof or a fifth coupled C3 case. All other ordinary bounds, R8/C3 exceptions,
 the product 2s target and numeric/global walls remain unchanged.
 
 The four Windows clean-initialization integration cases below use a finite
-45,000ms Bun case timeout and the same monotonic budget across fixture setup,
+Bun case timeout and the same monotonic budget across fixture setup,
 the full body, owned rollback/close and retained-root recording. The previous
 coupled fixture runs failed their 5s deadlines at 9.980s, 11.255s and 24.252s;
 the exception covers that measured setup plus the unchanged real assertions.
 Stop later setup after expiry and retain each root on pass, failure or expiry.
-All other cases and non-Windows execution keep the 5,000ms default. One
-serialized four-case functional parent has a 210,000ms envelope including
+The Host-reader case uses a 10,000ms whole-case Linux bound: observed runs
+took5,062ms and5,846ms with the same real locked reader, including rollback
+and close. All other non-Windows cases keep the 5,000ms default. One
+serialized four-case functional parent has a 240,000ms envelope including
 capture, close and reporting reserve. These behavior ceilings establish no
 product latency or numeric qualification.
 
@@ -3188,7 +3190,13 @@ product latency or numeric qualification.
 | initial intent refuses captured inventory byte drift before callback or fence creation  |             45,000ms |
 | initial intent refuses preserved byte drift before callback or fence creation           |             45,000ms |
 | initial intent refuses same-byte preserved identity drift on held-fence reattach        |             45,000ms |
-| a real Host reader blocks callback admission and leaves the exact fence and intent held |             45,000ms |
+| a real Host reader blocks callback admission and leaves the exact fence and intent held |             75,000ms |
+
+The Host-reader row uses 75,000ms on Windows and 10,000ms on Linux for its
+Bun timeout and monotonic whole-case budget. A Windows run took50,744ms with
+all17 assertions and cleanup under the former45,000ms bound; prior runs took
+47,960ms and50,363ms. Its rollback and close remain mandatory. The numeric
+300000ms wall and all other selected-case ceilings remain unchanged.
 
 `clean-init refuses pending publication while a profile operation holds Host maintenance`
 uses the Windows 45s fixture bound and the Linux 5s default. Both publication
@@ -3234,6 +3242,9 @@ retirement lost acknowledgements` injects failures after two native archive move
 write and no-replace metadata retirement. It also injects a failure before
 the second archive move, after its intent is journaled, and before Host release. A real Host release first rejects a
 bytewise journal change; the fixture restores only its exact injected bytes.
+A preexisting shared history contains a simulated prior-operation payload whose
+exact bytes must survive the new operation and retirement; it does not establish
+prior-operation metadata or terminal custody.
 It observes the held fence and exact pending bytes, rejects stale resume and nonterminal retirement, and verifies a
 completed archived file survives the next recovery. It resumes using fresh hashes
 and retries exact retired metadata against the released Host row. One monotonic

@@ -49,12 +49,17 @@ const pendingPath = '.agent/consumer-clean-initialization.pending.v1.json';
 const HISTORY_ROOT = '.agent/clean-initialization-history';
 const WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS = 45_000;
 const CLEAN_INIT_CASE_TIMEOUT_MS = process.platform === 'win32' ? WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS : 5_000;
+const CLEAN_INIT_READER_CASE_TIMEOUT_MS =
+  process.platform === 'win32' ? 75_000 : process.platform === 'linux' ? 10_000 : CLEAN_INIT_CASE_TIMEOUT_MS;
 const CLEAN_INIT_FAULT_CASE_TIMEOUT_MS = process.platform === 'win32' ? 180_000 : 120_000;
 
-function assertCleanInitCaseWithinBudget(startedAt: number, label: string): void {
+function assertCleanInitCaseWithinBudget(
+  startedAt: number,
+  label: string,
+  budgetMs = CLEAN_INIT_CASE_TIMEOUT_MS,
+): void {
   const elapsedMs = performance.now() - startedAt;
-  if (elapsedMs > CLEAN_INIT_CASE_TIMEOUT_MS)
-    throw new Error(`${label} exceeded ${CLEAN_INIT_CASE_TIMEOUT_MS}ms (${elapsedMs.toFixed(1)}ms)`);
+  if (elapsedMs > budgetMs) throw new Error(`${label} exceeded ${budgetMs}ms (${elapsedMs.toFixed(1)}ms)`);
 }
 
 function retainCleanInitFixture(root: string): void {
@@ -957,6 +962,11 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       assertBudget('fixture allocation');
     });
     assertBudget('fixture setup');
+    const previousOperationId = '00000000-0000-4000-8000-000000000000';
+    const previousArchive = path.join(fixture.root, HISTORY_ROOT, previousOperationId, 'payload', 'prior.txt');
+    const previousArchiveBytes = Buffer.from('previous operation archive bytes\n', 'utf8');
+    mkdirSync(path.dirname(previousArchive), { recursive: true });
+    writeFileSync(previousArchive, previousArchiveBytes, { flag: 'wx' });
     const previousReceipt = Buffer.from('retained initialization receipt bytes\n', 'utf8');
     writeFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'), previousReceipt, { flag: 'wx' });
     const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
@@ -1018,6 +1028,8 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       operation: ConsumerCleanInitializationOperationV2;
     };
     assertBudget('public plan');
+    expect(plan.operation.operation_id).not.toBe(previousOperationId);
+    expect(readFileSync(previousArchive)).toEqual(previousArchiveBytes);
     expect(plan.operation.moves.map((move) => move.source)).toEqual([
       '.agent/runtime-initialization.v1.json',
       'agent-runtime.config.v1.yaml',
@@ -1376,6 +1388,7 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       resumed.expectedState.pending_sha256,
     ]);
     expect(exactRetry).toEqual(retired);
+    expect(readFileSync(previousArchive)).toEqual(previousArchiveBytes);
     expect(loadRuntimeConfig(fixture.root).agents.profiles.executor?.model).toBe(executorModel);
     assertBudget('exact retired metadata retry');
   } catch (error) {
@@ -2007,32 +2020,34 @@ test(
   'a real Host reader blocks callback admission and leaves the exact fence and intent held',
   async () => {
     const startedAt = performance.now();
+    const assertReaderBudget = (label: string) =>
+      assertCleanInitCaseWithinBudget(startedAt, label, CLEAN_INIT_READER_CASE_TIMEOUT_MS);
     let fixtureRoot: string | undefined;
     let bodyFailed = false;
     let bodyError: unknown;
     let callbackEntered = false;
     try {
       const owner = await loadOperationOwner();
-      assertCleanInitCaseWithinBudget(startedAt, 'Unit04 owner load');
+      assertReaderBudget('Unit04 owner load');
       expect(owner).not.toBeNull();
       if (!owner) throw new Error('Expected the clean-init operation owner');
       const fixture = await makeFixture('clean-init-real-host-reader-', (root) => {
         fixtureRoot = root;
         retainCleanInitFixture(root);
-        assertCleanInitCaseWithinBudget(startedAt, 'Unit04 root creation');
+        assertReaderBudget('Unit04 root creation');
       });
       console.error(`Unit04 Host-reader fixture: ${fixture.root}`);
-      assertCleanInitCaseWithinBudget(startedAt, 'Unit04 fixture setup');
+      assertReaderBudget('Unit04 fixture setup');
       const sourceBefore = readFileSync(path.join(fixture.root, 'AGENT.sidecar.md'));
       const docsBefore = readFileSync(path.join(fixture.root, 'AGENTS.md'));
       const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-      assertCleanInitCaseWithinBudget(startedAt, 'Unit04 intent publication');
+      assertReaderBudget('Unit04 intent publication');
       const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
       await owner.withAcquiredConsumerCleanInitialization(
         { repositoryRoot: fixture.root, operationId },
         async () => 'held before Host reader',
       );
-      assertCleanInitCaseWithinBudget(startedAt, 'Unit04 genuine fence acquisition');
+      assertReaderBudget('Unit04 genuine fence acquisition');
       const fenceBefore = await readFence(
         fixture.root,
         fixture.hostRelative,
@@ -2041,7 +2056,7 @@ test(
         pendingBefore,
       );
       expect(fenceBefore).toMatchObject({ status: 'held', generation: 1, revision: 1 });
-      assertCleanInitCaseWithinBudget(startedAt, 'Unit04 initial fence read');
+      assertReaderBudget('Unit04 initial fence read');
       let readerDatabase: ReturnType<typeof openHostStateDatabase> | undefined;
       try {
         await withPendingIntentHostDatabase(
@@ -2056,7 +2071,7 @@ test(
               name: 'main',
               file: path.resolve(fixture.root, fixture.hostRelative),
             });
-            assertCleanInitCaseWithinBudget(startedAt, 'Unit04 Host connection observation');
+            assertReaderBudget('Unit04 Host connection observation');
             let readerFailed = false;
             let readerError: unknown;
             try {
@@ -2065,7 +2080,7 @@ test(
               expect(
                 database.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM sqlite_schema').get()?.count,
               ).toBeGreaterThanOrEqual(0);
-              assertCleanInitCaseWithinBudget(startedAt, 'Unit04 active Host read transaction');
+              assertReaderBudget('Unit04 active Host read transaction');
               await Promise.resolve(
                 expect(
                   owner.withAcquiredConsumerCleanInitialization(
@@ -2077,7 +2092,7 @@ test(
                   ),
                 ).rejects.toThrow(),
               );
-              assertCleanInitCaseWithinBudget(startedAt, 'Unit04 callback refusal');
+              assertReaderBudget('Unit04 callback refusal');
               expect(callbackEntered).toBe(false);
               expect(database.inTransaction).toBe(true);
             } catch (error) {
@@ -2098,17 +2113,17 @@ test(
             if (readerFailed) throw readerError;
           },
         );
-        assertCleanInitCaseWithinBudget(startedAt, 'Unit04 pending-aware Host database close');
+        assertReaderBudget('Unit04 pending-aware Host database close');
         expect(readerDatabase).toBeDefined();
         const observedDatabase = readerDatabase;
         if (!observedDatabase) throw new Error('Expected the pending-aware Host database connection to be observed');
         expect(() => observedDatabase.query('SELECT 1').get()).toThrow();
-        assertCleanInitCaseWithinBudget(startedAt, 'Unit04 closed Host connection observation');
+        assertReaderBudget('Unit04 closed Host connection observation');
         expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pendingBefore);
         expect(
           await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
         ).toEqual(fenceBefore);
-        assertCleanInitCaseWithinBudget(startedAt, 'Unit04 pending and fence preservation');
+        assertReaderBudget('Unit04 pending and fence preservation');
         expect(readFileSync(path.join(fixture.root, 'AGENT.sidecar.md'))).toEqual(sourceBefore);
         expect(readFileSync(path.join(fixture.root, 'AGENTS.md'))).toEqual(docsBefore);
         expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
@@ -2128,14 +2143,14 @@ test(
       if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
     }
     try {
-      assertCleanInitCaseWithinBudget(startedAt, 'Unit04 case including rollback and close');
+      assertReaderBudget('Unit04 case including rollback and close');
     } catch (timeoutError) {
       if (bodyFailed) throw new AggregateError([bodyError, timeoutError], 'Unit04 body and budget both failed');
       throw timeoutError;
     }
     if (bodyFailed) throw bodyError;
   },
-  CLEAN_INIT_CASE_TIMEOUT_MS,
+  CLEAN_INIT_READER_CASE_TIMEOUT_MS,
 );
 
 test('clean-init journal binds executorModel only when present and refuses invalid grammar', async () => {
