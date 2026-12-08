@@ -1038,7 +1038,7 @@ function initializationRequest(operation: ConsumerCleanInitializationOperationV2
     projectRoot: operation.request.projectRoot,
     repository: operation.request.repository,
     projectMappings: operation.request.projectMappings,
-    ...(model === undefined ? {} : { productModel: model }),
+    productModel: model,
     ...(operation.request.executorModel === undefined ? {} : { executorModel: operation.request.executorModel }),
   };
 }
