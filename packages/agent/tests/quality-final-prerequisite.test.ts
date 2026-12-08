@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertCrapPlanPrerequisites, scopedCrapFunctionProof } from '../tooling/crap-gate.ts';
+import {
+  assertCrapPlanPrerequisites,
+  buildScopedCrapBudgetReportV1,
+  scopedCrapFunctionProof,
+} from '../tooling/crap-gate.ts';
 import { assertMutationSummary, readBudgetPlan } from '../tooling/quality-final.ts';
 import { qualityFingerprint, type CoverageInputs } from '../tooling/bun-coverage-evidence.ts';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
@@ -41,6 +45,80 @@ test('scoped lower-bound proof preserves ceilings without admitting historical m
     /duplicated/,
   );
   expect(() => scopedCrapFunctionProof(original, [...current, ...current], budget)).toThrow(/duplicated/);
+});
+
+test('scoped v1 producer builds the same serialized report without mutating its inputs', () => {
+  const functions = scopedCrapFunctionProof(
+    [{ identity: 'original', complexity: 3 }],
+    [{ identity: 'current', complexity: 2, coverage: 1, crap: 2 }],
+    [
+      {
+        identity: 'original',
+        current_identity: 'current',
+        baseline_complexity: 3,
+        max_complexity: 3,
+        max_crap: 12,
+        rationale: 'Frozen synthetic unit correspondence',
+      },
+    ],
+  );
+  const inputs: CoverageInputs = {
+    sources: [],
+    source_fingerprint: 'a'.repeat(64),
+    tests: [],
+    test_selection: { mode: 'full-current-test-set', tests: [] },
+    test_inputs: [],
+    test_fingerprint: 'b'.repeat(64),
+    tool_inputs: [],
+    tool_fingerprint: 'c'.repeat(64),
+    module_inputs: [],
+    input_bytes: {},
+  };
+  const input = {
+    contour: 'sample',
+    baselineRef: 'baseline',
+    baselineCommit: 'baseline-commit',
+    budgetCommit: 'budget-commit',
+    budgetFile: 'budget.json',
+    budgetSha256: 'd'.repeat(64),
+    originalSources: [{ path: 'original.ts', sha256: 'e'.repeat(64) }],
+    coveragePath: '/retained/coverage.json',
+    functions,
+    validation: { report: { run_id: 'run', manifest_sha256: 'f'.repeat(64) }, report_sha256: '1'.repeat(64), inputs },
+  };
+  const before = structuredClone(input);
+  const expected = {
+    schema: 'VidaScopedCrapBudgetReport/v1',
+    status: 'scoped-proof-pass',
+    contour: 'sample',
+    qualification_scope: 'declared-contour-original-source-lower-bound',
+    full_qualification: false,
+    historical_measurement_admitted: false,
+    historical_coverage_runtime_artifacts: 'not-consumed/not-admitted',
+    baseline_ref: 'baseline',
+    baseline_commit: 'baseline-commit',
+    budget_commit: 'budget-commit',
+    budget_file: 'budget.json',
+    budget_sha256: 'd'.repeat(64),
+    original_sources: input.originalSources,
+    run_id: 'run',
+    coverage_run_id: 'run',
+    coverage_report: '/retained/coverage.json',
+    coverage_report_sha256: '1'.repeat(64),
+    manifest_sha256: 'f'.repeat(64),
+    sources: inputs.sources,
+    test_inputs: inputs.test_inputs,
+    tool_inputs: inputs.tool_inputs,
+    module_inputs: inputs.module_inputs,
+    test_selection: inputs.test_selection,
+    functions,
+    limits:
+      'Local conservative CRAP proof only; complete closure separately requires exact coverage and assertion-confirmed mutation. The partial lineage is not an executable global plan. Historical coverage/CRAP are not admitted.',
+  };
+  expect(JSON.stringify(buildScopedCrapBudgetReportV1(input), null, 2) + '\n').toBe(
+    JSON.stringify(expected, null, 2) + '\n',
+  );
+  expect(input).toEqual(before);
 });
 
 test('final quality rejects a perfect selected mutation pilot even with matching input identities', () => {

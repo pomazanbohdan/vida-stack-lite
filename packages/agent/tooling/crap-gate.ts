@@ -513,6 +513,60 @@ export function scopedCrapFunctionProof(
   });
 }
 
+type FocusedCrapValidation = Awaited<
+  ReturnType<typeof import('./bun-coverage-report-validator.js').validateFocusedCoverageReport>
+>;
+
+export function buildScopedCrapBudgetReportV1(input: {
+  contour: string;
+  baselineRef: string;
+  baselineCommit: string;
+  budgetCommit: string;
+  budgetFile: string;
+  budgetSha256: string;
+  originalSources: { path: string; sha256: string }[];
+  coveragePath: string;
+  functions: ReturnType<typeof scopedCrapFunctionProof>;
+  validation: {
+    report: Pick<FocusedCrapValidation['report'], 'run_id' | 'manifest_sha256'>;
+    report_sha256: string;
+    inputs: Pick<
+      FocusedCrapValidation['inputs'],
+      'sources' | 'test_inputs' | 'tool_inputs' | 'module_inputs' | 'test_selection'
+    >;
+  };
+}) {
+  const { report, inputs } = input.validation;
+  return {
+    schema: 'VidaScopedCrapBudgetReport/v1',
+    status: 'scoped-proof-pass',
+    contour: input.contour,
+    qualification_scope: 'declared-contour-original-source-lower-bound',
+    full_qualification: false,
+    historical_measurement_admitted: false,
+    historical_coverage_runtime_artifacts: 'not-consumed/not-admitted',
+    baseline_ref: input.baselineRef,
+    baseline_commit: input.baselineCommit,
+    budget_commit: input.budgetCommit,
+    budget_file: input.budgetFile,
+    budget_sha256: input.budgetSha256,
+    original_sources: input.originalSources,
+    run_id: report.run_id,
+    coverage_run_id: report.run_id,
+    coverage_report: input.coveragePath,
+    coverage_report_sha256: input.validation.report_sha256,
+    manifest_sha256: report.manifest_sha256,
+    sources: inputs.sources,
+    test_inputs: inputs.test_inputs,
+    tool_inputs: inputs.tool_inputs,
+    module_inputs: inputs.module_inputs,
+    test_selection: inputs.test_selection,
+    functions: input.functions,
+    limits:
+      'Local conservative CRAP proof only; complete closure separately requires exact coverage and assertion-confirmed mutation. The partial lineage is not an executable global plan. Historical coverage/CRAP are not admitted.',
+  };
+}
+
 export type ScopedSourceMapping = {
   readonly original_path: string;
   readonly current_path: string;
@@ -1701,34 +1755,18 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     );
     const functions = scopedCrapFunctionProof(published, measured, frozen);
     const report = validation.report;
-    const result = {
-      schema: 'VidaScopedCrapBudgetReport/v1',
-      status: 'scoped-proof-pass',
+    const result = buildScopedCrapBudgetReportV1({
       contour: partition.name,
-      qualification_scope: 'declared-contour-original-source-lower-bound',
-      full_qualification: false,
-      historical_measurement_admitted: false,
-      historical_coverage_runtime_artifacts: 'not-consumed/not-admitted',
-      baseline_ref: baselineRef,
-      baseline_commit: resolveCommit(baselineRef),
-      budget_commit: budgetCommit,
-      budget_file: budgetFile,
-      budget_sha256: budgetSha256,
-      original_sources: originalSources,
-      run_id: report.run_id,
-      coverage_run_id: report.run_id,
-      coverage_report: coveragePath,
-      coverage_report_sha256: validation.report_sha256,
-      manifest_sha256: report.manifest_sha256,
-      sources: validation.inputs.sources,
-      test_inputs: validation.inputs.test_inputs,
-      tool_inputs: validation.inputs.tool_inputs,
-      module_inputs: validation.inputs.module_inputs,
-      test_selection: validation.inputs.test_selection,
+      baselineRef,
+      baselineCommit: resolveCommit(baselineRef),
+      budgetCommit,
+      budgetFile,
+      budgetSha256,
+      originalSources,
+      coveragePath,
       functions,
-      limits:
-        'Local conservative CRAP proof only; complete closure separately requires exact coverage and assertion-confirmed mutation. The partial lineage is not an executable global plan. Historical coverage/CRAP are not admitted.',
-    };
+      validation,
+    });
     const scopedPath = path.join(root, 'coverage/bun-unified/diagnostics', `${report.run_id}.scoped-crap.json`);
     await mkdir(path.dirname(scopedPath), { recursive: true });
     await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
