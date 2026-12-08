@@ -791,7 +791,7 @@ test('one terminal structured location routes through the existing report owner'
         report: 'native-partition-report.json',
       }),
     ),
-  ).toEqual(['--native-report', '/retained/native/native-partition-report.json']);
+  ).toEqual(['--native-report', path.join('/retained/native', 'native-partition-report.json')]);
 });
 
 test('data-only applicability has a distinct paired stage and cannot route as numeric frozen CRAP', () => {
