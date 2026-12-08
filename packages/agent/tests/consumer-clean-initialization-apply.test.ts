@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -19,6 +20,7 @@ import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../src/con
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { captureConsumerCleanInitializationV2 } from '../bin/consumer-clean-initialization-capture.ts';
 import { cleanInitializationResult } from '../bin/clean-init.ts';
+import * as initializationCore from '../bin/init-core.ts';
 import {
   sealCleanInitializationOperationV2,
   validateCleanInitializationOperationV2,
@@ -1253,10 +1255,122 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
     ).toMatchObject({ status: 'held' });
 
+    const heldBeforeIdentityDrift = await readFence(
+      fixture.root,
+      fixture.hostRelative,
+      fixture.workspaceId,
+      plan.operation.operation_id,
+      pending,
+    );
+    const project = path.join(fixture.root, 'packages/agent');
+    const retainedProject = project + '-identity-drift-retained';
+    expect(existsSync(retainedProject)).toBe(false);
+    const originalProject = lstatSync(project);
+    let replacement: ReturnType<typeof lstatSync> | undefined;
+    let movedProject = false;
+    let finishCalls = 0;
+    let releaseError: unknown;
+    let observedTerminal: Buffer<ArrayBuffer> | undefined;
+    let observedConfig: Buffer<ArrayBuffer> | undefined;
+    let observedReceipt: Buffer<ArrayBuffer> | undefined;
+    const nativeFinish = initializationCore.finishPreparedInitializationUnderAdmission;
     const nativeRelease = Reflect.get(
       HostStateStore.prototype,
       'releaseMaintenanceFence',
     ) as HostStateStore['releaseMaintenanceFence'];
+    const finishSpy = spyOn(initializationCore, 'finishPreparedInitializationUnderAdmission').mockImplementation(
+      async (...args) => {
+        finishCalls += 1;
+        const result = await nativeFinish(...args);
+        if (finishCalls === 1) {
+          renameSync(project, retainedProject);
+          movedProject = true;
+          mkdirSync(project);
+          replacement = lstatSync(project);
+          expect([replacement.dev, replacement.ino]).not.toEqual([originalProject.dev, originalProject.ino]);
+        }
+        return result;
+      },
+    );
+    const identityReleaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(
+      async function (this: HostStateStore, receipt) {
+        observedTerminal = readFileSync(path.join(fixture.root, pendingPath));
+        observedConfig = readFileSync(fixture.configPath);
+        observedReceipt = readFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'));
+        try {
+          return await nativeRelease.call(this, receipt);
+        } catch (error) {
+          releaseError = error;
+          throw error;
+        }
+      },
+    );
+    let identityFailure: { error: unknown } | undefined;
+    try {
+      await Promise.resolve(
+        expect(
+          cleanInitializationResult([
+            'resume',
+            '--project-root',
+            fixture.root,
+            '--operation-id',
+            plan.operation.operation_id,
+            '--approve-plan',
+            plan.operation.binding,
+            '--pending-sha256',
+            createHash('sha256').update(pending).digest('hex'),
+          ]),
+        ).rejects.toThrow('release result is not exact'),
+      );
+      expect(finishCalls).toBe(1);
+      expect(releaseError).toBeInstanceOf(Error);
+      expect((releaseError as Error).message).toContain('trusted maintenance closure verification failed');
+      expect(observedTerminal).toBeDefined();
+      expect((JSON.parse(observedTerminal!.toString('utf8')) as ConsumerCleanInitializationOperationV2).phase).toBe(
+        'complete',
+      );
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(observedTerminal!);
+      expect(readFileSync(fixture.configPath)).toEqual(observedConfig!);
+      expect(readFileSync(path.join(fixture.root, '.agent/runtime-initialization.v1.json'))).toEqual(observedReceipt!);
+      expect(readFileSync(path.join(fixture.root, moved.target))).toEqual(firstArchivedBytes);
+      expect(readFileSync(path.join(fixture.root, secondMove.target))).toEqual(secondSourceBytes);
+    } catch (error) {
+      identityFailure = { error };
+      throw error;
+    } finally {
+      completeOwnedCleanup(
+        [
+          () => {
+            identityReleaseSpy.mockRestore();
+          },
+          () => {
+            finishSpy.mockRestore();
+          },
+          () => {
+            if (!movedProject) return;
+            if (!replacement) throw new Error('Replacement identity is unknown; refusing restoration');
+            const current = lstatSync(project);
+            if (!current.isDirectory() || current.dev !== replacement.dev || current.ino !== replacement.ino)
+              throw new Error('Replacement identity changed; refusing restoration');
+            const retained = lstatSync(retainedProject);
+            if (!retained.isDirectory() || retained.dev !== originalProject.dev || retained.ino !== originalProject.ino)
+              throw new Error('Retained project identity changed; refusing restoration');
+            rmdirSync(project);
+            renameSync(retainedProject, project);
+            const restored = lstatSync(project);
+            expect([restored.dev, restored.ino]).toEqual([originalProject.dev, originalProject.ino]);
+          },
+        ],
+        identityFailure,
+      );
+    }
+    assertBudget('project identity drift and restoration');
+    pending = readFileSync(path.join(fixture.root, pendingPath));
+    expect(pending).toEqual(observedTerminal!);
+    expect(
+      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
+    ).toEqual(heldBeforeIdentityDrift);
+
     const releaseSpy = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementationOnce(
       async function (this: HostStateStore, receipt) {
         const file = path.join(fixture.root, pendingPath);
