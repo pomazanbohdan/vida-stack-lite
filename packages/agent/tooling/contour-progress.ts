@@ -1518,13 +1518,19 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
     digests(attempt.selected_tests);
     if (attempt.selection_complete && !attempt.selected_tests.length)
       throw new Error('Complete selection requires captured executed tests.');
-    if (scope.partition.archivedSelection && attempt.selection_complete) {
+    if (attempt.selection_complete && attempt.lane !== 'fuzz' && archivedScopes.has(attempt.contour)) {
       const expected = scope.partition.tests ?? [];
       if (
         expected.length !== attempt.selected_tests.length ||
         attempt.selected_tests.some(({ path }) => !expected.includes(path))
       )
-        throw new Error('Archived contour executed tests differ from its registry: ' + attempt.contour);
+        throw new Error('Contour executed tests differ from its registry: ' + attempt.contour);
+      if (
+        attempt.selected_tests.some(
+          (selected) => !attempt.tests.some((test) => test.path === selected.path && test.sha256 === selected.sha256),
+        )
+      )
+        throw new Error('Contour executed test digest differs from captured inputs: ' + attempt.contour);
     }
     if (
       (attempt.lane === 'coverage') !== (attempt.coverage !== null) ||

@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
 import fc, { type Arbitrary } from 'fast-check';
 import { assertProperty } from './helpers/assert-property.js';
-import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-session-ledger-codec.ts';
+import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
+import {
+  parseMastraSessionLedgerState,
+  validateResearchJournalItem,
+} from '../src/orchestration/mastra-session-ledger-codec.ts';
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
 
 // Function: src/orchestration/mastra-session-ledger-codec.ts#fn:parseMastraSessionLedgerState#0.
@@ -143,4 +147,57 @@ test('ledger codec property: invalid attempt values fail at the canonical or pos
     }),
     parameters('attempt', 20261012),
   );
+});
+
+test('ledger codec rejects malformed shapes, scalar fields, arrays and schema at their boundaries', () => {
+  assertProperty(
+    fc.property(model, (value) => {
+      const input = inputFor(value);
+      for (const item of [null, 1, {}, { request: null, issue_id: null }]) {
+        expect(() => parseMastraSessionLedgerState({ ...input, items: [item] })).toThrow(/ledger item shape/);
+      }
+      expect(() => parseMastraSessionLedgerState({ ...input, workspace_id: 1 })).toThrow(/workspace id is invalid/);
+      expect(() => parseMastraSessionLedgerState({ ...input, research_wave_exposure: 'unknown' })).toThrow(
+        /exposure marker is invalid/,
+      );
+      expect(() => parseMastraSessionLedgerState({ ...input, items: null })).toThrow(/ledger items are invalid/);
+      expect(() => parseMastraSessionLedgerState({ ...input, completed: null })).toThrow(/completed waves are invalid/);
+      expect(() => parseMastraSessionLedgerState({ ...input, schema: 'unknown' })).toThrow(/schema is invalid/);
+    }),
+    { seed: 20261127, numRuns: 128 },
+  );
+});
+
+test('ledger codec checks activation shape and coherent research binding', () => {
+  const research = createHistoricalResearchFixture();
+  try {
+    const item = {
+      request: research.request,
+      issue_id: research.binding.issue_id,
+      observation: null,
+      research_activation: { use: research.activationUse, plan: research.activationPlan },
+    };
+    const input = {
+      schema: 'MastraSessionLedger/v1',
+      workspace_id: 'workspace',
+      work_id: research.binding.work_id,
+      attempt: research.binding.attempt,
+      run_id: research.binding.run_id,
+      step_id: null,
+      items: [item],
+      completed: [],
+    };
+    expect(() => parseMastraSessionLedgerState({ ...input, items: [{ ...item, research_activation: {} }] })).toThrow(
+      /research activation shape/,
+    );
+    const state = parseMastraSessionLedgerState(input);
+    const parsedItem = state.items[0];
+    expect(parsedItem).toBeDefined();
+    if (!parsedItem) throw new Error('Parsed research item is missing');
+    expect(validateResearchJournalItem(parsedItem, state)).toBe(true);
+    const foreignState = parseMastraSessionLedgerState({ ...input, work_id: 'foreign-work' });
+    expect(validateResearchJournalItem(parsedItem, foreignState)).toBe(false);
+  } finally {
+    research.dispose();
+  }
 });

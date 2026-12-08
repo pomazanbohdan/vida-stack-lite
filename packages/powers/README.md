@@ -302,11 +302,10 @@ packages/powers/
 
 **Find and retrieve instructions** — Bind the task evidence to outcome, target,
 permitted actions, exclusions, and required proof; state every intent and keep
-distinct intents represented. Extract literal terms, map them with
-`catalog-cli.ts tags --query`, and add `--domain` or `--form` only when
-evidence justifies that axis. `search` returns candidate IDs and descriptions;
-without `--profile` it is discovery only. Select unique IDs for all intents,
-then make one `get --id <id...> --profile <effective-profile.json>` call.
+distinct intents represented. Start with `search --for <terms> --strict` or
+an exact tag. Use printed tag suggestions to refine when needed. See the
+[vp-mode procedure](skills/vp-mode/SKILL.md). Select unique returned IDs for
+all intents, then make one `get --id <id...> --profile <effective-profile.json>` call.
 The CLI delegates to `catalog.compose`, requires every requested ID, includes
 dependencies, and rejects conflicts atomically. Read the source bodies and
 nonempty applicability/artifact obligations in compose order; verify them

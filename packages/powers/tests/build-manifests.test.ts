@@ -1603,6 +1603,33 @@ describe('manifest input and output boundaries', () => {
     }
   });
 
+  test('native payload planner preserves earlier read errors over later path errors', async () => {
+    const root = await makeTemporaryRoot('manifest-payload-error-order-');
+    const earlier = join(root, 'a.txt');
+    const later = join(root, 'b.txt');
+    await writeFile(earlier, 'a');
+    await writeFile(later, 'b');
+    const originalReadFile = fsPromises.readFile;
+    const originalLstat = fsPromises.lstat;
+    const readSpy = spyOn(fsPromises, 'readFile').mockImplementation(forwardNative(originalReadFile, async (args, forward) => {
+      if (String(args[0]) === earlier) throw new Error('earlier read failure');
+      return forward();
+    }));
+    const statSpy = spyOn(fsPromises, 'lstat').mockImplementation(forwardNative(originalLstat, async (args, forward) => {
+      if (String(args[0]) === later) throw new Error('later stat failure');
+      return forward();
+    }));
+    try {
+      await expect(planFormationPayload(root, [])).rejects.toMatchObject({
+        code: 'MANIFEST_INPUT_READ_FAILED',
+        message: 'Cannot read native formation source file: a.txt.',
+      });
+    } finally {
+      readSpy.mockRestore();
+      statSpy.mockRestore();
+    }
+  });
+
   test('native payload planner rejects a source file changed during its read', async () => {
     const root = await makeNativeProject(['muse-package']);
     const sourcePath = join(root, 'assets', 'raw.bin');

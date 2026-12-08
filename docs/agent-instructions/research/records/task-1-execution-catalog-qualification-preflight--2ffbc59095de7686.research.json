@@ -1,0 +1,171 @@
+{
+  "ac_ids": [
+    "packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations"
+  ],
+  "actor": "thread:delegated-task:command%3Amcp%3A1a232afd-7623-4781-a43a-3ea3310ac492%3Adelegate-task%3A137b6a1b-db56-4bee-8c50-bab93a7485e5",
+  "br_ids": [],
+  "completeness": {
+    "answered_questions": [
+      "which production callers exist before Task 9?"
+    ],
+    "external_validation": {
+      "live_check": null,
+      "minimum_sources": 0,
+      "required": false,
+      "source_count": 0,
+      "status": "not_required"
+    },
+    "material_gaps": [],
+    "missing_questions": [],
+    "required_questions": [
+      "which production callers exist before Task 9?"
+    ],
+    "status": "blocked"
+  },
+  "conflicts": [],
+  "contour": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "created_at": "2026-11-19T15:09:40.475Z",
+  "digest": "31c829383d1304a9984b4accdf710109f951a19631d074aacfa83da6ffff4f87",
+  "evidence_classes": [
+    "Static"
+  ],
+  "findings": [
+    {
+      "evidence_class": "Static",
+      "finding_id": "parse-coverage",
+      "source_ids": [
+        "catalog-tests"
+      ],
+      "statement": "disabled-entry validation, clone/freeze, provenance, pins, and manifest closure.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "route-coverage",
+      "source_ids": [
+        "catalog-tests"
+      ],
+      "statement": "catalog-t01-refuse-disabled-or-missing-route-target, catalog-t01-resolve-route-as-whole-without-field-merge",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "obligation-testplan-coverage",
+      "source_ids": [
+        "compiler-tests"
+      ],
+      "statement": "catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle checks binding mismatches, unadmitted/duplicate scenarios, and implementation_fingerprint rejection.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "gaps-and-callers",
+      "source_ids": [
+        "plan",
+        "catalog-tests",
+        "compiler-tests"
+      ],
+      "statement": "Task 1's planned compiler cases for renamed IDs, missing obligations, self-review, one develop/one writer, and overlapping or disjoint develop nodes are not in the focused compiler tests. Vex strict refs returned only test-file usages for all four symbols (21, 17, 5, 5 respectively); no production callers were found.",
+      "status": "confirmed"
+    }
+  ],
+  "gap_ids": [],
+  "instruction_activation": {
+    "instruction_ids": [
+      "dynamic-instruction-activation",
+      "research-protocol"
+    ],
+    "lane": "researcher",
+    "phase": "trace",
+    "registry_digest": "e35231036c79728d576adcdf168c07be8a0189d2395fd7c5f7e4516177e6309b",
+    "required_instruction_ids": [],
+    "risk": "low",
+    "source_digests": [
+      {
+        "instruction_id": "dynamic-instruction-activation",
+        "source_sha256": "4b8d50c741c7743e8d82602140c651e65c51b7173f2f5dceb38b1a39b382666e"
+      },
+      {
+        "instruction_id": "research-protocol",
+        "source_sha256": "9734d3f004e8cd4b41dff91392c8cce842785db5fa57ee33cffb047f96a18c19"
+      }
+    ],
+    "trigger": "research_intent",
+    "use_id": "research-6c113312567a8f304bbf6d3599c36c20e44c172ab46930321b78796298169007"
+  },
+  "objective": "Map existing tests, material coverage gaps, and production callers before Task 9.",
+  "options": [
+    {
+      "description": "Cover the listed routing, obligation, TestPlan, and compiler gaps",
+      "evidence_refs": [
+        "plan",
+        "catalog-tests",
+        "compiler-tests"
+      ],
+      "label": "Add focused coverage",
+      "option_id": "add-focused-cases"
+    }
+  ],
+  "pointer": ".agent/work/session-handoff.v1.sqlite",
+  "question": "which production callers exist before Task 9?",
+  "readiness": "informational",
+  "recommendation": {
+    "evidence_refs": [
+      "plan",
+      "catalog-tests",
+      "compiler-tests"
+    ],
+    "option_id": "add-focused-cases",
+    "rationale": "Existing source assertions map substantial contract coverage, but omit planned compiler gates"
+  },
+  "result_id": "research-6c113312567a8f304bbf6d3599c36c20e44c172a",
+  "schema": "ResearchResult/v1",
+  "scope_id": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "source_refs": [
+    {
+      "claim": "Task 1 scope and acceptance are packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations.",
+      "digest": "17d464f913e37ccf2ef86ad529e47ccabe76c4756158246cbf23ba48df85d665",
+      "independence_group": null,
+      "locator": "packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations",
+      "retrieved_at": "2026-11-19T15:16:08.619Z",
+      "source_id": "plan",
+      "source_kind": "internal",
+      "title": "Task 1 plan",
+      "version_or_date": null
+    },
+    {
+      "claim": "Contains the parser and route cases listed in findings.",
+      "digest": "eba1e78a3826461fd5985cae21bd91ddec24ab66b36cb5edc5440fb381b6a971",
+      "independence_group": null,
+      "locator": "packages/agent/tests/execution-catalog-contract.test.ts#437-740",
+      "retrieved_at": "2026-11-19T15:16:08.619Z",
+      "source_id": "catalog-tests",
+      "source_kind": "internal",
+      "title": "Catalog tests",
+      "version_or_date": null
+    },
+    {
+      "claim": "Contains high-risk obligation and TestPlan assertions.",
+      "digest": "4848f948a767025a4b10ea1502778e855067657363d18dd72820d464b7cf689e",
+      "independence_group": null,
+      "locator": "packages/agent/tests/execution-catalog-compiler.test.ts",
+      "retrieved_at": "2026-11-19T15:16:08.619Z",
+      "source_id": "compiler-tests",
+      "source_kind": "internal",
+      "title": "Obligation and TestPlan tests",
+      "version_or_date": null
+    }
+  ],
+  "source_revision": "dda2b0578c5bab80aff958be394deaf69443d916bc46c04de784431fca7562d6",
+  "sr_ids": [],
+  "topic": "Task 1 execution-catalog qualification preflight",
+  "uncertainties": [
+    {
+      "material": true,
+      "statement": "Vex strict-ref queries printed “Index stale, auto-updating...”. A local Vex index write may have occurred despite the no-DB-effects instruction. I stopped further Vex queries.",
+      "uncertainty_id": "vex-index-update"
+    }
+  ],
+  "updated_at": "2026-11-19T15:09:40.475Z",
+  "work_item_id": "agent-execution-catalog-task1-qual-preflight-20261119-r2"
+}

@@ -1018,6 +1018,7 @@ function mergeProcessCoverage(
   for (const rawReceipt of report.processes) {
     const { receipt, child } = readProcessReceipt(root, report, rawReceipt, receiptNames, receiptPids);
     const childCoverage = processCoverage(root, child, report, receipt, current, runtimeExecutableSha256, manifest);
+    if (typeof report.manifest_sha256 !== 'string') throw new Error('Coverage manifest fingerprint is missing.');
     if (historical) {
       const fixture = current.test_selection.published_fixture;
       if (

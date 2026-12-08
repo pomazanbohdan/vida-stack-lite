@@ -455,13 +455,8 @@ function createAcquisitionVerifier(
     verify: () => null,
     verifyAcquisition(binding, prior) {
       requireOperation(canonicalJsonDigest(binding) === expectedDigest, 'native acquisition binding differs');
-      const current = assertExactPending(root, pendingBytes);
-      requireOperation(
-        current.binding === operation.binding && current.operation_id === operation.operation_id,
-        'native acquisition pending operation differs',
-      );
-      const currentContext = assertCurrentOperation(root, current, pendingBytes);
-      const recalculated = maintenanceBinding(root, current, currentContext.config, currentContext.mappings);
+      const currentContext = assertCurrentOperation(root, operation, pendingBytes);
+      const recalculated = maintenanceBinding(root, operation, currentContext.config, currentContext.mappings);
       requireOperation(canonicalJsonDigest(recalculated) === expectedDigest, 'native acquisition identities changed');
       if (prior?.status === 'held') {
         requireOperation(
@@ -469,16 +464,16 @@ function createAcquisitionVerifier(
           'foreign held maintenance fence refuses acquisition',
         );
         requireOperation(
-          prior.binding.operation_id === current.operation_id,
+          prior.binding.operation_id === operation.operation_id,
           'held maintenance fence operation differs',
         );
       } else {
         requireOperation(
-          prior?.status !== 'released' || prior.binding.operation_id !== current.operation_id,
+          prior?.status !== 'released' || prior.binding.operation_id !== operation.operation_id,
           'released operation cannot reacquire a maintenance fence',
         );
         requireOperation(
-          current.phase === 'intent' && current.prepared === null && current.initialization === 'not-started',
+          operation.phase === 'intent' && operation.prepared === null && operation.initialization === 'not-started',
           'only a pristine intent can create a new maintenance fence',
         );
       }

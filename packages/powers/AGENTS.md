@@ -146,13 +146,10 @@ bun packages/powers/skills/vp-mode/scripts/catalog-cli.ts get --id <selected IDs
 bun packages/powers/scripts/check-retrieval.ts --catalog packages/powers/catalog.json --report <owned-intent-map.json>
 ```
 
-Keep catalog/profile fixed across the chain. Treat weak matches as unresolved,
-use the dictionary fallback, select IDs actually returned in rows, inspect
-applicability/exclusions and use one final compose-backed get. Treat an
-`ambiguous:` line or a `pattern=... (default for capability)` label as a signal
-to corroborate the intent with `tags --query`; `--strict` makes a weak or
-ambiguous resolution exit 3 with empty stdout. The receipt checks
-the actual intent/ID map; it does not grant semantic, completion or runtime proof.
+Keep catalog/profile fixed and follow the [vp-mode procedure](skills/vp-mode/SKILL.md).
+Use a relevant printed tag directly when search needs refinement. Use the
+dictionary fallback when the suggestions are insufficient. Select returned IDs
+and use one compose-backed get. The receipt checks the intent/ID map.
 Record applied source IDs/digests, output obligations, checks and gaps in the
 existing work output/handoff. Actual evidence, not file presence, establishes
 script execution or receipt success.

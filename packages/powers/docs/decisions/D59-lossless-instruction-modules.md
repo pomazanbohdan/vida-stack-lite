@@ -26,7 +26,7 @@ sources:
   resource: /acceptance.md
   title: Vida Powers — acceptance criteria
 generated: { by: 'opencode-go/deepseek-v4.1-flash', at: '2026-11-08T23:00:00Z' }
-revision: '1'
+revision: '2'
 ---
 
 # D59 — Lossless instruction modules
@@ -136,7 +136,8 @@ acceptance, not installation or Runtime acceptance.
 
 ## Consequences
 
-- Search lists a module once; callers select atom IDs for exact work.
+- Library search groups atoms under their module. CLI search lists matched
+  atom IDs directly for exact work.
 - Retrieval and compose stay atom-scoped, so declared conflicts and
   dependencies keep their existing behavior.
 - Carrier files are larger and require the module parser; the catalog and

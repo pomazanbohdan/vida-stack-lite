@@ -51,6 +51,7 @@ const pendingPath = '.agent/consumer-clean-initialization.pending.v1.json';
 const HISTORY_ROOT = '.agent/clean-initialization-history';
 const WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS = 45_000;
 const CLEAN_INIT_CASE_TIMEOUT_MS = process.platform === 'win32' ? WINDOWS_CLEAN_INIT_CASE_TIMEOUT_MS : 5_000;
+const CLEAN_INIT_ADMISSION_DRIFT_TIMEOUT_MS = process.platform === 'win32' ? 90_000 : 5_000;
 const CLEAN_INIT_READER_CASE_TIMEOUT_MS =
   process.platform === 'win32' ? 75_000 : process.platform === 'linux' ? 10_000 : CLEAN_INIT_CASE_TIMEOUT_MS;
 const CLEAN_INIT_FAULT_CASE_TIMEOUT_MS = process.platform === 'win32' ? 180_000 : 120_000;
@@ -1707,57 +1708,135 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
   }
 });
 
-test('clean-init rejects pending byte drift inside live Host admission', async () => {
-  const owner = await loadOperationOwner();
-  if (!owner) throw new Error('Expected the clean-init operation owner');
-  const fixture = await makeFixture('clean-init-admitted-pending-drift-');
-  let passed = false;
-  try {
-    const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
-    if (!operation) throw new Error('Expected the published pending operation');
-    const pendingFile = path.join(fixture.root, pendingPath);
-    const pendingBefore = readFileSync(pendingFile);
-    const configBefore = readFileSync(fixture.configPath);
-    const drift = Buffer.concat([pendingBefore, Buffer.from('\n')]);
-    const observation = observeAdmittedPendingReads(fixture.root);
-    let readsBeforeDrift: number | undefined;
-    let callbackEntered = false;
-    const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
-      const id = deriveWorkspaceId(repository, root);
-      if (observation.admitted && root === fixture.root && readsBeforeDrift === undefined) {
-        readsBeforeDrift = observation.reads;
-        writeFileSync(pendingFile, drift);
-      }
-      return id;
-    });
+test(
+  'clean-init refuses progress drift during native fence acquisition',
+  async () => {
+    const startedAt = performance.now();
+    const owner = await loadOperationOwner();
+    if (!owner) throw new Error('Expected the clean-init operation owner');
+    const fixture = await makeFixture('clean-init-acquisition-progress-drift-');
+    let passed = false;
     try {
-      await Promise.resolve(
-        expect(
+      const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
+      const pendingFile = path.join(fixture.root, pendingPath);
+      const pendingBefore = readFileSync(pendingFile);
+      const operation = validateCleanInitializationOperationV2(JSON.parse(pendingBefore.toString('utf8')));
+      expect(operation.operation_id).toBe(operationId);
+      const configBefore = readFileSync(fixture.configPath);
+      const progress = validateCleanInitializationOperationV2({ ...operation, phase: 'archiving' });
+      expect(progress.operation_id).toBe(operationId);
+      expect(progress.binding).toBe(operation.binding);
+      const drift = Buffer.from(JSON.stringify(progress));
+      let injected = false;
+      let pendingReads = 0;
+      let callbackEntered = false;
+      const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+      const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+        const access = originalRequire(root);
+        const capture = access.readVerifiedCaptureBytes;
+        if (root !== fixture.root || !capture) return access;
+        return {
+          ...access,
+          readVerifiedCaptureBytes: Object.assign((...args: Parameters<typeof capture>) => {
+            if (args[0] === pendingPath && new Error().stack?.includes('verifyAcquisition')) pendingReads++;
+            return capture(...args);
+          }, capture),
+        };
+      });
+      const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
+        const id = deriveWorkspaceId(repository, root);
+        if (!injected && root === fixture.root && new Error().stack?.includes('verifyAcquisition')) {
+          injected = true;
+          writeFileSync(pendingFile, drift);
+        }
+        return id;
+      });
+      try {
+        await expect(
           owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
             callbackEntered = true;
           }),
-        ).rejects.toThrow('exact pending bytes changed'),
-      );
-      if (readsBeforeDrift === undefined) throw new Error('Expected drift after Host admission');
-      expect(observation.reads).toBe(readsBeforeDrift + 1);
+        ).rejects.toThrow('exact pending bytes changed');
+      } finally {
+        workspaceSpy.mockRestore();
+        accessSpy.mockRestore();
+      }
+      expect(injected).toBe(true);
+      expect(pendingReads).toBe(1);
+      expect(callbackEntered).toBe(false);
+      expect(readFileSync(pendingFile)).toEqual(drift);
+      expect(readFileSync(fixture.configPath)).toEqual(configBefore);
+      expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
+      writeFileSync(pendingFile, pendingBefore);
+      expect(
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
+      ).toBeNull();
+      passed = true;
     } finally {
-      workspaceSpy.mockRestore();
-      observation.restore();
+      await finishFixture(fixture.root, passed);
     }
-    expect(callbackEntered).toBe(false);
-    expect(readFileSync(pendingFile)).toEqual(drift);
-    expect(readFileSync(fixture.configPath)).toEqual(configBefore);
-    expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
-    writeFileSync(pendingFile, pendingBefore);
-    expect(
-      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
-    ).toMatchObject({ status: 'held', generation: 1, revision: 1 });
-    passed = true;
-  } finally {
-    await finishFixture(fixture.root, passed);
-  }
-});
+    assertCleanInitCaseWithinBudget(startedAt, 'native fence acquisition progress drift');
+  },
+  CLEAN_INIT_CASE_TIMEOUT_MS,
+);
+
+test(
+  'clean-init rejects pending byte drift inside live Host admission',
+  async () => {
+    const startedAt = performance.now();
+    const owner = await loadOperationOwner();
+    if (!owner) throw new Error('Expected the clean-init operation owner');
+    const fixture = await makeFixture('clean-init-admitted-pending-drift-');
+    let passed = false;
+    try {
+      const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
+      const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
+      if (!operation) throw new Error('Expected the published pending operation');
+      const pendingFile = path.join(fixture.root, pendingPath);
+      const pendingBefore = readFileSync(pendingFile);
+      const configBefore = readFileSync(fixture.configPath);
+      const drift = Buffer.concat([pendingBefore, Buffer.from('\n')]);
+      const observation = observeAdmittedPendingReads(fixture.root);
+      let readsBeforeDrift: number | undefined;
+      let callbackEntered = false;
+      const workspaceSpy = spyOn(workspaceIdentity, 'deriveWorkspaceId').mockImplementation((repository, root) => {
+        const id = deriveWorkspaceId(repository, root);
+        if (observation.admitted && root === fixture.root && readsBeforeDrift === undefined) {
+          readsBeforeDrift = observation.reads;
+          writeFileSync(pendingFile, drift);
+        }
+        return id;
+      });
+      try {
+        await Promise.resolve(
+          expect(
+            owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
+              callbackEntered = true;
+            }),
+          ).rejects.toThrow('exact pending bytes changed'),
+        );
+        if (readsBeforeDrift === undefined) throw new Error('Expected drift after Host admission');
+        expect(observation.reads).toBe(readsBeforeDrift + 1);
+      } finally {
+        workspaceSpy.mockRestore();
+        observation.restore();
+      }
+      expect(callbackEntered).toBe(false);
+      expect(readFileSync(pendingFile)).toEqual(drift);
+      expect(readFileSync(fixture.configPath)).toEqual(configBefore);
+      expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
+      writeFileSync(pendingFile, pendingBefore);
+      expect(
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
+      ).toMatchObject({ status: 'held', generation: 1, revision: 1 });
+      passed = true;
+    } finally {
+      await finishFixture(fixture.root, passed);
+    }
+    assertCleanInitCaseWithinBudget(startedAt, 'post-admission pending drift', CLEAN_INIT_ADMISSION_DRIFT_TIMEOUT_MS);
+  },
+  CLEAN_INIT_ADMISSION_DRIFT_TIMEOUT_MS,
+);
 
 test('publication refuses a v1 pending owner unchanged', async () =>
   assertPublicationRefusesPending(() => ({

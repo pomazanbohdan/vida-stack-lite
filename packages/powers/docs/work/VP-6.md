@@ -61,17 +61,19 @@ Materialize content through existing artifact contracts and create the smallest 
 
 ## Acceptance references
 
-Relevant canonical criteria include AC-20 through AC-24, AC-38, and AC-39, scoped to Powers Standalone. Only portions proven against their complete contracts may close; AC-22 remains open for semantic candidate generation and equivalence wherever attributable evidence is absent. VP-7/Agent runtime is not a VP-6 acceptance dependency. The trace includes BR-03, BR-04, BR-07, BR-10, BR-11, BR-16, BR-17, SR-37 through SR-54, SR-55, SR-72, and sections 8 through 10 of [product research](../research/vida-powers-product-research.md).
+Relevant canonical criteria include AC-20 through AC-24, AC-38, and AC-39, scoped to Powers Standalone. AC-22 is verified in the [acceptance ledger](../acceptance.md#powers-standalone-materialization-findings-scope). VP-6 acceptance is scoped to Powers Standalone. The trace includes BR-03, BR-04, BR-07, BR-10, BR-11, BR-16, BR-17, SR-37 through SR-54, SR-55, SR-72, and sections 8 through 10 of [product research](../research/vida-powers-product-research.md).
 
 ## Current implementation evidence
 
-Current review evidence supports the no-fix boundary in AC-24 and only the deterministic
-portion of AC-22. AC-20, AC-21 and AC-23 now have component evidence in the artifact
-reference writer and the findings scope gate; a real content operation, a real
-artifact store and an acceptance review remain open. AC-22's semantic candidate
-generation and equivalence remain open. The merge path accepts caller-reported
-evidence and context. It does not independently verify the reported reproduction,
-context, or semantic equivalence.
+The [canonical findings register](findings.jsonl) contains both observed `pstack`
+reports and the owner's confirmed equivalence as a separate merge event. Root
+compared reproduction, context and primary evidence before owner confirmation.
+The CLI recorded the confirmed link and preserved both primary rows on exact
+replay. [AC-22 receipts](../../../../.agent/work/vida-open-queue-20261125/ac22-semantic-pairs/RESULT.md)
+
+AC-20, AC-21 and AC-23 retain component evidence in the artifact-reference writer
+and findings scope gate. AC-24 retains the no-fix boundary. A real content
+operation, a real artifact store and an acceptance review remain open.
 
 The writer roundtrip records caller-supplied Work Scope and evidence text. A
 `beyond` scope decision now requires a permission request and a `within` decision

@@ -2,7 +2,7 @@
 
 ## PR routing examples
 
-- **"Review TypeScript changes in this PR and report regressions; do not edit"**: the target is the diff, the permitted action is review, and the output is evidenced findings. Terms `pr review regression` come from that request. Map them with `tags --query pr review regression --catalog <snapshot>`; when the selected dictionary confirms `review-code` and `code-review`, use `search --capability review-code --pattern code-review --profile <effective-profile.json> --catalog <snapshot>` for candidates. The TypeScript changes support `engineering`, but omit `--domain engineering` when the selected corpus is unclassified: the filter would exclude those instructions. Inspect candidates for the actual review and regression intents. No fix, commit, or merge authority follows from a match.
+- **"Review TypeScript changes in this PR and report regressions; do not edit"**: the target is the diff, the permitted action is review, and the output is evidenced findings. Start with `search --for pr review regression --strict --profile <effective-profile.json> --catalog <snapshot>`. Use the printed suggestions if refinement is needed. Omit `--domain engineering` for unclassified records. Inspect candidates for the actual review and regression intents. No fix, commit, or merge authority follows from a match.
 
 - **"Review the deployment runbook PR"**: inspect the supplied runbook and requirements before choosing a direction. A PR containing operational guidance does not inherit `engineering` merely from its PR label; omit a domain until its content supports one.
 
@@ -22,10 +22,10 @@ The canonical procedure remains `SKILL.md`; this table only diagnoses its signal
 
 | Symptom | Meaning | Action |
 |---|---|---|
-| `resolved:` names a tag that does not fit the intent | A lexical hypothesis, not a decision | Do not compose. Run `tags --query` with the same 3-6 nouns, then search the chosen tag with `--capability` or `--pattern`. |
+| `resolved:` names a tag that does not fit the intent | A lexical hypothesis, not a decision | Search a fitting tag directly if known. Otherwise run `tags --query` with the same terms, then search the chosen tag. |
 | `no capability or pattern matched` | No dictionary match | Do not repeat the same phrase. Run `tags --query`; for a non-English phrase use its canonical English nouns until an alias exists. |
 | `weak match` | Only a generic action word matched | Treat as unresolved. Search one of the printed `nearest tags`. |
-| `ambiguous:` | The winner and runner-up cover different specific terms | Treat as unresolved for composition. Run `tags --query`; `--strict` returns exit 3. |
+| `ambiguous:` | The winner and runner-up cover different specific terms | `--strict` returns exit 3. Search a fitting printed tag directly or use `tags --query` when the hints are insufficient. |
 | `pattern=... (default for capability)` | A frequency default, not query evidence | Use the pattern only when it is independently intended. |
 | `flag --query is not valid for search` | `search` has no free-text flag | Use `tags --query`; `search` takes `--capability` or `--pattern`. |
 | `discovery only: no --profile` | Rows are unfiltered | Pass `--profile <effective-profile.json>` before composing a bundle. |

@@ -1602,11 +1602,90 @@ test('v3 identity reuse is independent of new/retained/removed row ordering', ()
 test('session scope evolution preserves historical reports and rejects incomplete successor selection', () => {
   const registry = mutationPartitions({ includeRetired: true });
   const previous = registry.find((row) => row.name === 'bun-session-handoff')!;
-  const current = mutationPartitions().find((row) => row.name === 'bun-session-handoff-v2')!;
+  const v2 = registry.find((row) => row.name === 'bun-session-handoff-v2')!;
+  const current = mutationPartitions().find((row) => row.name === 'bun-session-handoff-v3')!;
+  const recovery = registry.find((row) => row.name === 'bun-orchestration-recovery-contracts')!;
+  const recoveryV2 = mutationPartitions().find((row) => row.name === 'bun-orchestration-recovery-contracts-v2')!;
+  const codec = 'src/orchestration/mastra-session-ledger-codec.ts';
+  const codecTest = 'tests/mastra-ledger-codec.property.test.ts';
+  expect(recovery.environment).toBe('retired');
+  expect(recovery.report).toBe('mutation-bun-orchestration-recovery-contracts.json');
+  expect(recovery.sources).toEqual([
+    'bin/continue-initial-source.ts',
+    'bin/historical-normalization-resume.ts',
+    'bin/historical-terminal-synthesis-capture.ts',
+    'bin/qualified-runtime-code-continuation.ts',
+    'bin/recover-completed-source-report.ts',
+    'bin/recover-failed-prewriter-owner.ts',
+    'bin/transition-failed-prewriter.ts',
+    'src/orchestration/bun-sqlite-client.ts',
+    'src/orchestration/completed-source-report-recovery.ts',
+    'src/orchestration/corrective-execution-contract.ts',
+    'src/orchestration/delivered-work-continuation-repair.ts',
+    'src/orchestration/delivered-work-continuation.ts',
+    'src/orchestration/failed-prewriter-recovery.ts',
+    'src/orchestration/failed-prewriter-transition.ts',
+    'src/orchestration/initial-source-continuation.ts',
+    'src/orchestration/initial-source-frontier-code-rebind.ts',
+    'src/orchestration/mastra-session-bridge-contract.ts',
+    'src/orchestration/mastra-session-ledger-codec.ts',
+    'src/orchestration/qualified-runtime-code-continuation.ts',
+    'src/orchestration/runtime-code-rebind-contract.ts',
+    'src/orchestration/session-engine-snapshot.ts',
+    'src/orchestration/workflow-session-reservation-contract.ts',
+  ]);
+  expect(recovery.tests).toEqual([
+    'tests/completed-source-report-recovery-cli.test.ts',
+    'tests/bun-sqlite-client.test.ts',
+    'tests/session-bridge-contract.test.ts',
+    'tests/initial-source-continuation.test.ts',
+    'tests/delivered-work-continuation.test.ts',
+    'tests/historical-terminal-synthesis-capture.test.ts',
+    'tests/historical-normalization-resume.test.ts',
+    'tests/session-engine-frontier.test.ts',
+    'tests/mastra-continuation-bridge.test.ts',
+    'tests/mastra-ledger-codec.property.test.ts',
+  ]);
+  expect(recoveryV2.environment).toBe('bun');
+  expect(recoveryV2.report).toBe('mutation-bun-orchestration-recovery-contracts-v2.json');
+  expect([...recoveryV2.sources!].sort()).toEqual(
+    [
+      ...recovery.sources!.filter((file) => file !== codec),
+      'bin/recover-issued-source-report.ts',
+      'src/orchestration/expired-issued-source-report-recovery.ts',
+    ].sort(),
+  );
+  expect([...recoveryV2.tests!].sort()).toEqual(
+    [...recovery.tests!.filter((file) => file !== codecTest), 'tests/recover-issued-source-report-cli.test.ts'].sort(),
+  );
+  expect(recovery.sources!.filter((file) => file === codec)).toHaveLength(1);
+  expect(recovery.tests!.filter((file) => file === codecTest)).toHaveLength(1);
+  expect(
+    mutationPartitions()
+      .filter((row) => row.sources?.includes(codec))
+      .map((row) => row.name),
+  ).toEqual([current.name]);
   expect(previous.environment).toBe('retired');
-  expect(previous.sources).toHaveLength(3);
-  expect(current.sources).toEqual(['src/orchestration/local-source-authorization-reference.ts', ...previous.sources!]);
-  expect(current.tests).toEqual(previous.tests);
+  expect(previous.sources).toEqual([
+    'src/orchestration/persistent-session-handoff.ts',
+    'src/orchestration/session-handoff.ts',
+    'src/orchestration/workflow-plan.ts',
+  ]);
+  expect(previous.tests).toEqual(['tests/session-handoff.test.ts', 'tests/bun/persistent-session-handoff.test.ts']);
+  expect(v2.environment).toBe('retired');
+  expect(v2.sources).toEqual(['src/orchestration/local-source-authorization-reference.ts', ...previous.sources!]);
+  expect(v2.tests).toEqual(previous.tests);
+  expect(previous.report).toBe('mutation-bun-session-handoff.json');
+  expect(v2.report).toBe('mutation-bun-session-handoff-v2.json');
+  expect(current.environment).toBe('bun');
+  expect(current.report).toBe('mutation-bun-session-handoff-v3.json');
+  expect(current.sources).toEqual([...v2.sources!, 'src/orchestration/mastra-session-ledger-codec.ts']);
+  expect(current.tests).toEqual([
+    ...v2.tests!,
+    'tests/reconcile-readonly-dispatch.test.ts',
+    'tests/mastra-ledger-codec.property.test.ts',
+  ]);
+  expect(mutationPartitions().some((row) => row.name === previous.name || row.name === v2.name)).toBe(false);
   const reportFor = (partition: typeof previous) => {
     const base = coverage();
     return {
@@ -1624,23 +1703,41 @@ test('session scope evolution preserves historical reports and rejects incomplet
       })),
     };
   };
+  const recoveryReport = reportFor(recovery);
+  const recoveryHistory = contourAttempts(recoveryReport, receipt, 'a'.repeat(64));
+  expect(recoveryHistory).toHaveLength(1);
+  expect(recoveryHistory[0]!.contour).toBe(recovery.name);
+  expect(() =>
+    contourAttempts(
+      { ...recoveryReport, test_selection: { ...recoveryReport.test_selection, contour: recoveryV2.name } },
+      receipt,
+    ),
+  ).toThrow('Contour Source selection differs');
   const prior = reportFor(previous);
-  const historical = mergeContourProgress(empty, contourAttempts(prior, receipt, 'd'.repeat(64)));
+  const v2Report = reportFor(v2);
+  const historical = mergeContourProgress(
+    mergeContourProgress(empty, contourAttempts(prior, receipt, 'd'.repeat(64))),
+    contourAttempts(v2Report, receipt, 'f'.repeat(64)),
+  );
   expect(mergeContourProgress(historical, []).attempts).toEqual(historical.attempts);
   expect(renderContourProgress(historical)).toContain('bun-session-handoff (retired)');
-  expect(renderContourProgress(historical)).toContain('| bun-session-handoff-v2 | unknown');
+  expect(renderContourProgress(historical)).toContain('bun-session-handoff-v2 (retired)');
+  expect(renderContourProgress(historical)).toContain('| bun-session-handoff-v3 | unknown');
   expect(
     selectContourCampaign(historical, 'unclosed', receipt.commit, 'coverage-only').map((row) => row.name),
   ).toContain(current.name);
   expect(() =>
     contourAttempts({ ...prior, test_selection: { ...prior.test_selection, contour: current.name } }, receipt),
   ).toThrow('Contour Source selection differs');
+  expect(() =>
+    contourAttempts({ ...v2Report, test_selection: { ...v2Report.test_selection, contour: current.name } }, receipt),
+  ).toThrow('Contour Source selection differs');
   const successor = reportFor(current);
   expect(() =>
     contourAttempts({ ...successor, test_selection: { ...successor.test_selection, contour: previous.name } }, receipt),
   ).toThrow('Contour Source selection differs');
   const complete = mergeContourProgress(historical, contourAttempts(successor, receipt, 'e'.repeat(64)));
-  expect(complete.attempts).toHaveLength(2);
+  expect(complete.attempts).toHaveLength(3);
   expect(
     selectContourCampaign(complete, 'unclosed', receipt.commit, 'coverage-only').map((row) => row.name),
   ).not.toContain(current.name);
@@ -1948,13 +2045,32 @@ test('a reused contour name cannot import mismatched historical registry, Source
   const attempt = retainedRunObservation();
   const currentSources = [...attempt.sources, digest('src/documentation/forward-journal.ts')];
   const currentTools = [digest('tooling/mutation-partitions.ts', 'd')];
-  expect(() => mergeContourProgress(empty, [{ ...attempt, tools: currentTools }])).toThrow(/Source selection/);
+  expect(() => mergeContourProgress(empty, [{ ...attempt, tools: currentTools }])).toThrow(/executed tests differ/);
   expect(() => mergeContourProgress(empty, [{ ...attempt, sources: currentSources }])).toThrow(/Source selection/);
   expect(() => mergeContourProgress(empty, [{ ...attempt, selected_tests: attempt.tests.slice(1) }])).toThrow(
     /executed tests differ/,
   );
+  expect(() => mergeContourProgress(empty, [{ ...attempt, tests: attempt.tests.slice(1) }])).toThrow(
+    /executed test digest differs/,
+  );
+  expect(() =>
+    mergeContourProgress(empty, [
+      {
+        ...attempt,
+        tests: [{ ...attempt.tests[0]!, sha256: 'f'.repeat(64) }, ...attempt.tests.slice(1)],
+      },
+    ]),
+  ).toThrow(/executed test digest differs/);
 
-  const current = { ...attempt, run_id: 'current-run', sources: currentSources, tools: currentTools };
+  const currentTests = [...attempt.tests, digest('tests/terminal-owner-release.test.ts')];
+  const current = {
+    ...attempt,
+    run_id: 'current-run',
+    tests: currentTests,
+    selected_tests: currentTests,
+    tools: currentTools,
+    closure: [...attempt.sources, ...currentTests, ...currentTools],
+  };
   const mixed = mergeContourProgress(empty, [attempt, current]);
   expect(mixed.attempts).toHaveLength(2);
   expect(

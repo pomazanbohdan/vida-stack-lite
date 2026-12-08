@@ -31,7 +31,7 @@ import {
 import type { Catalog, ComposedBundle, ComposeQuery, EffectiveProfile, LoadedInstruction, SearchQuery } from './catalog.ts';
 import { parseApplicabilityContext } from './applicability.ts';
 import type { ApplicabilityContext } from './applicability.ts';
-import { nearestInstructionId, resolveIntent, suggestionHint, suggestionText } from './retrieval.ts';
+import { nearestInstructionId, resolveIntent, suggestionText } from './retrieval.ts';
 import type { IntentCandidate } from './retrieval.ts';
 import { validateAgainstSchema, canonicalJson } from './schema.ts';
 import {
@@ -129,7 +129,7 @@ const commandDefinitions: Record<Command, CommandDefinition> = {
       '--catalog': { arity: 'scalar', value: 'PATH', description: 'Use this exact catalog snapshot.' },
       '--capability': { arity: 'list', value: 'TAG', description: 'OR within capability tags.' },
       '--pattern': { arity: 'list', value: 'TAG', description: 'OR within pattern tags.' },
-      '--for': { arity: 'list', value: 'TERM', description: 'Resolve a capability and its most frequent pattern from free-text terms, then search.' },
+      '--for': { arity: 'list', value: 'TERM', description: 'Resolve one intent from a few terms. Show 10 candidate IDs by default.' },
       '--top': { arity: 'scalar', value: 'N', description: 'Resolve the top N capabilities for a compound intent (1-3); the pattern filter is not applied and every extra capability must add distinct evidence.' },
       '--id': { arity: 'list', value: 'ID', description: 'Restrict to instruction IDs.' },
       '--roles': { arity: 'list', value: 'ROLE', description: 'Filter roles; empty instruction role lists remain universal.' },
@@ -140,12 +140,12 @@ const commandDefinitions: Record<Command, CommandDefinition> = {
       '--classification-status': { arity: 'list', value: 'STATUS', description: 'Select classified or unclassified records.' },
       '--approach': { arity: 'repeat-list', value: 'DIMENSION=VALUE', description: 'Select one value per approach dimension.' },
       '--profile': { arity: 'scalar', value: 'PATH', description: 'Filter to the current resolved effective profile.' },
-      '--strict': { arity: 'switch', description: 'Exit 3 when --for is weak or ambiguous, so a bootstrap falls back to tags --query.' },
+      '--strict': { arity: 'switch', description: 'Exit 3 with no rows on a weak or ambiguous intent. Follow the printed tag suggestions.' },
       '--applicability-context': { arity: 'scalar', value: 'JSON', description: 'Evaluate v2 applicability with this context object.' },
       '--context-file': { arity: 'scalar', value: 'PATH', description: 'Read the applicability context JSON from this repository-relative file.' },
       '--limit': { arity: 'scalar', value: 'N', description: 'Return at most N rows.' },
       '--offset': { arity: 'scalar', value: 'N', description: 'Skip N rows after deduplication.' },
-      '--all': { arity: 'switch', description: 'Return every row instead of the default first page of 10.' },
+      '--all': { arity: 'switch', description: 'Return every row. Default: 10 with --for, 20 with exact selectors.' },
     },
     examples: ['search --capability test-design acceptance-design', 'search --domain engineering operations --form procedure checklist', 'search --for "acceptance criteria" --strict'],
   },
@@ -603,7 +603,7 @@ function validateStaticFlags(command: Command, flags: Map<string, string[]>): vo
   }
 }
 
-type CompactRow = { id: string; description: string; members?: Array<{ atom_id: string; matched: boolean }> };
+type CompactRow = { id: string; description: string };
 type CompactResult = { kind: 'compact'; text: string; pagination?: string; notes?: string; exitCode?: number };
 type JsonResult = { kind: 'json'; value: unknown };
 type TextResult = { kind: 'text'; text: string; stats?: string };
@@ -613,7 +613,7 @@ function compactRows(rows: CompactRow[], flags: Map<string, string[]>, defaultLi
   const offset = nonnegativeInteger(flags, '--offset', 0);
   const limit = flags.has('--limit') ? nonnegativeInteger(flags, '--limit', 0) : flags.has('--all') ? undefined : defaultLimit;
   const page = rows.slice(offset, limit === undefined ? undefined : offset + limit);
-  const text = page.map((row) => `${escapeField(row.id)}\t${escapeField(row.description)}${row.members === undefined ? '' : `\tmembers: ${row.members.map(({ atom_id, matched }) => `${escapeField(atom_id)}=${matched ? 'matched' : 'not-matched'}`).join(', ')}`}`).join('\n');
+  const text = page.map((row) => `${escapeField(row.id)}\t${escapeField(row.description)}`).join('\n');
   const remaining = Math.max(0, rows.length - offset - page.length);
   const paginated = page.length < rows.length || offset > 0;
   const pageNumber = Math.floor(offset / Math.max(limit ?? page.length, 1)) + 1;
@@ -783,20 +783,21 @@ async function dispatch(command: Exclude<Command, 'findings' | 'artifacts'>, fla
           capabilityTags = ranked.map((candidate) => candidate.tag);
           resolved = `resolved: capability=${capabilityTags.join(',')} (from --for, top ${top})`;
           if (resolution.status === 'weak') resolved += `; weak match: only "${resolution.matchedTokens.join(', ')}" matched, so treat it as unresolved`;
-          if (ambiguous && resolution.runnerUp !== undefined) resolved += `; ambiguous: also capability=${resolution.runnerUp.tag}; treat it as unresolved and run tags --query with the same terms`;
+          if (ambiguous && resolution.runnerUp !== undefined) resolved += `; ambiguous: also ${resolution.runnerUp.dimension}=${resolution.runnerUp.tag}`;
+          if (ambiguous) resolved += `; ${suggestionText(forTerms, catalogFindTags(catalog, forTerms))}`;
           strictFailure = strict && (resolution.status === 'weak' || ambiguous);
         } else {
           const explicitCapability = capabilityTags?.[0];
           const explicitPattern = patternTags?.[0];
-          const capability = explicitCapability ?? resolution.capability;
-          const pattern = explicitPattern ?? resolution.pattern;
-          const patternSource = explicitPattern !== undefined ? 'explicit' : resolution.patternSource;
+          const explicit = explicitCapability !== undefined || explicitPattern !== undefined;
+          const capability = explicit ? explicitCapability : resolution.capability;
+          const pattern = explicit ? explicitPattern : resolution.pattern;
+          const patternSource = explicit ? 'explicit' : resolution.patternSource;
           if (capability === undefined && pattern === undefined) {
             throw invalid(`no capability or pattern matched --for; ${suggestionText(forTerms, catalogFindTags(catalog, forTerms))}`, { terms: forTerms });
           }
           if (capability !== undefined) capabilityTags = capabilityTags ?? [capability];
           if (pattern !== undefined) patternTags = patternTags ?? [pattern];
-          const explicit = flags.has('--capability') || flags.has('--pattern');
           const weak = resolution.status === 'weak' && !explicit;
           const lowConfidence = ambiguous && !explicit;
           const capabilityPart = capability === undefined ? '' : `capability=${capabilityTags?.join(',')}`;
@@ -804,14 +805,15 @@ async function dispatch(command: Exclude<Command, 'findings' | 'artifacts'>, fla
           const patternPart = pattern === undefined ? '' : `pattern=${patternTags?.join(',')}${patternLabel}`;
           resolved = `resolved: ${[capabilityPart, patternPart].filter((part) => part !== '').join(' ')} (from --for)`;
           if (weak) {
-            const alternatives = resolution.candidates
-              .filter((candidate) => candidate.tag !== capability && candidate.tag !== pattern)
-              .map((candidate) => ({ dimension: candidate.dimension, tag: candidate.tag }));
-            const hint = alternatives.length === 0 ? suggestionHint([]) : suggestionText(forTerms, alternatives);
-            resolved += `; weak match: only "${resolution.matchedTokens.join(', ')}" matched, so treat it as unresolved; ${hint}`;
+            resolved += `; weak match: only "${resolution.matchedTokens.join(', ')}" matched`;
           } else if (lowConfidence) {
-            const also = resolution.runnerUp === undefined ? '' : `also ${resolution.runnerUp.dimension}=${resolution.runnerUp.tag}; `;
-            resolved += `; ambiguous: ${also}treat it as unresolved and run tags --query with the same terms`;
+            const runnerUp = resolution.runnerUp;
+            resolved += runnerUp === undefined ? '; ambiguous: split intent' : `; ambiguous: also ${runnerUp.dimension}=${runnerUp.tag}`;
+          }
+          if (weak || lowConfidence) {
+            const alternatives = catalogFindTags(catalog, forTerms).filter(({ dimension, tag }) =>
+              dimension === 'capability' ? tag !== capability : tag !== pattern || patternSource === 'default');
+            resolved += `; ${suggestionText(forTerms, alternatives)}`;
           }
           strictFailure = strict && (weak || lowConfidence);
         }
@@ -859,14 +861,17 @@ async function dispatch(command: Exclude<Command, 'findings' | 'artifacts'>, fla
       const matches = profile === undefined
         ? catalogSearch(catalog, instructions, query)
         : catalogSearchWithProfile(catalog, instructions, query, profile);
-      const rows = matches.map(({ instruction_id, summary, members }) => ({
-        id: instruction_id,
-        description: summary,
-        ...(members === undefined ? {} : { members: members.map(({ atom_id, matched }) => ({ atom_id, matched })) }),
-      }));
-      const compact = compactRows(rows, flags, 20, 'refine: narrow with --capability <tag>, --pattern <tag>, or tags --query <terms>; or pass --all');
       const notes = [resolved, discoveryNote].filter((value): value is string => value !== undefined).join('; ');
       if (strictFailure) return { kind: 'compact', text: '', ...(notes === '' ? {} : { notes }), exitCode: 3 };
+      const rows = matches.flatMap(({ instruction_id, summary, members }) => {
+        if (members === undefined) return [{ id: instruction_id, description: summary }];
+        return members.flatMap(({ atom_id, matched }) => {
+          const atom = instructions.get(atom_id);
+          return matched && atom !== undefined ? [{ id: atom_id, description: atom.summary }] : [];
+        });
+      });
+      rows.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+      const compact = compactRows(rows, flags, forTerms === undefined ? 20 : 10, 'refine: use --capability <tag>, --pattern <tag>, or tags --query <terms>');
       return notes === '' ? compact : { ...compact, notes };
     }
     case 'get': {

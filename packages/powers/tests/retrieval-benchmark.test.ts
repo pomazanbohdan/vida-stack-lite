@@ -60,6 +60,9 @@ const resolvedCases: Array<{ terms: string[]; expects: string }> = [
   { terms: ['business', 'functional', 'requirements', 'document'], expects: 'clarify-requirements' },
   { terms: ['adr'], expects: 'keep-decision-trail' },
   { terms: ['runbook'], expects: 'write-technical-prose' },
+  { terms: ['dependency-readiness'], expects: 'dependency-readiness' },
+  { terms: ['dependency', 'readiness', 'parallel', 'work'], expects: 'dependency-readiness' },
+  { terms: ['dependency', 'readiness', 'independent', 'verification'], expects: 'dependency-readiness' },
 ];
 
 // A single generic action verb says "do something", not what. These must not

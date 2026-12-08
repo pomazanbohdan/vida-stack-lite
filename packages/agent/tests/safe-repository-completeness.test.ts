@@ -624,6 +624,26 @@ safeRepositorySuite('safe repository access completeness', () => {
     expect(() => access.assertDirectory('ordinary.txt', 'ordinary')).toThrow(/director/);
   });
 
+  test.skipIf(process.platform !== 'linux')('read-only listing accepts the literal root and refuses aliases', () => {
+    const repositoryRoot = root();
+    const directory = path.join(repositoryRoot, 'directory');
+    mkdirSync(directory);
+    writeFileSync(path.join(directory, 'file.txt'), 'fixture');
+    symlinkSync(root(), path.join(repositoryRoot, 'linked'), 'dir');
+    const access = requireSafeRepositoryAccess(repositoryRoot);
+    const { observeListFiles } = access;
+    if (!observeListFiles) throw new Error('Expected the verified directory listing provider');
+
+    for (const listFiles of [access.listFiles, observeListFiles]) {
+      expect([...listFiles('.', 'root')].sort()).toEqual(['directory', 'linked']);
+      expect(listFiles('directory', 'child')).toEqual(['file.txt']);
+      for (const alias of ['./', repositoryRoot, 'directory/..', '..']) {
+        expect(() => listFiles(alias, 'alias')).toThrow('escapes repository root');
+      }
+      expect(() => listFiles('linked', 'symlink')).toThrow();
+    }
+  });
+
   test('provider treats the repository Git directory as a marker only', () => {
     const repositoryRoot = root();
     const access = detectSafeRepositoryAccess(repositoryRoot);

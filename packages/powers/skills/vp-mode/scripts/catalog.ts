@@ -302,13 +302,22 @@ export async function loadInstructions(catalog: Catalog, directory: string): Pro
   let v3Schema: Schema | undefined;
   let moduleSchema: Schema | undefined;
   const instructions = new Map<string, LoadedInstruction>();
-  for (const entry of catalog.instructions) {
-    let bytes: Buffer;
-    try {
-      bytes = await readFile(resolve(directory, entry.path));
-    } catch (error) {
+  async function* readInOrder() {
+    const concurrency = 16;
+    for (let offset = 0; offset < catalog.instructions.length; offset += concurrency) {
+      const entries = catalog.instructions.slice(offset, offset + concurrency);
+      const results = await Promise.allSettled(entries.map(async (entry) => readFile(resolve(directory, entry.path))));
+      for (let index = 0; index < entries.length; index += 1) {
+        yield { entry: entries[index]!, result: results[index]! };
+      }
+    }
+  }
+  for await (const { entry, result } of readInOrder()) {
+    if (result.status === 'rejected') {
+      const error: unknown = result.reason;
       throw invalid(`cannot read instruction ${entry.instruction_id}`, { instruction_id: entry.instruction_id, path: entry.path, error: error instanceof Error ? error.message : String(error) });
     }
+    const bytes = result.value;
     const actual = createHash('sha256').update(bytes).digest('hex');
     if (actual !== entry.sha256) throw new CatalogError('CATALOG_DIGEST_MISMATCH', `digest mismatch for ${entry.instruction_id}`, { instruction_id: entry.instruction_id, expected: entry.sha256, actual });
     let parsed: ReturnType<typeof parseFrontmatter>;

@@ -1108,6 +1108,67 @@ describe('the finding-severity report', () => {
     return report.sections.find((section) => section.name === name)?.rows ?? [];
   }
 
+  test('checks the four normative donor forms and excludes nearby examples', async () => {
+    const body = '# Rate a security finding by exploitability\nIntro\n'
+      + '| Severity | Criteria | Action |\n|---|---|---|\n| **Critical** | c | a |\n| **High** | c | a |\n'
+      + '# Label every finding and order it by leverage\nIntro\n'
+      + '| Prefix | Meaning | Author Action |\n|---|---|---|\n| **Minor:** | m | a |\n| **High:** | m | a |\n'
+      + '# Review a requirements document dimension by dimension\n'
+      + '- **[Critical|Important|Minor]** [Title] (§ location) — [Note]. *Fix:* [suggested fix].\n'
+      + '- **[Critical|High|Minor]** [Title] (§ location) — [Note]. *Fix:* [suggested fix].\n'
+      + '# Return findings in a fixed shape with no padding\nReturn exactly this JSON in-context, never as a file\n'
+      + '"severity": "Critical | Important | Minor",\n"severity": "Critical | High | Minor",\n'
+      + '"severity": "Critical | constructor | Minor",\n"severity": "Critical | | Minor",\n'
+      + '# Risk\n| Severity | Criteria | Action |\n|---|---|---|\n| **High** | c | a |\n'
+      + '**Severity:** High\n```json\n"severity": "Critical | High | Minor",\n```\n';
+    const corpus = await fixture([instruction({ id: 'forms', body })]);
+    const report = findingSeverityReport(corpus.root);
+    expect(rows(report, 'noncanonical-table-label').map((row) => row.split(' | ').at(-1))).toEqual(['High', 'High']);
+    expect(rows(report, 'noncanonical-declaration').map((row) => row.split(' | ').at(-1))).toEqual(['High', 'High', 'constructor', '(malformed)']);
+    expect(counter(report, 'findings')).toBe('6');
+  });
+
+  test('requires the donor contexts and reports malformed scoped declarations', async () => {
+    const body = '# Other\n| Prefix | Meaning | Author Action |\n|---|---|---|\n| **High:** | m | a |\n'
+      + '- **[Critical|High|Minor]** [Title] (§ location) — [Note]. *Fix:* [suggested fix].\n'
+      + '"severity": "Critical | High | Minor",\n'
+      + '# Return findings in a fixed shape with no padding\n"severity": "Critical | High | Minor",\n'
+      + '# Label every finding and order it by leverage\n| Prefix | Meaning | Author Action |\n|---|---|---|\n| **Critical** | m | a |\n'
+      + '# Review a requirements document dimension by dimension\n- **[Critical|Minor] [Title] (§ location) — [Note]. *Fix:* [suggested fix].\n'
+      + '# Return findings in a fixed shape with no padding\nReturn exactly this JSON in-context, never as a file\n"severity": "Critical | Minor"\n';
+    const corpus = await fixture([instruction({ id: 'contexts', body })]);
+    const report = findingSeverityReport(corpus.root);
+    expect(rows(report, 'noncanonical-table-label')).toHaveLength(1);
+    expect(rows(report, 'noncanonical-declaration').map((row) => row.split(' | ').at(-1))).toEqual(['(malformed)', '(malformed)']);
+    expect(counter(report, 'findings')).toBe('3');
+  });
+
+  test('audits only the donor finding-impact severity table', async () => {
+    const table = '| Severity | Criteria | Action |\n|----------|----------|--------|\n';
+    const body = '# Rate a performance finding by its impact\n' + table
+      + '| **Critical** | A criterion | An action |\n'
+      + '| **Important** | A criterion | An action |\n'
+      + '| **Minor** | A criterion | An action |\n'
+      + '| **High** | A criterion | An action |\n'
+      + '| **constructor** | A criterion | An action |\n'
+      + '| **__proto__** | A criterion | An action |\n'
+      + '\n# Risk\n' + table + '| **High** | risk | act |\n'
+      + '\n# Effort\n' + table + '| **High** | effort | act |\n'
+      + '\n# Status\n' + table + '| **Open** | status | act |\n'
+      + '\n# Findings\n' + table + '| **High** | generic | act |\n'
+      + '\n# Rate a performance finding by its impact\n**Severity:** High\n'
+      + '\n```markdown\n# Rate a performance finding by its impact\n' + table
+      + '| **High** | fenced | act |\n```\n';
+    const corpus = await fixture([instruction({ id: 'table', body })]);
+    const report = findingSeverityReport(corpus.root);
+    expect(rows(report, 'noncanonical-table-label')).toEqual([
+      'instructions/instruction-0.md:29 | High',
+      'instructions/instruction-0.md:30 | constructor',
+      'instructions/instruction-0.md:31 | __proto__',
+    ]);
+    expect(counter(report, 'findings')).toBe('3');
+  });
+
   test('reports the canonical buckets of an explicit Findings by severity section', async () => {
     const corpus = await fixture([instruction({ id: 'instruction-0', body: severityBody })]);
     const report = findingSeverityReport(corpus.root);

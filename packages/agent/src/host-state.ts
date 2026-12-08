@@ -7866,9 +7866,17 @@ export class HostStateStore {
       'maintenance generation is stale or missing',
     );
   }
-  #assertMaintenanceQuiescent(works: readonly WorkState[]): CoordinationLedger | null {
+  #assertMaintenanceQuiescent(works?: readonly WorkState[]): CoordinationLedger | null {
     this.#assertGovernanceQuiescent(works);
-    for (const work of works) requireState(work.lease === null, 'active work lease blocks maintenance');
+    const rows =
+      works ??
+      (this.#database
+        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId) as { id: string }[]);
+    for (const row of rows) {
+      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
+      requireState(work.lease === null, 'active work lease blocks maintenance');
+    }
     const ledger = this.#load('ledger', 'shared') as CoordinationLedger | null;
     requireState(
       !ledger?.claims.some((claim) => claim.status === 'active') &&

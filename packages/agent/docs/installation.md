@@ -52,6 +52,13 @@ durations and resource counts, including on a warm start. A startup failure
 identifies the failed phase and a short reason. Command results remain on
 stdout.
 
+When reporting elapsed time, record download and checksum verification,
+installer execution, and the first Runtime command separately when each can be
+measured. A completed install passes with the verified executable, version,
+command path and cleanup. Record a successful run above the performance target
+in [Runtime next actions](next-actions.md). Preserve the evidence for any
+interrupted install and reconcile its recorded state before repeating it.
+
 ## Source development controller
 
 Source-only development may use the package-owned prepare/inspect/verify and

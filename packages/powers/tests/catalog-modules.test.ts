@@ -289,12 +289,18 @@ describe('catalog source modules', () => {
   });
 
   test('in-process catalog CLI searches, gets and composes module atoms', async () => {
-    const { dir } = await workspace([{ id: 'module-cli-c01', atoms: [{ id: 'cli-atom-alpha' }, { id: 'cli-atom-beta' }] }]);
+    const { dir } = await workspace([{ id: 'module-cli-c01', atoms: [
+      { id: 'cli-atom-beta', role: 'frontend' },
+      { id: 'cli-atom-alpha', role: 'backend' },
+    ] }]);
     const catalogPath = join(dir, 'catalog.json');
-    const search = await inProcessCli(['search', '--catalog', catalogPath, '--id', 'module-cli-c01']);
+    const searchArgs = ['search', '--catalog', catalogPath, '--id', 'module-cli-c01'];
+    const search = await inProcessCli([...searchArgs, '--roles', 'backend']);
     expect(search.status).toBe(0);
-    expect(search.stdout).toContain('module-cli-c01');
-    expect(search.stdout).toContain('cli-atom-alpha');
+    expect(search.stdout).toBe('cli-atom-alpha\tGuidance for cli-atom-alpha.\n');
+    const nextPage = await inProcessCli([...searchArgs, '--limit', '1', '--offset', '1']);
+    expect(nextPage.status).toBe(0);
+    expect(nextPage.stdout).toBe('cli-atom-beta\tGuidance for cli-atom-beta.\n');
 
     const get = await inProcessCli(['get', '--catalog', catalogPath, '--id', 'cli-atom-alpha']);
     expect(get.status).toBe(0);

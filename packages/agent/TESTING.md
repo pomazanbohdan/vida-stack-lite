@@ -3039,8 +3039,9 @@ WorkItem and installer profiles are documented with their own contours:
   baseline and all three native results. All invocations retain their complete argv,
   package cwd and 30000ms timeout; other CLEAR calls remain ordinary children.
 
-- `bun-cli-run`, with exactly `bin/run.ts`, `tests/run-entrypoint.test.ts` and
-  `tests/bun-cache-routing.test.ts`, observes exactly three fixed subjects: help,
+- `bun-cli-run` selects exactly `bin/run.ts` and three test files:
+  `tests/run-entrypoint.test.ts`, `tests/bun-cache-routing.test.ts`, and
+  `tests/terminal-owner-release.test.ts`. It observes exactly three fixed subjects: help,
   `run-admission-prepared` and `run-issue-wave`. Its
   canonical `bin/run.ts --help` invocation requires exit0, empty stderr and the exact schema, help status, run
   command, syntax and complete options from the captured metadata owners.
@@ -3199,6 +3200,19 @@ product latency or numeric qualification.
 | initial intent refuses preserved byte drift before callback or fence creation           |             45,000ms |
 | initial intent refuses same-byte preserved identity drift on held-fence reattach        |             45,000ms |
 | a real Host reader blocks callback admission and leaves the exact fence and intent held |             75,000ms |
+
+Two separate focused cases exercise pending drift across the Host fence boundary.
+`clean-init refuses progress drift during native fence acquisition` has a 45,000ms
+Windows whole-case limit; the bounded isolated run took 33,690ms. A concurrent run
+took 50,983ms before fixture preparation was reduced. `clean-init rejects pending
+byte drift inside live Host admission` has a 90,000ms Windows whole-case limit;
+the bounded isolated run took 72,739ms. Successful runs check monotonic time
+through setup, callback-admission refusal, owned close and retained-root reporting;
+failed runs retain their primary error and use the Bun timeout. Non-Windows
+execution keeps 5,000ms. These observations use separately selected cases and
+do not expand the four-case parent. Concurrent-load margin and full-suite timing
+remain unmeasured. They do not establish product latency, Linux timing or numeric
+qualification.
 
 The inventory-drift case changes valid YAML bytes and requires the exact
 inventory refusal before separately checking missing-config refusal and no effects.
@@ -4161,6 +4175,12 @@ The combined sealed publication, install and manifest drift case has a
 60-second Windows watchdog and a 30-second Linux watchdog. Check elapsed time
 through the last assertion. Record Windows runs above 30 seconds as performance
 follow-up. The case retains the child and individual operation bounds.
+
+Record build, download and verification, installer execution, and ready
+readback as separate elapsed phases. When the final elapsed assertion fails
+after every custody check and worker exit, retain the timing failure and the
+terminal proof. Track the performance follow-up and continue independent work.
+Interruption before terminal proof requires outcome reconciliation.
 
 Log the owned root before deletion and its actual completion after deletion. A deferred, failed or timed-out cleanup retains custody. It does not authorize another deletion attempt. Do not remove another operation's roots.
 
