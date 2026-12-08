@@ -571,22 +571,6 @@ export async function publishConsumerCleanInitializationIntent(input: CleanIniti
   return operationId;
 }
 
-/** Read and validate one current v2 intent. This operation never mutates or recovers it. */
-export function inspectConsumerCleanInitializationIntent(
-  repositoryRoot: string,
-): ConsumerCleanInitializationOperationV2 | null {
-  requireOperation(
-    typeof repositoryRoot === 'string' &&
-      path.isAbsolute(repositoryRoot) &&
-      path.resolve(repositoryRoot) === repositoryRoot,
-    'inspection root must be canonical',
-  );
-  const pending = readPending(repositoryRoot);
-  if (!pending) return null;
-  assertCurrentOperation(repositoryRoot, pending.operation);
-  return pending.operation;
-}
-
 /** Read-only capture for a reviewed exact v2 plan; this never publishes pending state. */
 export function planConsumerCleanInitialization(
   input: CleanInitializationRequest,

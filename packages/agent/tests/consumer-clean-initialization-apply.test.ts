@@ -517,7 +517,9 @@ async function assertInitialIntentDriftDenial(
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift publication');
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const inspection = owner.inspectConsumerCleanInitialization(fixture.root);
+    expect(inspection.status).toBe('planned');
+    const operation = inspection.operation;
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift inspection');
     expect(operation).not.toBeNull();
     if (!operation) return;
@@ -545,7 +547,7 @@ async function assertInitialIntentDriftDenial(
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift mutation');
 
     if (inspectAfterDrift)
-      expect(() => owner.inspectConsumerCleanInitializationIntent(fixture.root)).toThrow(expectedDriftError);
+      expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).toThrow(expectedDriftError);
     let callbackEntered = false;
     await Promise.resolve(
       expect(
@@ -565,7 +567,7 @@ async function assertInitialIntentDriftDenial(
       expect(fenceBefore).toBeNull();
       rmSync(fixture.configPath);
       const missingConfig = 'original runtime configuration is neither present nor verified in the archive';
-      expect(() => owner.inspectConsumerCleanInitializationIntent(fixture.root)).toThrow(missingConfig);
+      expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).toThrow(missingConfig);
       callbackEntered = false;
       await Promise.resolve(
         expect(
@@ -1540,7 +1542,7 @@ test('publishes exact v2 bytes and reattaches the same real Host fence without e
     const docsBefore = readFileSync(path.join(fixture.root, 'AGENTS.md'));
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     if (!operation) throw new Error('Expected the published pending operation');
     expect(operation?.operation_id).toBe(operationId);
     expect(operation?.schema).toBe('ConsumerCleanInitializationOperation/v2');
@@ -1598,7 +1600,7 @@ test('clean-init rejects pending byte drift inside live Host admission', async (
   let passed = false;
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     if (!operation) throw new Error('Expected the published pending operation');
     const pendingFile = path.join(fixture.root, pendingPath);
     const pendingBefore = readFileSync(pendingFile);
@@ -1798,7 +1800,7 @@ test('a changed valid pending binding cannot reattach the held generation', asyn
   let passed = false;
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     await owner.withAcquiredConsumerCleanInitialization(
       { repositoryRoot: fixture.root, operationId },
       async () => 'held',
@@ -1872,7 +1874,7 @@ test('strict v2 revalidation refuses a pending image bound to another runtime', 
   let passed = false;
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     const { binding: _binding, ...draft } = operation!;
     const changed = sealCleanInitializationOperationV2({
       ...draft,
@@ -1912,11 +1914,11 @@ test('inspect is read-only and rejects a plan copied under another physical root
     mkdirSync(path.join(otherRoot, '.git'));
     mkdirSync(path.join(otherRoot, '.agent'), { recursive: true });
     writeFileSync(path.join(otherRoot, pendingPath), bytes);
-    expect(() => owner.inspectConsumerCleanInitializationIntent(otherRoot)).toThrow();
-    expect(() => owner.inspectConsumerCleanInitializationIntent(fixture.root)).not.toThrow();
+    expect(() => owner.inspectConsumerCleanInitialization(otherRoot).operation).toThrow();
+    expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).not.toThrow();
     expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(bytes);
     expect(readFileSync(path.join(otherRoot, pendingPath))).toEqual(bytes);
-    expect(owner.inspectConsumerCleanInitializationIntent(fixture.root)?.operation_id).toBe(operationId);
+    expect(owner.inspectConsumerCleanInitialization(fixture.root).operation?.operation_id).toBe(operationId);
     passed = true;
   } finally {
     await finishFixture(fixture.root, passed);
@@ -1932,7 +1934,7 @@ test('a valid completed operation for the same ID cannot reacquire a fence', asy
   let passed = false;
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     expect(operation).not.toBeNull();
     if (!operation) return;
     const { binding: _binding, ...draft } = operation;
@@ -1983,7 +1985,7 @@ test('a released same-operation Host fence refuses reacquisition through the nat
   try {
     const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
     const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
-    const operation = owner.inspectConsumerCleanInitializationIntent(fixture.root);
+    const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
     expect(operation).not.toBeNull();
     if (!operation) return;
     await owner.withAcquiredConsumerCleanInitialization(
@@ -2158,7 +2160,7 @@ test(
         expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
         expect(
           existsSync(
-            path.join(fixture.root, owner.inspectConsumerCleanInitializationIntent(fixture.root)!.archive_root),
+            path.join(fixture.root, owner.inspectConsumerCleanInitialization(fixture.root).operation!.archive_root),
           ),
         ).toBe(false);
       } catch (error) {
