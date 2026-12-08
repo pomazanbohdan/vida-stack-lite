@@ -3187,10 +3187,13 @@ product latency or numeric qualification.
 
 | Exact case name                                                                         | Windows case timeout |
 | --------------------------------------------------------------------------------------- | -------------------: |
-| initial intent refuses captured inventory byte drift before callback or fence creation  |             45,000ms |
+| initial intent refuses inventory drift and missing config before callback or fence creation  |             45,000ms |
 | initial intent refuses preserved byte drift before callback or fence creation           |             45,000ms |
 | initial intent refuses same-byte preserved identity drift on held-fence reattach        |             45,000ms |
 | a real Host reader blocks callback admission and leaves the exact fence and intent held |             75,000ms |
+
+The inventory-drift case changes valid YAML bytes and requires the exact
+inventory refusal before separately checking missing-config refusal and no effects.
 
 The Host-reader row uses 75,000ms on Windows and 10,000ms on Linux for its
 Bun timeout and monotonic whole-case budget. A Windows run took50,744ms with

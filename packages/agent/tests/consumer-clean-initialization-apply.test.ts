@@ -492,6 +492,8 @@ async function assertInitialIntentDriftDenial(
   ) => void,
   holdFence: boolean,
   inspectAfterDrift = false,
+  checkMissingConfig = false,
+  expectedDriftError?: string,
 ): Promise<void> {
   const startedAt = performance.now();
   let fixtureRoot: string | undefined;
@@ -542,14 +544,15 @@ async function assertInitialIntentDriftDenial(
     mutate(fixture, entry);
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift mutation');
 
-    if (inspectAfterDrift) expect(() => owner.inspectConsumerCleanInitializationIntent(fixture.root)).toThrow();
+    if (inspectAfterDrift)
+      expect(() => owner.inspectConsumerCleanInitializationIntent(fixture.root)).toThrow(expectedDriftError);
     let callbackEntered = false;
     await Promise.resolve(
       expect(
         owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
           callbackEntered = true;
         }),
-      ).rejects.toThrow(),
+      ).rejects.toThrow(expectedDriftError),
     );
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift refusal');
     expect(callbackEntered).toBe(false);
@@ -557,6 +560,30 @@ async function assertInitialIntentDriftDenial(
     expect(
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
     ).toEqual(fenceBefore);
+
+    if (checkMissingConfig) {
+      expect(fenceBefore).toBeNull();
+      rmSync(fixture.configPath);
+      const missingConfig = 'original runtime configuration is neither present nor verified in the archive';
+      expect(() => owner.inspectConsumerCleanInitializationIntent(fixture.root)).toThrow(missingConfig);
+      callbackEntered = false;
+      await Promise.resolve(
+        expect(
+          owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
+            callbackEntered = true;
+          }),
+        ).rejects.toThrow(missingConfig),
+      );
+      expect(callbackEntered).toBe(false);
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pendingBefore);
+      expect(
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
+      ).toBeNull();
+      expect(existsSync(fixture.configPath)).toBe(false);
+      expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
+      expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
+      assertCleanInitCaseWithinBudget(startedAt, 'Unit01 missing config refusal');
+    }
   } catch (error) {
     bodyFailed = true;
     bodyError = error;
@@ -1408,19 +1435,21 @@ test('clean-init recovers real archive, initializer and retirement lost acknowle
 }, 210_000);
 
 test(
-  'initial intent refuses captured inventory byte drift before callback or fence creation',
+  'initial intent refuses inventory drift and missing config before callback or fence creation',
   async () =>
     assertInitialIntentDriftDenial(
       'inventory',
       (fixture, entry) => {
+        expect(entry.path).toBe('agent-runtime.config.v1.yaml');
         const file = path.join(fixture.root, entry.path);
         const bytes = readFileSync(file);
         expect(bytes.byteLength).toBeGreaterThan(0);
-        bytes[0] = bytes[0]! ^ 1;
-        writeFileSync(file, bytes);
+        writeFileSync(file, Buffer.concat([bytes, Buffer.from('\n')]));
       },
       false,
       true,
+      true,
+      'input file identity or bytes changed',
     ),
   CLEAN_INIT_CASE_TIMEOUT_MS,
 );
