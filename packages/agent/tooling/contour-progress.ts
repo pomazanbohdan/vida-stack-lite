@@ -1033,7 +1033,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     if (new Set(currentIdentities).size !== currentIdentities.length)
       throw new Error('Duplicate scoped CRAP current function identity.');
     for (const row of functions) {
-      text(row.rationale);
+      if (!text(row.rationale).trim()) throw new Error('Scoped CRAP v1 rationale is empty.');
       for (const key of [
         'original_source_complexity',
         'maximum_complexity',
@@ -1050,6 +1050,21 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         if (typeof measured !== 'number' || !Number.isFinite(measured) || measured <= 0)
           throw new Error('Scoped CRAP measurements must be positive finite numbers.');
       }
+      const original = number(row.original_source_complexity);
+      const maximum = number(row.maximum_complexity);
+      const maximumCrap = number(row.maximum_crap);
+      const conservative = number(row.conservative_crap_ceiling);
+      const complexity = number(row.complexity);
+      const crap = number(row.crap);
+      if (
+        ![original, maximum, maximumCrap, conservative, complexity, crap].every(Number.isSafeInteger) ||
+        maximum !== original ||
+        conservative !== original ||
+        maximumCrap < original ||
+        complexity > original ||
+        crap !== complexity
+      )
+        throw new Error('Scoped CRAP v1 measurements exceed their original Source ceilings.');
     }
     return [
       {

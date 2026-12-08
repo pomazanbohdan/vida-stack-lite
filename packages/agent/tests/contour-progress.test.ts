@@ -959,6 +959,32 @@ function frozenCrap(c = coverage()) {
     limits: 'Local proof only.',
   };
 }
+
+test('scoped CRAP v1 rejects measurements that contradict their original Source ceilings', () => {
+  const cases = [
+    { original_source_complexity: 3 },
+    { maximum_complexity: 3 },
+    { conservative_crap_ceiling: 3 },
+    { maximum_crap: 1 },
+    { maximum_crap: 2.5 },
+    { complexity: 3, crap: 3 },
+    { complexity: 1, crap: 2 },
+    { complexity: 1.5, crap: 1.5 },
+  ];
+  for (const changed of cases) {
+    const report = frozenCrap();
+    Object.assign(report.functions[0]!, changed);
+    expect(() => contourAttempts(report, receipt)).toThrow(
+      'Scoped CRAP v1 measurements exceed their original Source ceilings.',
+    );
+  }
+  const valid = frozenCrap();
+  valid.functions[0]!.maximum_crap = 12;
+  expect(contourAttempts(valid, receipt)).toHaveLength(1);
+  valid.functions[0]!.rationale = '   ';
+  expect(() => contourAttempts(valid, receipt)).toThrow('Scoped CRAP v1 rationale is empty.');
+});
+
 function boundCoverage(c = coverage(), context = receipt) {
   return contourAttempts({ ...c, manifest_sha256: 'b'.repeat(64) }, context, 'a'.repeat(64));
 }
