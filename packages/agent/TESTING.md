@@ -3245,6 +3245,7 @@ retirement lost acknowledgements` injects failures after two native archive move
 write and no-replace metadata retirement. It also injects a failure before
 the second archive move, after its intent is journaled, and before Host release. A real Host release first rejects a
 bytewise journal change; the fixture restores only its exact injected bytes.
+It also replaces the mapped project directory after native initialization, verifies a binding-mismatch refusal with the Host fence still held, and restores the exact original directory identity before retry.
 A preexisting shared history contains a simulated prior-operation payload whose
 exact bytes must survive the new operation and retirement; it does not establish
 prior-operation metadata or terminal custody.
