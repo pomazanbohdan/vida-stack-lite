@@ -369,7 +369,18 @@ describe('clean initialization v2 contract', () => {
     expect(() =>
       sealCleanInitializationOperationV2({ ...complete, prepared: { ...prepared, rootIdentity: 'wrong-root' } }),
     ).toThrow('prepared facts differ');
-    expect(() => sealCleanInitializationOperationV2({ ...complete, initialization: 'issued' })).toThrow();
+    expect(() => sealCleanInitializationOperationV2({ ...complete, initialization: 'issued' })).toThrow(
+      'incomplete initialization',
+    );
+    expect(() =>
+      sealCleanInitializationOperationV2({ ...complete, prepared: null, initialization: 'not-started' }),
+    ).toThrow('incomplete initialization');
+    expect(() => sealCleanInitializationOperationV2({ ...complete, prepared: null, initialization: 'issued' })).toThrow(
+      'missing prepared initialization',
+    );
+    expect(() => sealCleanInitializationOperationV2({ ...complete, prepared: null })).toThrow(
+      'missing prepared initialization',
+    );
   });
 
   test('keeps schema and semantic validation aligned for strict closed records', async () => {

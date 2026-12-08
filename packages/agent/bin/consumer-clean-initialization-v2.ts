@@ -286,8 +286,7 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   )
     fail('early initialization');
   if (record.initialization !== 'not-started' && record.prepared === null) fail('missing prepared initialization');
-  if (record.phase === 'complete' && (record.prepared === null || record.initialization !== 'completed'))
-    fail('incomplete initialization');
+  if (record.phase === 'complete' && record.initialization !== 'completed') fail('incomplete initialization');
   if (
     record.prepared &&
     (record.prepared.rootIdentity !== record.root_identity ||
