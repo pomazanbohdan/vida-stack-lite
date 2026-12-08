@@ -1771,7 +1771,7 @@ function compatibleScopedMeasurement(coverage: Attempt, crap: Attempt): boolean 
     canonicalJson(coverage.closure) === canonicalJson(crap.closure)
   );
 }
-function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean {
+export function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean {
   return (
     crap.lane === 'frozen-crap' &&
     crap.function_count === coverage.coverage?.functions.total &&

@@ -707,6 +707,7 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
         ...frozenCrap(report),
         coverage_report_sha256: new Bun.CryptoHasher('sha256').update(reportBytes).digest('hex'),
         manifest_sha256: report.manifest_sha256,
+        functions: [{ ...frozenCrap(report).functions[0]!, current_identity: identity }],
       };
       writeFileSync(frozen, JSON.stringify(proof));
       writeFileSync(mutations, JSON.stringify(mutation()));
@@ -720,6 +721,77 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
             },
           },
         ],
+      });
+      writeFileSync(
+        frozen,
+        JSON.stringify({
+          ...proof,
+          functions: [{ ...proof.functions[0]!, complexity: 1, crap: 1 }],
+        }),
+      );
+      expect(() => runContourProgress(paired, root)).toThrow('Scoped CRAP measurements differ from bound coverage.');
+      expect(() => runContourProgress(['--report', frozen, ...inspect], root)).toThrow(
+        'Scoped CRAP measurements differ from bound coverage.',
+      );
+      writeFileSync(
+        frozen,
+        JSON.stringify({
+          ...proof,
+          functions: [{ ...proof.functions[0]!, current_identity: `${sourceFile}#foreign` }],
+        }),
+      );
+      expect(() => runContourProgress(paired, root)).toThrow('Scoped CRAP measurements differ from bound coverage.');
+      expect(readFileSync(published, 'utf8')).toBe(bytes);
+      const rejectedCoverage = { ...report, qualification_scope: 'unknown' };
+      const rejectedBytes = JSON.stringify(rejectedCoverage);
+      writeFileSync(file, rejectedBytes);
+      const rejectedProof = {
+        ...proof,
+        coverage_report_sha256: new Bun.CryptoHasher('sha256').update(rejectedBytes).digest('hex'),
+      };
+      writeFileSync(frozen, JSON.stringify(rejectedProof));
+      expect(JSON.parse(runContourProgress(paired, root))).toMatchObject({
+        observations: [{ coverage_status: 'unknown', contour_proofs: { frozen_crap: [] } }],
+      });
+      writeFileSync(
+        frozen,
+        JSON.stringify({
+          ...rejectedProof,
+          functions: [{ ...proof.functions[0]!, complexity: 1, crap: 1 }],
+        }),
+      );
+      expect(() => runContourProgress(paired, root)).toThrow('Scoped CRAP measurements differ from bound coverage.');
+      rmSync(path.join(unrelated, 'unrelated.json'));
+      expect(() => runContourProgress([...args, '--report', frozen], root)).toThrow(
+        'Scoped CRAP measurements differ from bound coverage.',
+      );
+      expect(readFileSync(published, 'utf8')).toBe(bytes);
+      writeFileSync(file, reportBytes);
+      for (const changedValue of [{ coverage: 0 }, { crap: 1 }]) {
+        const changedCoverage = structuredClone(report);
+        Object.assign(changedCoverage.metrics[0]!.functions[0]!, changedValue);
+        const changedBytes = JSON.stringify(changedCoverage);
+        writeFileSync(file, changedBytes);
+        writeFileSync(
+          frozen,
+          JSON.stringify({
+            ...proof,
+            coverage_report_sha256: new Bun.CryptoHasher('sha256').update(changedBytes).digest('hex'),
+          }),
+        );
+        expect(() => runContourProgress(paired, root)).toThrow('Scoped CRAP measurements differ from bound coverage.');
+      }
+      writeFileSync(file, reportBytes);
+      writeFileSync(
+        frozen,
+        JSON.stringify({
+          ...proof,
+          tool_inputs: [digest('bun.lock', 'f')],
+          functions: [{ ...proof.functions[0]!, complexity: 1, crap: 1 }],
+        }),
+      );
+      expect(JSON.parse(runContourProgress(paired, root))).toMatchObject({
+        observations: [{ contour_proofs: { frozen_crap: [] } }],
       });
       writeFileSync(frozen, JSON.stringify({ ...proof, manifest_sha256: 'f'.repeat(64) }));
       expect(JSON.parse(runContourProgress(paired, root))).toMatchObject({
@@ -738,6 +810,69 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
     }
   },
 );
+
+test('paired scoped CRAP ignores removed roles but checks every current function', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'contour-scoped-rows-'));
+  let passed = false;
+  try {
+    const report = {
+      ...coverageWithTwoFunctions(),
+      source_fingerprint: 'c'.repeat(64),
+      test_fingerprint: 'd'.repeat(64),
+      manifest_sha256: 'e'.repeat(64),
+    };
+    const sourceFile = report.sources[0]!.path;
+    report.metrics[0]!.functions = [
+      { identity: `${sourceFile}#retained`, complexity: 3, coverage: 1, crap: 3 },
+      { identity: `${sourceFile}#new-function`, complexity: 2, coverage: 1, crap: 2 },
+    ];
+    const reportBytes = JSON.stringify(report);
+    const coverageFile = path.join(root, 'coverage.json');
+    const scopedFile = path.join(root, 'scoped.json');
+    mkdirSync(path.join(root, 'operation-outcomes'));
+    writeFileSync(coverageFile, reportBytes);
+    writeFileSync(
+      path.join(root, 'operation-outcomes', `${report.run_id}.json`),
+      JSON.stringify({
+        schema: 'VidaBunCoverageOperationOutcome/v1',
+        run_id: report.run_id,
+        status: 'PASS',
+        selection: { contour: report.test_selection.contour, fingerprint: report.test_fingerprint },
+        input_fingerprints: {
+          source: report.source_fingerprint,
+          tests: report.test_fingerprint,
+          tools: report.tool_fingerprint,
+        },
+      }),
+    );
+    const proof = {
+      ...frozenCrapV2(report),
+      coverage_report_sha256: new Bun.CryptoHasher('sha256').update(reportBytes).digest('hex'),
+      manifest_sha256: report.manifest_sha256,
+    };
+    writeFileSync(scopedFile, JSON.stringify(proof));
+    const output = path.join(root, 'published');
+    const args = ['--coverage-run', coverageFile, '--report', scopedFile, '--output', output];
+    runContourProgress(args, root);
+    const snapshot = readFileSync(path.join(output, 'CONTOUR-STATUS.json'));
+    const markdown = readFileSync(path.join(output, 'CONTOUR-STATUS.md'));
+    expect(JSON.parse(runContourProgress([...args, '--file', sourceFile], root))).toMatchObject({
+      observations: [{ contour_proofs: { frozen_crap: [{ accepted: true }] } }],
+    });
+    const changed = structuredClone(proof);
+    Object.assign(changed.functions[1]!, { complexity: 1, crap: 1 });
+    writeFileSync(scopedFile, JSON.stringify(changed));
+    expect(() => runContourProgress(args, root)).toThrow('Scoped CRAP measurements differ from bound coverage.');
+    expect(readFileSync(path.join(output, 'CONTOUR-STATUS.json'))).toEqual(snapshot);
+    expect(readFileSync(path.join(output, 'CONTOUR-STATUS.md'))).toEqual(markdown);
+    expect(() => runContourProgress([...args, '--file', sourceFile], root)).toThrow(
+      'Scoped CRAP measurements differ from bound coverage.',
+    );
+    passed = true;
+  } finally {
+    if (passed) rmSync(root, { recursive: true });
+  }
+});
 
 test.each(['missing', 'schema', 'run', 'contour', 'source', 'tests', 'tools', 'selection', 'unsafe'])(
   'coverage-run rejects %s binding before publication',
@@ -1189,6 +1324,82 @@ function frozenCrapV4() {
   ];
   return { ...report, schema: 'VidaScopedCrapBudgetReport/v4', cross_role_identity_reuses: edges };
 }
+
+test.each(['v3', 'v4'] as const)('paired scoped CRAP %s compares split-source current identities', (version) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'contour-scoped-split-'));
+  let passed = false;
+  try {
+    const proof = version === 'v3' ? frozenCrapV3() : frozenCrapV4();
+    const current = proof.functions.filter((row) => row.kind !== 'removed');
+    const metrics = proof.sources.map(({ path: file }) => {
+      const functions = current
+        .filter((row) => typeof row.current_identity === 'string' && row.current_identity.startsWith(`${file}#`))
+        .map((row) => ({
+          identity: row.current_identity,
+          complexity: row.complexity,
+          coverage: row.coverage,
+          crap: row.crap,
+        }));
+      return {
+        file,
+        functions,
+        coverage: {
+          functions: { covered: functions.length, total: functions.length },
+          lines: { covered: 1, total: 1 },
+          statements: { covered: 1, total: 1 },
+          branches: { covered: 1, total: 1 },
+        },
+      };
+    });
+    const report = {
+      ...coverage(),
+      sources: proof.sources,
+      module_inputs: proof.module_inputs,
+      test_inputs: proof.test_inputs,
+      test_selection: proof.test_selection,
+      metrics,
+      source_fingerprint: 'c'.repeat(64),
+      test_fingerprint: 'd'.repeat(64),
+      manifest_sha256: 'e'.repeat(64),
+    };
+    const reportBytes = JSON.stringify(report);
+    const coverageFile = path.join(root, 'coverage.json');
+    const scopedFile = path.join(root, 'scoped.json');
+    mkdirSync(path.join(root, 'operation-outcomes'));
+    writeFileSync(coverageFile, reportBytes);
+    writeFileSync(
+      path.join(root, 'operation-outcomes', `${report.run_id}.json`),
+      JSON.stringify({
+        schema: 'VidaBunCoverageOperationOutcome/v1',
+        run_id: report.run_id,
+        status: 'PASS',
+        selection: { contour: report.test_selection.contour, fingerprint: report.test_fingerprint },
+        input_fingerprints: {
+          source: report.source_fingerprint,
+          tests: report.test_fingerprint,
+          tools: report.tool_fingerprint,
+        },
+      }),
+    );
+    const bound = {
+      ...proof,
+      coverage_report_sha256: new Bun.CryptoHasher('sha256').update(reportBytes).digest('hex'),
+      manifest_sha256: report.manifest_sha256,
+    };
+    writeFileSync(scopedFile, JSON.stringify(bound));
+    const args = ['--coverage-run', coverageFile, '--report', scopedFile, '--file', proof.sources[0]!.path];
+    expect(JSON.parse(runContourProgress(args, root))).toMatchObject({
+      observations: [{ contour_proofs: { frozen_crap: [{ accepted: true }] } }],
+    });
+    const changed = structuredClone(bound);
+    Object.assign(changed.functions[0]!, { complexity: 2, crap: 2 });
+    writeFileSync(scopedFile, JSON.stringify(changed));
+    expect(() => runContourProgress(args, root)).toThrow('Scoped CRAP measurements differ from bound coverage.');
+    passed = true;
+  } finally {
+    if (passed) rmSync(root, { recursive: true });
+  }
+});
 
 test('v4 projects exhaustive cross-role ownership without changing retained budgets or snapshot evidence', () => {
   const [attempt] = contourAttempts(frozenCrapV4(), receipt);

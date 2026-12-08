@@ -2687,6 +2687,14 @@ digest. Retain historic unbound observations. Re-import the exact coverage run
 and scoped CRAP report to recover their bindings. A missing or different digest
 keeps the scoped pair and triple open.
 
+When a coverage diagnostic and its compatible scoped CRAP
+report are imported together, the projection also compares every current
+function identity, complexity, entry coverage and CRAP value. Removed roles
+have no current measurement. A mismatch rejects the import before publication
+or file-view output. This comparison does not verify the budget or prove
+artifact provenance, and it does not revalidate unpaired or historical
+observations.
+
 Mutation attempts retain raw runner counters separately from an optional
 assertion-confirmed count. Global producer totals apply to a contour only for a
 single selected partition with matching denominator. Same-run imports may enrich

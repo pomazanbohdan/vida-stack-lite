@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   contourAttempts,
+  compatibleFrozenCrap,
   fuzzContourAttempt,
   contourRecord,
   matchingContourProofs,
@@ -177,6 +178,46 @@ function coverageRun(file: string, report: unknown) {
   )
     throw new Error('Coverage operation outcome differs from its diagnostic.');
   return { file: outcomeFile, value: outcome };
+}
+
+/** Retain only function measurements from already parsed local reports. */
+function measurementRows(value: unknown, lane: 'coverage' | 'frozen-crap') {
+  const report = contourRecord(value);
+  const entries = lane === 'coverage' ? report.metrics : report.functions;
+  if (!Array.isArray(entries)) throw new Error('Contour measurements require an array.');
+  const measurement = (row: Record<string, unknown>, identity: 'identity' | 'current_identity') => ({
+    identity: row[identity],
+    complexity: row.complexity,
+    coverage: typeof row.coverage === 'number' ? row.coverage : null,
+    crap: row.crap,
+  });
+  return entries.flatMap((value: unknown) => {
+    const row = contourRecord(value);
+    if (lane === 'frozen-crap') return row.kind === 'removed' ? [] : [measurement(row, 'current_identity')];
+    if (!Array.isArray(row.functions)) throw new Error('Coverage function measurements require an array.');
+    return row.functions.map((entry: unknown) => measurement(contourRecord(entry), 'identity'));
+  });
+}
+
+function assertMatchingMeasurements(
+  coverage: ReturnType<typeof measurementRows>,
+  scoped: ReturnType<typeof measurementRows>,
+): void {
+  const byIdentity = new Map(coverage.map((row) => [row.identity, row]));
+  if (
+    byIdentity.size !== coverage.length ||
+    scoped.length !== byIdentity.size ||
+    scoped.some((row) => {
+      const measured = byIdentity.get(row.identity);
+      return (
+        !measured ||
+        measured.complexity !== row.complexity ||
+        measured.coverage !== row.coverage ||
+        measured.crap !== row.crap
+      );
+    })
+  )
+    throw new Error('Scoped CRAP measurements differ from bound coverage.');
 }
 
 function coverageFileObservation(
@@ -394,6 +435,12 @@ export function runContourProgress(
   }
   const coverageRuns: unknown[] = [];
   const testRuns: unknown[] = [];
+  const mayCompareMeasurements = reports.some(({ pair }) => pair) && reports.some(({ pair }) => !pair);
+  const coverageMeasurements: {
+    attempt: ReturnType<typeof contourAttempts>[number];
+    rows: ReturnType<typeof measurementRows>;
+  }[] = [];
+  const scopedMeasurements: typeof coverageMeasurements = [];
   const fileObservations: {
     attempt: ReturnType<typeof contourAttempts>[number];
     observation: NonNullable<ReturnType<typeof coverageFileObservation>>;
@@ -416,6 +463,12 @@ export function runContourProgress(
       sha256,
     );
     incoming.push(...attempts);
+    if (mayCompareMeasurements && !pair && attempts.some((attempt) => attempt.lane === 'frozen-crap')) {
+      const rows = measurementRows(value, 'frozen-crap');
+      for (const attempt of attempts) {
+        if (attempt.lane === 'frozen-crap') scopedMeasurements.push({ attempt, rows });
+      }
+    }
     if (
       !pair &&
       isRecord(value) &&
@@ -433,7 +486,9 @@ export function runContourProgress(
         recorded_at: recordedAt,
       });
       incoming.push(...outcomeAttempts);
+      const rows = mayCompareMeasurements ? measurementRows(value, 'coverage') : [];
       for (const attempt of attempts) {
+        if (mayCompareMeasurements) coverageMeasurements.push({ attempt, rows });
         const operationStatus = outcomeAttempts[0]!.status;
         const testCases = readCoverageTestCases(outcome.value.test_cases, attempt.run_id, {
           manifest_sha256: attempt.coverage_binding?.manifest_sha256,
@@ -454,6 +509,12 @@ export function runContourProgress(
           ...(testCases ? { test_cases: testCases } : {}),
         });
       }
+    }
+  }
+  for (const coverage of coverageMeasurements) {
+    for (const scoped of scopedMeasurements) {
+      if (coverage.attempt.contour === scoped.attempt.contour && compatibleFrozenCrap(coverage.attempt, scoped.attempt))
+        assertMatchingMeasurements(coverage.rows, scoped.rows);
     }
   }
   snapshot = mergeContourProgress(snapshot, incoming);
