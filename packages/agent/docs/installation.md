@@ -563,8 +563,9 @@ the successful publisher job, receipt and hosted release, then independently che
 both original producer jobs, Linux assurance and their exact artifacts. It retains
 the verified evidence, rechecks the existing local test receipts against the sealed
 Source, commits the existing paired Formation format and writes the qualification
-marker last. A matching retry rechecks retained bytes; conflicting or
-incomplete custody remains fenced. `GITHUB_TOKEN` or `GH_TOKEN` supplies API access.
+marker last. Each producer archive has a 120-second download deadline.
+A matching retry rechecks retained bytes. Conflicting or incomplete custody
+remains fenced. Use `GITHUB_TOKEN` or `GH_TOKEN` for API access.
 A paired Formation pointer without its qualification marker is not sufficient for
 the qualified native install or runtime-code adoption. Installation and user Runtime
 acceptance remain separate operations.

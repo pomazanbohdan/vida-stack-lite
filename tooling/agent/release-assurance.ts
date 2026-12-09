@@ -675,7 +675,7 @@ async function observeSealedGitHubPublication(input: ApprovedGitHubPair, sealed:
         run_attempt: producer.run_attempt,
         artifact_id: producer.artifact_id,
         token: input.token,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(120_000),
       });
       recheck();
       const windows = target.target === 'bun-windows-x64';
