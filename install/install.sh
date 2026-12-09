@@ -54,6 +54,12 @@ receipt_matches() {
     [[ ! -e $receipt && ! -L $receipt ]]
   fi
 }
+target_matches() {
+  [[ -f $command_path && ! -L $command_path && $(sha256sum < "$command_path" | cut -d ' ' -f 1) == "$1" ]] && receipt_matches
+}
+reusable_target() {
+  [[ -f $command_path && ! -L $command_path && -x $command_path && $(stat -c '%a:%h' -- "$command_path") == 700:1 ]]
+}
 recovery() {
   local result=$?
   trap - EXIT
@@ -62,7 +68,7 @@ recovery() {
       publishing|committing|rolling_back)
         printf 'Installation effect is UNKNOWN. Preserve all files and inspect before retry.\n' >&2 ;;
       published)
-        if [[ -f $command_path && ! -L $command_path && $(sha256sum < "$command_path" | cut -d ' ' -f 1) == "$candidate_hash" ]] && receipt_matches; then
+        if target_matches "$candidate_hash"; then
           if [[ -n $prior_hash && -f $stage/previous && ! -L $stage/previous && $(sha256sum < "$stage/previous" | cut -d ' ' -f 1) == "$prior_hash" ]]; then
             phase=rolling_back
             printf '%s\n' "$phase" > "$stage/phase" && mv -f -- "$stage/previous" "$command_path" && printf 'Installation rolled back.\n' >&2 || printf 'Rollback effect is UNKNOWN.\n' >&2
@@ -89,13 +95,14 @@ tag=${selected#"$repo"/releases/tag/}
 semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 [[ $tag == v* && ${tag#v} =~ $semver && ${#tag} -le 128 ]] || fail 'Latest release has an invalid version tag.'
 release_version=${tag#v}
-for item in SHA256SUMS-linux-x64 vida-agent-bun-linux-x64.manifest.json vida-agent-bun-linux-x64; do
-  destination=$stage/$item
-  limit=268435456
-  case $item in SHA256SUMS-linux-x64) limit=1024 ;; *.manifest.json) limit=1048576 ;; vida-agent-bun-linux-x64) destination=$stage/candidate ;; esac
+download() {
+  local item=$1 destination=$2 limit=$3
   curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 "$repo/releases/download/$tag/$item" | head -c "$((limit + 1))" > "$destination" || fail "Could not download $item."
   [[ $(wc -c < "$destination") -le $limit ]] || fail "$item exceeds its size limit."
-done
+}
+manifest=$stage/vida-agent-bun-linux-x64.manifest.json
+download SHA256SUMS-linux-x64 "$stage/SHA256SUMS-linux-x64" 1024
+download vida-agent-bun-linux-x64.manifest.json "$manifest" 1048576
 checksum_line='^([0-9a-f]{64})  (vida-agent-bun-linux-x64\.manifest\.json|vida-agent-bun-linux-x64)$'
 manifest_hash= candidate_hash= lines=0
 while IFS= read -r line || [[ -n $line ]]; do
@@ -107,49 +114,69 @@ while IFS= read -r line || [[ -n $line ]]; do
   esac
 done < "$stage/SHA256SUMS-linux-x64"
 [[ $lines == 2 && -n $manifest_hash && -n $candidate_hash ]] || fail 'Checksum entries are incomplete.'
-manifest=$stage/vida-agent-bun-linux-x64.manifest.json
-[[ $(sha256sum < "$manifest" | cut -d ' ' -f 1) == "$manifest_hash" && $(sha256sum < "$stage/candidate" | cut -d ' ' -f 1) == "$candidate_hash" ]] || fail 'Release bytes differ from their checksums.'
-expected_bytes=$(wc -c < "$stage/candidate")
-[[ $expected_bytes -gt 0 && $(wc -c < "$manifest") -gt 0 ]] || fail 'Artifact size is invalid.'
-chmod 700 "$stage/candidate"
+[[ $(sha256sum < "$manifest" | cut -d ' ' -f 1) == "$manifest_hash" ]] || fail 'Release bytes differ from their checksums.'
+[[ -s $manifest ]] || fail 'Artifact size is invalid.'
+candidate=$stage/candidate
+native_limit=268435456
+if [[ $prior_hash == "$candidate_hash" ]] && reusable_target; then
+  curl -fsSIL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 30 \
+    -o /dev/null "$repo/releases/download/$tag/vida-agent-bun-linux-x64" || fail 'Could not confirm the selected executable.'
+  reusable_target && target_matches "$candidate_hash" || fail 'Installed executable or receipt changed during release discovery.'
+  candidate=$command_path
+else
+  download vida-agent-bun-linux-x64 "$candidate" "$native_limit"
+  [[ $(sha256sum < "$candidate" | cut -d ' ' -f 1) == "$candidate_hash" ]] || fail 'Release bytes differ from their checksums.'
+  chmod 700 "$candidate"
+fi
+expected_bytes=$(wc -c < "$candidate")
+[[ $expected_bytes -gt 0 && $expected_bytes -le $native_limit ]] || fail 'Artifact size is invalid.'
 probe() {
   local file=$1 argument=$2
   (cd "$stage" && ulimit -c 0 && ulimit -f 4 && env -i HOME="$stage" TMPDIR="$stage" LANG=C LC_ALL=C timeout 5 "$file" "$argument") > "$stage/probe.out" 2> "$stage/probe.err" || fail 'Native identity or version check failed.'
   [[ ! -s $stage/probe.err && $(wc -c < "$stage/probe.out") -le 4096 ]] || fail 'Native check returned invalid output.'
 }
-probe "$stage/candidate" --vida-internal-native-identity-v1
+probe "$candidate" --vida-internal-native-identity-v1
 identity=$(cat "$stage/probe.out")
 identity_pattern='^\{"schema":"VidaStandaloneIdentity/v1","version":"([0-9]+\.[0-9]+\.[0-9]+)","pin":"([0-9]+\.[0-9]+\.[0-9]+)","target":"linux-x64","payloadId":"([a-f0-9]{64})","resourceIndexDigest":"([a-f0-9]{64})"\}$'
 [[ $identity =~ $identity_pattern ]] || fail 'Native identity differs.'
 version=${BASH_REMATCH[1]}
 [[ ${BASH_REMATCH[3]} == "${BASH_REMATCH[4]}" ]] || fail 'Native resource identity differs.'
-[[ -z ${release_version:-} || $version == "$release_version" ]] || fail 'Native version differs from release tag.'
-[[ $(sha256sum < "$stage/candidate" | cut -d ' ' -f 1) == "$candidate_hash" && $(sha256sum < "$manifest" | cut -d ' ' -f 1) == "$manifest_hash" ]] || fail 'Candidate or manifest changed during inspection.'
-if [[ -n $prior_hash ]]; then
-  [[ -f $command_path && ! -L $command_path && $(sha256sum < "$command_path" | cut -d ' ' -f 1) == "$prior_hash" ]] && receipt_matches || fail 'Installed executable or receipt changed before replacement.'
-  cp -p -- "$command_path" "$stage/previous"
-  [[ $(sha256sum < "$stage/previous" | cut -d ' ' -f 1) == "$prior_hash" && -f $command_path && ! -L $command_path && $(sha256sum < "$command_path" | cut -d ' ' -f 1) == "$prior_hash" ]] && receipt_matches || fail 'Installed executable or receipt changed during preparation.'
+[[ $version == "$release_version" ]] || fail 'Native version differs from release tag.'
+[[ $(sha256sum < "$candidate" | cut -d ' ' -f 1) == "$candidate_hash" && $(sha256sum < "$manifest" | cut -d ' ' -f 1) == "$manifest_hash" ]] || fail 'Candidate or manifest changed during inspection.'
+if [[ $candidate != "$command_path" ]]; then
+  if [[ -n $prior_hash ]]; then
+    target_matches "$prior_hash" || fail 'Installed executable or receipt changed before replacement.'
+    cp -p -- "$command_path" "$stage/previous"
+    [[ $(sha256sum < "$stage/previous" | cut -d ' ' -f 1) == "$prior_hash" ]] && target_matches "$prior_hash" ||
+      fail 'Installed executable or receipt changed during preparation.'
+  else
+    [[ ! -e $command_path && ! -L $command_path ]] && receipt_matches || fail 'Installation target appeared.'
+  fi
+  printf '%s\n' "$candidate_hash" > "$stage/receipt"
+  phase=publishing
+  printf '%s\n' "$phase" > "$stage/phase"
+  if [[ -n $prior_hash ]]; then
+    mv -f -- "$candidate" "$command_path"
+  else
+    ln -- "$candidate" "$command_path" || fail 'Installation target appeared.'
+  fi
+  phase=published
+  printf '%s\n' "$phase" > "$stage/phase"
 else
-  [[ ! -e $command_path && ! -L $command_path ]] && receipt_matches || fail 'Installation target appeared.'
+  reusable_target && receipt_matches || fail 'Installed executable or receipt changed during inspection.'
 fi
-printf '%s\n' "$candidate_hash" > "$stage/receipt"
-phase=publishing
-printf '%s\n' "$phase" > "$stage/phase"
-if [[ -n $prior_hash ]]; then
-  mv -f -- "$stage/candidate" "$command_path"
-else
-  ln -- "$stage/candidate" "$command_path" || fail 'Installation target appeared.'
-fi
-phase=published
-printf '%s\n' "$phase" > "$stage/phase"
 probe "$command_path" version
 [[ $(cat "$stage/probe.out") == "{\"schema\":\"VidaAgentPackage/v1\",\"name\":\"vida-agent\",\"version\":\"$version\"}" ]] || fail 'Installed version differs.'
-[[ -f $command_path && ! -L $command_path && $(sha256sum < "$command_path" | cut -d ' ' -f 1) == "$candidate_hash" ]] && receipt_matches || fail 'Installed executable or receipt changed during inspection.'
-phase=committing
-printf '%s\n' "$phase" > "$stage/phase"
-mv -f -- "$stage/receipt" "$receipt"
-phase=committed
-printf '%s\n' "$phase" > "$stage/phase"
+target_matches "$candidate_hash" || fail 'Installed executable or receipt changed during inspection.'
+if [[ $phase == published ]]; then
+  phase=committing
+  printf '%s\n' "$phase" > "$stage/phase"
+  mv -f -- "$stage/receipt" "$receipt"
+  phase=committed
+  printf '%s\n' "$phase" > "$stage/phase"
+else
+  reusable_target || fail 'Installed executable state changed during inspection.'
+fi
 rm -rf -- "$stage"
 action=install
 [[ -z $prior_hash ]] || action=update

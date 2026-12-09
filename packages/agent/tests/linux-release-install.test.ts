@@ -68,7 +68,7 @@ function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
   return { root, home, output, tools, binary, body, manifestPath, command, receipt, env, raw, run };
 }
 
-function releaseMock(f: ReturnType<typeof fixture>, mode = 'success') {
+function releaseMock(f: ReturnType<typeof fixture>, mode = 'success', target = f) {
   const manifestHash = digest(readFileSync(f.manifestPath, 'utf8'));
   const binaryHash = digest(readFileSync(f.binary, 'utf8'));
   let sums = `${manifestHash}  ${manifestName}\n${binaryHash}  ${executableName}\n`;
@@ -79,13 +79,45 @@ function releaseMock(f: ReturnType<typeof fixture>, mode = 'success') {
   if (mode === 'checksum-mismatch') sums = `${manifestHash}  ${manifestName}\n${'b'.repeat(64)}  ${executableName}\n`;
   if (mode === 'manifest-mismatch') sums = `${'b'.repeat(64)}  ${manifestName}\n${binaryHash}  ${executableName}\n`;
   writeFileSync(join(f.output, sumsName), sums);
-  const curl = join(f.tools, 'curl');
+  const curl = join(target.tools, 'curl');
   writeFileSync(
     curl,
-    `#!/bin/sh\nwhile [ "$#" -gt 0 ]; do case "$1" in https:*) url=$1 ;; esac; shift; done\nprintf '%s\\n' "$url" >> "$REQUEST_LOG"\ncase "$MODE" in offline) exit 7 ;; timeout) exit 28 ;; esac\ncase "$url" in\n*/releases/latest) case "$MODE" in bad-tag) printf '%s' 'https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/../bad' ;; untrusted-url) printf '%s' 'https://example.com/releases/tag/v1.2.3' ;; tag-version) printf '%s' 'https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v2.0.0' ;; *) printf '%s' "https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/$TAG" ;; esac ;;\n*/${sumsName}) [ "$MODE" != missing-sums ] || exit 22; if [ "$MODE" = oversize-sums ]; then head -c 1048576 /dev/zero; else cat "$FIXTURE/${sumsName}"; fi ;;\n*/${manifestName}) [ "$MODE" != missing-manifest ] || exit 22; if [ "$MODE" = oversize-manifest ]; then head -c 2097152 /dev/zero; else cat "$FIXTURE/${manifestName}"; fi ;;\n*/${executableName}) [ "$MODE" != missing-binary ] || exit 22; cat "$FIXTURE/${executableName}" ;;\n*) exit 1 ;;\nesac\n`,
+    `#!/bin/sh
+method=GET
+while [ "$#" -gt 0 ]; do
+  case "$1" in https:*) url=$1 ;; -fsSIL) method=HEAD ;; esac
+  shift
+done
+printf '%s\\n' "$url" >> "$REQUEST_LOG"
+case "$MODE" in offline) exit 7 ;; timeout) exit 28 ;; esac
+case "$url" in
+  */releases/latest)
+    case "$MODE" in
+      bad-tag) printf '%s' 'https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/../bad' ;;
+      untrusted-url) printf '%s' 'https://example.com/releases/tag/v1.2.3' ;;
+      tag-version) printf '%s' 'https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/v2.0.0' ;;
+      *) printf '%s' "https://github.com/pomazanbohdan/vida-stack-lite/releases/tag/$TAG" ;;
+    esac ;;
+  */${sumsName})
+    [ "$MODE" != missing-sums ] || exit 22
+    if [ "$MODE" = oversize-sums ]; then head -c 1048576 /dev/zero; else cat "$FIXTURE/${sumsName}"; fi ;;
+  */${manifestName})
+    [ "$MODE" != missing-manifest ] || exit 22
+    if [ "$MODE" = oversize-manifest ]; then head -c 2097152 /dev/zero; else cat "$FIXTURE/${manifestName}"; fi ;;
+  */${executableName})
+    [ "$MODE" != missing-binary ] || exit 22
+    if [ "$method" = HEAD ]; then
+      if [ "$MODE" = drift-installed ]; then printf user-drift > "$TARGET"; fi
+      exit 0
+    fi
+    [ "$MODE" != missing-binary-body ] || exit 22
+    cat "$FIXTURE/${executableName}" ;;
+  *) exit 1 ;;
+esac
+`,
   );
   chmodSync(curl, 0o755);
-  return { ...f.env, MODE: mode };
+  return { ...target.env, FIXTURE: f.output, TAG: f.env.TAG, MODE: mode };
 }
 
 function staged(f: ReturnType<typeof fixture>) {
@@ -134,22 +166,47 @@ test('refuses an unrelated existing executable', () => {
   expect(readFileSync(f.command, 'utf8')).toBe('unrelated');
 });
 
+test('reuses the exact installed Linux executable without transferring or replacing it', () => {
+  const f = fixture();
+  expect(f.run([], releaseMock(f)).status).toBe(0);
+  const executableInode = statSync(f.command).ino;
+  const receiptInode = statSync(f.receipt).ino;
+  const result = f.run([], releaseMock(f, 'missing-binary-body'));
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ action: 'update', sha256: digest(f.body), cleanup_complete: true });
+  expect(statSync(f.command).ino).toBe(executableInode);
+  expect(statSync(f.receipt).ino).toBe(receiptInode);
+  expect(readFileSync(f.receipt, 'utf8')).toBe(`${digest(f.body)}\n`);
+  expect(readdirSync(join(f.home, '.local/bin')).sort()).toEqual([
+    '.vida-agent-installation',
+    '.vida-agent-installation.lock',
+    'vida-agent',
+  ]);
+
+  chmodSync(f.command, 0o600);
+  expect(f.run([], releaseMock(f)).status).toBe(0);
+  expect(statSync(f.command).mode & 0o777).toBe(0o700);
+  expect(statSync(f.command).ino).not.toBe(executableInode);
+});
+
+test('refuses drift during exact-repeat release discovery before running installed bytes', () => {
+  const f = fixture();
+  expect(f.run([], releaseMock(f)).status).toBe(0);
+  const before = readFileSync(f.receipt, 'utf8');
+  const result = f.run([], { ...releaseMock(f, 'drift-installed'), TARGET: f.command });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain('Installed executable or receipt changed');
+  expect(readFileSync(f.command, 'utf8')).toBe('user-drift');
+  expect(readFileSync(f.receipt, 'utf8')).toBe(before);
+});
+
 test('postcheck failure restores owned bytes and retains a retry fence', () => {
   const f = fixture();
   const next = fixture('2.0.0', true);
   const env = releaseMock(f);
   expect(f.run([], env).status).toBe(0);
   const prior = readFileSync(f.receipt, 'utf8');
-  const nextEnv = releaseMock(next);
-  expect(
-    f.run([], {
-      PATH: nextEnv.PATH,
-      FIXTURE: nextEnv.FIXTURE,
-      TAG: nextEnv.TAG,
-      REQUEST_LOG: nextEnv.REQUEST_LOG,
-      MODE: nextEnv.MODE,
-    }).status,
-  ).not.toBe(0);
+  expect(f.run([], releaseMock(next, 'success', f)).status).not.toBe(0);
   expect(readFileSync(f.command, 'utf8')).toBe(f.body);
   expect(readFileSync(f.receipt, 'utf8')).toBe(prior);
   expect(readFileSync(join(f.home, '.vida/state'), 'utf8')).toBe('untouched');
@@ -207,7 +264,8 @@ test('detects executable and receipt drift during backup without replacing them'
     );
     chmodSync(copy, 0o755);
     const target = part === 'command' ? f.command : f.receipt;
-    expect(f.run([], { ...env, TARGET: target }).status).not.toBe(0);
+    const update = releaseMock(fixture('2.0.0'), 'success', f);
+    expect(f.run([], { ...update, TARGET: target }).status).not.toBe(0);
     expect(readFileSync(target, 'utf8')).toBe('user-drift');
     if (part === 'receipt') expect(readFileSync(f.command, 'utf8')).toBe(f.body);
     staged(f);
@@ -236,7 +294,8 @@ test('uncertain publish or receipt effects retain state and block retry', () => 
       `#!/bin/sh\nfor arg do last=$arg; done\n/usr/bin/${operation} "$@" || exit\n[ "$last" != "$FAIL_DEST" ] || exit 1\n`,
     );
     chmodSync(command, 0o755);
-    const result = f.run([], { ...env, FAIL_DEST: target === 'receipt' ? f.receipt : f.command });
+    const release = target === 'first-publish' ? env : releaseMock(fixture('2.0.0'), 'success', f);
+    const result = f.run([], { ...release, FAIL_DEST: target === 'receipt' ? f.receipt : f.command });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('UNKNOWN');
     expect(readFileSync(join(staged(f), 'phase'), 'utf8').trim()).toBe(
@@ -257,7 +316,8 @@ test('a killed installer retains its in-flight marker and refuses a new operatio
       '#!/bin/sh\nfor arg do last=$arg; done\n/usr/bin/mv "$@" || exit\n[ "$last" != "$TARGET" ] || kill -KILL "$PPID"\n',
     );
     chmodSync(move, 0o755);
-    const result = f.raw([], { ...env, TARGET: part === 'publish' ? f.command : f.receipt });
+    const update = releaseMock(fixture('2.0.0'), 'success', f);
+    const result = f.raw([], { ...update, TARGET: part === 'publish' ? f.command : f.receipt });
     expect(result.error).toBeUndefined();
     expect(result.signal).toBe('SIGKILL');
     expect(readFileSync(join(staged(f), 'phase'), 'utf8').trim()).toBe(

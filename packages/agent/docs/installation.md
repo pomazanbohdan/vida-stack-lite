@@ -35,7 +35,9 @@ receipt and JUnit are audit evidence, not a second admission proof.
 
 Linux uses the published `install.sh` with Bash and system utilities. It verifies
 the selected release checksum and installs the native executable without jq or an
-external language runtime. CI retains its external-install result for the exact
+external language runtime. On an exact repeat, it verifies the published
+manifest and asset availability, then validates the owned executable and its
+receipt in place. CI retains its external-install result for the exact
 published release. [Runtime next actions](next-actions.md) records remaining
 native platform and workflow qualification.
 
