@@ -1,0 +1,176 @@
+{
+  "ac_ids": [
+    "packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations"
+  ],
+  "actor": "thread:delegated-task:command%3Amcp%3A1a232afd-7623-4781-a43a-3ea3310ac492%3Adelegate-task%3Aaf8f775d-c6d1-4dcf-b641-ba740c7790c3",
+  "br_ids": [],
+  "completeness": {
+    "answered_questions": [
+      "what is the authoritative focused-diagnostic coverage path, and is a Task 1-specific CRAP pin declared?"
+    ],
+    "external_validation": {
+      "live_check": null,
+      "minimum_sources": 0,
+      "required": false,
+      "source_count": 0,
+      "status": "not_required"
+    },
+    "material_gaps": [],
+    "missing_questions": [],
+    "required_questions": [
+      "what is the authoritative focused-diagnostic coverage path, and is a Task 1-specific CRAP pin declared?"
+    ],
+    "status": "pass"
+  },
+  "conflicts": [],
+  "contour": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "created_at": "2026-11-19T15:09:43.411Z",
+  "digest": "a12b636f6604fa8cae0776cb9319bfcd4c3cf828ce51f523b2a58625f1b1c152",
+  "evidence_classes": [
+    "Static"
+  ],
+  "findings": [
+    {
+      "evidence_class": "Static",
+      "finding_id": "agent-package-owner",
+      "source_ids": [
+        "package",
+        "inventory"
+      ],
+      "statement": "Agent package ownership is packages/agent",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "five-schema-tracking",
+      "source_ids": [
+        "package",
+        "inventory"
+      ],
+      "statement": "Each is tracked in package.json under schemas/ and dist/schemas/; inventory selection covers source schemas and native build inputs.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "focused-diagnostic-path",
+      "source_ids": [
+        "testing"
+      ],
+      "statement": "TESTING.md documents runBunCoverage({focusedDiagnostic:{mode:'focused-diagnostic',contour,sources,tests}}) as the focused producer.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "crap-pin-open",
+      "source_ids": [
+        "scope",
+        "testing"
+      ],
+      "statement": "The Task 1 scope/plan declares no task-specific reviewed CRAP budget reference.",
+      "status": "confirmed"
+    }
+  ],
+  "gap_ids": [],
+  "instruction_activation": {
+    "instruction_ids": [
+      "dynamic-instruction-activation",
+      "research-protocol"
+    ],
+    "lane": "researcher",
+    "phase": "trace",
+    "registry_digest": "e35231036c79728d576adcdf168c07be8a0189d2395fd7c5f7e4516177e6309b",
+    "required_instruction_ids": [],
+    "risk": "low",
+    "source_digests": [
+      {
+        "instruction_id": "dynamic-instruction-activation",
+        "source_sha256": "4b8d50c741c7743e8d82602140c651e65c51b7173f2f5dceb38b1a39b382666e"
+      },
+      {
+        "instruction_id": "research-protocol",
+        "source_sha256": "9734d3f004e8cd4b41dff91392c8cce842785db5fa57ee33cffb047f96a18c19"
+      }
+    ],
+    "trigger": "research_intent",
+    "use_id": "research-8405422019770729c5f20d9aedc59aa799cd76ec6dfd8579a13afe0c504cdb9c"
+  },
+  "objective": "Trace schema ownership and identify the documented focused-coverage and CRAP paths.",
+  "options": [
+    {
+      "description": "Trace the five schemas through the manifest and maintained-source inventory",
+      "evidence_refs": [
+        "package",
+        "inventory"
+      ],
+      "label": "Use existing package and native inventories",
+      "option_id": "use-package-inventory"
+    }
+  ],
+  "pointer": ".agent/work/session-handoff.v1.sqlite",
+  "question": "what is the authoritative focused-diagnostic coverage path, and is a Task 1-specific CRAP pin declared?",
+  "readiness": "informational",
+  "recommendation": {
+    "evidence_refs": [
+      "package",
+      "inventory",
+      "testing"
+    ],
+    "option_id": "use-package-inventory",
+    "rationale": "These existing owners establish schema tracking"
+  },
+  "result_id": "research-8405422019770729c5f20d9aedc59aa799cd76ec",
+  "schema": "ResearchResult/v1",
+  "scope_id": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "source_refs": [
+    {
+      "claim": "The exact acceptance criterion is packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations.",
+      "digest": "af6a336120c69afbf8b2074d89a21bc71c0bb958962d554c25dabfc6ca45982e",
+      "independence_group": null,
+      "locator": ".agent/work/agent-execution-catalog-task1-qual-preflight-20261119-r2/scope.json",
+      "retrieved_at": "2026-11-19T15:15:26.442Z",
+      "source_id": "scope",
+      "source_kind": "internal",
+      "title": "Issued scope",
+      "version_or_date": null
+    },
+    {
+      "claim": "explicitly includes the five schema names under both schemas/ and dist/schemas/.",
+      "digest": "3197943dc7a8c7135f9c6c7aae9378d88a380b9a752f917c299b6ecbf9c720d9",
+      "independence_group": null,
+      "locator": "packages/agent/package.json",
+      "retrieved_at": "2026-11-19T15:15:26.442Z",
+      "source_id": "package",
+      "source_kind": "internal",
+      "title": "Agent package manifest",
+      "version_or_date": null
+    },
+    {
+      "claim": "recursively selects schemas for standalone build inputs.",
+      "digest": "6c1ac505c5646473494b43c460fcec12c2edd47fea4f3f64c5438c328f9e4a29",
+      "independence_group": null,
+      "locator": "packages/agent/tooling/maintained-source-inventory.ts",
+      "retrieved_at": "2026-11-19T15:15:26.442Z",
+      "source_id": "inventory",
+      "source_kind": "internal",
+      "title": "Maintained package inventory",
+      "version_or_date": null
+    },
+    {
+      "claim": "Documents the focused runBunCoverage API and separate CRAP command requiring a published reviewed current-Source budget reference",
+      "digest": "acf9e361b1959d84c553e8fd3c5ef90b96a1e55d0ff4eab17ad9384bcb6d1b23",
+      "independence_group": null,
+      "locator": "packages/agent/TESTING.md",
+      "retrieved_at": "2026-11-19T15:15:26.442Z",
+      "source_id": "testing",
+      "source_kind": "internal",
+      "title": "Testing authority",
+      "version_or_date": null
+    }
+  ],
+  "source_revision": "dda2b0578c5bab80aff958be394deaf69443d916bc46c04de784431fca7562d6",
+  "sr_ids": [],
+  "topic": "Agent Task 1 package resources and focused coverage",
+  "uncertainties": [],
+  "updated_at": "2026-11-19T15:09:43.411Z",
+  "work_item_id": "agent-execution-catalog-task1-qual-preflight-20261119-r2"
+}
