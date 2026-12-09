@@ -1651,6 +1651,19 @@ test('schema and payload intake distinguish unreadable files from invalid data',
   await expect(loadInstructions(catalog, copy.dir)).rejects.toMatchObject({ code: 'CATALOG_INVALID', details: { instruction_id: entry.instruction_id, path: entry.path } });
 });
 
+test('an earlier digest mismatch wins over a later unreadable instruction', async () => {
+  const copy = await copyFixture();
+  const catalog = await loadCatalog(copy.catalogPath);
+  const first = catalog.instructions[0];
+  const second = catalog.instructions[1];
+  if (first === undefined || second === undefined) throw new Error('Missing fixture entries');
+  await writeFile(join(copy.dir, first.path), 'invalid digest');
+  await rm(join(copy.dir, second.path));
+  await expect(loadInstructions(catalog, copy.dir)).rejects.toMatchObject({
+    code: 'CATALOG_DIGEST_MISMATCH', details: { instruction_id: first.instruction_id },
+  });
+});
+
 test('product policy rejects a non-default effective selection while user decision permits it', async () => {
   const { catalog, instructions } = await fixture();
   const canonical = await readCanonicalMethodologyProfile();

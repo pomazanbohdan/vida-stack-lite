@@ -19,6 +19,10 @@ import * as workspaceDatabaseCli from '../bin/workspace-database-cli.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { configuredTestContext } from './configured-context.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
+import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
+import type { MaintenanceFence, MaintenanceFenceBinding } from '../src/host-state.ts';
+import { nativeDatabaseSnapshotReader } from './helpers/native-database-snapshot.ts';
+
 import {
   observationSchema,
   requestSchema,
@@ -95,6 +99,7 @@ function fixture(): Fixture {
     ])
       put(relative, readFileSync(path.join(contextRoot, relative)));
     const config = loadRuntimeConfig(root);
+    writeControlledRuntimeInitializationReceipt(root, config);
     const fixturePaths = loadProjectSetContext(
       root,
       config,
@@ -934,3 +939,111 @@ test.each(['error', 'undefined'] as const)(
     if (primaryFailure) throw primaryFailure.error;
   },
 );
+
+test('Task 6 control rejects a prepared read-only replacement after maintenance', async () => {
+  const value = fixture();
+  let succeeded = false;
+  try {
+    const config = loadRuntimeConfig(value.root);
+    const planned = await runReconcileArtifacts(value.args('plan'));
+    expect(field(planned, 'status')).toBe('planned');
+    const planPath = path.join(value.root, '.agent/work/fixture-dispatch/read-only-dispatch-plan.v1.json');
+    const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
+    expect(field(plan, 'schema')).toBe('VidaReadOnlyDispatchRepairPlan/v2');
+    expect(field(plan, 'maintenance_generation')).toBe(0);
+    expect(field(await runReconcileArtifacts(value.args('apply')), 'status')).toBe('prepared');
+
+    const originalLedger = openConfiguredMastraSessionLedger(value.root);
+    let original: ReturnType<typeof originalLedger.resume>;
+    try {
+      original = originalLedger.resume(value.workId, value.attempt);
+      expect(original?.resume_status).toBe('issued_outcome_uncertain');
+      expect(originalLedger.preparedReadOnlyReplacement(value.workId, value.attempt, value.actionId)).toBeTruthy();
+    } finally {
+      originalLedger.close();
+    }
+    if (!original) throw new Error('Prepared diagnostic journal is missing');
+
+    const database = openHostStateDatabase(value.root, sessionHandoffDatabaseRelativePath(config), value.workspaceId);
+    const read = nativeDatabaseSnapshotReader(database);
+    let maintenanceSnapshot: ReturnType<typeof read>;
+    try {
+      const before = read();
+      const projectIds = config.projects.map((project) => project.project_id).sort();
+      const principal = 'fixture:maintenance-release';
+      let authorizedFenceDigest: string | undefined;
+      const store = new HostStateStore(
+        database,
+        value.workspaceId,
+        undefined,
+        undefined,
+        undefined,
+        {
+          principal,
+          projectIds,
+          verify: (fence: MaintenanceFence) => {
+            const digest = canonicalJsonDigest(fence);
+            if (digest !== authorizedFenceDigest) return null;
+            return {
+              schema: 'MaintenanceReleaseAuthorization/v1',
+              principal,
+              fence_digest: digest,
+              closure_digest: fence.binding.closure_digest,
+              bundle_digest: fence.binding.bundle_digest,
+            };
+          },
+        },
+        value.root,
+      );
+      const binding: MaintenanceFenceBinding = {
+        schema: 'MaintenanceFenceBinding/v1',
+        project_ids: projectIds,
+        operation_id: 'diagnostic-dispatch-generation',
+        manifest_digest: 'a'.repeat(64),
+        request_digest: 'b'.repeat(64),
+        bindings_digest: 'c'.repeat(64),
+        closure_digest: 'd'.repeat(64),
+        bundle_digest: 'e'.repeat(64),
+      };
+      const held = store.acquireMaintenanceFence(binding);
+      expect(held.fence.generation).toBe(1);
+      authorizedFenceDigest = canonicalJsonDigest(held.fence);
+      const released = await store.releaseMaintenanceFence(held);
+      expect(released.status).toBe('released');
+      expect(released.generation).toBe(1);
+      maintenanceSnapshot = read();
+      for (const name of [
+        'agent_host_state',
+        'agent_host_mastra_session_ledger',
+        'agent_host_readonly_dispatch_repair',
+      ]) {
+        expect(maintenanceSnapshot.tables[name]).toEqual(before.tables[name]);
+      }
+    } finally {
+      closeWorkspaceDatabaseWithAdmission(database);
+    }
+
+    const currentLedger = openConfiguredMastraSessionLedger(value.root);
+    try {
+      expect(currentLedger.resume(value.workId, value.attempt)).toEqual(original);
+      expect(() =>
+        currentLedger.activateReadOnlyReplacement(value.workId, value.attempt, original.version, value.actionId),
+      ).toThrow('read-only dispatch maintenance generation changed');
+    } finally {
+      currentLedger.close();
+    }
+    const reader = new Database(value.databasePath, { readonly: true });
+    try {
+      expect(nativeDatabaseSnapshotReader(reader)()).toEqual(maintenanceSnapshot);
+    } finally {
+      reader.close();
+    }
+    console.log(
+      'DISPATCH_CONTROL ' +
+        JSON.stringify({ planGeneration: 0, openedGeneration: 1, journalUnchanged: true, closed: true }),
+    );
+    succeeded = true;
+  } finally {
+    finishFixture(value, succeeded);
+  }
+});

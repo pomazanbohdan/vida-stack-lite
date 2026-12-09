@@ -1,5 +1,26 @@
 # Directory Update Log
 
+## 2026-11-30
+
+* **Standalone AC-22.** The owner confirmed that two observed `pstack` reports
+  came from the same path-coordinate defect. The CLI preserved both primary
+  observations and appended a separate merge. Replaying both inputs preserved
+  the [canonical register](work/findings.jsonl) byte for byte.
+  [Receipts](../../../.agent/work/vida-open-queue-20261125/ac22-semantic-pairs/RESULT.md)
+
+## 2026-11-26
+
+* **vp-mode retrieval.** Exact patterns and complete leading pattern phrases
+  disambiguate recorded dependency-readiness queries. Weak and ambiguous
+  searches print up to three tag suggestions. CLI search shows matching atoms
+  directly and returns ten rows by default for free-text queries. The retrieval
+  skill and bundle reference together went from 17,048 to 7,615 bytes.
+  On Bun 1.4.4, the recorded parallel-work query returned the readiness
+  instruction in one search and passed compose-backed retrieval and the
+  receipt check. The recorded research query returned a selectable atom that
+  composed successfully. See SR-93–SR-95, SR-108 and AC-72/AC-88.
+  The `vp-setup` CLI test runs child processes with the test runner's Bun.
+
 ## 2026-11-25
 
 * **D19 H1 one-off decision gate.** Source admission verifies a Root-observed

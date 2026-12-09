@@ -15,7 +15,9 @@ title: Execution catalog and teams
 
 **Spec:** [approved architecture](../research/configuration/execution-catalog-and-teams.md), [decisions](../decisions/configuration/execution-catalog-and-teams.md), [system behavior](../system-specification.md#dynamic-engine-requirements). This plan is derived; changes to observable intent return to those owners.
 
-Status: implementation NOT_RUN. User approved the split/origin/metadata/product-routing revision on 2026-11-10 and requested implementation through repository init preserving current settings. User selected Devin/swe-2-flash-medium for development and Codex/gpt-6-luna at max for validations. Previous frozen-plan PASS binds the earlier layout only. Requested SWE-2 Flash and DeepSeek 4.1 Flash split reviews completed APPROVE_WITH_CHANGES; Root corrected three Important. Those corrections are not a new independent PASS. Historical reports/inputs retained.
+Task 1 structural changes shipped in v0.1.23. YAML qualification, integration and delivery remain open. The [current task queue](../next-actions.md#current-delivery-cycle) records the remaining work and Task 2 dependency.
+
+The 2026-11-10 approval covered the revised split layout, origin, metadata and product routing. It required repository init to preserve current settings. That review round selected Devin/swe-2-flash-medium for development and Codex/gpt-6-luna at max for validation. The frozen-plan PASS binds the earlier layout. SWE-2 Flash and DeepSeek 4.1 Flash returned `APPROVE_WITH_CHANGES` on the split revision. Root corrected three Important findings. A new independent verdict on that revision remains open.
 
 ## Runtime-first delivery cycles
 

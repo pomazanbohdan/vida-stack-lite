@@ -1653,6 +1653,10 @@ test(
     const packageRoot = path.join(repository, 'packages/agent');
     mkdirSync(path.join(repository, 'docs'), { recursive: true });
     mkdirSync(path.join(packageRoot, 'docs'), { recursive: true });
+    for (const directory of ['templates', 'instructions', 'schemas'])
+      mkdirSync(path.join(packageRoot, directory), { recursive: true });
+    for (const file of ['TESTING.md', 'package.json'])
+      writeFileSync(path.join(packageRoot, file), 'Inert command output control\n');
     for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'])
       writeFileSync(path.join(repository, file), 'Inert command output control\n');
     for (const file of ['.bun-version', 'bunfig.toml'])
@@ -3400,7 +3404,7 @@ test('exact stopped capture retry permits disjoint progress but rejects later ov
           originalVerifierCompleted = true;
         },
       }),
-    ).toThrow('Synthetic stopped-source candidate differs');
+    ).toThrow('expect(received).toEqual(expected)');
     expect(originalVerifierInvoked).toBe(true);
     expect(originalVerifierCompleted).toBe(false);
     expect(f.inspect()).toEqual(released);

@@ -1,0 +1,169 @@
+{
+  "ac_ids": [
+    "packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations"
+  ],
+  "actor": "thread:delegated-task:command%3Amcp%3A1a232afd-7623-4781-a43a-3ea3310ac492%3Adelegate-task%3A40b0debe-cbf0-4481-b2e2-1f0853116d32",
+  "br_ids": [],
+  "completeness": {
+    "answered_questions": [
+      "Which accepted Task 1 criteria require fresh tests, packaged-resource proof, coverage and CRAP"
+    ],
+    "external_validation": {
+      "live_check": null,
+      "minimum_sources": 0,
+      "required": false,
+      "source_count": 0,
+      "status": "not_required"
+    },
+    "material_gaps": [],
+    "missing_questions": [],
+    "required_questions": [
+      "Which accepted Task 1 criteria require fresh tests, packaged-resource proof, coverage and CRAP"
+    ],
+    "status": "pass"
+  },
+  "conflicts": [],
+  "contour": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "created_at": "2026-11-19T15:09:38.150Z",
+  "digest": "814c9315d52a28c5d5fe647b7f51c3cf8dfd8e7706bf1e507be1fe78f93c2cc7",
+  "evidence_classes": [
+    "Static"
+  ],
+  "findings": [
+    {
+      "evidence_class": "Static",
+      "finding_id": "fresh-tests-and-resources",
+      "source_ids": [
+        "plan",
+        "package"
+      ],
+      "statement": "Run the plan's focused command on current bytes: bun bin/bun.ts test --timeout 5000 tests/execution-catalog-contract.test.ts tests/execution-catalog-compiler.test.ts tests/workflow-plan-contract.test.ts.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "coverage-and-crap",
+      "source_ids": [
+        "testing",
+        "package"
+      ],
+      "statement": "Before qualification, TESTING.md requires fresh 100% function, line, statement and branch coverage for the selected production scope, with complete function mapping.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "prior-evidence-and-task9",
+      "source_ids": [
+        "r17",
+        "plan"
+      ],
+      "statement": "The retained r17 snapshot differs from current scope, so it cannot qualify current inputs. Task 1 leaves ordinary readers and live callers unchanged.",
+      "status": "confirmed"
+    }
+  ],
+  "gap_ids": [],
+  "instruction_activation": {
+    "instruction_ids": [
+      "dynamic-instruction-activation",
+      "research-protocol"
+    ],
+    "lane": "researcher",
+    "phase": "trace",
+    "registry_digest": "e35231036c79728d576adcdf168c07be8a0189d2395fd7c5f7e4516177e6309b",
+    "required_instruction_ids": [],
+    "risk": "low",
+    "source_digests": [
+      {
+        "instruction_id": "dynamic-instruction-activation",
+        "source_sha256": "4b8d50c741c7743e8d82602140c651e65c51b7173f2f5dceb38b1a39b382666e"
+      },
+      {
+        "instruction_id": "research-protocol",
+        "source_sha256": "9734d3f004e8cd4b41dff91392c8cce842785db5fa57ee33cffb047f96a18c19"
+      }
+    ],
+    "trigger": "research_intent",
+    "use_id": "research-518b847d0bda3f7545b663b47911ab2bfbef9e8a22a055877310e513247f5667"
+  },
+  "objective": "Identify fresh prequalification proof and separate prior evidence from Task 9 activation.",
+  "options": [
+    {
+      "description": "Use current Task 1 inputs; keep Task 9 activation fenced.",
+      "evidence_refs": [
+        "plan",
+        "testing",
+        "package"
+      ],
+      "label": "Qualify from fresh evidence",
+      "option_id": "fresh-proof"
+    }
+  ],
+  "pointer": ".agent/work/session-handoff.v1.sqlite",
+  "question": "Which accepted Task 1 criteria require fresh tests, packaged-resource proof, coverage and CRAP",
+  "readiness": "informational",
+  "recommendation": {
+    "evidence_refs": [
+      "plan",
+      "testing",
+      "package",
+      "r17"
+    ],
+    "option_id": "fresh-proof",
+    "rationale": "Require fresh focused tests, packaged-resource resolution, scoped coverage and CRAP evidence; do not reuse r17."
+  },
+  "result_id": "research-518b847d0bda3f7545b663b47911ab2bfbef9e8a",
+  "schema": "ResearchResult/v1",
+  "scope_id": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "source_refs": [
+    {
+      "claim": "AC packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations requires fresh Task 1 proof; Task 9 owns cutover.",
+      "digest": "17d464f913e37ccf2ef86ad529e47ccabe76c4756158246cbf23ba48df85d665",
+      "independence_group": null,
+      "locator": "packages/agent/docs/plans/execution-catalog-and-teams.md",
+      "retrieved_at": "2026-11-19T15:17:58.173610000Z",
+      "source_id": "plan",
+      "source_kind": "internal",
+      "title": "Task plan",
+      "version_or_date": null
+    },
+    {
+      "claim": "Requires full selected-scope coverage and reviewed frozen CRAP mappings.",
+      "digest": "acf9e361b1959d84c553e8fd3c5ef90b96a1e55d0ff4eab17ad9384bcb6d1b23",
+      "independence_group": null,
+      "locator": "packages/agent/TESTING.md",
+      "retrieved_at": "2026-11-19T15:17:58.173610000Z",
+      "source_id": "testing",
+      "source_kind": "internal",
+      "title": "Test policy",
+      "version_or_date": null
+    },
+    {
+      "claim": "Lists schema resources and coverage, CRAP and resource test entrypoints.",
+      "digest": "3197943dc7a8c7135f9c6c7aae9378d88a380b9a752f917c299b6ecbf9c720d9",
+      "independence_group": null,
+      "locator": "packages/agent/package.json",
+      "retrieved_at": "2026-11-19T15:17:58.173610000Z",
+      "source_id": "package",
+      "source_kind": "internal",
+      "title": "Package",
+      "version_or_date": null
+    },
+    {
+      "claim": "Retained 37-entry snapshot digest 9b8f11deb7fa0015c5f696b1b036c163184ddb4a0477d907490775342aba4359 differs from current scope.",
+      "digest": "eedaca069553943504076bc88c81d5a3cefe2f222bbcf98299414da75a18e4bf",
+      "independence_group": null,
+      "locator": ".agent/work/execution-catalog-task1-r17/scoped-source-attempt-2.v1.json",
+      "retrieved_at": "2026-11-19T15:17:58.173610000Z",
+      "source_id": "r17",
+      "source_kind": "internal",
+      "title": "Prior snapshot",
+      "version_or_date": null
+    }
+  ],
+  "source_revision": "dda2b0578c5bab80aff958be394deaf69443d916bc46c04de784431fca7562d6",
+  "sr_ids": [],
+  "topic": "Task 1 qualification preflight",
+  "uncertainties": [],
+  "updated_at": "2026-11-19T15:09:38.150Z",
+  "work_item_id": "agent-execution-catalog-task1-qual-preflight-20261119-r2"
+}

@@ -3481,6 +3481,7 @@ function linuxFileExists(root: string, target: string, label: string): boolean {
   }
 }
 function linuxListFiles(root: string, target: string, label: string): readonly string[] {
+  if (target === '.') return linuxObserveListFiles(root, target, label);
   const segments = safeRelative(root, target, label);
   const parent = openParent(root, segments, label);
   let directoryFd = -1;
@@ -3549,13 +3550,14 @@ function linuxObserveFileExists(root: string, target: string, label: string): bo
   }
 }
 function linuxObserveListFiles(root: string, target: string, label: string): readonly string[] {
-  const segments = safeRelative(root, target, label);
+  const observeRoot = target === '.';
+  const segments = observeRoot ? ['.'] : safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
   let directoryFd = -1;
   try {
     const openedParent = fstatSync(parent.fd, { bigint: true });
-    assertCaptureIdle(parent.fd, parent.name, label);
+    if (!observeRoot) assertCaptureIdle(parent.fd, parent.name, label);
     directoryFd = openSync(childPath(parent.fd, parent.name), fsConstants.O_RDONLY | directoryFlag | noFollow);
     const before = fstatSync(directoryFd, { bigint: true });
     reject(!before.isDirectory(), label + ' must be a real directory');
@@ -3572,7 +3574,7 @@ function linuxObserveListFiles(root: string, target: string, label: string): rea
         !sameDirectoryEntries(entries, repeatedEntries),
       label + ' directory entries changed during observation',
     );
-    assertCaptureIdle(parent.fd, parent.name, label);
+    if (!observeRoot) assertCaptureIdle(parent.fd, parent.name, label);
     const afterChain = captureDirectoryChain(root, segments.slice(0, -1), label);
     reject(
       beforeChain.length !== afterChain.length ||

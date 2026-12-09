@@ -72,6 +72,16 @@ export async function planFormationPayload(
   const excludedFiles = new Set(excludedOutputPaths);
   const files = new Map<string, Buffer>();
   const identities = new Map<string, string>();
+  const pending: Promise<{ path: string; bytes: Buffer } | { error: unknown }>[] = [];
+  let readFailed = false;
+  const drainOne = async (): Promise<void> => {
+    const result = await pending.shift()!;
+    if ('error' in result) {
+      readFailed = true;
+      throw result.error;
+    }
+    files.set(result.path, result.bytes);
+  };
 
   const visit = async (directory: string, prefix: string): Promise<void> => {
     let entries: Dirent[];
@@ -120,32 +130,53 @@ export async function planFormationPayload(
       }
       identities.set(identity, path);
 
-      let bytes: Buffer;
-      try {
-        const resolved = await realpath(absolute);
-        if (!isWithinRoot(rootReal, resolved)) {
-          throw new FormationPayloadError('MANIFEST_INPUT_UNSAFE', `Native formation source file escapes the package root: ${path}.`);
+      const read = async (): Promise<{ path: string; bytes: Buffer }> => {
+        let bytes: Buffer;
+        try {
+          const resolved = await realpath(absolute);
+          if (!isWithinRoot(rootReal, resolved)) {
+            throw new FormationPayloadError('MANIFEST_INPUT_UNSAFE', `Native formation source file escapes the package root: ${path}.`);
+          }
+          bytes = await readFile(absolute);
+          const afterRead = await lstat(absolute);
+          if (afterRead.isSymbolicLink()
+            || !afterRead.isFile()
+            || afterRead.dev !== item.dev
+            || afterRead.ino !== item.ino
+            || afterRead.size !== item.size
+            || afterRead.mtimeMs !== item.mtimeMs
+            || bytes.length !== item.size) {
+            throw new FormationPayloadError('MANIFEST_INPUT_UNSAFE', `Native formation source changed type while being read: ${path}.`);
+          }
+        } catch (error) {
+          if (error instanceof FormationPayloadError) throw error;
+          throw new FormationPayloadError('MANIFEST_INPUT_READ_FAILED', `Cannot read native formation source file: ${path}.`, [String(error)]);
         }
-        bytes = await readFile(absolute);
-        const afterRead = await lstat(absolute);
-        if (afterRead.isSymbolicLink()
-          || !afterRead.isFile()
-          || afterRead.dev !== item.dev
-          || afterRead.ino !== item.ino
-          || afterRead.size !== item.size
-          || afterRead.mtimeMs !== item.mtimeMs
-          || bytes.length !== item.size) {
-          throw new FormationPayloadError('MANIFEST_INPUT_UNSAFE', `Native formation source changed type while being read: ${path}.`);
-        }
-      } catch (error) {
-        if (error instanceof FormationPayloadError) throw error;
-        throw new FormationPayloadError('MANIFEST_INPUT_READ_FAILED', `Cannot read native formation source file: ${path}.`, [String(error)]);
-      }
-      files.set(path, bytes);
+        return { path, bytes };
+      };
+      pending.push(read().catch((error: unknown) => ({ error })));
+      if (pending.length >= 8) await drainOne();
     }
   };
 
-  await visit(root, '');
+  try {
+    await visit(root, '');
+    while (pending.length > 0) await drainOne();
+  } catch (error) {
+    let firstError = error;
+    let hasEarlierReadError = readFailed;
+    while (pending.length > 0) {
+      try {
+        await drainOne();
+      } catch (earlierError) {
+        if (!hasEarlierReadError) {
+          firstError = earlierError;
+          hasEarlierReadError = true;
+        }
+      }
+    }
+    throw firstError;
+  }
   const sortedEntries = [...files.entries()].sort(([left], [right]) => compareUtf8(left, right));
   const hash = createHash('sha256').update(receiptDomain);
   const receiptFiles: { path: string; bytes: number; sha256: string }[] = [];

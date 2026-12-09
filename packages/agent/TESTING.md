@@ -2866,8 +2866,9 @@ Only five serial v2 focused selections may carry `cli_children`:
   baseline and all three native results. All invocations retain their complete argv,
   package cwd and 30000ms timeout; other CLEAR calls remain ordinary children.
 
-- `bun-cli-run`, with exactly `bin/run.ts`, `tests/run-entrypoint.test.ts` and
-  `tests/bun-cache-routing.test.ts`, observes exactly three fixed subjects: help,
+- `bun-cli-run` selects exactly `bin/run.ts` and three test files:
+  `tests/run-entrypoint.test.ts`, `tests/bun-cache-routing.test.ts`, and
+  `tests/terminal-owner-release.test.ts`. It observes exactly three fixed subjects: help,
   `run-admission-prepared` and `run-issue-wave`. Its
   canonical `bin/run.ts --help` invocation requires exit0, empty stderr and the exact schema, help status, run
   command, syntax and complete options from the captured metadata owners.
@@ -3941,6 +3942,20 @@ An unconfirmed signal request retains UNKNOWN; absence of a PID or marker does
 not turn it into confirmed cleanup.
 
 Keep each case's declared bound. The five repair/recovery seconds, 60-second stopped-source cases and 30-second cleanup/report reserve are operation bounds. They are not new suite deadlines. The stopped-source async teardown uses at most the 15-second cleanup half. Preserve the report half before and after the final binding check.
+
+The initialized paired release handoff has a 120-second Windows watchdog and a
+60-second Linux watchdog. It covers SDK packing, both artifact stages,
+qualification and terminal custody readback. Report elapsed time through the
+last assertion. Record successful Windows runs over 60 seconds as performance
+follow-up. Passing requires each custody assertion and an observed worker exit.
+Keep the independent parent launch and worker observation bounds. Retain
+timed-out fixtures for reconciliation and use fresh operations for new tests.
+
+Record build, download and verification, installer execution, and ready
+readback as separate elapsed phases. When the final elapsed assertion fails
+after every custody check and worker exit, retain the timing failure and the
+terminal proof. Track the performance follow-up and continue independent work.
+Interruption before terminal proof requires outcome reconciliation.
 
 Log the owned root before deletion and its actual completion after deletion. A deferred, failed or timed-out cleanup retains custody. It does not authorize another deletion attempt. Do not remove another operation's roots.
 

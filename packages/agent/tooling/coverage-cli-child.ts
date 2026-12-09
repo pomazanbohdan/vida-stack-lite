@@ -199,7 +199,7 @@ const cliProfiles = [
   {
     contour: 'bun-cli-run',
     sources: ['bin/run.ts'],
-    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts', 'tests/terminal-owner-release.test.ts'],
     subject: { role: 'run-help', source: 'bin/run.ts', argument: '--help', exit_code: 0 },
   },
 ] as const;

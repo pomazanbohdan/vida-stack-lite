@@ -1,4 +1,7 @@
-import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.ts';
+import {
+  bindControlledRuntimeInitialization,
+  writeControlledRuntimeInitializationReceipt,
+} from './helpers/controlled-runtime-initialization-fixture.ts';
 import {
   runPreparationFixtureInProcess,
   runTaskSynthesisPublicActions,
@@ -375,6 +378,7 @@ async function prepareFixture({
     const endConfigLedger = beginFixturePhase(tracePhases, 'config-and-ledger-open');
     const config: AgentRuntimeConfig = loadRuntimeConfig(root),
       workspace = deriveWorkspaceId(config.repository.repository_id, root);
+    writeControlledRuntimeInitializationReceipt(root, config);
     requireSetupTime('ledger-open');
     const ledger = openConfiguredMastraSessionLedger(root);
     ledgerHandle = ledger;

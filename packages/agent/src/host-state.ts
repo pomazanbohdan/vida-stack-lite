@@ -7749,13 +7749,15 @@ export class HostStateStore {
     );
     return value;
   }
-  #assertMaintenanceQuiescent(): CoordinationLedger | null {
-    this.#assertGovernanceQuiescent();
-    const rows = this.#database
-      .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-      .all(this.#workspaceId) as { id: string }[];
+  #assertMaintenanceQuiescent(works?: readonly WorkState[]): CoordinationLedger | null {
+    this.#assertGovernanceQuiescent(works);
+    const rows =
+      works ??
+      (this.#database
+        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId) as { id: string }[]);
     for (const row of rows) {
-      const work = this.#load('work', row.id) as WorkState;
+      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
       requireState(work.lease === null, 'active work lease blocks maintenance');
     }
     const ledger = this.#load('ledger', 'shared') as CoordinationLedger | null;
@@ -7766,7 +7768,7 @@ export class HostStateStore {
     );
     return ledger;
   }
-  #assertMaintenanceProjects(binding: MaintenanceFenceBinding): void {
+  #assertMaintenanceProjects(binding: MaintenanceFenceBinding): WorkState[] {
     requireState(
       this.#maintenanceProjectIds !== undefined &&
         canonicalJsonDigest(binding.project_ids) === canonicalJsonDigest(this.#maintenanceProjectIds),
@@ -7775,8 +7777,10 @@ export class HostStateStore {
     const rows = this.#database
       .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
       .all(this.#workspaceId) as { id: string }[];
+    const works: WorkState[] = [];
     for (const row of rows) {
       const work = this.#load('work', row.id) as WorkState;
+      works.push(work);
       requireState(
         work.binding.project_ids.length > 0 &&
           new Set(work.binding.project_ids).size === work.binding.project_ids.length &&
@@ -7786,6 +7790,7 @@ export class HostStateStore {
         'maintenance scope excludes persisted project',
       );
     }
+    return works;
   }
   #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt): MaintenanceFence {
     requireState(
@@ -7884,8 +7889,8 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => {
       const prior = this.#readMaintenanceFence();
       requireState(prior?.status !== 'held', 'maintenance fence already held');
-      this.#assertMaintenanceProjects(input);
-      this.#assertMaintenanceQuiescent();
+      const works = this.#assertMaintenanceProjects(input);
+      this.#assertMaintenanceQuiescent(works);
       this.#assertMaintenanceAcquisition(input, prior);
       const token = randomUUID();
       const draft: MaintenanceFence = {
@@ -7922,8 +7927,8 @@ export class HostStateStore {
         this.#assertMaintenanceReceipt(receipt);
         return snapshot(receipt);
       }
-      this.#assertMaintenanceProjects(input);
-      this.#assertMaintenanceQuiescent();
+      const works = this.#assertMaintenanceProjects(input);
+      this.#assertMaintenanceQuiescent(works);
       const draft: MaintenanceFence = {
         schema: 'MaintenanceFence/v1',
         workspace_id: this.#workspaceId,
@@ -8277,12 +8282,14 @@ export class HostStateStore {
       'governance write blocked during reconciliation restore',
     );
   }
-  #assertGovernanceQuiescent(): void {
-    const workRows = this.#database
-      .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-      .all(this.#workspaceId) as { id: string }[];
+  #assertGovernanceQuiescent(works?: readonly WorkState[]): void {
+    const workRows =
+      works ??
+      (this.#database
+        .query("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+        .all(this.#workspaceId) as { id: string }[]);
     for (const row of workRows) {
-      const work = this.#load('work', row.id) as WorkState;
+      const work = 'binding' in row ? row : (this.#load('work', row.id) as WorkState);
       requireState(
         work.execution.assignment_attempts.every(
           (attempt) => attempt.status !== 'started' && attempt.status !== 'uncertain',

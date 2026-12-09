@@ -174,7 +174,7 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
     mode: 'focused-diagnostic',
     contour: 'bun-cli-run',
     sources: ['bin/run.ts'],
-    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts', 'tests/terminal-owner-release.test.ts'],
   };
   const capture = {
     test_selection: selection,
@@ -264,7 +264,7 @@ test('trusted coverage candidate binds the declared contour and refuses altered 
     mode: 'focused-diagnostic',
     contour: 'bun-cli-run',
     sources: ['bin/run.ts'],
-    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts', 'tests/terminal-owner-release.test.ts'],
   };
   const request = {
     lane: 'coverage',
@@ -299,6 +299,7 @@ test('trusted coverage candidate binds the declared contour and refuses altered 
     { ...request, command: [...request.command.slice(0, 2), 'other-contour'] },
     { ...request, command: [...request.command, '--override'] },
     { ...request, selection: { ...selection, tests: [selection.tests[0]] } },
+    { ...request, selection: { ...selection, tests: selection.tests.slice(0, -1) } },
     { ...request, selection: { ...selection, sources: ['bin/init.ts'] } },
     { ...request, selection: { ...selection, tests: [...selection.tests, selection.tests[0]] } },
     { ...request, selection: { ...selection, injected_override: true } },
@@ -364,7 +365,7 @@ test.each(['canonical', 'explicit'])(
           process.execPath,
           'tooling/contour-stage.ts',
           '--contour',
-          'bun-session-handoff-v2',
+          'bun-session-handoff-v3',
           '--lane',
           'coverage',
           '--output',

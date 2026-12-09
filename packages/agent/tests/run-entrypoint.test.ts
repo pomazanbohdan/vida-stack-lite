@@ -97,7 +97,10 @@ import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { initializeProject } from '../bin/init.ts';
 import { inspectLocalSession } from '../src/orchestration/inspect-local-session.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.js';
-import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.js';
+import {
+  bindControlledRuntimeInitialization,
+  writeControlledRuntimeInitializationReceipt,
+} from './helpers/controlled-runtime-initialization-fixture.js';
 import { pauseReadonlyDispatchHostFixture } from './helpers/readonly-dispatch-host-fixture.js';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import {
@@ -1467,6 +1470,7 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
   writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
   const config = loadRuntimeConfig(root),
     project = loadProjectSetContext(root, config, 'recovery-repository', ['project']);
+  writeControlledRuntimeInitializationReceipt(root, config);
   const workspace = deriveWorkspaceId(project.repository_id, root),
     identity: WorkIdentity = {
       repository_id: project.repository_id,
@@ -3834,6 +3838,166 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
   });
 });
 
+if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
+  test('validates an accepted delivery proposal through public run in ordinary integration', async () => {
+    let fixture: FailedFinalCorrectionFixture | undefined;
+    let completed = false;
+    try {
+      fixture = await createFailedFinalCorrectionFixture('passing', { noEffectRetry: 'next-writer' });
+      const delivery = fixture.journal.state.completed
+        .flatMap((wave) => wave.items)
+        .find((item) => item.request.stage_id === 'prepare_delivery');
+      assert.ok(delivery?.issue_id && delivery.observation);
+      expect(delivery.observation).toMatchObject({
+        action_id: delivery.request.action_id,
+        issue_id: delivery.issue_id,
+        status: 'reported_complete',
+      });
+      const deliveryProposal = requireRecord(
+        parseJsonUnknown(delivery.observation.summary),
+        'accepted delivery proposal summary',
+      );
+      expect(deliveryProposal).toMatchObject({
+        schema: 'VidaDeliveryProposal/v1',
+        destination: 'isolated-fixture',
+      });
+
+      const work = fixture.store.readHostStateSnapshot(fixture.identity).work;
+      assert.ok(work);
+      const noEffectAttempt = work.execution.assignment_attempts.find((attempt) => attempt.status === 'no_effect');
+      const writerAttempt = work.execution.assignment_attempts.find((attempt) => attempt.stage_id === 'develop_task');
+      assert.ok(noEffectAttempt?.reconciliation && writerAttempt);
+      expect(noEffectAttempt.stage_id).not.toBe(writerAttempt.stage_id);
+      expect(writerAttempt.status).toBe('completed');
+      expect(writerAttempt.previous_attempt_id).toBeNull();
+      const sourceScope = fixture.journal.state.source_scope;
+      assert.ok(sourceScope);
+      const preparation = requireRecord(
+        parseJsonUnknown(readFileSync(path.join(fixture.root, fixture.preparationPath), 'utf8')),
+        'fixture final assurance preparation',
+      );
+      if (typeof preparation.delivery_manifest_path !== 'string')
+        throw new Error('Fixture preparation has no declared delivery manifest path.');
+      const deliveryManifestPath = preparation.delivery_manifest_path;
+      expect(deliveryManifestPath).toBe(`.agent/work/${fixture.identity.work_id}/delivery.json`);
+      expect(sourceScope.entries.some((entry) => entry.path === deliveryManifestPath)).toBe(false);
+      writeFileSync(
+        path.join(fixture.root, ...deliveryManifestPath.split('/')),
+        JSON.stringify({
+          schema: 'FinalAssuranceDelivery/v1',
+          work_id: fixture.identity.work_id,
+          implementation_fingerprint: sourceScope.digest,
+          destination: deliveryProposal.destination,
+          order: deliveryProposal.order,
+          post_deployment_checks: deliveryProposal.post_deployment_checks,
+          created_files: deliveryProposal.created,
+          modified_files: deliveryProposal.modified,
+          repository_only_files: deliveryProposal.do_not_deploy,
+        }),
+      );
+      const projectId = fixture.identity.project_ids[0];
+      assert.ok(projectId);
+      const runArgs = [
+          '--project-root',
+          fixture.root,
+          '--repository',
+          fixture.config.repository.repository_id,
+          '--project',
+          projectId,
+          '--work-path',
+          'AGENT.sidecar.md',
+          '--work-id',
+          fixture.identity.work_id,
+          '--attempt',
+          '1',
+          '--scope-digest',
+          work.binding.work_source_revision,
+          '--team',
+          fixture.producerInput.selection.team,
+          '--kind',
+          fixture.producerInput.selection.kind,
+          '--intent',
+          fixture.producerInput.selection.intent,
+          '--workflow',
+          fixture.producerInput.workflowId,
+        ],
+        publicRun = async (args: string[]): Promise<Record<string, unknown> & { state_version: StateVersion }> => {
+          const result = requireRecord(await run([...runArgs, ...args]), 'public final assurance operation result');
+          const typedResult = parseTestRunPayload({
+            schema: result.schema,
+            status: result.status,
+            state_version: result.state_version,
+          });
+          return { ...result, state_version: requireStateVersion(typedResult.state_version) };
+        };
+      const terminalHost = fixture.store.readHostStateSnapshot(fixture.identity);
+      const terminalJournal = fixture.ledger.resume(fixture.identity.work_id, 1);
+      assert.ok(terminalJournal);
+      expect(terminalJournal.resume_status).toBe('blocked');
+      const terminal = await publicRun([]);
+      expect(terminal.resume_status).toBe('complete');
+      expect(terminal.state_version).toEqual(terminalJournal.version);
+      expect(terminal.next_actions).toEqual([]);
+      expect(terminal.issued_actions).toEqual([]);
+      const validatorRoles = terminalJournal.state.completed
+        .flatMap((wave) => wave.items)
+        .filter((item) => item.request.stage_id === 'validate_focused')
+        .map((item) => item.request.role)
+        .sort();
+      expect(validatorRoles).toHaveLength(2);
+      assert.ok(Array.isArray(terminal.validation_receipt_statuses));
+      const validationStatuses = terminal.validation_receipt_statuses.map((receipt) =>
+        requireRecord(receipt, 'terminal validation receipt'),
+      );
+      expect(
+        validationStatuses.map((receipt) => receipt.validator_role).sort((a, b) => String(a).localeCompare(String(b))),
+      ).toEqual(validatorRoles);
+      for (const receipt of validationStatuses) {
+        expect(receipt).toMatchObject({ verdict: 'pass', implementation_fingerprint: sourceScope.digest });
+        expect(typeof receipt.receipt_id).toBe('string');
+      }
+      expect(terminal.test_receipt_status).toMatchObject({
+        status: 'pass',
+        implementation_fingerprint: sourceScope.digest,
+        classification: 'caller_report_consistency',
+        test_execution_verified: false,
+      });
+      expect(typeof requireRecord(terminal.test_receipt_status, 'terminal test receipt').receipt_id).toBe('string');
+      const instruction = requireRecord(terminal.delivery_instruction, 'terminal delivery instruction');
+      expect(instruction).toMatchObject({
+        implementation_fingerprint: sourceScope.digest,
+        destination: deliveryProposal.destination,
+        order: deliveryProposal.order,
+      });
+      expect(fixture.store.readHostStateSnapshot(fixture.identity)).toEqual(terminalHost);
+      expect(fixture.ledger.resume(fixture.identity.work_id, 1)).toEqual(terminalJournal);
+      const currentSourcePath = path.join(fixture.root, 'AGENT.sidecar.md');
+      const currentSourceBytes = readFileSync(currentSourcePath);
+      try {
+        writeFileSync(
+          currentSourcePath,
+          Buffer.concat([currentSourceBytes, Buffer.from('\nchanged terminal Source\n')]),
+        );
+        await assert.rejects(run(runArgs), { code: 'GAP-VIDA-RUN-CONTEXT-001' });
+        expect(fixture.store.readHostStateSnapshot(fixture.identity)).toEqual(terminalHost);
+        expect(fixture.ledger.resume(fixture.identity.work_id, 1)).toEqual(terminalJournal);
+      } finally {
+        writeFileSync(currentSourcePath, currentSourceBytes);
+      }
+      expect(readFileSync(currentSourcePath)).toEqual(currentSourceBytes);
+      const terminalRetry = await publicRun([]);
+      expect(terminalRetry.delivery_instruction).toEqual(instruction);
+      expect(terminalRetry.validation_receipt_statuses).toEqual(terminal.validation_receipt_statuses);
+      expect(terminalRetry.test_receipt_status).toEqual(terminal.test_receipt_status);
+      expect(terminalRetry.state_version).toEqual(terminalJournal.version);
+      expect(fixture.store.readHostStateSnapshot(fixture.identity)).toEqual(terminalHost);
+      expect(fixture.ledger.resume(fixture.identity.work_id, 1)).toEqual(terminalJournal);
+      completed = true;
+    } finally {
+      fixture?.close(() => completed);
+    }
+  }, 90_000);
+}
 if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
   const createFixture = (
@@ -3903,6 +4067,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '\n' +
           projectBlock
             .replaceAll('mutation-project', 'alpha-project')
+            .replace('MUTATIONPROJECT', 'ALPHAPROJECT')
             .replace('    project_root: .', '    project_root: alpha-project-root'),
       );
       configText = configText.replace(
@@ -9887,44 +10052,49 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                     ],
                     gaps: ['Preparation remains a GAP.'],
                   });
-                  writeFileSync(
-                    frontierReportPath,
-                    JSON.stringify({
-                      schema: 'VidaSessionObservation/v1',
-                      action_id: item.request.action_id,
-                      issue_id: item.issue_id,
-                      agent_id: agentId,
-                      tool_call_ref: `fixture:readonly-frontier-call-${index}`,
-                      status: 'reported_complete',
-                      summary,
-                      output_digest: canonicalJsonDigest(summary),
-                      evidence_refs: [evidenceRef],
-                    } satisfies SessionBridgeObservation),
-                    { flag: index === 0 ? 'wx' : 'w' },
-                  );
+                  const frontierObservation: SessionBridgeObservation = {
+                    schema: 'VidaSessionObservation/v1',
+                    action_id: item.request.action_id,
+                    issue_id: item.issue_id,
+                    agent_id: agentId,
+                    tool_call_ref: `fixture:readonly-frontier-call-${index}`,
+                    status: 'reported_complete',
+                    summary,
+                    output_digest: canonicalJsonDigest(summary),
+                    evidence_refs: [evidenceRef],
+                  };
+                  writeFileSync(frontierReportPath, JSON.stringify(frontierObservation), {
+                    flag: index === 0 ? 'wx' : 'w',
+                  });
                   const reportArgs = [...args, ...expectedFrontier(frontierVersion), '--report', frontierReportPath];
                   if (index === frontierActions.length - 1) {
+                    let resumeFailure: unknown;
                     const originalOpen = MastraSessionBridge.open.bind(MastraSessionBridge);
                     const openSpy = spyOn(MastraSessionBridge, 'open').mockImplementation(async (...openArgs) => {
                       const opened = await originalOpen(...openArgs);
                       const originalResume = opened.resume.bind(opened);
                       opened.resume = async (...resumeArgs) => {
                         setSystemTime(new Date(expiredAt));
-                        return await originalResume(...resumeArgs);
+                        try {
+                          return await originalResume(...resumeArgs);
+                        } catch (error) {
+                          resumeFailure = error;
+                          throw error;
+                        }
                       };
                       return opened;
                     });
                     try {
-                      let reportFailure: unknown;
-                      try {
-                        await run(reportArgs);
-                      } catch (error) {
-                        reportFailure = error;
-                      }
-                      expect(reportFailure).toBeDefined();
-                      process.stderr.write(
-                        `Expired-frontier report terminal error: ${reportFailure instanceof Error ? reportFailure.message : String(reportFailure)}\n`,
-                      );
+                      const recovered = parseTestRunPayload(await runSuccessfully(reportArgs));
+                      expect(resumeFailure).toMatchObject({
+                        code: 'GAP-HOST-STATE-001',
+                        message: 'session producer owner claim/FIFO/expiry differs',
+                      });
+                      expect(recovered.status).toBe('report_retrieved');
+                      expect(recovered.resume_status).toBe('ready_to_resume');
+                      expect(recovered.issued_actions).toEqual([]);
+                      expect(recovered.recorded_observation).toEqual(frontierObservation);
+                      expect(recovered.state_version).toEqual(f.ledger.resume(f.identity.work_id, 1)?.version);
                     } finally {
                       openSpy.mockRestore();
                     }
@@ -13545,6 +13715,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       'Readonly release requires separate exact signal',
       'Retired-source capture requires its exact separate capture signal',
       'Stopped-source capture requires exact separate capture signal',
+      'Terminal owner release requires its exact separate signal',
     ];
     expect(runSpecialModeOptions).toHaveLength(messages.length);
     const precedingSelectors = new Set<string>();

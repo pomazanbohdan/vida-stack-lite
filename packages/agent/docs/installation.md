@@ -45,6 +45,13 @@ recovery window, then removes exact owned previous files after success. It
 preserves project configuration, DB/WAL/SHM and npm shims. Version/byte/PATH
 observations record installation; user Runtime acceptance is separate.
 
+When reporting elapsed time, record download and checksum verification,
+installer execution, and the first Runtime command separately when each can be
+measured. A completed install passes with the verified executable, version,
+command path and cleanup. Record a successful run above the performance target
+in [Runtime next actions](next-actions.md). Preserve the evidence for any
+interrupted install and reconcile its recorded state before repeating it.
+
 ## Source development controller
 
 Source-only development may use the package-owned prepare/inspect/verify and
@@ -186,8 +193,9 @@ The terminal-owner extension is delivered in 0.1.20; the [current delivery recor
 separates ownership disposal from successful work and actual Host quiescence.
 
 Prepare the strict `TerminalOwnerReleaseRequest/v1` in the evidence store. It
-contains `kind` (`corrective_source_frontier`, `observed_terminal_readonly` or
-`completed_source_workflow` on a build that supports it),
+contains `kind` (`corrective_source_frontier`, `observed_terminal_readonly`,
+`completed_source_workflow` or `ordinary_completed_writer_failed_test` on a
+build that supports the selected kind),
 exact `identity`, `attempt`, `userRequestPointer` and `requestIntent`. Readonly
 requests also contain five path/SHA256 refs: `originalIssue`, `originalDispatch`,
 `frozenBrief`, `currentTask` and `currentThread`. Use the original baseline cfg;
@@ -195,6 +203,12 @@ corrective disposal requires that cfg to equal the current accepted cfg.
 Completed Source disposal requires a terminal successful workflow and an exact
 expired execution-only lease. Its accepted baseline may differ from the current
 unified config only in the executor model.
+
+Ordinary failed-tester disposal requires a completed writer, passing configured
+Code validation, a typed tester FAIL and the originating suspended engine.
+Use the unchanged accepted configuration and the expired execution-only owner.
+The inspection includes the two scoped Source digests and the observed drift.
+Apply rechecks those bytes and leaves the tester FAIL and Journal intact.
 
 `vida-agent run --release-terminal-owner true --mode inspect --project-root ABS_PROJECT_ROOT --native-session-handle ORIGINAL_HANDLE --baseline-config .agent/work/OWNER/baseline.yaml --request .agent/work/OWNER/request.json`
 
@@ -256,7 +270,7 @@ Neutral configuration uses local integration metadata for the explicit product s
 
 `vida-agent scope --project-root /absolute/consumer --repository example-repository --project plugin --path products/plugin/docs/system-specification.md` derives a typed current source snapshot. Pass returned typed bindings through supported work operations; never calculate or invent integrity values. A snapshot is not a source-write grant or accepted scope.
 
-The pre-Host configuration route above can adopt the executing bundle within its eligibility and template constraints. General copied-bundle repair for an already bound consumer remains a separate capability; the executor-model repair below does not relocate a package or migrate old work.
+The pre-Host configuration route above can adopt the executing bundle within its eligibility and template constraints. General copied-bundle repair for an already bound consumer remains a separate capability.
 
 Research-record repair uses validators, Ajv/YAML dependencies and schemas from
 the executing package root. The explicit consumer root owns artifacts; a copied
@@ -301,32 +315,10 @@ call, grant physical isolation, or establish user Runtime acceptance.
 
 ## Session-driven workflow handoff
 
-Project-owned settings use the bounded `runtime-config` reconciliation route.
-Author proposed YAML from current project values, changing only the approved
-executor model to `gpt-6.1-sol` and reasoning to `medium`. Call
-`bin/reconcile-artifacts.ts --kind runtime-config --mode inspect` with a
-canonical `--project-root`, one `--repair-id`, attributed `--actor`, ISO
-`--timestamp`, `--instruction-ref` and repository-relative `--target-config`.
-Repeat those planning arguments with `--mode plan`. Inspect reads state and
-grants no approval; plan freezes the exact operation without editing YAML or
-the initialization receipt.
-
-Call `--mode apply` with only kind, mode, root and repair ID. Its initial
-`author_config_required` result means maintenance is held. Only then does the
-owner author the exact target root YAML. Call `--mode resume` for that same
-operation to rebind the initialization receipt. All other settings, identity,
-integrations and initialization template provenance remain exact. Prior work
-keeps its old configuration binding and remains stale. No manual integrity
-inputs, YAML template copying or state migration are part of this route.
-
-Without a YAML/receipt effect, `--mode restore` releases only this operation's
-own fence and reports `abandoned_no_effect`, `rollback_performed:false`.
-Edited YAML or applied receipts require forward resume; no snapshot rollback
-is performed. Queued ownership and issued/unknown effects block preparation;
-suspended old graphs with only unissued requests do not imply such effects.
-These local consistency checks do not establish physical filesystem exclusion
-or user testing acceptance. The canonical owner is the
-[lifecycle contract](../instructions/development-lifecycle.md).
+Use [pre-Host configuration](#configure-a-consumer-before-host-use) for an
+eligible consumer. The v0.1.23 CLI rejects `runtime-config` as an artifact
+repair kind. Changes to role profiles after Work exists require a supported
+configuration owner operation. See the [current delivery state](next-actions.md#current-delivery-state).
 
 The public run CLI coordinates a local advisory handoff. Call it first with the bound project, workflow, work, attempt, and scope arguments to prepare a new handoff or resume the same persisted one. The result includes the current `state_version` (`revision` and `digest`) and, while work is ready, the handoff and its next actions. A resumed request must keep the same selection and scope.
 
@@ -435,6 +427,21 @@ consumer execution uses the executable itself.
 Local runtime resource checks use `node bin/bun.ts run test:resources:pinned`.
 Build and installation checks belong to CI/CD. Missing current CI/CD receipts
 remain delivery GAPs; local resource proof does not establish installed acceptance.
+
+### Windows build timing
+
+On 2026-12-03, the local Windows x64 standalone build of `7a47e7d3`
+completed in 200.79 s on Bun 1.4.5. It reused the verified SDK output and
+used private staging without NTFS compression. The executable passed native
+identity verification. A separate cold `init` on that executable completed
+in 66.02 s in an isolated consumer.
+
+Record build time as a performance observation. Continue independent Runtime
+work with current functional evidence and reuse verified artifacts while their
+inputs match. Reopen build performance work for a reproducible error or
+confirmed redundant reads. Follow the existing [test watchdogs](../TESTING.md)
+and record download and verification, installer execution, and readiness
+readback as separate durations.
 
 ## Quick Windows build and system-command reference
 

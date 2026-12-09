@@ -791,18 +791,16 @@ export function instructionChangeReport(file: string): Report {
 /**
  * The finding-severity scan (D13, SR-78, AC-44).
  *
- * One supported shape: an explicit `Findings by severity` section whose
- * immediate subheadings are severity buckets — `Critical (n)`,
+ * An explicit `Findings by severity` section has
+ * immediate subheadings for the severity buckets — `Critical (n)`,
  * `Important (n)`, `Minor (n)`, or the combined
  * `Important (n) / Minor (n)` form. The scan enumerates the instruction
  * Markdown files directly, so v3 instruction families stay readable; it
- * never loads frontmatter schemas and never matches severity vocabulary
- * outside the explicit section. Every other immediate subheading inside
- * the section is a noncanonical heading, reported with its exact path and
- * line. Risk, effort, status and donor `Severity:` fields are different
- * scales and stay outside this gate; the `(n)` counts are the declared
- * counts of the document, not verified totals. Headings inside fenced
- * code blocks are not markup and are skipped.
+ * skips fenced code. An immediate `Severity | Criteria | Action` table
+ * under `Rate a performance finding by its impact` is also checked.
+ * Noncanonical headings and table labels are reported with their paths and
+ * lines. Risk, effort, status and donor `Severity:` fields stay outside this
+ * gate. The `(n)` counts are the document's declared counts.
  */
 const HEADING_PATTERN = /^(#{1,6})[ \t]+(.+?)[ \t]*$/;
 const FENCE_PATTERN = /^[ \t]*(`{3,}|~{3,})/;
@@ -812,21 +810,27 @@ const SEVERITY_LABELS: Record<string, string> = { critical: 'Critical', importan
 
 type SeverityHeading = { line: number; level: number; text: string };
 
-function instructionHeadings(lines: string[]): SeverityHeading[] {
-  const headings: SeverityHeading[] = [];
+function visibleLines(lines: string[]): string[] {
   let fence: { marker: string; length: number } | undefined;
-  for (const [index, raw] of lines.entries()) {
+  return lines.map((raw) => {
     const fenceMatch = FENCE_PATTERN.exec(raw);
     if (fence !== undefined) {
       const run = fenceMatch?.[1] ?? '';
       if (run.startsWith(fence.marker) && run.length >= fence.length) fence = undefined;
-      continue;
+      return '';
     }
     if (fenceMatch !== null) {
       const run = fenceMatch[1] ?? '';
       fence = { marker: run[0] ?? '`', length: run.length };
-      continue;
+      return '';
     }
+    return raw;
+  });
+}
+
+function instructionHeadings(lines: string[]): SeverityHeading[] {
+  const headings: SeverityHeading[] = [];
+  for (const [index, raw] of lines.entries()) {
     const heading = HEADING_PATTERN.exec(raw);
     if (heading === null) continue;
     const text = (heading[2] ?? '').replace(/[ \t]+#+[ \t]*$/, '').trim();
@@ -835,18 +839,67 @@ function instructionHeadings(lines: string[]): SeverityHeading[] {
   return headings;
 }
 
-/** The report of the explicit Findings by severity sections of the corpus. */
+/** Reports finding-severity headings and the supported finding-impact table. */
 export function findingSeverityReport(root: string): Report {
   const instructionsRoot = join(root, 'instructions');
   const files = readdirSync(instructionsRoot).filter((name) => name.endsWith('.md')).sort();
   const sectionRows: string[] = [];
   const bucketRows: string[] = [];
   const noncanonicalRows: string[] = [];
+  const noncanonicalTableRows: string[] = [];
+  const noncanonicalDeclarations: string[] = [];
   let sectionCount = 0;
   let bucketCount = 0;
   for (const file of files) {
-    const headings = instructionHeadings(readFileSync(join(instructionsRoot, file), 'utf8').split('\n'));
+    const lines = visibleLines(readFileSync(join(instructionsRoot, file), 'utf8').split('\n'));
+    const headings = instructionHeadings(lines);
     for (const [index, heading] of headings.entries()) {
+      const title = heading.text.toLowerCase();
+      const endLine = headings[index + 1]?.line ?? lines.length;
+      const tableHeader = title === 'rate a security finding by exploitability'
+        ? /^\|\s*Severity\s*\|\s*Criteria\s*\|\s*Action\s*\|\s*$/i
+        : title === 'label every finding and order it by leverage'
+          ? /^\|\s*Prefix\s*\|\s*Meaning\s*\|\s*Author Action\s*\|\s*$/i : undefined;
+      for (let row = heading.line; row < endLine; row += 1) {
+        const line = lines[row] ?? '';
+        if (tableHeader?.test(line) && /^\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*$/.test(lines[row + 1] ?? '')) {
+          for (let item = row + 2; item < endLine; item += 1) {
+            const match = /^\|\s*\*\*([^*|]+)\*\*\s*\|\s*[^|]+\|\s*[^|]+\|\s*$/.exec(lines[item] ?? '');
+            if (match === null) break;
+            const raw = (match[1] ?? '').trim();
+            const label = title.startsWith('label every') && raw.endsWith(':') ? raw.slice(0, -1) : raw;
+            if ((title.startsWith('label every') && !raw.endsWith(':')) || !Object.hasOwn(SEVERITY_LABELS, label.toLowerCase())) noncanonicalTableRows.push(`instructions/${file}:${String(item + 1)} | ${label}`);
+          }
+        }
+        const prd = title === 'review a requirements document dimension by dimension'
+          ? /^- \*\*\[([^\]]*)\]\*\* \[Title\] \(§ location\) — \[Note\]\. \*Fix:\* \[suggested fix\]\.$/.exec(line) : null;
+        const jsonContext = title === 'return findings in a fixed shape with no padding'
+          && lines.slice(heading.line, row).includes('Return exactly this JSON in-context, never as a file');
+        const json = jsonContext && /^\s*"severity"\s*:/.test(line);
+        const malformedPrd = title === 'review a requirements document dimension by dimension'
+          && line.startsWith('- **[') && line.includes('[Title] (§ location)');
+        if (prd !== null || malformedPrd || json) {
+          const value = prd?.[1] ?? /^\s*"severity": "([^"]*)",\s*$/.exec(line)?.[1];
+          const labels = value?.split('|').map((label) => label.trim());
+          if (labels === undefined || labels.length !== 3 || labels.some((label) => label === '')) {
+            noncanonicalDeclarations.push(`instructions/${file}:${String(row + 1)} | (malformed)`);
+          } else {
+            for (const label of labels) if (!Object.hasOwn(SEVERITY_LABELS, label.toLowerCase())) noncanonicalDeclarations.push(`instructions/${file}:${String(row + 1)} | ${label}`);
+          }
+        }
+      }
+      if (heading.text.toLowerCase() === 'rate a performance finding by its impact'
+        && /^\|\s*Severity\s*\|\s*Criteria\s*\|\s*Action\s*\|\s*$/i.test(lines[heading.line] ?? '')
+        && /^\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*$/.test(lines[heading.line + 1] ?? '')) {
+        for (let row = heading.line + 2; row < lines.length; row += 1) {
+          const match = /^\|\s*\*\*([^*|]+)\*\*\s*\|\s*[^|]+\|\s*[^|]+\|\s*$/.exec(lines[row] ?? '');
+          if (match === null) break;
+          const label = (match[1] ?? '').trim();
+          if (!Object.hasOwn(SEVERITY_LABELS, label.toLowerCase())) {
+            noncanonicalTableRows.push(`instructions/${file}:${String(row + 1)} | ${label}`);
+          }
+        }
+      }
       if (heading.text.toLowerCase() !== SEVERITY_SECTION_TITLE) continue;
       sectionCount += 1;
       sectionRows.push(`instructions/${file}:${String(heading.line)}`);
@@ -887,6 +940,8 @@ export function findingSeverityReport(root: string): Report {
       { name: 'section', kind: 'info', rows: sectionRows },
       { name: 'severity-bucket', kind: 'info', rows: bucketRows },
       { name: 'noncanonical-heading', kind: 'finding', rows: noncanonicalRows },
+      { name: 'noncanonical-table-label', kind: 'finding', rows: noncanonicalTableRows },
+      { name: 'noncanonical-declaration', kind: 'finding', rows: noncanonicalDeclarations },
     ],
   };
   report.counters.push({ label: 'findings', value: String(countFindings(report)) });

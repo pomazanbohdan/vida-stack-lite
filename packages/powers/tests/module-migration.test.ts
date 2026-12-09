@@ -48,7 +48,8 @@ function restorePrePilot(root: string): void {
 
 function copyProduct(pilot: string): string {
   mkdirSync(scratchRoot, { recursive: true });
-  const root = mkdtempSync(join(scratchRoot, `copy-${pilot}-`));
+  const root = join(mkdtempSync(join(scratchRoot, `copy-${pilot}-`)), 'packages', 'powers');
+  mkdirSync(root, { recursive: true });
   cpSync(powersRoot, root, { recursive: true, filter: (path) => !path.split(/[\\/]/u).some((part) => part === 'node_modules' || part === '.tmp') });
   mkdirSync(join(root, '.tmp'), { recursive: true });
   symlinkSync(join(powersRoot, '.tmp', 'donors'), join(root, '.tmp', 'donors'), 'junction');

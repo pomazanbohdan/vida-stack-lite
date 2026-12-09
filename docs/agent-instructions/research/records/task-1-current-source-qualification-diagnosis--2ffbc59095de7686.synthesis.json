@@ -1,0 +1,155 @@
+{
+  "ac_ids": [
+    "packages/agent/docs/plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations"
+  ],
+  "actor": "thread:delegated-task:command%3Amcp%3A1a232afd-7623-4781-a43a-3ea3310ac492%3Adelegate-task%3A56e7a9f4-1cf5-4b51-80f2-3163e786b24c",
+  "br_ids": [],
+  "bundle_id": "synthesis-1b1e2d234707485e41577b4b7f2a03d663972987",
+  "completeness": {
+    "answered_questions": [],
+    "external_validation": {
+      "live_check": null,
+      "minimum_sources": 0,
+      "required": false,
+      "source_count": 0,
+      "status": "not_required"
+    },
+    "material_gaps": [
+      "The stale-index effect remains unverified. Artifact, coverage and CRAP proofs are separate Task 1 evidence and were not run."
+    ],
+    "missing_questions": [
+      "Did the stale Vex index refresh alter local state or the production-caller result?"
+    ],
+    "required_questions": [
+      "Did the stale Vex index refresh alter local state or the production-caller result?"
+    ],
+    "status": "blocked"
+  },
+  "conflicts": [],
+  "created_at": "2026-11-19T15:28:53.201Z",
+  "digest": "a7c8afad02e912e4072d8f3478c8e25854370447405a9cc095b164d69de36cb5",
+  "findings": [
+    {
+      "evidence_class": "Static",
+      "finding_id": "pure-contracts",
+      "source_refs": [
+        "r0:plan",
+        "r1:catalog-tests",
+        "r1:compiler-tests"
+      ],
+      "statement": "Pure catalog parsing, route resolution, obligation derivation and TestPlan binding contracts exist. Focused tests cover parser and routing cases, high-risk obligations and TestPlan binding.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "structural-check-gap",
+      "source_refs": [
+        "r0:plan",
+        "r1:compiler-tests"
+      ],
+      "statement": "Task 1 separately requires a finite structural obligation checker and compiler cases for renamed IDs, missing obligations, self-review, writer/develop counts and overlapping or disjoint develop nodes. Current compiler tests do not establish these cases; the legacy compiler remains unchanged until Task 9.",
+      "status": "confirmed"
+    },
+    {
+      "evidence_class": "Static",
+      "finding_id": "separate-qualification-proof",
+      "source_refs": [
+        "r0:plan",
+        "r0:testing",
+        "r0:package",
+        "r0:r17",
+        "r2:inventory",
+        "r2:testing"
+      ],
+      "statement": "Live routing and admission stay fenced until Task 9. Task 1 still needs package-resource resolution, fresh selected-scope coverage and reviewed CRAP mapping. The retained r17 snapshot differs from current scope and cannot qualify it.",
+      "status": "confirmed"
+    }
+  ],
+  "gap_ids": [],
+  "instruction_activation": {
+    "instruction_ids": [
+      "dynamic-instruction-activation",
+      "research-protocol",
+      "synthesis-protocol"
+    ],
+    "lane": "synthesizer",
+    "phase": "plan",
+    "registry_digest": "e35231036c79728d576adcdf168c07be8a0189d2395fd7c5f7e4516177e6309b",
+    "required_instruction_ids": [],
+    "risk": "low",
+    "source_digests": [
+      {
+        "instruction_id": "dynamic-instruction-activation",
+        "source_sha256": "4b8d50c741c7743e8d82602140c651e65c51b7173f2f5dceb38b1a39b382666e"
+      },
+      {
+        "instruction_id": "research-protocol",
+        "source_sha256": "9734d3f004e8cd4b41dff91392c8cce842785db5fa57ee33cffb047f96a18c19"
+      },
+      {
+        "instruction_id": "synthesis-protocol",
+        "source_sha256": "b4b3000beca312dc6fca27bac08f7ec5f06c869f8ce2f4c8da61c8304c4f5ae8"
+      }
+    ],
+    "trigger": "research_intent",
+    "use_id": "synthesis-1b1e2d234707485e41577b4b7f2a03d6639729875574adadb1cdcbf513fea0d4"
+  },
+  "options": [
+    {
+      "description": "Appropriate only if a pure checker already enforces the listed structural gates; current compiler tests do not establish that.",
+      "evidence_refs": [
+        "r0:plan",
+        "r1:compiler-tests"
+      ],
+      "label": "Add tests only",
+      "option_id": "focused-tests-only"
+    },
+    {
+      "description": "Add final-value structural obligation validation and focused cases, without live routing or admission wiring.",
+      "evidence_refs": [
+        "r0:plan",
+        "r1:compiler-tests"
+      ],
+      "label": "Implement the pure checker",
+      "option_id": "implement-pure-checker"
+    }
+  ],
+  "pointer": ".agent/work/session-handoff.v1.sqlite",
+  "readiness": "informational",
+  "recommendation": {
+    "evidence_refs": [
+      "r0:plan",
+      "r1:compiler-tests"
+    ],
+    "option_id": "implement-pure-checker",
+    "rationale": "The existing contracts derive obligation flags, but do not establish the plan's structural compiler gates. Implement the pure checker with its focused tests; defer live wiring to Task 9."
+  },
+  "result_refs": [
+    {
+      "digest": "814c9315d52a28c5d5fe647b7f51c3cf8dfd8e7706bf1e507be1fe78f93c2cc7",
+      "result_id": "research-518b847d0bda3f7545b663b47911ab2bfbef9e8a"
+    },
+    {
+      "digest": "31c829383d1304a9984b4accdf710109f951a19631d074aacfa83da6ffff4f87",
+      "result_id": "research-6c113312567a8f304bbf6d3599c36c20e44c172a"
+    },
+    {
+      "digest": "a12b636f6604fa8cae0776cb9319bfcd4c3cf828ce51f523b2a58625f1b1c152",
+      "result_id": "research-8405422019770729c5f20d9aedc59aa799cd76ec"
+    }
+  ],
+  "schema": "ResearchSynthesis/v1",
+  "scope_id": "scope-agent-execution-catalog-task1-qual-preflight-20261119-r2",
+  "source_revision": "dda2b0578c5bab80aff958be394deaf69443d916bc46c04de784431fca7562d6",
+  "sr_ids": [],
+  "topic": "Task 1 current-Source qualification diagnosis",
+  "uncertainties": [
+    {
+      "material": true,
+      "statement": "Code research reports that stale Vex reference queries auto-updated the local index. Whether that caused a local write, or affected the caller-reference result, remains unverified.",
+      "uncertainty_id": "vex-index-state"
+    }
+  ],
+  "updated_at": "2026-11-19T15:28:53.201Z",
+  "work_item_id": "agent-execution-catalog-task1-qual-preflight-20261119-r2"
+}

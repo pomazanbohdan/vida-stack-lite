@@ -3003,9 +3003,12 @@ function isTerminalOwnerReleaseRequest(
     !value.userRequestPointer.length ||
     /\p{Cc}/u.test(value.userRequestPointer) ||
     !['next_work', 'linked_correction'].includes(String(value.requestIntent)) ||
-    !['corrective_source_frontier', 'observed_terminal_readonly', 'completed_source_workflow'].includes(
-      String(value.kind),
-    )
+    ![
+      'corrective_source_frontier',
+      'observed_terminal_readonly',
+      'completed_source_workflow',
+      'ordinary_completed_writer_failed_test',
+    ].includes(String(value.kind))
   )
     return false;
   const readonly = value.kind === 'observed_terminal_readonly',
@@ -6491,26 +6494,64 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       resume_status: resumeStatus,
     };
     let engineSnapshot: RunSessionSnapshot | undefined,
+      verifiedCurrentSource: import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot | undefined,
+      sourceEvidence:
+        | {
+            historicalSourceDigest: string;
+            currentSourceDigest: string;
+            drift: ReturnType<
+              typeof import('../src/orchestration/scoped-source-snapshot.ts').compareScopedSourceSnapshots
+            >;
+          }
+        | undefined,
       terminalIssue: { action_id: string; issue_id: string } | undefined,
       evidenceBinding: string | null = null,
       engineBinding: string | null = null,
       authorityBinding: string;
     const evidenceRefs: { readonly path: string; readonly bytes: Buffer }[] = [];
-    if (request.kind === 'corrective_source_frontier') {
+    if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
       if (work.binding.config_digest !== currentConfigDigest || originalConfigDigest !== currentConfigDigest)
-        throw Error('Corrective terminal owner Work is not bound to current accepted configuration');
-      const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
-        work,
-        {
-          attempt: journal.state.attempt,
-          run_id: journal.state.run_id,
-          corrective_execution: journal.state.corrective_execution ?? null,
-        },
-        root,
-      );
-      if (!authority || !journal.state.corrective_execution)
-        throw Error('Corrective terminal owner consumed authority is missing');
-      authorityBinding = digestJson({ authority, execution: journal.state.corrective_execution });
+        throw Error('Terminal owner Work is not bound to current accepted configuration');
+      if (request.kind === 'corrective_source_frontier') {
+        const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
+          work,
+          {
+            attempt: journal.state.attempt,
+            run_id: journal.state.run_id,
+            corrective_execution: journal.state.corrective_execution ?? null,
+          },
+          root,
+        );
+        if (!authority || !journal.state.corrective_execution)
+          throw Error('Corrective terminal owner consumed authority is missing');
+        authorityBinding = digestJson({ authority, execution: journal.state.corrective_execution });
+      } else {
+        const tester = journal.state.items[0],
+          historical = journal.state.source_scope;
+        if (
+          !historical ||
+          journal.state.items.length !== 1 ||
+          !tester?.issue_id ||
+          !tester.observation ||
+          tester.observation.status !== 'reported_failed'
+        )
+          throw Error('Ordinary terminal owner failed tester or historical Source missing');
+        terminalIssue = { action_id: tester.request.action_id, issue_id: tester.issue_id };
+        verifiedCurrentSource = store.snapshotHistoricalTaskSourceSources({
+          identity,
+          threadId: nativeSessionHandle,
+          attempt: request.attempt,
+          canonicalHostRoot: root,
+          paths: work.lifecycle.scope.fingerprint_paths,
+        });
+        const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+        sourceEvidence = {
+          historicalSourceDigest: historical.digest,
+          currentSourceDigest: verifiedCurrentSource.digest,
+          drift: compareScopedSourceSnapshots(historical, verifiedCurrentSource),
+        };
+        authorityBinding = digestJson({ intake, originalConfigDigest, ...sourceEvidence, terminalIssue });
+      }
       const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts'),
         workItem = workflowWorkItemSchema.parse(intake.work_item),
         selection: WorkItemSelection = {
@@ -6530,7 +6571,7 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
           workflowId: work.binding.workflow_id,
           runId: journal.state.run_id,
           lifecycleRisk: work.lifecycle.risk,
-          correctiveExecution: journal.state.corrective_execution,
+          correctiveExecution: journal.state.corrective_execution ?? undefined,
         },
         reader = await import('../src/orchestration/session-engine-snapshot.ts');
       engineSnapshot = reader.readSessionEngineSnapshot(readerBinding) ?? undefined;
@@ -6674,12 +6715,14 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         ownerGeneration: inspection.ownerGeneration,
         ...(engineSnapshot ? { engineSnapshot } : {}),
         ...(terminalIssue ? { terminalIssue } : {}),
+        ...(verifiedCurrentSource ? { verifiedCurrentSource } : {}),
       };
     if (mode === 'inspect') {
       inspectTerminalOwnerWork(suspension, requestDigest);
       return {
         status: 'terminal_owner_release_inspected',
         request: { ...base, inspection: currentInspection },
+        ...(sourceEvidence ? { sourceEvidence } : {}),
         rights_granted: false,
         caller_identity_authenticated: false,
         runtime_acceptance: false,
@@ -6708,7 +6751,7 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
       (completedSource && (await completedSourceOwnerEvidence(access)) !== completedSourceBinding)
     )
       throw Error('Terminal owner current configuration or accepted authority changed before CAS');
-    if (request.kind === 'corrective_source_frontier') {
+    if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
       const freshEngine = (await import('../src/orchestration/session-engine-snapshot.ts')).readSessionEngineSnapshot({
         repositoryRoot: root,
         config: freshConfig,
@@ -6756,6 +6799,7 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         corrective_source_frontier: 'terminal_source_frontier',
         observed_terminal_readonly: 'preserved_unknown',
         completed_source_workflow: 'completed_source_workflow',
+        ordinary_completed_writer_failed_test: 'ordinary_completed_writer_failed_test',
       }[request.kind],
     };
   } finally {
@@ -9124,7 +9168,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         host: evidence.host,
         sourceStore: ledger.hostState,
       });
-      return { instruction, evidence: testerEvidence };
+      return { instruction, evidence: testerEvidence, validationReceipts: receipts, testReceipt };
     };
     /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
     const normalizeObservedResearch = async (
@@ -10393,7 +10437,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
             activeWorkflow.stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'deliver'),
           )
         )
-          ({ instruction: deliveryInstruction, evidence: testEvidence } = await preparedDelivery(journal));
+          ({
+            instruction: deliveryInstruction,
+            evidence: testEvidence,
+            validationReceipts,
+            testReceipt,
+          } = await preparedDelivery(journal));
         const stepId = journal.state.step_id;
         if (!stepId) fail('GAP-VIDA-RUN-EXECUTION-001', 'The Mastra resume step is missing.');
         workflowSnapshot = requireRunData(
@@ -10433,7 +10482,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ),
         )
       )
-        ({ instruction: deliveryInstruction, evidence: testEvidence } = await preparedDelivery(journal));
+        ({
+          instruction: deliveryInstruction,
+          evidence: testEvidence,
+          validationReceipts,
+          testReceipt,
+        } = await preparedDelivery(journal));
       let researchSynthesis = null;
       const terminalSynthesisStages = activeWorkflow.stages.filter(
         (stage) =>

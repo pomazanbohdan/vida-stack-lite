@@ -13,10 +13,10 @@ atom_ids:
   - ux-heuristics-trunk-test
   - ux-heuristics-user-control
 atom_count: 7
-atoms: "[{\"atom_id\":\"ux-heuristics-real-world-language\",\"file_sha256\":\"e8d332379756122bd108f890b132e34728751a4013e69f83f57a80d404efb400\",\"content_sha256\":\"53fb7dd13231d0463340f5f022e1d94d430402e3f3830ffa9fff54ebd50bb455\",\"file_bytes\":1171,\"body_bytes\":114},{\"atom_id\":\"ux-heuristics-recognition\",\"file_sha256\":\"27eae664016baf8a4cf015f21b97b5c933b269123f1839473585b3378c4cf43a\",\"content_sha256\":\"840cf08c0f628d3c7979b8786ec05448165bccca11bd8a594e6bb0317d049c1e\",\"file_bytes\":1308,\"body_bytes\":201},{\"atom_id\":\"ux-heuristics-score\",\"file_sha256\":\"d7cd013b61933bcd7741ba2c7975e9463241769c6b83843b7c02493d7476fda2\",\"content_sha256\":\"c9805fa2800fcd6bd90e51a202cb40aec7d8cb36d5726227ebb50253689f1f9d\",\"file_bytes\":1625,\"body_bytes\":459},{\"atom_id\":\"ux-heuristics-severity-scale\",\"file_sha256\":\"cac4569328f5cccfb34df55d27d0a718fc47737cedeaf4b702e2a64f0224135e\",\"content_sha256\":\"3a04933a1de9f77bb70e41a339a82e0dd3902026df7c43e7c5c4bc25e431970a\",\"file_bytes\":1258,\"body_bytes\":218},{\"atom_id\":\"ux-heuristics-system-status\",\"file_sha256\":\"0034ef3530d14f1cb8cfee6a34e162073c5ea78a6da35d2e0134b323e6d2fa0b\",\"content_sha256\":\"d44f6b825925e1385dae7a8369a302101a2f8fe0601041e8d061bc9fb12d0aff\",\"file_bytes\":1211,\"body_bytes\":165},{\"atom_id\":\"ux-heuristics-trunk-test\",\"file_sha256\":\"73fbd943f9313501ea33e007a11315445c908ee05f25146a0a6d1c2368097a4c\",\"content_sha256\":\"944ed81b6b265134402ff0a6893527cf2534b1dd1c89c2b317f258774583f36c\",\"file_bytes\":1207,\"body_bytes\":176},{\"atom_id\":\"ux-heuristics-user-control\",\"file_sha256\":\"fc832d032b3c4b41aa7ae1e5467e6b5c2fd60697e77cc9fb79384c7406120985\",\"content_sha256\":\"b4c6bc46c173d16abeb3d5fc54dafd31cbccf9fabea585e519b0b4cfeb439ea7\",\"file_bytes\":1253,\"body_bytes\":178}]"
-carrier_sha256: d52fdd02e64eadb289c84d18614ac3210e9096b55ccd304d8da232eb71a72ee5
-carrier_bytes: 9802
-revision: 1
+atoms: "[{\"atom_id\":\"ux-heuristics-real-world-language\",\"file_sha256\":\"e8d332379756122bd108f890b132e34728751a4013e69f83f57a80d404efb400\",\"content_sha256\":\"53fb7dd13231d0463340f5f022e1d94d430402e3f3830ffa9fff54ebd50bb455\",\"file_bytes\":1171,\"body_bytes\":114},{\"atom_id\":\"ux-heuristics-recognition\",\"file_sha256\":\"27eae664016baf8a4cf015f21b97b5c933b269123f1839473585b3378c4cf43a\",\"content_sha256\":\"840cf08c0f628d3c7979b8786ec05448165bccca11bd8a594e6bb0317d049c1e\",\"file_bytes\":1308,\"body_bytes\":201},{\"atom_id\":\"ux-heuristics-score\",\"file_sha256\":\"a63235bc15b25c8ce8d5f55fa18dc9646ea33b6345013c2c344a1f34c6a30266\",\"content_sha256\":\"e87412ed89cc9dcc79a6f3bbeb00e77c034511fbd070bc9dbe661679ad5a6bba\",\"file_bytes\":1632,\"body_bytes\":466},{\"atom_id\":\"ux-heuristics-severity-scale\",\"file_sha256\":\"28ee2f8b5410723bbb03c8a7d3ddebc6f7e0802d84638f0fbed8dc7cc2a0715b\",\"content_sha256\":\"1955c2e983573a50c8f277447f5b2b4c9d4db70489bb165a981e1d6d7111fe74\",\"file_bytes\":1528,\"body_bytes\":479},{\"atom_id\":\"ux-heuristics-system-status\",\"file_sha256\":\"0034ef3530d14f1cb8cfee6a34e162073c5ea78a6da35d2e0134b323e6d2fa0b\",\"content_sha256\":\"d44f6b825925e1385dae7a8369a302101a2f8fe0601041e8d061bc9fb12d0aff\",\"file_bytes\":1211,\"body_bytes\":165},{\"atom_id\":\"ux-heuristics-trunk-test\",\"file_sha256\":\"73fbd943f9313501ea33e007a11315445c908ee05f25146a0a6d1c2368097a4c\",\"content_sha256\":\"944ed81b6b265134402ff0a6893527cf2534b1dd1c89c2b317f258774583f36c\",\"file_bytes\":1207,\"body_bytes\":176},{\"atom_id\":\"ux-heuristics-user-control\",\"file_sha256\":\"fc832d032b3c4b41aa7ae1e5467e6b5c2fd60697e77cc9fb79384c7406120985\",\"content_sha256\":\"b4c6bc46c173d16abeb3d5fc54dafd31cbccf9fabea585e519b0b4cfeb439ea7\",\"file_bytes\":1253,\"body_bytes\":178}]"
+carrier_sha256: a8b6fe3728f0044fb50dcd87b44918d4155033c96faf654c64f0e75667348fa7
+carrier_bytes: 10079
+revision: 2
 status: active
 ---
 <!-- vpmodule:atom:begin ux-heuristics-real-world-language -->
@@ -102,12 +102,12 @@ compatibility_requires: []
 provenance:
   - "donor=wondelai-skills; license=MIT; revision=c172996495bed0fcd26896a9416b2093fd7073f0; path=skills/ux-heuristics/SKILL.md; sha256=cb1ea3de8b6e605614cc59b21d41830d2d82af22e51069bb4c5bb53790cd622b; locator=skills/ux-heuristics/SKILL.md#L18-L21"
 status: active
-revision: 1
+revision: 2
 ---
 
 # Score the interface against the heuristics
 
-Rate every issue on the severity scale, start at 10, and subtract per failed diagnostic row weighted by worst severity (about 2 for catastrophic/major, 1 for minor/cosmetic). Bands: 9-10 has no severity-3+ issue and at most one failed row; 6-8 has major issues or several failures; 3-5 has a catastrophic issue or many failures; <=2 means core tasks are blocked. Report score, highest-severity issues, and fixes.
+Rate every issue on the severity scale, start at 10, and subtract per failed diagnostic row weighted by worst severity (about 2 for Critical or Important, 1 for Minor). Bands: 9-10 has no Important or Critical finding and at most one failed row. 6-8 has Important findings or several failures. 3-5 has a Critical finding or many failures. At <=2 core tasks are blocked. Report score, highest-severity issues, and fixes.
 <!-- vpmodule:atom:end ux-heuristics-score -->
 <!-- vpmodule:atom:begin ux-heuristics-severity-scale -->
 ---
@@ -116,7 +116,7 @@ classification_status: unclassified
 classification_reason: classification-not-assessed
 instruction_id: ux-heuristics-severity-scale
 title: Rate issues on the severity scale
-summary: "Use 0 to 4 from cosmetic to catastrophic, weighing frequency, impact and persistence."
+summary: "Use Critical, Important and Minor, weighing frequency, impact and persistence."
 capability_tags:
   - audit-accessibility
 pattern_tags:
@@ -125,18 +125,33 @@ conditions_applies_when: Triaging usability findings.
 conditions_does_not_apply_when: A finding with no user impact.
 artifact_contract_output_type: none
 artifact_contract_required_data: []
-artifact_contract_verified_by: "Each finding has a severity from 0 to 4 justified by frequency, impact and persistence."
+artifact_contract_verified_by: "Each finding uses Critical, Important or Minor with frequency, impact and persistence as justification."
 compatibility_excludes: []
 compatibility_requires: []
 provenance:
   - "donor=wondelai-skills; license=MIT; revision=c172996495bed0fcd26896a9416b2093fd7073f0; path=skills/ux-heuristics/SKILL.md; sha256=cb1ea3de8b6e605614cc59b21d41830d2d82af22e51069bb4c5bb53790cd622b; locator=skills/ux-heuristics/SKILL.md#L151-L166"
 status: active
-revision: 1
+revision: 2
 ---
 
 # Rate issues on the severity scale
 
-Rate issues 0 (not a problem: ignore), 1 (cosmetic: fix if time), 2 (minor: schedule), 3 (major: fix soon), 4 (catastrophic: fix immediately); weigh frequency, impact, persistence.
+Exclude and ignore issues described as “Disagreement, not usability issue”.
+
+## Critical
+
+- Prevents task completion → Fix immediately.
+
+## Important
+
+- Significant task failure → Fix soon.
+
+## Minor
+
+- Minor annoyance, low impact → Fix if time.
+- Causes delay or frustration → Schedule fix.
+
+Weigh three factors: **frequency** (how often it occurs), **impact** (how severe when it occurs), **persistence** (one-time or ongoing).
 <!-- vpmodule:atom:end ux-heuristics-severity-scale -->
 <!-- vpmodule:atom:begin ux-heuristics-system-status -->
 ---

@@ -1781,6 +1781,8 @@ describe('retrieval workflow contract', () => {
     const explicit = await runInProcess(['search', '--for', 'debugging', '--capability', 'review-code', '--catalog', realCatalog]);
     expect(explicit.status).toBe(0);
     expect(explicit.stderr).toContain('resolved: capability=review-code');
+    expect(explicit.stdout.trim().split('\n')).toHaveLength(10);
+    expect(explicit.stderr).toContain('next: --offset 10');
 
     const parserIntent = await runInProcess(['search', '--for', 'argument', 'option', 'parser', 'flag', '--catalog', realCatalog]);
     expect(parserIntent.status).toBe(0);
@@ -1896,6 +1898,7 @@ describe('retrieval workflow contract', () => {
     expect(ambiguous.status).toBe(3);
     expect(ambiguous.stdout).toBe('');
     expect(ambiguous.stderr).toContain('ambiguous:');
+    expect(ambiguous.stderr).toContain('nearest tags:');
 
     const clean = await runInProcess(['search', '--for', 'diagnosis', 'intermittent', '500', '--catalog', realCatalog, '--strict']);
     expect(clean.status).toBe(0);
@@ -1905,6 +1908,14 @@ describe('retrieval workflow contract', () => {
     expect(noFor.status).toBe(1);
     expect(noFor.stderr).toContain('--strict requires --for');
   }, 20000);
+
+  test('finds the recorded dependency-readiness instruction in one strict search', async () => {
+    const result = await runInProcess(['search', '--for', 'dependency readiness parallel work', '--strict', '--catalog', realCatalog]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('resolved: pattern=dependency-readiness');
+    expect(result.stdout.trim().split('\n').map((row) => row.split('\t')[0]))
+      .toEqual(['never-dispatch-a-unit-whose-predecessors-are-not-done']);
+  });
 
   test('search pagination hint names the valid tag-query route', async () => {
     const result = await runInProcess(['search', '--capability', 'clarify-requirements', '--limit', '1', '--catalog', realCatalog]);

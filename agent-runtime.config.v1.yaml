@@ -194,15 +194,15 @@ projects:
 agents:
   profiles:
     executor:
-      model: gpt-6-luna
-      reasoning: max
+      model: gpt-6.1-terra
+      reasoning: xhigh
       execution_mode: standard
       mutation_scope: repository_source
       tools_policy: developer
       egress_policy: none
     architect:
       model: gpt-6-luna
-      reasoning: max
+      reasoning: xhigh
       execution_mode: standard
       mutation_scope: none
       tools_policy: read_only
@@ -229,8 +229,8 @@ agents:
       tools_policy: read_only
       egress_policy: none
     reviewer-correctness:
-      model: gpt-6-luna
-      reasoning: high
+      model: swe-2-flash-medium
+      reasoning: medium
       execution_mode: fast
       mutation_scope: none
       tools_policy: validator
@@ -243,8 +243,8 @@ agents:
       tools_policy: validator
       egress_policy: official_docs
     reviewer-requirements:
-      model: gpt-6-luna
-      reasoning: high
+      model: swe-2-flash-medium
+      reasoning: medium
       execution_mode: fast
       mutation_scope: none
       tools_policy: validator

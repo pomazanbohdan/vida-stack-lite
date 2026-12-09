@@ -416,8 +416,8 @@ function sourceWritePreflightResolver(
       const current = readEvidence(request);
       if (
         canonicalJsonDigest(current.hostSnapshot) !== canonicalJsonDigest(initial.hostSnapshot) ||
-        canonicalJsonDigest(current.journal) !== canonicalJsonDigest(initial.journal) ||
-        canonicalJsonDigest(current.planningJournal) !== canonicalJsonDigest(initial.planningJournal) ||
+        [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') !==
+          [canonicalJsonDigest(initial.journal), canonicalJsonDigest(initial.planningJournal)].join(':') ||
         runtimeConfigDigest(current.config) !== runtimeConfigDigest(initial.config) ||
         canonicalJsonDigest(current.projectContext) !== canonicalJsonDigest(initial.projectContext) ||
         canonicalJsonDigest(current.taskPacket) !== canonicalJsonDigest(initial.taskPacket) ||
@@ -648,8 +648,8 @@ function taskSourceMutationPolicyResolver(
       const current = readEvidence(request, identity, originalRequest.attempt as number);
       requireState(
         canonicalJsonDigest(current.hostSnapshot) === canonicalJsonDigest(initial.hostSnapshot) &&
-          canonicalJsonDigest(current.journal) === canonicalJsonDigest(initial.journal) &&
-          canonicalJsonDigest(current.planningJournal) === canonicalJsonDigest(initial.planningJournal) &&
+          [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') ===
+            [canonicalJsonDigest(initial.journal), canonicalJsonDigest(initial.planningJournal)].join(':') &&
           runtimeConfigDigest(current.config) === runtimeConfigDigest(initial.config) &&
           canonicalJsonDigest(current.projectContext) === canonicalJsonDigest(initial.projectContext) &&
           canonicalJsonDigest(current.taskPacket) === canonicalJsonDigest(initial.taskPacket) &&
@@ -718,7 +718,7 @@ export function configuredHostPreOpenValidator(repositoryRoot: string, config: A
     authority.binding.repository_id === config.repository.repository_id &&
       authority.binding.workspace_id === deriveWorkspaceId(config.repository.repository_id, repositoryRoot) &&
       authority.binding.config_digest === runtimeConfigDigest(config) &&
-      canonicalJsonDigest(authority.binding.project_ids) ===
+      canonicalJsonDigest([...authority.binding.project_ids].sort()) ===
         canonicalJsonDigest(config.projects.map((project) => project.project_id).sort()),
     'runtime initialization binding is stale',
   );
@@ -1657,10 +1657,9 @@ export class MastraSessionLedger {
         requireState(
           current &&
             plan &&
-            current.version.revision === expected.revision &&
-            current.version.digest === expected.digest &&
-            plan.mastra_version.revision === expected.revision &&
-            plan.mastra_version.digest === expected.digest,
+            [current.version, plan.mastra_version].every(
+              (version) => version.revision === expected.revision && version.digest === expected.digest,
+            ),
           'read-only dispatch plan or journal CAS version changed',
         );
         requireState(

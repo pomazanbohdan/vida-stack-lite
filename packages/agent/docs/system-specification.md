@@ -3676,6 +3676,14 @@ uncertain Source effects and missing issued outcomes refuse. Source drift invali
 affected byte-bound qualification, not a durable accepted completion used only to
 dispose old ownership.
 
+The `ordinary_completed_writer_failed_test` predicate binds a durably completed
+ordinary writer, the passing configured Code observations and a typed tester FAIL
+at the suspended engine frontier. The original and current configuration digests
+must agree. The exact execution-only ticket and claim must have expired. Inspect
+reports the historical and current scoped Source digests and their drift. Apply
+rechecks the inspected Source bytes and Host versions before releasing that owner.
+Work becomes suspended with the original phase and failed Journal preserved.
+
 The observed-terminal legacy readonly predicate joins the original issued
 action/request/configured readonly rights, original dispatch and full frozen
 brief/history with attributable builtin terminal task/thread observations. Require

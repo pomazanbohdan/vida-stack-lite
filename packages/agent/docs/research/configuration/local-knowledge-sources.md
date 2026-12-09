@@ -20,4 +20,6 @@ title: Root локальних knowledge sources і fixture roundtrip
 
 ## Owner та приймання
 
+Два локальні refs можуть указувати на той самий файл у різних позиціях перевірки. У чинному профілі `AGENT.sidecar.md` читається перед і після читання policy. Діагностична дедуплікація `628e97a6…` дала два регресійні FAIL. Вона приймала cfg після зникнення sidecar там, де обидва штатні маршрути відмовили з `ENOENT`. Зафіксовано KEEP для окремих читань. [Парний контроль](../../../../../.agent/work/vida-open-queue-20261125/host-work-read-candidate/required-reference-observations/README.md)
+
 Owner: Agent configuration contract test. Виправити лише root-aware existence/read assertion у genuine roundtrip: bundle-qualified refs — через існуючий safe package reader; unprefixed refs — від repository root. Зберегти exact split/recompose equality. Приймання: focused test на actual package resource та project ref; відсутній потрібний ресурс продовжує спричиняти failure. Stop: інша bundle identity/root або unreadable resource. Config, source locations і runtime behavior не потребують зміни за поточними доказами. Цей запис не є доказом Runtime acceptance.

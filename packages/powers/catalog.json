@@ -1,9 +1,9 @@
 {
   "schema": "VPCatalog/v1",
   "catalog_id": "vida-powers",
-  "revision": 8073,
+  "revision": 8074,
   "source_revision": "c0eb285f53f5450bd7454f0d0452268830cf18aa",
-  "updated_at": "2026-11-18T22:23:17.613Z",
+  "updated_at": "2026-11-30T06:54:30.600Z",
   "tag_dictionary": {
     "capability": {
       "write-tests-first": "Starts a behaviour change by verifying the expected result.",
@@ -5460,7 +5460,7 @@
     {
       "instruction_id": "module-wondelai-skills-skills-ux-heuristics-skill-md-235d8e0d-c03",
       "path": "instructions/module-wondelai-skills-skills-ux-heuristics-skill-md-235d8e0d-c03.md",
-      "sha256": "b563f7dd53f6e37d86e12e37dfb015988d75b5bc5ef1a7c73b9ad9191fe01aad"
+      "sha256": "a1468d00eea1591c9443709c0038914fd974a0e545a0f26f169a97d82a4499a1"
     },
     {
       "instruction_id": "module-wondelai-skills-skills-web-typography-skill-md-486e49cc-c01",

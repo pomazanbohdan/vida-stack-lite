@@ -257,10 +257,19 @@ export function resolveIntent(
     .slice(0, 3);
 
   const bestCapability = capabilities[0];
-  const candidatePattern = patterns[0];
+  const defaultPattern = bestCapability === undefined ? undefined : topPatternFor(instructions, bestCapability.tag);
+  const capabilityCoverage = bestCapability === undefined ? 0
+    : matchedTokensFor(bestCapability.names, query, bestCapability.tag, capabilityAliases).length;
+  const exactTerm = terms.length === 1 ? terms[0]?.trim().toLowerCase() : undefined;
+  const namedPattern = patterns.find(({ tag }) => {
+    if (tag === exactTerm) return true;
+    const name = queryTokens([tag]);
+    return tag !== defaultPattern && name.length > 1 && name.length > capabilityCoverage && phraseAt(query, name) === 0;
+  });
+  const candidatePattern = namedPattern ?? patterns[0];
   const patternPhrase = candidatePattern !== undefined && phraseHits(query, patternAliases, candidatePattern.tag).length > 0;
   const choosePattern = candidatePattern !== undefined
-    && (bestCapability === undefined || (patternPhrase && candidatePattern.score > bestCapability.score));
+    && (namedPattern !== undefined || bestCapability === undefined || (patternPhrase && candidatePattern.score > bestCapability.score));
   const best = choosePattern ? candidatePattern : bestCapability;
   if (best === undefined) return empty;
 
@@ -269,7 +278,7 @@ export function resolveIntent(
   const matchedAlias = phraseHits(query, activeAliases, best.tag).length > 0
     || matchedTokens.some((token) => activeAliases.single.get(token) === best.tag);
   const genericOnly = matchedTokens.length > 0 && !matchedAlias && matchedTokens.every((token) => GENERIC_ACTION_TOKENS.has(token));
-  const weak = genericOnly && query.length > 1;
+  const weak = namedPattern === undefined && genericOnly && query.length > 1;
 
   const ranking = choosePattern ? patterns : capabilities;
   const bestPosition = ranking.findIndex((item) => item.tag === best.tag);
@@ -315,9 +324,8 @@ export function resolveIntent(
     resolution.patternSource = 'query';
   } else {
     resolution.capability = best.tag;
-    const pattern = topPatternFor(instructions, best.tag);
-    if (pattern !== undefined) {
-      resolution.pattern = pattern;
+    if (defaultPattern !== undefined) {
+      resolution.pattern = defaultPattern;
       resolution.patternSource = 'default';
     }
   }

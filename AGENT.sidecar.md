@@ -51,6 +51,20 @@ bootstrap, explicit-profile procedure, local commands and product checks. This
 sidecar owns project roots, shared ownership/policy and pointers only. Product
 instructions do not define Agent runtime consumption or shared-root changes.
 
+## Research delegation
+
+At bootstrap, identify questions that can be researched independently. For
+substantial work, delegate those questions while Root continues work that is
+ready. Use the lowest-cost available model suited to the question. For VIDA
+Runtime, prefer Luna (`gpt-6-luna`, `max`) for scoped code research and Devin
+(`swe-2-flash-medium`) for independent evidence and closeout checks.
+
+Give each researcher the repository, worktree, revision, question, relevant
+paths, applicable instructions, read-only scope and expected evidence. Root
+checks the findings and owns implementation and closeout. Keep routine
+lookups local and reuse current evidence. Use the configured profile and
+lifecycle owner for issued Runtime assignments.
+
 ## Environment
 
 These are current-host observations, not product contracts. Recheck them when
@@ -125,3 +139,25 @@ atomic artifact-repair owner as a temporary migration aid to the one final
 state. It must not create a v2/v3 legacy line; record its removal condition and
 delete it, the old reader and the fallback after activation. This project-
 document adoption does not change active runtime schemas by itself.
+
+### AI Memory
+
+Use Vex for current source. Use AI Memory for prior project decisions,
+architecture notes, gotchas, and session evidence when the service is available.
+
+- Before planning, changing, or debugging a subsystem with prior work, use
+  `memory_query` to find relevant project context. Open relevant hits with
+  `memory_read_page`. Verify recalled claims against the current checkout and
+  canonical project documents.
+- Use `memory_briefing` for recent sessions and project context, `memory_recent`
+  for recent wiki pages, and `memory_read_session_observations` for the recorded
+  events of a specific session. Use `memory_status` to check service health.
+- If the client forwards its lifecycle session ID, use automatic scope for the
+  current project. Otherwise, pass both values from `.ai-memory.toml`, which
+  declares `workspace="default"` and `project="vida-agent"` on this host.
+  If MCP is unavailable and the CLI is on PATH, use `ai-memory call TOOL '<json>'`.
+- Hooks capture routine activity. Use `memory_write_page` or `memory_patch_page`
+  for durable knowledge only when the user asks to save or update it. Use
+  `memory_handoff_begin` when the user asks to hand off the session. To resume,
+  use the handoff already delivered at startup or fetch it with
+  `memory_handoff_list` and `memory_handoff_accept`.

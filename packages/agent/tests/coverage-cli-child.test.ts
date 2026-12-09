@@ -52,6 +52,11 @@ const capturedTools = new Map(coverageToolInputs.map((file) => [file, readFileSy
 const executableHash = sha256(readFileSync(process.execPath));
 const sourceFile = 'bin/development-controller.ts';
 const testFile = 'tests/development-controller.test.ts';
+const runCoverageTests = [
+  'tests/run-entrypoint.test.ts',
+  'tests/bun-cache-routing.test.ts',
+  'tests/terminal-owner-release.test.ts',
+];
 
 function record(value: unknown): Record<string, unknown> {
   assert.ok(typeof value === 'object' && value !== null && !Array.isArray(value));
@@ -376,12 +381,12 @@ function preparedObserverContext(directory: string): CliCoverageContext {
     schema: 'VidaBunCoverageRun/v2',
     run_id: randomUUID(),
     sources: [source],
-    tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+    tests: runCoverageTests,
     test_selection: {
       mode: 'focused-diagnostic',
       contour: 'bun-cli-run',
       sources: ['bin/run.ts'],
-      tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+      tests: runCoverageTests,
     },
     source_fingerprint: '1'.repeat(64),
     test_fingerprint: '2'.repeat(64),
@@ -556,12 +561,12 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
       schema: 'VidaBunCoverageRun/v2',
       run_id: randomUUID(),
       sources: [runSource],
-      tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+      tests: runCoverageTests,
       test_selection: {
         mode: 'focused-diagnostic',
         contour: 'bun-cli-run',
         sources: ['bin/run.ts'],
-        tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+        tests: runCoverageTests,
       },
       source_fingerprint: '1'.repeat(64),
       test_fingerprint: '2'.repeat(64),
@@ -580,6 +585,15 @@ test('prepared run CLI arming is collector-owned, one-shot and required at finis
       manifest,
       manifest_sha256: sha256(JSON.stringify(manifest)),
     };
+    expect(focusedCliCoverage(manifest)).toBe(true);
+    const incompleteTests = runCoverageTests.slice(0, -1);
+    expect(
+      focusedCliCoverage({
+        ...manifest,
+        tests: incompleteTests,
+        test_selection: { ...manifest.test_selection, tests: incompleteTests },
+      }),
+    ).toBe(false);
     const fixtureObserver = createFixtureChildObserver(await import('node:child_process'), {
       runId: manifest.run_id,
       parentPid: process.pid,
@@ -930,7 +944,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             : variant === 'toolchain'
               ? ['tests/bun-toolchain.test.ts', 'tests/bun-cache-routing.test.ts']
               : variant === 'run'
-                ? ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts']
+                ? runCoverageTests
                 : [
                     'tests/scope-help-parity.test.ts',
                     'tests/scoped-source-snapshot.test.ts',
@@ -1279,9 +1293,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
                   : 'export function hit() { return 7; }\nif (import.meta.main) console.log(' +
                     JSON.stringify(JSON.stringify(expectedOutput)) +
                     ');\n';
+        const cliMetadataModules = [
+          'bin/cli-metadata.ts',
+          'bin/cli-error-properties.ts',
+          'bin/reconcile-cli-contracts.ts',
+        ];
         const inputs = new Map(capturedTools);
-        for (const file of ['bin/cli-metadata.ts', 'bin/reconcile-cli-contracts.ts'])
-          inputs.set(file, readFileSync(path.join(packageRoot, file)));
+        for (const file of cliMetadataModules) inputs.set(file, readFileSync(path.join(packageRoot, file)));
         if (variant === 'run') {
           assert.ok(runFixture);
           inputs.set('src/host-state.ts', Buffer.from(hostModuleSource));
@@ -1397,8 +1415,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         const testInputs = digests(tests);
         const toolInputs = digests([
           ...coverageToolInputs,
-          'bin/cli-metadata.ts',
-          'bin/reconcile-cli-contracts.ts',
+          ...cliMetadataModules,
           ...(variant === 'run'
             ? [
                 'bin/workspace-database-cli.ts',
@@ -1515,9 +1532,11 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
             ? 'Ran 1 test across 1 file.'
             : variant === 'doc'
               ? 'Ran 3 tests across 3 files.'
-              : variant === 'toolchain' || variant === 'run'
+              : variant === 'toolchain'
                 ? 'Ran 2 tests across 2 files.'
-                : 'Ran 5 tests across 5 files.',
+                : variant === 'run'
+                  ? 'Ran 3 tests across 3 files.'
+                  : 'Ran 5 tests across 5 files.',
         );
         const reportFiles = readdirSync(directory).filter((file) => file.endsWith('.json'));
         expect(reportFiles).toHaveLength(1);

@@ -6,6 +6,7 @@ import {
   type PublishedBaselineReference,
 } from './published-baseline-reference.js';
 import coverageApi from 'istanbul-lib-coverage';
+import { cliCoverageChildMaps } from './coverage-cli-child.ts';
 import { validateIstanbulFileCoverage as validateFileCoverage } from './coverage-counters.js';
 import {
   decodeCoverageShardInvocations,
@@ -1000,6 +1001,28 @@ function mergeProcessCoverage(
   for (const rawReceipt of report.processes) {
     const { receipt, child } = readProcessReceipt(root, report, rawReceipt, receiptNames, receiptPids);
     const childCoverage = processCoverage(root, child, report, receipt, current, runtimeExecutableSha256, manifest);
+    if (typeof report.manifest_sha256 !== 'string') throw new Error('Coverage manifest fingerprint is missing.');
+    const expectedInputs = new Map(
+      [...current.sources, ...current.test_inputs, ...current.tool_inputs].map((entry) => [entry.path, entry.sha256]),
+    );
+    const cliMaps = cliCoverageChildMaps(
+      {
+        root,
+        snapshot: path.join(root, manifest.snapshot_directory),
+        directory: path.join(root, coverageRunPath(report, 'processes')),
+        manifest: {
+          ...current,
+          schema: manifest.schema,
+          run_id: report.run_id,
+          runtime_executable_sha256: runtimeExecutableSha256,
+        },
+        manifest_sha256: report.manifest_sha256,
+      },
+      child.cli_children,
+      receipt.pid,
+      historical ? 1 : 0,
+      (rows) => loadedInputPaths(rows, expectedInputs),
+    );
     if (historical) {
       const fixture = current.test_selection.published_fixture;
       if (
@@ -1013,6 +1036,7 @@ function mergeProcessCoverage(
         throw new Error('Historical reference inventory process binding differs.');
       historicalObserved = true;
     }
+    for (const coverage of cliMaps) mergeChildCoverage(merged, coverage, expectedPaths, expectedSourceMaps);
     mergeChildCoverage(merged, childCoverage, expectedPaths, expectedSourceMaps);
   }
   if (historical && !historicalObserved) throw new Error('Historical reference inventory process is missing.');
