@@ -538,13 +538,26 @@ function assertNativeBuildInputs(
   manifest: StandaloneManifest,
   folder: string,
   observations: ReadObservation[],
+  packaged: readonly PackFile[],
   expected: readonly string[] = standaloneBuildInputInventory(packageRoot),
+  sourceDigests?: ReadonlyMap<string, string>,
 ) {
   require(json(manifest.inputs.map(observationPath)) ===
     json(expected), 'candidate complete build input inventory differs');
+  const shipped = new Set(packaged.map((file) => releaseRelative(file.path)));
   const observedByPath = new Map(observations.map((item) => [item.path, item]));
   for (const entry of manifest.inputs) {
-    const observed = observedByPath.get(folder + '/payload/' + releaseRelative(entry.path));
+    const relative = releaseRelative(entry.path);
+    const observed = observedByPath.get(folder + '/payload/' + relative);
+    if (!shipped.has(relative)) {
+      // The packer omits declared build inputs (bun pm pack drops bun.lock, which ships as
+      // dist/portable/bun.lock); only that known-un packaged input may be absent.
+      require(entry.path === 'bun.lock' && !observed, 'candidate build input bytes differ');
+      if (sourceDigests)
+        require(sourceDigests.get('packages/agent/' + entry.path) ===
+          entry.sha256, 'candidate build input bytes differ');
+      continue;
+    }
     require(observed &&
       observed.identity &&
       observed.sha256 === entry.sha256 &&
@@ -667,7 +680,13 @@ export function readNativeRetargetCandidate({
     packageManifest.packageManager === `bun@${pin}`, 'candidate source Bun pin differs');
   const manifest = nativeManifest(manifestValue, seal.version, pin);
   if (target !== undefined) require(manifest.target === target, 'candidate manifest target differs');
-  assertNativeBuildInputs(releasePath(root, folder + '/payload'), manifest, folder, observations);
+  assertNativeBuildInputs(
+    releasePath(root, folder + '/payload'),
+    manifest,
+    folder,
+    observations,
+    seal.pack_metadata[0].files,
+  );
   const relative = 'dist/standalone/' + releaseRelative(manifest.asset?.file);
   const assetPath = folder + '/payload/' + relative;
   const assetObserved = observations.find((entry) => entry.path === assetPath);
@@ -871,7 +890,9 @@ export async function stageNativeRetargetCandidate({
     native,
     folder,
     payload,
+    files,
     sourceRoot === undefined ? undefined : committedReleaseBuildInputs(packageRoot),
+    sourceDigests,
   );
   const asset = payload.find(
     (entry) => entry.path === folder + '/payload/dist/standalone/' + releaseRelative(native.asset?.file),
