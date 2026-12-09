@@ -186,6 +186,7 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput): {
     intakeBytes = Buffer.from(
       canonicalJson({ ...raw, runtime_code_paths: runtimeCode.entries.map((entry) => entry.path) }),
     );
+    requireAdmission(intakeBytes.length <= 32768, 'canonical local session intake exceeds the bounded artifact size');
   }
   const configDigest = runtimeConfigDigest(config);
   const sourceAuthorization =
