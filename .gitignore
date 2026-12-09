@@ -24,3 +24,6 @@ graphify-out/
 /%TR%/
 /-p/
 /packages/powers/-p/
+
+# Root workspace lockfile is generated locally; per-package locks are tracked
+/bun.lock
