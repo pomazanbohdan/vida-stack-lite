@@ -8,6 +8,10 @@
 
 - [Ідентифікація і типи](work-items/index.md) — typed keys, containment і відкриті правила numbering/reclassification.
 
+## Інтеграція з host
+
+- [Host adapters](host-integration/index.md) — T3 Code Workflows як host adapter.
+
 ## Ведення знань
 
 - [Правила документації](documentation/index.md) — поточні тематичні дослідження й рішення.

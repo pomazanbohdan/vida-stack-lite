@@ -194,7 +194,7 @@ child execution and pre-commit expansion do not block the current bug delivery.
 | Loops            | Each iteration has stable identity, persisted decisions and a typed exit condition. Progress, no-progress, resource exhaustion and cancellation are explicit outcomes. Resource policy introduces no implicit total-duration limit on ordinary launcher work.                                                             |
 | Adaptive routing | Select registered model/effort profiles using declared capabilities and human policy. Record configured, issued and observed settings separately. Fallback is bounded and explicit; unavailable capability returns GAP. Issued settings remain immutable.                                                                 |
 | Plan evolution   | Freeze the base plan and record validated expansion/branch decisions. Restart preserves decisions and custody. Expansion cannot rewrite issued bodies, original attempts or prior outcomes.                                                                                                                               |
-| Failure recovery | Correct known-failed read-only work through supported same-attempt operations, retaining exact reports and beforeimages. UNKNOWN effects are never automatically reissued. HostState retains ownership, policy and CAS authority.                                                                                         |
+| Failure recovery | Correct known-failed read-only work through supported same-attempt operations, retaining exact reports and beforeimages. UNKNOWN effects are never automatically reissued. A source-writing action whose adapter cannot prove a single dispatch is UNKNOWN. HostState retains ownership, policy and CAS authority. |
 | Completion       | Select Source, research, artifact or deployment completion by the task's declared outcome. Verified product Source-only completion need not deploy. VIDA self-development still updates the whole qualified runtime before dependent effects. Work completion, installation and human Runtime acceptance remain distinct. |
 | Compatibility    | Final-state-only. Do not create transitional v2/v3 successors or long-lived legacy readers. A temporary bundle-owned repair tool may migrate existing active artifacts to the one final schema; ship it before the change, record its removal condition, and delete it and the old reader/schema/fallback after migration. Preserve exact repair evidence and current authorization/CAS boundaries. Reuse existing libraries and storage owners. |
 
@@ -3321,6 +3321,38 @@ local thread support is a future connector boundary; experimental App Server
 support is not a migration prerequisite or a production guarantee.
 [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk),
 [App Server](https://learn.chatgpt.com/docs/app-server).
+
+T3 Code Workflows is an approved host adapter direction
+([decision](decisions/host-integration/t3-workflows-adapter.md),
+[research](research/host-integration/t3-workflows.md)). A T3 workflow drives the
+existing prepare, `--issue-wave` and `--report` protocol for already-issued
+actions. Mastra and HostState keep the stage graph, snapshot, CAS, ownership and
+acceptance authority; the T3 run journal is derived execution state. Every
+adapter declares `dispatch_cardinality` as `at_most_once` or `at_least_once`. An
+`at_least_once` adapter, or one that cannot prove a single dispatch, receives
+only profiles whose `mutation_scope` is not `repository_source`. T3
+`agent()`/`agent.try` is `at_least_once` because T3 redispatches a cut-short
+turn automatically. T3 is a connector adapter, not the native session tools
+adapter: the adapter normalizes its observations, its native session handle
+identifies the T3 run, and it does not inherit the trust of the orchestrating
+session.
+A T3 `ask()` answer is at most an auxiliary Decision input for the controller
+that establishes authorization from the current conversation. It qualifies only
+when all of these hold: the answer carries both `answeredBy` and
+`answeredBySession` from the WS path; the session resolves in `auth_sessions` to
+an interactive desktop, mobile or tablet device whose subject and method are not
+CLI or MCP and whose client label equals `answeredBy`; the question carries in
+its `data` or `title` the SHA-256 digest of the exact plan or artifact with its
+work and scope, the chosen option requires a reason, the person echoes the digest
+in that reason and the controller recomputes it and checks that it matches; the
+controller copies the session row, the stamped value and the run, wait and token
+into VIDA storage at the gate; `answeredAt` falls within the gate window and the
+controller records the single use of the `(runId, wait, token)` triple; and the session is not
+derived from the same run or its agents. It never establishes Runtime
+acceptance. The adapter workflow file keeps one active version; T3 may retain the
+previous version only to drain unfinished runs, and that version is removed once
+it has no unfinished run. The T3 adapter is not yet implemented or verified and
+remains a GAP.
 
 ## Settings direction
 

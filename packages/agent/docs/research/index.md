@@ -12,6 +12,10 @@
 
 - [Перевірки runtime](testing/index.md) — поточні storage/fixture failures і межі доказів.
 
+## Інтеграція з host
+
+- [Host adapters](host-integration/index.md) — T3 Code Workflows і OpenAI execution backends.
+
 ## Правила ведення
 
 - [Актуальні ресерчі та рішення](../decisions/documentation/current-state-records.md) — негайне оновлення тематичних записів.
