@@ -194,7 +194,7 @@ child execution and pre-commit expansion do not block the current bug delivery.
 | Loops            | Each iteration has stable identity, persisted decisions and a typed exit condition. Progress, no-progress, resource exhaustion and cancellation are explicit outcomes. Resource policy introduces no implicit total-duration limit on ordinary launcher work.                                                             |
 | Adaptive routing | Select registered model/effort profiles using declared capabilities and human policy. Record configured, issued and observed settings separately. Fallback is bounded and explicit; unavailable capability returns GAP. Issued settings remain immutable.                                                                 |
 | Plan evolution   | Freeze the base plan and record validated expansion/branch decisions. Restart preserves decisions and custody. Expansion cannot rewrite issued bodies, original attempts or prior outcomes.                                                                                                                               |
-| Failure recovery | Correct known-failed read-only work through supported same-attempt operations, retaining exact reports and beforeimages. UNKNOWN effects are never automatically reissued. A source-writing action whose adapter cannot prove a single dispatch is UNKNOWN. HostState retains ownership, policy and CAS authority. |
+| Failure recovery | Correct known-failed read-only work through supported same-attempt operations, retaining exact reports and beforeimages. UNKNOWN effects are never automatically reissued. A source-writing action whose adapter dispatch path cannot prove a single dispatch is UNKNOWN. HostState retains ownership, policy and CAS authority. |
 | Completion       | Select Source, research, artifact or deployment completion by the task's declared outcome. Verified product Source-only completion need not deploy. VIDA self-development still updates the whole qualified runtime before dependent effects. Work completion, installation and human Runtime acceptance remain distinct. |
 | Compatibility    | Final-state-only. Do not create transitional v2/v3 successors or long-lived legacy readers. A temporary bundle-owned repair tool may migrate existing active artifacts to the one final schema; ship it before the change, record its removal condition, and delete it and the old reader/schema/fallback after migration. Preserve exact repair evidence and current authorization/CAS boundaries. Reuse existing libraries and storage owners. |
 
@@ -3324,13 +3324,33 @@ support is not a migration prerequisite or a production guarantee.
 
 T3 Code Workflows is an approved host adapter direction
 ([decision](decisions/host-integration/t3-workflows-adapter.md),
-[research](research/host-integration/t3-workflows.md)). A T3 workflow drives the
-existing prepare, `--issue-wave` and `--report` protocol for already-issued
-actions. Mastra and HostState keep the stage graph, snapshot, CAS, ownership and
-acceptance authority; the T3 run journal is derived execution state. Every
-adapter declares `dispatch_cardinality` as `at_most_once` or `at_least_once`. An
-`at_least_once` adapter, or one that cannot prove a single dispatch, receives
-only profiles whose `mutation_scope` is not `repository_source`. T3
+[research](research/host-integration/t3-workflows.md)). It is a parallel track
+outside the target adapter sequence in this section and does not change that
+sequence. The runtime works without T3; configuration enables T3 as the
+executor, and then the configured stage sequence, which agent launches which,
+roles, models and harnesses run through T3. In T3 mode the runtime only issues
+and records actions and holds state; every agent action runs in T3 through the
+bridge, the T3 connector adapter, and nothing runs on the native executor.
+Writer actions (`mutation_scope: repository_source`) use the bridge's
+single-dispatch path instead of the T3 `agent()` automatic redispatch; until
+single dispatch is proven, writer stages wait. When the bridge can do it,
+action records and status updates reach the runtime through the bridge: T3
+workflow steps call prepare, `--issue-wave`, `--report` and the status update.
+Profiles whose effects lie outside
+Source (`tester`, `delivery`) also run through T3 once the repository's
+no-retry rule for possibly completed side effects carries that exception; T3
+may then repeat such an effect, and the repeated effect is UNKNOWN. When T3 is
+enabled but its server is unavailable, no new wave is issued and HostState
+holds the state; there is no automatic transition, and the owner may switch the configuration to native
+manually only after actions issued through T3 are reconciled.
+A T3 workflow drives the existing prepare, `--issue-wave` and
+`--report` protocol for already-issued actions. Mastra and HostState keep the
+stage graph, snapshot, CAS, ownership and acceptance authority; the T3 run
+journal is derived execution state. Every
+adapter dispatch path declares `dispatch_cardinality` as `at_most_once` or
+`at_least_once`. An `at_least_once` dispatch path, or one that cannot prove a
+single dispatch, receives only profiles whose `mutation_scope` is not
+`repository_source`. T3
 `agent()`/`agent.try` is `at_least_once` because T3 redispatches a cut-short
 turn automatically. T3 is a connector adapter, not the native session tools
 adapter: the adapter normalizes its observations, its native session handle

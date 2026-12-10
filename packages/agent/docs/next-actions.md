@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-07.
+Owner: repository maintainers. Updated: 2026-12-10.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -9,10 +9,10 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 | Контур | Записів | Перша робота |
 | --- | ---: | --- |
-| [Agent](#agent) | 19 | Завершити свіжий цикл Task 6, далі єдиний контур якості |
+| [Agent](#agent) | 20 | Завершити свіжий цикл Task 6, далі єдиний контур якості |
 | [Powers](#powers) | 14 | Закрити перевірку поточних змін vp-mode та підготувати H1 sign-off |
 | [Plugin](#plugin) | 0 | Перевіряти Codex у контурі, який змінює його інтеграцію або поставку |
-| Разом | 33 | Кожен заголовок задачі рахується один раз |
+| Разом | 34 | Кожен заголовок задачі рахується один раз |
 
 Для Agent діє один активний цикл поставки. Чинний план ставить причинні дефекти (P0) перед оптимізаціями (P1) і роботами з каталогом (P2). Незалежні борги якості мають власні умови запуску. Підготовку доказів для інших задач можна вести окремо. [Рішення про цикл](decisions/work-items/runtime-first-development.md) · [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites)
 
@@ -331,6 +331,10 @@ Windows v0.1.29 не повернув діагностику дубльован�
 3. Підтвердити process closure і SDK lock custody зі своїми receipts.
 4. Відтворити pre-push у linked worktree. Ізолювати Git-середовище fixture та перевірити збереження конфігурації основного репозиторію. Два запуски зафіксовано у `.agent/work/p0-task6-profile-rebind-20261126/push-and-merge.readback.json`.
 5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
+
+#### T3 Workflows — spike-и host adapter (L1 і одинична видача writer)
+
+**Ранг: після spike.** Окрема підготовка доказів паралельно з відкритими P0 (правило вище); порядок P0 не змінюється. У режимі T3 усі агентські дії виконує T3 через брідж, runtime лише фіксує дії. P-позначка визначиться окремим рішенням про ранг після spike (рішення 6). [План](plans/host-integration.md) · [Рішення](decisions/host-integration/t3-workflows-adapter.md)
 
 ### Powers
 

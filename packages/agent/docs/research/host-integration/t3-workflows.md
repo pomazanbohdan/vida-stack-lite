@@ -167,8 +167,9 @@ derived execution state, не authority VIDA.
 Ухвалено 2026-12-10 і внесено в spec:
 - **S, Host integration direction:**
   - T3 Workflows як host adapter;
-  - поле адаптера `dispatch_cardinality` (`at_most_once` | `at_least_once`). Адаптер `at_least_once` або
-    будь-який без доказу одиничної видачі отримує лише профілі з `mutation_scope` ≠ `repository_source`;
+  - поле `dispatch_cardinality` (`at_most_once` | `at_least_once`) для кожного шляху видачі адаптера.
+    Шлях `at_least_once` або будь-який без доказу одиничної видачі отримує лише профілі з
+    `mutation_scope` ≠ `repository_source`;
   - умови для `ask()` як допоміжного Decision-входу (висновок 5) і заборона `ask()` для Runtime acceptance;
   - одна активна версія workflow-файлу, попередня лише дренує незавершені runs;
   - T3 — окремий connector-адаптер, не native session tools (spec :133); native session handle
@@ -192,7 +193,8 @@ derived execution state, не authority VIDA.
     - upstream-опція T3 для вимкнення автоповтору.
   - **Що spike не закриває:** lease і native handle, worktree як task source root, корекції, повтор після
     рестарту.
-  - **До окремого S-рішення:** writer лишається в інтерактивній сесії.
+  - **S-рішення (рішення 11):** у режимі T3 writer іде лише шляхом одиничної видачі бриджа; до доказу
+    writer-стадії чекають, native-виконання немає.
 
 ## Невирішене
 
