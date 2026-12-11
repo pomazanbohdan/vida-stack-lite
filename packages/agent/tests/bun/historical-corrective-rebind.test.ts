@@ -8,7 +8,20 @@ import { stringify as stringifyYaml } from 'yaml';
 import { run } from '../../bin/run.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.ts';
-import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
+import {
+  loadRuntimeConfig,
+  runtimeConfigDigest,
+  runtimePackageAccess,
+  runtimePackageCodePaths,
+} from '../../src/config/runtime-config.ts';
+import {
+  snapshotRuntimeManifestSources,
+  snapshotRuntimePackageSources,
+} from '../../src/orchestration/scoped-source-snapshot.ts';
+import {
+  createHistoricalCorrectiveSuccessorVerifier,
+  historicalCorrectiveSuccessorBinding,
+} from '../../src/orchestration/historical-corrective-rebind.ts';
 import { HostStateStore, type WorkState } from '../../src/host-state.ts';
 import {
   buildSessionBridgeRequest,
@@ -61,22 +74,128 @@ function withProfileModel(config: AgentRuntimeConfig, model: string): AgentRunti
   return clone;
 }
 
-/** Fabricate a closed-config transition proof backed by retained files in the fixture root. */
+function livePlanes(config: AgentRuntimeConfig) {
+  const access = runtimePackageAccess(),
+    codePaths = runtimePackageCodePaths(config.runtime.bundle, access),
+    snapshot = snapshotRuntimePackageSources(access, config.runtime.bundle, codePaths),
+    schemaEntry = snapshot.entries.find(
+      (entry) => entry.path === config.runtime.bundle + '/schemas/agent-runtime-config.v1.schema.json',
+    );
+  if (!schemaEntry?.exists) throw new Error('Live schema entry missing');
+  return { codeDigest: snapshot.digest, schemaDigest: schemaEntry.sha256, codePaths, entries: snapshot.entries };
+}
+
+/** Install the proof fence as the Host retained maintenance fence record. */
+function setHostFence(database: Database, workspaceId: string, fence: Record<string, unknown>) {
+  database.exec(
+    'CREATE TABLE IF NOT EXISTS agent_host_maintenance (workspace_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
+  );
+  database
+    .query('INSERT OR REPLACE INTO agent_host_maintenance VALUES(?,?,?,?)')
+    .run(workspaceId, Number(fence.revision), canonicalJson(fence), canonicalJsonDigest(fence));
+}
+
+function successorStore(database: Database, workspaceId: string, root: string): HostStateStore {
+  const verifier = createHistoricalCorrectiveSuccessorVerifier(root);
+  const store = new HostStateStore(
+    database,
+    workspaceId,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    root,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    verifier,
+  );
+  return store;
+}
+
+/**
+ * Fabricate a closed-config transition proof backed by retained records with
+ * real content shapes (applied operation plan + initialization receipt), so
+ * the trusted D-3 verifier rebuilds it from the retained bytes themselves.
+ * `forgeContent` writes a self-consistent but content-free operation record,
+ * which the verifier must now deny.
+ */
 function historicalTransitionProof(input: {
   readonly root: string;
   readonly workId: string;
   readonly workspaceId: string;
   readonly projectIds: readonly string[];
+  readonly repositoryId?: string;
+  readonly bundle?: string;
+  readonly integrationsDigest?: string;
   readonly baselineConfigDigest: string;
   readonly targetConfigDigest: string;
+  readonly baselineYaml?: string;
   readonly operationId?: string;
+  readonly forgeContent?: boolean;
 }): DeliveredContinuationProof {
   const operationId = input.operationId ?? 'historical-transition-' + randomUUID(),
-    directory = `.agent/work/${input.workId}`,
-    operationPath = `${directory}/historical-transition-operation.json`,
+    directory = `.agent/work/${operationId}`,
+    operationPath = `${directory}/runtime-config-delivery-operation.v1.json`,
     receiptPath = `${directory}/historical-transition-receipt.json`,
-    operationBytes = Buffer.from(json({ schema: 'FixtureTransitionOperation/v1', operation_id: operationId })),
-    receiptBytes = Buffer.from(json({ schema: 'FixtureTransitionReceipt/v1', operation_id: operationId }));
+    bundleDigest = digestOf('bundle:' + operationId),
+    initializationSchemaDigest = digestOf('initialization-schema:' + operationId),
+    plan = {
+      operation_id: operationId,
+      actor: 'fixture:a2',
+      instruction_ref: 'fixture:a2-transition',
+      created_at: new Date().toISOString(),
+      repository_root: input.root,
+      repository_id: input.repositoryId ?? 'fixture-repository',
+      project_ids: [...input.projectIds],
+      workspace_id: input.workspaceId,
+      baseline_yaml:
+        input.baselineYaml ??
+        (() => {
+          try {
+            return readFileSync(path.join(input.root, 'agent-runtime.config.v1.yaml'), 'utf8');
+          } catch {
+            return '';
+          }
+        })(),
+      target_yaml: '# fixture target configuration\n',
+      baseline_receipt: '{}',
+      old_config_digest: input.baselineConfigDigest,
+      target_config_digest: input.targetConfigDigest,
+      initialization_schema_digest: initializationSchemaDigest,
+      selector_digest: digestOf('selector:' + operationId),
+      bundle_digest: bundleDigest,
+      state_digest: digestOf('state:' + operationId),
+      token: randomUUID(),
+    },
+    planDigest = canonicalJsonDigest(plan),
+    operationBytes = input.forgeContent
+      ? Buffer.from(json({ schema: 'FixtureTransitionOperation/v1', operation_id: operationId }))
+      : Buffer.from(
+          json({
+            schema: 'SourceDeliveryConfigRebindOperation/v1',
+            revision: 2,
+            phase: 'applied',
+            maintenance_released: true,
+            plan,
+            plan_digest: planDigest,
+          }),
+        ),
+    receiptBytes = Buffer.from(
+      json({
+        schema: 'RuntimeInitialization/v1',
+        version: 1,
+        repository_id: input.repositoryId ?? 'fixture-repository',
+        project_ids: [...input.projectIds],
+        integrations_digest: input.integrationsDigest ?? digestOf('integrations:' + operationId),
+        workspace_id: input.workspaceId,
+        workspace_binding_status: 'pending',
+        bundle: input.bundle ?? 'tools/agents',
+        config_digest: input.targetConfigDigest,
+        schema_sha256: initializationSchemaDigest,
+      }),
+    );
   mkdirSync(path.join(input.root, directory), { recursive: true });
   writeFileSync(path.join(input.root, operationPath), operationBytes);
   writeFileSync(path.join(input.root, receiptPath), receiptBytes);
@@ -84,7 +203,7 @@ function historicalTransitionProof(input: {
     schema: 'RuntimeConfigDeliveryTransition/v1' as const,
     operation_path: operationPath,
     operation_sha256: sha(operationBytes),
-    operation_plan_digest: digestOf('operation-plan:' + operationId),
+    operation_plan_digest: planDigest,
     request_id: operationId,
     request_digest: digestOf('request:' + operationId),
     report_digest: digestOf('report:' + operationId),
@@ -107,7 +226,7 @@ function historicalTransitionProof(input: {
         request_digest: digestOf('fence-request:' + operationId),
         bindings_digest: digestOf('bindings:' + operationId),
         closure_digest: digestOf('closure:' + operationId),
-        bundle_digest: digestOf('bundle:' + operationId),
+        bundle_digest: bundleDigest,
       },
       token_digest: digestOf('token:' + operationId),
     },
@@ -126,10 +245,191 @@ function historicalTransitionProof(input: {
   };
 }
 
+function parentManifestDigestFor(config: AgentRuntimeConfig): string {
+  const live = livePlanes(config),
+    bundle = config.runtime.bundle,
+    inputs = live.entries.map((entry) => ({
+      path: entry.path.slice(bundle.length + 1),
+      bytes: entry.bytes ?? 1,
+      sha256: digestOf('parent:' + entry.path),
+    }));
+  return snapshotRuntimeManifestSources({ schema: 'VidaStandaloneBuild/v1', inputs }, bundle, [...live.codePaths])
+    .digest;
+}
+
+/** Fabricate a closed-config rebind proof (bundle-delivering branch) with retained manifests. */
+function historicalRebindProof(input: {
+  readonly root: string;
+  readonly workspaceId: string;
+  readonly identity: {
+    readonly repository_id: string;
+    readonly project_ids: readonly string[];
+    readonly work_id: string;
+  };
+  readonly config: AgentRuntimeConfig;
+  readonly baselineConfigDigest: string;
+  readonly targetConfigDigest: string;
+  readonly baselineYaml: string;
+  readonly integrationsDigest: string;
+  readonly live: ReturnType<typeof livePlanes>;
+  readonly intakePaths: readonly string[];
+  readonly intakeRef: { readonly path: string; readonly sha256: string };
+}): DeliveredContinuationProof {
+  const operationId = 'historical-rebind-' + randomUUID(),
+    systemUpdateId = 'historical-system-update-' + randomUUID(),
+    directory = `.agent/work/${operationId}`,
+    bundle = input.config.runtime.bundle,
+    initializationSchemaDigest = digestOf('initialization-schema:' + operationId),
+    plan = {
+      operation_id: operationId,
+      actor: 'fixture:a2',
+      instruction_ref: 'fixture:a2-rebind',
+      created_at: new Date().toISOString(),
+      repository_root: input.root,
+      repository_id: input.identity.repository_id,
+      project_ids: [...input.identity.project_ids],
+      workspace_id: input.workspaceId,
+      baseline_yaml: input.baselineYaml,
+      target_yaml: '# fixture target configuration\n',
+      baseline_receipt: '{}',
+      old_config_digest: input.baselineConfigDigest,
+      target_config_digest: input.targetConfigDigest,
+      initialization_schema_digest: initializationSchemaDigest,
+      selector_digest: digestOf('selector:' + operationId),
+      bundle_digest: digestOf('rebind-bundle:' + operationId),
+      state_digest: digestOf('state:' + operationId),
+      token: randomUUID(),
+    },
+    planDigest = canonicalJsonDigest(plan),
+    operationPath = `${directory}/runtime-config-rebind-operation.v1.json`,
+    receiptPath = `${directory}/historical-rebind-receipt.json`,
+    operationBytes = Buffer.from(
+      json({
+        schema: 'ConfigRebindOperation/v1',
+        revision: 2,
+        phase: 'applied',
+        maintenance_released: true,
+        plan,
+        plan_digest: planDigest,
+      }),
+    ),
+    receiptBytes = Buffer.from(
+      json({
+        schema: 'RuntimeInitialization/v1',
+        version: 1,
+        repository_id: input.identity.repository_id,
+        project_ids: [...input.identity.project_ids],
+        integrations_digest: input.integrationsDigest,
+        workspace_id: input.workspaceId,
+        workspace_binding_status: 'pending',
+        bundle,
+        config_digest: input.targetConfigDigest,
+        schema_sha256: initializationSchemaDigest,
+      }),
+    ),
+    parentInputs = input.live.entries.map((entry) => ({
+      path: entry.path.slice(bundle.length + 1),
+      bytes: entry.bytes ?? 1,
+      sha256: digestOf('parent:' + entry.path),
+    })),
+    parentManifest = { schema: 'VidaStandaloneBuild/v1', inputs: parentInputs },
+    parentDigest = snapshotRuntimeManifestSources(parentManifest, bundle, [...input.intakePaths]).digest,
+    successorInputs = input.live.entries.map((entry) => ({
+      path: entry.path.slice(bundle.length + 1),
+      bytes: entry.bytes ?? 1,
+      sha256: entry.sha256 ?? digestOf('missing:' + entry.path),
+    })),
+    successorManifest = { schema: 'VidaStandaloneBuild/v1', inputs: successorInputs },
+    parentManifestRef = `${directory}/parent-manifest.json`,
+    successorManifestRef = `${directory}/successor-manifest.json`,
+    systemUpdateRef = `${directory}/system-update.json`,
+    sourceCorrectionRef = `${directory}/source-correction.json`,
+    parentBytes = Buffer.from(json(parentManifest)),
+    successorBytes = Buffer.from(json(successorManifest)),
+    systemUpdateBytes = Buffer.from(
+      json({
+        schema: 'FixtureSystemUpdate/v1',
+        operation_id: systemUpdateId,
+        status: 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED',
+        runtime_accepted: false,
+        developer_unblocked: false,
+        version: '0.1.34',
+      }),
+    ),
+    correctionEntries = [{ path: 'AGENT.sidecar.md', sha256: digestOf('correction-entry') }],
+    sourceCorrectionBytes = Buffer.from(
+      json({
+        schema: 'FixtureSourceCorrection/v1',
+        operation_id: operationId,
+        commit: 'a'.repeat(40),
+        project: { repository_id: input.identity.repository_id, config_digest: input.targetConfigDigest },
+        source_inventory: {
+          entries: correctionEntries,
+          source_binding: sha(Buffer.from(JSON.stringify(correctionEntries))),
+        },
+      }),
+    );
+  mkdirSync(path.join(input.root, directory), { recursive: true });
+  writeFileSync(path.join(input.root, operationPath), operationBytes);
+  writeFileSync(path.join(input.root, receiptPath), receiptBytes);
+  writeFileSync(path.join(input.root, parentManifestRef), parentBytes);
+  writeFileSync(path.join(input.root, successorManifestRef), successorBytes);
+  writeFileSync(path.join(input.root, systemUpdateRef), systemUpdateBytes);
+  writeFileSync(path.join(input.root, sourceCorrectionRef), sourceCorrectionBytes);
+  const transition = {
+    schema: 'ConfiguredRuntimeEndpointTransition/v1' as const,
+    workspace_id: input.workspaceId,
+    repository_id: input.identity.repository_id,
+    project_ids: [...input.identity.project_ids],
+    operation_path: operationPath,
+    operation_sha256: sha(operationBytes),
+    operation_plan_digest: planDigest,
+    operation_release_digest: digestOf('release:' + operationId),
+    target_config_digest: input.targetConfigDigest,
+    target_schema_digest: input.live.schemaDigest,
+    target_yaml_sha256: digestOf('yaml:' + operationId),
+    receipt_path: receiptPath,
+    receipt_sha256: sha(receiptBytes),
+    prior_runtime_code_digest: parentDigest,
+    target_runtime_code_digest: input.live.codeDigest,
+    parent_manifest_digest: sha(parentBytes),
+    successor_manifest_digest: sha(successorBytes),
+    parent_manifest_ref: parentManifestRef,
+    successor_manifest_ref: successorManifestRef,
+    system_update_operation_id: systemUpdateId,
+    system_update_ref: systemUpdateRef,
+    system_update_sha256: sha(systemUpdateBytes),
+    source_correction_ref: sourceCorrectionRef,
+    source_correction_sha256: sha(sourceCorrectionBytes),
+    native_self_attestation_digest: digestOf('attestation:' + operationId),
+    original_intake_ref: input.intakeRef.path,
+    original_intake_sha256: input.intakeRef.sha256,
+    runtime_accepted: false as const,
+  };
+  return {
+    status: 'closed_config_rebind_proven',
+    operation_id: operationId,
+    baseline_config_digest: input.baselineConfigDigest,
+    transition,
+    transition_digest: canonicalJsonDigest(transition),
+    caller_owner_cas_required: true,
+    runtime_accepted: false,
+    writes_host_state: false,
+  };
+}
+
 function rawRows(database: Database) {
+  const successorTable = database
+    .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_historical_corrective_successor'")
+    .get();
   return {
     host: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
     journal: database.query('SELECT * FROM agent_host_mastra_session_ledger ORDER BY work_id,attempt').all(),
+    successor: successorTable
+      ? database
+          .query('SELECT * FROM agent_host_historical_corrective_successor ORDER BY work_id,attempt,prior_revision')
+          .all()
+      : [],
   };
 }
 
@@ -157,8 +457,12 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
         workId: f.identity.work_id,
         workspaceId: f.store.workspaceId,
         projectIds: f.identity.project_ids,
+        repositoryId: work0.binding.repository_id,
+        bundle: f.config.runtime.bundle,
+        integrationsDigest: canonicalJsonDigest(f.config.integrations),
         baselineConfigDigest: work0.binding.config_digest,
         targetConfigDigest,
+        baselineYaml: readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8'),
       }),
       successorRequest = (overrides: Record<string, unknown> = {}) => {
         const snap = f.store.readHostStateSnapshot(f.identity),
@@ -287,6 +591,10 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     );
     expect(rawRows(f.database)).toEqual(rowsBeforeCliDeny);
 
+    // The proven transition's released fence is the Host retained fence record.
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+
     const deniedSuccessor = (request: unknown, pattern: RegExp) => {
       const before = rawRows(f.database);
       expect(() => f.store.commitHistoricalCorrectiveSuccessor(request as never)).toThrow(pattern);
@@ -300,7 +608,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       /baseline differs/,
     );
     // Foreign retained operation record (bytes tampered after proof issuance).
-    const operationPath = path.join(f.root, '.agent/work', f.identity.work_id, 'historical-transition-operation.json');
+    const operationPath = path.join(f.root, proof.transition.operation_path);
     const operationBytes = readFileSync(operationPath);
     writeFileSync(operationPath, Buffer.concat([operationBytes, Buffer.from(' ')]));
     deniedSuccessor(successorRequest(), /operation record differs/);
@@ -353,6 +661,78 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     f.database
       .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=? AND attempt=1')
       .run(journalRow.payload, journalRow.digest, f.identity.work_id);
+
+    // Forged self-consistent proof: hash-valid but content-free operation
+    // record. The trusted verifier rebuilds from retained contents and denies.
+    deniedSuccessor(
+      successorRequest({
+        sourceTransition: historicalTransitionProof({
+          root: f.root,
+          workId: f.identity.work_id,
+          workspaceId: f.store.workspaceId,
+          projectIds: f.identity.project_ids,
+          repositoryId: work0.binding.repository_id,
+          bundle: f.config.runtime.bundle,
+          integrationsDigest: canonicalJsonDigest(f.config.integrations),
+          baselineConfigDigest: work0.binding.config_digest,
+          targetConfigDigest,
+          baselineYaml: readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8'),
+          forgeContent: true,
+        }),
+      }),
+      /assignment-index baseline|operation record content/,
+    );
+    // Held maintenance fence in the Host retained fence record blocks the transaction.
+    const heldRequest = successorRequest();
+    setHostFence(f.database, f.store.workspaceId, {
+      ...(proof.transition.fence as unknown as Record<string, unknown>),
+      status: 'held',
+    });
+    deniedSuccessor(heldRequest, /working access blocked by maintenance fence/);
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    // Retained assignment-index profile instability in B.
+    const configProfileSwap = JSON.parse(JSON.stringify(configB)) as MutableFixture<AgentRuntimeConfig>;
+    const validateProfile = configProfileSwap.workflows[releasedWork.binding.workflow_id]!.stages.find(
+      (stage) => stage.id === 'validate_focused',
+    )!;
+    validateProfile.assignments = validateProfile.assignments.map((assignment, index) =>
+      index === 0 ? { ...assignment, profile: 'foreign-profile' } : assignment,
+    );
+    deniedSuccessor(successorRequest({ config: configProfileSwap }), /assignment-index profile differs/);
+    // UNKNOWN Host assignment attempt blocks (any UNKNOWN).
+    const workRow = f.database.query("SELECT payload,digest FROM agent_host_state WHERE kind='work'").get() as {
+      payload: string;
+      digest: string;
+    };
+    const tamperedWork = JSON.parse(workRow.payload) as MutableFixture<WorkState>;
+    tamperedWork.execution.assignment_attempts = tamperedWork.execution.assignment_attempts.map((attempt, index) =>
+      index === 0 ? { ...attempt, status: 'started' as const, result: null, result_digest: null } : attempt,
+    );
+    f.database
+      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
+      .run(canonicalJson(tamperedWork), canonicalJsonDigest(tamperedWork));
+    deniedSuccessor(successorRequest(), /unknown or unsettled Host/);
+    f.database
+      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
+      .run(workRow.payload, workRow.digest);
+    // Frozen bookkeeping UNKNOWN: a completed-wave item with a host
+    // reservation but no observation remains an unverified issued effect.
+    const journalRow2 = f.database
+      .query('SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE work_id=? AND attempt=1')
+      .get(f.identity.work_id) as { payload: string; digest: string };
+    const tamperedJournal2 = JSON.parse(journalRow2.payload) as MutableFixture<MastraSessionLedgerState>;
+    const bookkeepingItem = tamperedJournal2.completed
+      .flatMap((wave) => wave.items)
+      .find((item) => item.host_reservation !== undefined);
+    if (!bookkeepingItem) throw new Error('Fixture bookkeeping item missing');
+    bookkeepingItem.observation = null;
+    f.database
+      .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=? AND attempt=1')
+      .run(canonicalJson(tamperedJournal2), canonicalJsonDigest(tamperedJournal2), f.identity.work_id);
+    deniedSuccessor(successorRequest(), /unfinished issued effects/);
+    f.database
+      .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=? AND attempt=1')
+      .run(journalRow2.payload, journalRow2.digest, f.identity.work_id);
 
     // Admitted: successor binding + lease reacquisition in one transaction.
     const request = successorRequest();
@@ -436,7 +816,10 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
 }, 180_000);
 
 /** Cooperative settled corrective image (gen-1) on the seeded historical fixture. */
-function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
+function correctiveSettledFixture(
+  mode: 'write' | 'readonly' | 'inert',
+  priorPlanesFor?: (config: AgentRuntimeConfig) => { readonly codeDigest: string; readonly schemaDigest: string },
+) {
   const subject = historicalFixture('settled_writer_failed_validators'),
     { f, state, request: oldRequest } = subject;
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
@@ -453,6 +836,92 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
   const originalSource = state.completed.flatMap((wave) => wave.items).find((item) => item.host_reservation);
   if (!work?.execution.run_id || !current.journal || !originalSource?.host_reservation || !originalSource.observation)
     throw new Error('Fixture completed Source result is missing');
+  // Seeded binding planes are fixture constants; rebind the cooperative work
+  // (binding, attempt identities, reservations) to the executing bundle so
+  // the trusted verifier's live-plane tie holds end to end.
+  const liveCooperative = livePlanes(config),
+    priorPlanes = priorPlanesFor?.(config) ?? {
+      codeDigest: liveCooperative.codeDigest,
+      schemaDigest: liveCooperative.schemaDigest,
+    },
+    reboundBinding = {
+      ...work.binding,
+      runtime_code_digest: priorPlanes.codeDigest,
+      runtime_source_revision: priorPlanes.codeDigest,
+      schema_digest: priorPlanes.schemaDigest,
+    },
+    latestBySlot = new Map<string, string>(),
+    reboundAttempts = work.execution.assignment_attempts.map((attempt) => {
+      const base = canonicalJsonDigest({
+        binding: reboundBinding,
+        run_id: work!.execution.run_id,
+        input_digest: work!.execution.input_digest,
+        stage_id: attempt.stage_id,
+        assignment_index: attempt.assignment_index,
+      });
+      const assignment_id =
+        attempt.correction_generation === 0
+          ? base
+          : canonicalJsonDigest({
+              base_assignment_id: base,
+              correction_generation: attempt.correction_generation,
+              correction_authorization: attempt.correction_authorization,
+            });
+      const slot = canonicalJson({ stage_id: attempt.stage_id, assignment_index: attempt.assignment_index }),
+        previous_attempt_id = latestBySlot.get(slot) ?? null,
+        attempt_id = canonicalJsonDigest({
+          assignment_id,
+          request_digest: attempt.request_digest,
+          lease: attempt.lease,
+          previous_attempt_id,
+        });
+      latestBySlot.set(slot, attempt_id);
+      return { ...attempt, assignment_id, attempt_id, previous_attempt_id };
+    }),
+    sourceIndex = work.execution.assignment_attempts.findIndex(
+      (attempt) => attempt.attempt_id === originalSource.observation!.host_attempt_id,
+    ),
+    reboundSourceAttemptId =
+      sourceIndex >= 0
+        ? reboundAttempts[sourceIndex]!.attempt_id
+        : (originalSource.observation!.host_attempt_id as string);
+  const rebindReservation = (reservation: unknown, attemptId: string) => {
+      const cloned = structuredClone(reservation) as MutableFixture<{
+        invocation: { attempt?: { attempt_id: string } };
+        receipt: { attempt: { attempt_id: string } };
+      }>;
+      if (cloned.invocation?.attempt) cloned.invocation.attempt.attempt_id = attemptId;
+      if (cloned.receipt?.attempt) cloned.receipt.attempt.attempt_id = attemptId;
+      return cloned;
+    },
+    reservationAttemptId = (reservation: unknown): string | undefined => {
+      const value = reservation as MutableFixture<{
+        invocation?: { attempt?: { attempt_id?: string } };
+        receipt?: { attempt?: { attempt_id?: string } };
+      }>;
+      return value.invocation?.attempt?.attempt_id ?? value.receipt?.attempt?.attempt_id;
+    };
+  state.completed = state.completed.map((wave) => ({
+    ...wave,
+    items: wave.items.map((item) => {
+      const reservation = item.host_reservation;
+      if (!reservation || reservationAttemptId(reservation) !== originalSource.observation!.host_attempt_id)
+        return item;
+      return {
+        ...item,
+        host_reservation: rebindReservation(reservation, reboundSourceAttemptId) as typeof reservation,
+        observation:
+          item.observation && 'host_attempt_id' in item.observation
+            ? { ...item.observation, host_attempt_id: reboundSourceAttemptId }
+            : item.observation,
+      };
+    }),
+  }));
+  const seededReboundWork: WorkState = {
+    ...work,
+    binding: reboundBinding,
+    execution: { ...work.execution, assignment_attempts: reboundAttempts },
+  };
   const stageIds =
     mode === 'readonly' ? ['validate_focused', 'test_task'] : ['develop_task', 'validate_focused', 'test_task'];
   const engineId = randomUUID(),
@@ -472,11 +941,11 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
     ac_ids: work.binding.ac_ids,
     allowed_paths: work.lifecycle.scope.allowed_paths,
     stage_ids: stageIds,
-    predecessor_attempt_ids: work.execution.assignment_attempts.map((attempt) => attempt.attempt_id),
+    predecessor_attempt_ids: reboundAttempts.map((attempt) => attempt.attempt_id),
     failed_action_ids: state.items.map((item) => item.request.action_id),
     user_instruction_ref: 'fixture:cooperative-authority',
     issued_at: new Date().toISOString(),
-    work_version: current.host.workVersion,
+    work_version: { revision: seededReboundWork.revision, digest: canonicalJsonDigest(seededReboundWork) },
     ledger_version: current.host.ledgerVersion,
     journal_version: current.journal.version,
   };
@@ -542,7 +1011,11 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
               }
             : { schema: 'VidaTesterVerdict/v1', status: 'fail', evidence_refs: ['local://fixture/test'] };
         const summary = action.stage_kind === 'develop' ? originalSource.observation!.summary : json(body);
-        const { host_attempt_id, changed_paths, ...readonlyObservation } = originalSource.observation!;
+        const {
+          host_attempt_id: _staleHostAttemptId,
+          changed_paths,
+          ...readonlyObservation
+        } = originalSource.observation!;
         const observation = {
           ...readonlyObservation,
           action_id: request.action_id,
@@ -552,14 +1025,21 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
           output_digest: canonicalJsonDigest(summary),
           evidence_refs:
             action.stage_kind === 'develop' ? originalSource.observation!.evidence_refs : body.evidence_refs,
-          ...(action.stage_kind === 'develop' ? { host_attempt_id, changed_paths } : {}),
+          ...(action.stage_kind === 'develop' ? { host_attempt_id: reboundSourceAttemptId, changed_paths } : {}),
         };
         if (action.stage_kind === 'develop') sourceObservation = observation;
         return {
           request,
           issue_id,
           observation,
-          ...(action.stage_kind === 'develop' ? { host_reservation: originalSource.host_reservation } : {}),
+          ...(action.stage_kind === 'develop'
+            ? {
+                host_reservation: rebindReservation(
+                  originalSource.host_reservation,
+                  reboundSourceAttemptId,
+                ) as typeof originalSource.host_reservation,
+              }
+            : {}),
         };
       });
       const id = 'wave-' + wave;
@@ -600,7 +1080,7 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
       work_id: identity.work_id,
       attempt: 1,
       generation: 1,
-      original_work: work,
+      original_work: seededReboundWork,
       original_journal: { version: current.journal.version, state: current.journal!.state },
     },
     recoveryBytes = Buffer.from(json(recovery));
@@ -608,9 +1088,10 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
   const nextWork: WorkState = {
     ...work,
     revision: work.revision + 1,
+    binding: reboundBinding,
     execution: {
       ...work.execution,
-      assignment_attempts: work.execution.assignment_attempts.map((attempt) =>
+      assignment_attempts: reboundAttempts.map((attempt) =>
         attempt.attempt_id === sourceObservation.host_attempt_id
           ? { ...attempt, result: sourceObservation, result_digest: canonicalJsonDigest(sourceObservation) }
           : attempt,
@@ -619,6 +1100,11 @@ function correctiveSettledFixture(mode: 'write' | 'readonly' | 'inert') {
     lifecycle: {
       ...work.lifecycle,
       revision: work.lifecycle.revision + 1,
+      config_binding: {
+        config_digest: work.binding.config_digest,
+        schema_digest: reboundBinding.schema_digest,
+        runtime_code_digest: reboundBinding.runtime_code_digest,
+      },
       assurance: { ...work.lifecycle.assurance, correction_count: 1 },
       references: [
         ...work.lifecycle.references,
@@ -720,7 +1206,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
   const { f } = subject;
   const database = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
   try {
-    const store = new HostStateStore(database, f.workspace, undefined, undefined, undefined, undefined, f.root);
+    const store = successorStore(database, f.workspace, f.root);
     const before = store.readWorkSessionSnapshot(subject.identity, 1);
     const workBefore = before.host.work!,
       lease = workBefore.lease!,
@@ -777,9 +1263,15 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         workId: subject.identity.work_id,
         workspaceId: store.workspaceId,
         projectIds: subject.identity.project_ids,
+        repositoryId: subject.identity.repository_id,
+        bundle: configB.runtime.bundle,
+        integrationsDigest: canonicalJsonDigest(configB.integrations),
         baselineConfigDigest: released.host.work!.binding.config_digest,
         targetConfigDigest,
+        baselineYaml: f.oldYaml,
       });
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(database, store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
     const snap = store.readHostStateSnapshot(subject.identity),
       journalSnap = store.readWorkSessionJournal(subject.identity)!;
     const committed = store.commitHistoricalCorrectiveSuccessor({
@@ -917,7 +1409,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
       { f } = subject,
       database = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
     try {
-      const store = new HostStateStore(database, f.workspace, undefined, undefined, undefined, undefined, f.root),
+      const store = successorStore(database, f.workspace, f.root),
         snap = store.readHostStateSnapshot(subject.identity),
         journal = store.readWorkSessionJournal(subject.identity)!,
         configB = withProfileModel(subject.config, 'fixture-model-b');
@@ -939,8 +1431,12 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
             workId: subject.identity.work_id,
             workspaceId: store.workspaceId,
             projectIds: subject.identity.project_ids,
+            repositoryId: subject.identity.repository_id,
+            bundle: configB.runtime.bundle,
+            integrationsDigest: canonicalJsonDigest(configB.integrations),
             baselineConfigDigest: snap.work!.binding.config_digest,
             targetConfigDigest: runtimeConfigDigest(configB),
+            baselineYaml: f.oldYaml,
           }),
         }),
       ).toThrow(entry.pattern);
@@ -955,15 +1451,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
   const configA = loadRuntimeConfig(subject.f.root),
     database = new Database(path.join(subject.f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
   try {
-    const store = new HostStateStore(
-        database,
-        subject.f.workspace,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        subject.f.root,
-      ),
+    const store = successorStore(database, subject.f.workspace, subject.f.root),
       snap = store.readHostStateSnapshot(subject.request.identity),
       journal = store.readWorkSessionJournal(subject.request.identity)!,
       configB = withProfileModel(configA, 'fixture-model-b');
@@ -985,12 +1473,534 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
           workId: subject.request.identity.work_id,
           workspaceId: store.workspaceId,
           projectIds: subject.request.identity.project_ids,
+          repositoryId: subject.request.identity.repository_id,
+          bundle: configB.runtime.bundle,
+          integrationsDigest: canonicalJsonDigest(configB.integrations),
           baselineConfigDigest: snap.work!.binding.config_digest,
           targetConfigDigest: runtimeConfigDigest(configB),
+          baselineYaml: subject.f.oldYaml,
         }),
       }),
     ).toThrow(/no supported release route/);
     expect(rawRows(database)).toEqual(before);
+  } finally {
+    database.close();
+  }
+  // S-F partly issued: a settled write generation whose current journal item
+  // was issued but never observed remains fenced at the successor transaction.
+  const partly = correctiveSettledFixture('write'),
+    partlyDb = new Database(path.join(partly.f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+  try {
+    const partlyJournalRow = partlyDb
+      .query('SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE work_id=? AND attempt=1')
+      .get(partly.identity.work_id) as { payload: string; digest: string };
+    const partlyJournal = JSON.parse(partlyJournalRow.payload) as MutableFixture<MastraSessionLedgerState>;
+    partlyJournal.items = partlyJournal.items.map((item, index) =>
+      index === 0 ? { ...item, observation: null } : item,
+    );
+    partlyDb
+      .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=? AND attempt=1')
+      .run(canonicalJson(partlyJournal), canonicalJsonDigest(partlyJournal), partly.identity.work_id);
+    const partlyStore = successorStore(partlyDb, partly.f.workspace, partly.f.root),
+      partlySnap = partlyStore.readHostStateSnapshot(partly.identity),
+      partlyJournalSnap = partlyStore.readWorkSessionJournal(partly.identity)!,
+      partlyConfigB = withProfileModel(partly.config, 'fixture-model-b');
+    const partlyBefore = rawRows(partlyDb);
+    expect(() =>
+      partlyStore.commitHistoricalCorrectiveSuccessor({
+        identity: partly.identity,
+        attempt: 1,
+        expectedWork: partlySnap.workVersion!,
+        expectedLedger: partlySnap.ledgerVersion!,
+        expectedJournal: partlyJournalSnap.version,
+        expectedMaintenanceGeneration: partlySnap.maintenanceGeneration!,
+        nativeSessionHandle: 'fixture-thread',
+        config: partlyConfigB,
+        targetRuntimeCodeDigest: partlySnap.work!.binding.runtime_code_digest,
+        targetSchemaDigest: partlySnap.work!.binding.schema_digest,
+        sourceTransition: historicalTransitionProof({
+          root: partly.f.root,
+          workId: partly.identity.work_id,
+          workspaceId: partlyStore.workspaceId,
+          projectIds: partly.identity.project_ids,
+          repositoryId: partly.identity.repository_id,
+          bundle: partlyConfigB.runtime.bundle,
+          integrationsDigest: canonicalJsonDigest(partlyConfigB.integrations),
+          baselineConfigDigest: partlySnap.work!.binding.config_digest,
+          targetConfigDigest: runtimeConfigDigest(partlyConfigB),
+          baselineYaml: partly.f.oldYaml,
+        }),
+      } as never),
+    ).toThrow(/unfinished issued effects/);
+    expect(rawRows(partlyDb)).toEqual(partlyBefore);
+    // A store constructed without the trusted verifier cannot commit at all.
+    const bareStore = new HostStateStore(
+      partlyDb,
+      partly.f.workspace,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      partly.f.root,
+    );
+    expect(() =>
+      bareStore.commitHistoricalCorrectiveSuccessor({
+        identity: partly.identity,
+        attempt: 1,
+        expectedWork: partlySnap.workVersion!,
+        expectedLedger: partlySnap.ledgerVersion!,
+        expectedJournal: partlyJournalSnap.version,
+        expectedMaintenanceGeneration: partlySnap.maintenanceGeneration!,
+        nativeSessionHandle: 'fixture-thread',
+        config: partlyConfigB,
+        targetRuntimeCodeDigest: partlySnap.work!.binding.runtime_code_digest,
+        targetSchemaDigest: partlySnap.work!.binding.schema_digest,
+        sourceTransition: historicalTransitionProof({
+          root: partly.f.root,
+          workId: partly.identity.work_id,
+          workspaceId: partlyStore.workspaceId,
+          projectIds: partly.identity.project_ids,
+          repositoryId: partly.identity.repository_id,
+          bundle: partlyConfigB.runtime.bundle,
+          integrationsDigest: canonicalJsonDigest(partlyConfigB.integrations),
+          baselineConfigDigest: partlySnap.work!.binding.config_digest,
+          targetConfigDigest: runtimeConfigDigest(partlyConfigB),
+          baselineYaml: partly.f.oldYaml,
+        }),
+      } as never),
+    ).toThrow(/trusted historical corrective successor verifier required/);
+    expect(rawRows(partlyDb)).toEqual(partlyBefore);
+  } finally {
+    partlyDb.close();
+  }
+}, 180_000);
+
+/** Release a cooperative write fixture through its supported A-side route. */
+function releaseCooperativeWrite(subject: ReturnType<typeof correctiveSettledFixture>) {
+  const { f } = subject;
+  const database = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+  const store = successorStore(database, f.workspace, f.root);
+  const before = store.readWorkSessionSnapshot(subject.identity, 1);
+  const workBefore = before.host.work!,
+    lease = workBefore.lease!,
+    claim = before.host.ledger!.claims.find((item) => item.ticket_id === lease.ticket_id)!;
+  const engineSnapshot = readSessionEngineSnapshot({
+    repositoryRoot: f.root,
+    config: subject.config,
+    selection: subject.selection,
+    context: subject.context,
+    workflowId: workBefore.binding.workflow_id,
+    runId: subject.execution.engine_run_id,
+    correctiveExecution: subject.execution,
+    lifecycleRisk: workBefore.lifecycle.risk,
+  });
+  if (!engineSnapshot) throw new Error('Corrective engine is missing');
+  const input: TerminalOwnerSuspensionInput = {
+    store,
+    identity: subject.identity,
+    config: subject.config,
+    kind: 'corrective_source_frontier',
+    engineSnapshot,
+    journal: { state: before.journal!.state, version: before.journal!.version, resume_status: 'ready_to_resume' },
+    expectedWork: before.host.workVersion!,
+    expectedLedger: before.host.ledgerVersion!,
+    expectedMaintenanceGeneration: before.host.maintenanceGeneration!,
+    nativeSessionHandle: 'fixture-thread',
+    userRequestPointer: 'fixture:a2-cooperative-release',
+    requestIntent: 'next_work',
+    ownerTicketId: lease.ticket_id,
+    ownerClaimId: claim.claim_id,
+    ownerGeneration: lease.generation,
+    documentationContext: {
+      repository_root: f.root,
+      repository_id: subject.identity.repository_id,
+      project_id: subject.identity.project_ids[0]!,
+      work_id: subject.identity.work_id,
+    },
+  };
+  suspendTerminalOwnerWork(
+    input,
+    canonicalJsonDigest({ fixture: 'a2-cooperative-release', work: subject.identity.work_id }),
+  );
+  return { database, store };
+}
+
+test('A2 CLI --correct: single invocation completes successor+authorize; stale pre-successor version denies before commit', async () => {
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+  let clockHeld = false;
+  try {
+    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const work0 = initial.host.work!;
+    const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+    if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
+    writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
+    const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
+    const requestPath = path.join(f.root, 'terminal-release.json');
+    writeFileSync(
+      requestPath,
+      json({
+        schema: 'TerminalOwnerReleaseRequest/v1',
+        kind: 'ordinary_completed_writer_failed_test',
+        identity: f.identity,
+        attempt: 1,
+        userRequestPointer: 'fixture:a2-cli-successor-release',
+        requestIntent: 'next_work',
+      }),
+    );
+    const releaseArgs = (mode: string) => [
+      '--release-terminal-owner',
+      'true',
+      '--mode',
+      mode,
+      '--project-root',
+      f.root,
+      '--native-session-handle',
+      'session',
+      '--baseline-config',
+      'baseline.yaml',
+      '--request',
+      'terminal-release.json',
+    ];
+    setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
+    clockHeld = true;
+    const inspected = record(await run(releaseArgs('inspect')));
+    writeFileSync(requestPath, json(inspected.request));
+    expect(record(await run(releaseArgs('apply'))).status).toBe('terminal_owner_released');
+    const released = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const releasedWork = released.host.work!;
+    let configB = withProfileModel(f.config, 'fixture-model-b');
+    const targetConfigDigest = runtimeConfigDigest(configB);
+    writeFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), stringifyYaml(configB));
+    configB = loadRuntimeConfig(f.root);
+    expect(runtimeConfigDigest(configB)).toBe(targetConfigDigest);
+    const initializationPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const initialization = JSON.parse(readFileSync(initializationPath, 'utf8')) as { config_digest: string };
+    initialization.config_digest = targetConfigDigest;
+    writeFileSync(initializationPath, json(initialization));
+    const live = livePlanes(configB),
+      proof = historicalTransitionProof({
+        root: f.root,
+        workId: f.identity.work_id,
+        workspaceId: f.store.workspaceId,
+        projectIds: f.identity.project_ids,
+        repositoryId: work0.binding.repository_id,
+        bundle: configB.runtime.bundle,
+        integrationsDigest: canonicalJsonDigest(configB.integrations),
+        baselineConfigDigest: releasedWork.binding.config_digest,
+        targetConfigDigest,
+        baselineYaml,
+      });
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    const predictedWork: WorkState = {
+      ...releasedWork,
+      binding: historicalCorrectiveSuccessorBinding(releasedWork.binding, {
+        targetConfigDigest,
+        targetRuntimeCodeDigest: live.codeDigest,
+        targetSchemaDigest: live.schemaDigest,
+      }),
+      lifecycle: {
+        ...releasedWork.lifecycle,
+        config_binding: {
+          config_digest: targetConfigDigest,
+          schema_digest: live.schemaDigest,
+          runtime_code_digest: live.codeDigest,
+        },
+      },
+    };
+    const { preparationPath } = await writeFailedFinalPreparationInputs({
+      root: f.root,
+      work: predictedWork,
+      attempt: 1,
+    });
+    const planPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-plan.json');
+    writeFileSync(
+      planPath,
+      json({
+        schema: 'CorrectiveExecutionPlan/v1',
+        work_id: f.identity.work_id,
+        attempt: 1,
+        stage_ids: ['develop_task', 'validate_focused', 'test_task'],
+        user_instruction_ref: 'fixture:a2-cli-happy',
+        preparation_path: preparationPath,
+        historical_successor: {
+          native_session_handle: 'session',
+          target_runtime_code_digest: live.codeDigest,
+          target_schema_digest: live.schemaDigest,
+          source_transition: proof,
+        },
+      }),
+    );
+    const correctArgs = (revision: string, digest: string) => [
+      '--project-root',
+      f.root,
+      '--repository',
+      f.identity.repository_id,
+      '--project',
+      f.identity.project_ids[0]!,
+      '--work-path',
+      'AGENT.sidecar.md',
+      '--work-id',
+      f.identity.work_id,
+      '--attempt',
+      '1',
+      '--scope-digest',
+      releasedWork.binding.work_source_revision,
+      '--team',
+      'default-development',
+      '--kind',
+      'task',
+      '--intent',
+      'task_execution',
+      '--workflow',
+      'task_execution',
+      '--correct',
+      planPath,
+      '--expected-revision',
+      revision,
+      '--expected-digest',
+      digest,
+    ];
+    // Caller expected-version mismatch against PRE-successor state denies
+    // before the successor commits (no blind retry hiding real conflicts).
+    const rowsBeforeStale = rawRows(f.database);
+    await assert.rejects(
+      run(correctArgs(String(released.journal!.version.revision), digestOf('stale-digest'))),
+      /Correction journal version is stale/,
+    );
+    expect(rawRows(f.database)).toEqual(rowsBeforeStale);
+    // Happy path: one --correct invocation commits the successor (journal
+    // revision +1) and completes prepare+authorize under B.
+    const result = record(
+      await run(correctArgs(String(released.journal!.version.revision), released.journal!.version.digest)),
+    );
+    expect(result.status).toBe('correction_authorized');
+    const successorWork = f.store.readHostStateSnapshot(f.identity).work!;
+    expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
+    expect(successorWork.binding.runtime_code_digest).toBe(live.codeDigest);
+    expect(successorWork.binding.schema_digest).toBe(live.schemaDigest);
+    expect(successorWork.lifecycle.assurance.correction_count).toBe(1);
+    const journalAfter = f.store.readWorkSessionJournal(f.identity)!;
+    // Successor bumps revision +1 (content unchanged); authorize adds its own +1.
+    expect(journalAfter.version.revision).toBe(released.journal!.version.revision + 2);
+    expect(journalAfter.state.corrective_execution?.correction_generation).toBe(1);
+    const authority = JSON.parse(
+      readFileSync(path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json'), 'utf8'),
+    ) as { config_digest: string };
+    expect(authority.config_digest).toBe(targetConfigDigest);
+    completed = true;
+  } finally {
+    if (clockHeld) setSystemTime();
+    f.close(completed);
+  }
+}, 180_000);
+
+test('A2 S-K schema/code-only: successor moves code+schema planes under unchanged configuration', async () => {
+  const subject = correctiveSettledFixture('write', () => ({
+    codeDigest: digestOf('sk-prior-code'),
+    schemaDigest: digestOf('sk-prior-schema'),
+  }));
+  const { database, store } = releaseCooperativeWrite(subject);
+  try {
+    const released = store.readWorkSessionSnapshot(subject.identity, 1);
+    expect(released.host.work?.lifecycle.assurance.correction_count).toBe(1);
+    const config = loadRuntimeConfig(subject.f.root),
+      live = livePlanes(config),
+      targetConfigDigest = runtimeConfigDigest(config);
+    const proof = historicalTransitionProof({
+      root: subject.f.root,
+      workId: subject.identity.work_id,
+      workspaceId: store.workspaceId,
+      projectIds: subject.identity.project_ids,
+      repositoryId: subject.identity.repository_id,
+      bundle: config.runtime.bundle,
+      integrationsDigest: canonicalJsonDigest(config.integrations),
+      baselineConfigDigest: targetConfigDigest,
+      targetConfigDigest,
+      baselineYaml: subject.f.oldYaml,
+    });
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(database, store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    const snap = store.readHostStateSnapshot(subject.identity),
+      journalSnap = store.readWorkSessionJournal(subject.identity)!;
+    expect(snap.work!.binding.config_digest).toBe(targetConfigDigest);
+    expect(snap.work!.binding.schema_digest).toBe(digestOf('sk-prior-schema'));
+    const committed = store.commitHistoricalCorrectiveSuccessor({
+      identity: subject.identity,
+      attempt: 1,
+      expectedWork: snap.workVersion!,
+      expectedLedger: snap.ledgerVersion!,
+      expectedJournal: journalSnap.version,
+      expectedMaintenanceGeneration: snap.maintenanceGeneration!,
+      nativeSessionHandle: 'fixture-thread',
+      config,
+      targetRuntimeCodeDigest: live.codeDigest,
+      targetSchemaDigest: live.schemaDigest,
+      sourceTransition: proof,
+    });
+    expect(committed.status).toBe('committed');
+    const successorWork = committed.snapshot.work!;
+    expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
+    expect(successorWork.binding.runtime_code_digest).toBe(live.codeDigest);
+    expect(successorWork.binding.schema_digest).toBe(live.schemaDigest);
+    expect(successorWork.lifecycle.config_binding).toEqual({
+      config_digest: targetConfigDigest,
+      schema_digest: live.schemaDigest,
+      runtime_code_digest: live.codeDigest,
+    });
+    expect(successorWork.lifecycle.assurance.correction_count).toBe(1);
+    const { preparationPath } = await writeFailedFinalPreparationInputs({
+      root: subject.f.root,
+      work: successorWork,
+      attempt: 1,
+    });
+    const journalB = {
+      version: store.readWorkSessionJournal(subject.identity)!.version,
+      state: journalSnap.state,
+      resume_status: 'blocked' as const,
+    };
+    const prepared = prepareLifecycleForCorrection({
+      root: subject.f.root,
+      config,
+      store,
+      identity: subject.identity,
+      journal: journalB,
+      preparationPath,
+    });
+    const second = store.authorizeCorrectiveExecution({
+      identity: subject.identity,
+      attempt: 1,
+      expectedWork: prepared.workVersion!,
+      expectedLedger: prepared.ledgerVersion!,
+      expectedJournal: journalB.version,
+      stageIds: ['develop_task', 'validate_focused', 'test_task'],
+      userInstructionRef: 'fixture:a2-sk-correction',
+      config,
+    });
+    expect(second.correction_generation).toBe(2);
+  } finally {
+    database.close();
+  }
+}, 180_000);
+
+test('A2 rebind branch: successor moves config+code+schema under closed_config_rebind_proven', async () => {
+  const subject = correctiveSettledFixture('write', (config) => ({
+    codeDigest: parentManifestDigestFor(config),
+    schemaDigest: digestOf('rebind-prior-schema'),
+  }));
+  const { database, store } = releaseCooperativeWrite(subject);
+  try {
+    const released = store.readWorkSessionSnapshot(subject.identity, 1);
+    const releasedWork = released.host.work!;
+    subject.f.put('agent-runtime.config.v1.yaml', stringifyYaml(withProfileModel(subject.config, 'fixture-model-b')));
+    const configB = loadRuntimeConfig(subject.f.root),
+      live = livePlanes(configB),
+      targetConfigDigest = runtimeConfigDigest(configB);
+    // Recreate the intake record with the executing bundle's exact paths:
+    // the seeded intake predates the current bundle inventory naming.
+    const intakePath = `.agent/work/${subject.identity.work_id}/local-session-intake.v1.json`,
+      intakeBytes = Buffer.from(
+        json({
+          schema: 'VidaLocalSessionIntake/v1',
+          work_item: {},
+          native_session_handle: 'fixture-thread',
+          runtime_code_paths: [...live.codePaths],
+        }),
+      );
+    subject.f.put(intakePath, intakeBytes);
+    const intakeRow = database.query("SELECT payload FROM agent_host_state WHERE kind='work'").get() as {
+      payload: string;
+    };
+    const workRow = JSON.parse(intakeRow.payload) as MutableFixture<WorkState>;
+    const intakeArtifact = {
+      artifact_id: 'local-session-intake',
+      schema: 'VidaLocalSessionIntake/v1',
+      path: intakePath,
+      sha256: sha(intakeBytes),
+      stage_id: 'intake',
+      source_revision: workRow.binding.work_source_revision,
+      scope_id: workRow.binding.scope_id,
+      ac_ids: workRow.binding.ac_ids,
+    };
+    workRow.artifacts = [
+      ...workRow.artifacts.filter((artifact) => artifact.artifact_id !== 'local-session-intake'),
+      intakeArtifact,
+    ];
+    database
+      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
+      .run(canonicalJson(workRow), canonicalJsonDigest(workRow));
+    const intakeRef = { path: intakePath, sha256: sha(intakeBytes) },
+      intakePaths: readonly string[] = live.codePaths;
+    const proof = historicalRebindProof({
+      root: subject.f.root,
+      workspaceId: store.workspaceId,
+      identity: subject.identity,
+      config: configB,
+      baselineConfigDigest: releasedWork.binding.config_digest,
+      targetConfigDigest,
+      baselineYaml: subject.f.oldYaml,
+      integrationsDigest: canonicalJsonDigest(configB.integrations),
+      live,
+      intakePaths,
+      intakeRef,
+    });
+    if (proof.status !== 'closed_config_rebind_proven') throw new Error('Fixture proof shape missing');
+    const snap = store.readHostStateSnapshot(subject.identity),
+      journalSnap = store.readWorkSessionJournal(subject.identity)!;
+    const committed = store.commitHistoricalCorrectiveSuccessor({
+      identity: subject.identity,
+      attempt: 1,
+      expectedWork: snap.workVersion!,
+      expectedLedger: snap.ledgerVersion!,
+      expectedJournal: journalSnap.version,
+      expectedMaintenanceGeneration: snap.maintenanceGeneration!,
+      nativeSessionHandle: 'fixture-thread',
+      config: configB,
+      targetRuntimeCodeDigest: live.codeDigest,
+      targetSchemaDigest: live.schemaDigest,
+      sourceTransition: proof,
+    });
+    expect(committed.status).toBe('committed');
+    const successorWork = committed.snapshot.work!;
+    expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
+    expect(successorWork.binding.runtime_code_digest).toBe(live.codeDigest);
+    expect(successorWork.binding.schema_digest).toBe(live.schemaDigest);
+    expect(successorWork.lifecycle.config_binding).toEqual({
+      config_digest: targetConfigDigest,
+      schema_digest: live.schemaDigest,
+      runtime_code_digest: live.codeDigest,
+    });
+    expect(successorWork.lifecycle.assurance.correction_count).toBe(1);
+    const { preparationPath } = await writeFailedFinalPreparationInputs({
+      root: subject.f.root,
+      work: successorWork,
+      attempt: 1,
+    });
+    const journalB = {
+      version: store.readWorkSessionJournal(subject.identity)!.version,
+      state: journalSnap.state,
+      resume_status: 'blocked' as const,
+    };
+    const prepared = prepareLifecycleForCorrection({
+      root: subject.f.root,
+      config: configB,
+      store,
+      identity: subject.identity,
+      journal: journalB,
+      preparationPath,
+    });
+    const second = store.authorizeCorrectiveExecution({
+      identity: subject.identity,
+      attempt: 1,
+      expectedWork: prepared.workVersion!,
+      expectedLedger: prepared.ledgerVersion!,
+      expectedJournal: journalB.version,
+      stageIds: ['develop_task', 'validate_focused', 'test_task'],
+      userInstructionRef: 'fixture:a2-rebind-correction',
+      config: configB,
+    });
+    expect(second.correction_generation).toBe(2);
   } finally {
     database.close();
   }

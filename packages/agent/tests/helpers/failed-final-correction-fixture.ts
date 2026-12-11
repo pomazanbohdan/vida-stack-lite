@@ -36,6 +36,7 @@ import {
 } from '../../src/orchestration/persistent-session-handoff.js';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.js';
 import { run } from '../../bin/run.ts';
+import { createHistoricalCorrectiveSuccessorVerifier } from '../../src/orchestration/historical-corrective-rebind.js';
 import type { RuntimeInitializationReceipt } from '../../src/config/initialization-record.js';
 import type { SessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.js';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.js';
@@ -379,6 +380,11 @@ export async function createFailedFinalCorrectionFixture(
         undefined,
         undefined,
         fixture.root,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        createHistoricalCorrectiveSuccessorVerifier(fixture.root),
       ),
       ledger = new MastraSessionLedger(fixture.database, fixture.store.workspaceId, fixture.config, fixture.root, host),
       sync = () => requireSnapshot(ledger.resume(id, 1)),

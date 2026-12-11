@@ -248,12 +248,14 @@ import type {
 } from './orchestration/delivered-work-continuation.js';
 import { projectConfiguredPrewriterContinuationRequests } from './orchestration/delivered-work-continuation.js';
 import {
+  historicalBaselineAssignments,
   historicalCorrectiveSuccessorBinding,
   validateHistoricalCorrectiveSuccessorReceipt,
   validateHistoricalCorrectiveSuccessorRequest,
-  verifyHistoricalCorrectiveTransitionJoin,
+  type HistoricalCorrectiveSuccessorAuthorization,
   type HistoricalCorrectiveSuccessorReceipt,
   type HistoricalCorrectiveSuccessorRequest,
+  type HistoricalCorrectiveSuccessorVerifier,
 } from './orchestration/historical-corrective-rebind.js';
 import {
   validateInitialSourceContinuationLineage,
@@ -6007,6 +6009,7 @@ export class HostStateStore {
   readonly #verifyRuntimeCodeRebind: RuntimeCodeRebindVerifier['verify'] | undefined;
   readonly #verifyTaskSourceMutation: TaskSourceMutationPolicyVerifier['verify'] | undefined;
   readonly #verifyDeliveredWorkContinuation: DeliveredWorkContinuationVerifier['verify'] | undefined;
+  readonly #verifyHistoricalCorrectiveSuccessor: HistoricalCorrectiveSuccessorVerifier['verify'] | undefined;
   readonly #verifyWorkflowApproval: WorkflowAttemptApprovalVerifier['verify'] | undefined;
   readonly #verifyMaintenanceRelease: MaintenanceReleaseVerifier['verify'] | undefined;
   readonly #verifyMaintenanceAcquisition: MaintenanceReleaseVerifier['verifyAcquisition'];
@@ -6019,6 +6022,7 @@ export class HostStateStore {
   readonly migrationRebindPrincipal: string | undefined;
   readonly runtimeCodeRebindPrincipal: string | undefined;
   readonly deliveredWorkContinuationPrincipal: string | undefined;
+  readonly historicalCorrectiveSuccessorPrincipal: string | undefined;
   readonly governanceCapability: HostGovernanceCapability;
   get workspaceId(): string {
     return this.#workspaceId;
@@ -6038,6 +6042,7 @@ export class HostStateStore {
     verifyTaskSourceMutation?: TaskSourceMutationPolicyVerifier,
     verifyDeliveredWorkContinuation?: DeliveredWorkContinuationVerifier,
     readOnlyInspection = false,
+    verifyHistoricalCorrectiveSuccessor?: HistoricalCorrectiveSuccessorVerifier,
   ) {
     requireState(
       database instanceof Database && hashPattern.test(workspaceId),
@@ -6121,6 +6126,26 @@ export class HostStateStore {
     Object.defineProperty(this, 'runtimeCodeRebindPrincipal', { writable: false, configurable: false });
     this.deliveredWorkContinuationPrincipal = verifyDeliveredWorkContinuation?.principal;
     Object.defineProperty(this, 'deliveredWorkContinuationPrincipal', { writable: false, configurable: false });
+    requireState(
+      verifyHistoricalCorrectiveSuccessor === undefined ||
+        (verifyHistoricalCorrectiveSuccessor !== null &&
+          typeof verifyHistoricalCorrectiveSuccessor === 'object' &&
+          Object.keys(verifyHistoricalCorrectiveSuccessor).length === 2 &&
+          typeof verifyHistoricalCorrectiveSuccessor.principal === 'string' &&
+          verifyHistoricalCorrectiveSuccessor.principal.trim().length > 0 &&
+          verifyHistoricalCorrectiveSuccessor.principal === verifyHistoricalCorrectiveSuccessor.principal.trim() &&
+          !/\p{Cc}/u.test(verifyHistoricalCorrectiveSuccessor.principal) &&
+          typeof verifyHistoricalCorrectiveSuccessor.verify === 'function'),
+      'trusted historical corrective successor verifier invalid',
+    );
+    this.#verifyHistoricalCorrectiveSuccessor = verifyHistoricalCorrectiveSuccessor?.verify.bind(
+      verifyHistoricalCorrectiveSuccessor,
+    );
+    this.historicalCorrectiveSuccessorPrincipal = verifyHistoricalCorrectiveSuccessor?.principal;
+    Object.defineProperty(this, 'historicalCorrectiveSuccessorPrincipal', {
+      writable: false,
+      configurable: false,
+    });
     requireState(
       verifyWorkflowApproval === undefined ||
         (verifyWorkflowApproval !== null &&
@@ -9519,7 +9544,7 @@ export class HostStateStore {
       return null;
     }
     const state = parseMastraSessionLedgerState(row.value);
-    validateWorkSessionBinding(work, state, this.#repositoryRoot, this.#historicalCorrectiveLineage(work));
+    validateWorkSessionBinding(work, state, this.#repositoryRoot, this.#historicalCorrectiveLineage(work, attempt));
     requireState(
       state.schema === 'MastraSessionLedger/v1' &&
         state.workspace_id === this.#workspaceId &&
@@ -15653,13 +15678,19 @@ export class HostStateStore {
       .deferred();
   }
 
-  #historicalCorrectiveLineage(work: WorkState): CorrectiveAuthorityLineage | undefined {
+  #historicalCorrectiveLineage(work: WorkState, attempt?: number): CorrectiveAuthorityLineage | undefined {
     if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return undefined;
     const rows = this.#database
       .query(
-        'SELECT payload,digest,attempt FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? ORDER BY prior_revision DESC',
+        attempt === undefined
+          ? 'SELECT payload,digest,attempt FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? ORDER BY prior_revision DESC'
+          : 'SELECT payload,digest,attempt FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? AND attempt=? ORDER BY prior_revision DESC',
       )
-      .all(this.#workspaceId, work.binding.lifecycle_work_id) as { payload: string; digest: string; attempt: number }[];
+      .all(this.#workspaceId, work.binding.lifecycle_work_id, ...(attempt === undefined ? [] : [attempt])) as {
+      payload: string;
+      digest: string;
+      attempt: number;
+    }[];
     for (const row of rows) {
       const parsed: unknown = JSON.parse(row.payload);
       if (canonicalJsonDigest(parsed) !== row.digest) continue;
@@ -15689,6 +15720,10 @@ export class HostStateStore {
     readonly receipt: HistoricalCorrectiveSuccessorReceipt;
   } {
     requireState(this.#repositoryRoot, 'historical corrective successor requires a bound repository');
+    requireState(
+      this.#verifyHistoricalCorrectiveSuccessor,
+      'trusted historical corrective successor verifier required',
+    );
     const request = validateHistoricalCorrectiveSuccessorRequest(input),
       deny = (cause: string): never => {
         throw new HostStateError(
@@ -15698,6 +15733,7 @@ export class HostStateStore {
     return this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
       this.assertSessionProducerWriteAllowed();
       this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
+      this.#assertMaintenanceAvailable();
       const host = this.#read(request.identity),
         work = host.work,
         ledger = host.ledger;
@@ -15830,11 +15866,49 @@ export class HostStateStore {
         )
       )
         deny('completed original writer attempt missing for a develop writer in the B closure');
-      for (const item of allItems) {
+      // Archived base/predecessor journals that later corrections read
+      // (recovery-1..N references) join the audit set: their retained items
+      // must resolve with the same role/profile at the same index in B.
+      const archivedItems: Array<(typeof journal.items)[number]> = [];
+      for (const ref of work!.lifecycle.references) {
+        if (ref.kind !== 'recovery' || ref.artifact_schema !== 'CorrectiveExecutionRecovery/v1') continue;
+        let archiveBytes: Buffer;
+        try {
+          archiveBytes = requireSafeRepositoryAccess(this.#repositoryRoot!).readBytes(
+            ref.path,
+            'historical corrective recovery archive',
+          );
+        } catch {
+          deny('retained corrective recovery archive differs from its reference');
+        }
+        if (createHash('sha256').update(archiveBytes!).digest('hex') !== ref.sha256)
+          deny('retained corrective recovery archive differs from its reference');
+        let archiveState: ReturnType<typeof parseMastraSessionLedgerState>;
+        try {
+          const archive: unknown = JSON.parse(archiveBytes!.toString('utf8'));
+          archiveState = parseMastraSessionLedgerState(
+            (archive as { original_journal: { state: unknown } }).original_journal.state,
+          );
+        } catch {
+          deny('retained corrective recovery archive differs from its reference');
+        }
+        archivedItems.push(...archiveState!.completed.flatMap((wave) => wave.items), ...archiveState!.items);
+      }
+      const baselineAssignments = historicalBaselineAssignments(
+        this.#repositoryRoot!,
+        request.sourceTransition,
+        work!.binding.workflow_id,
+      );
+      if (!baselineAssignments)
+        deny('retained assignment-index baseline is unavailable in the retained transition operation record');
+      for (const item of [...allItems, ...archivedItems]) {
         const stage = workflow!.stages.find((entry) => entry.id === item.request.stage_id);
         if (!stage) deny(`retained stage ${item.request.stage_id} is absent in B`);
         const assignment = stage!.assignments[item.request.assignment_index];
         if (!assignment || assignment.role !== item.request.role) deny('retained assignment-index role differs in B');
+        const baseline = baselineAssignments!.get(item.request.stage_id)?.[item.request.assignment_index];
+        if (!baseline || baseline.role !== item.request.role || baseline.profile !== assignment!.profile)
+          deny('retained assignment-index profile differs in B');
       }
       const source = snapshotDeclaredSources(
         requireSafeRepositoryAccess(this.#repositoryRoot!),
@@ -15846,16 +15920,8 @@ export class HostStateStore {
         (work!.lifecycle.seal !== null && source.digest !== work!.lifecycle.seal.implementation_fingerprint)
       )
         deny('current Source differs from the journal fingerprint or seal');
-      verifyHistoricalCorrectiveTransitionJoin({
-        root: this.#repositoryRoot!,
-        workspaceId: this.#workspaceId,
-        identity: request.identity,
-        priorBinding: work!.binding,
-        config: request.config,
-        targetRuntimeCodeDigest: request.targetRuntimeCodeDigest,
-        targetSchemaDigest: request.targetSchemaDigest,
-        sourceTransition: request.sourceTransition,
-      });
+      if (work!.lifecycle.phase === 'DELIVERY' || work!.lifecycle.phase === 'COMPLETE')
+        deny('successor requires a pre-delivery lifecycle phase preserved for preparation');
       const ticketsForWork = ledger!.tickets.filter((ticket) => ticket.work_id === request.identity.work_id);
       let priorTicket = ticketsForWork.find((ticket) => ticket.ticket_id === work!.lease?.ticket_id);
       if (work!.lease) {
@@ -15899,6 +15965,24 @@ export class HostStateStore {
         )
       )
         deny('overlapping owner or FIFO waiter blocks lease reacquisition');
+      // D-3 join: the injected trusted verifier rebuilds the transition
+      // proof from retained records (operation/receipt contents, Host fence,
+      // executing-bundle planes); the Host compares its principal-bound
+      // authorization against this exact request before any CAS write.
+      let authorization: HistoricalCorrectiveSuccessorAuthorization | null = null;
+      try {
+        authorization = this.#verifyHistoricalCorrectiveSuccessor!(request, host, this.#readMaintenanceFence());
+      } catch (error) {
+        deny(`trusted transition proof does not rebuild (${error instanceof Error ? error.message : String(error)})`);
+      }
+      const expectedAuthorization: HistoricalCorrectiveSuccessorAuthorization = {
+        schema: 'HistoricalCorrectiveSuccessorAuthorization/v1',
+        request_digest: canonicalJsonDigest(request),
+        principal: this.historicalCorrectiveSuccessorPrincipal!,
+        transition_digest: request.sourceTransition.transition_digest,
+      };
+      if (!authorization || canonicalJsonDigest(authorization) !== canonicalJsonDigest(expectedAuthorization))
+        deny('trusted transition authorization differs from the successor request');
       const now = Date.now(),
         createdAt = new Date(now).toISOString(),
         expiresAt = new Date(now + 60 * 60 * 1000).toISOString(),
@@ -16083,7 +16167,7 @@ export class HostStateStore {
         { attempt, run_id: execution.engine_run_id, corrective_execution: execution },
         this.#repositoryRoot,
         undefined,
-        this.#historicalCorrectiveLineage(work),
+        this.#historicalCorrectiveLineage(work, attempt),
       );
     requireState(payload, 'corrective execution authority payload unavailable');
     const authority = this.#correctiveAuthority(work, execution.stage_ids[0]!, {

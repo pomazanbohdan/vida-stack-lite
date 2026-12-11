@@ -1013,7 +1013,9 @@ type AssurancePreparationStore = Pick<
   | 'readFinalAssurance'
   | 'compareAndSwapFinalAssurance'
   | 'snapshotCurrentTaskSourceSources'
->;
+> & {
+  readonly readHistoricalCorrectiveSuccessor?: HostStateStore['readHistoricalCorrectiveSuccessor'];
+};
 type BoundAssurancePreparationInput = Omit<AssurancePreparationInput, 'store'> & {
   store: AssurancePreparationStore;
   capturedInputs?: ReadonlyMap<string, Buffer>;
@@ -1064,16 +1066,7 @@ function prepareLifecycleAssurance(
   const workflow = config.workflows[work.binding.workflow_id];
   // Resolved from the Host's retained successor record when present; bound
   // preparation stores without the reader simply carry no lineage.
-  const successorReader = (
-    store as unknown as {
-      readHistoricalCorrectiveSuccessor?: (
-        identity: WorkIdentity,
-        attempt: number,
-      ) => { readonly prior_work: WorkState; readonly successor_binding: WorkState['binding'] } | null;
-    }
-  ).readHistoricalCorrectiveSuccessor;
-  const successorReceipt =
-    typeof successorReader === 'function' ? successorReader.call(store, identity, journal.state.attempt) : null;
+  const successorReceipt = store.readHistoricalCorrectiveSuccessor?.(identity, journal.state.attempt) ?? null;
   const lineage: CorrectiveAuthorityLineage | undefined = successorReceipt
     ? { priorBinding: successorReceipt.prior_work.binding, successorBinding: successorReceipt.successor_binding }
     : undefined;

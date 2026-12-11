@@ -11,6 +11,7 @@ import { HostStateStore, openHostStateDatabase } from '../../src/host-state.js';
 import { deriveWorkspaceId } from '../../src/workspace-identity.js';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.js';
 import { admitLocalSessionWork, type LocalWorkAdmissionInput } from '../../src/orchestration/local-work-admission.js';
+import { createHistoricalCorrectiveSuccessorVerifier } from '../../src/orchestration/historical-corrective-rebind.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 
 type MutableAdmissionInput = { -readonly [Key in keyof LocalWorkAdmissionInput]: LocalWorkAdmissionInput[Key] };
@@ -49,6 +50,11 @@ export function createAutomaticWorkAdmissionFixture(sourceWriter = false, public
       undefined,
       undefined,
       publicStore ? root : undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      createHistoricalCorrectiveSuccessorVerifier(root),
     ),
     source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['AGENT.sidecar.md']);
   database.exec(

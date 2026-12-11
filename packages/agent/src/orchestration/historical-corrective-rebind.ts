@@ -1,15 +1,23 @@
 import { createHash } from 'node:crypto';
+import { parse as parseYaml } from 'yaml';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
+import {
+  loadRuntimeConfig,
+  runtimeConfigDigest,
+  runtimePackageAccess,
+  runtimePackageCodePaths,
+  type AgentRuntimeConfig,
+} from '../config/runtime-config.js';
+import { snapshotRuntimeManifestSources, snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
 import {
   deliveredContinuationProofBinding,
   validateClosedConfigRebindProof,
   validateClosedConfigTransitionProof,
   type DeliveredContinuationProof,
 } from './delivered-work-continuation.js';
-import type { StateVersion, WorkIdentity, WorkState } from '../host-state.js';
+import type { HostStateSnapshot, MaintenanceFence, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
@@ -172,94 +180,476 @@ export function validateHistoricalCorrectiveSuccessorRequest(value: unknown): Hi
   return { ...request, sourceTransition: proof };
 }
 
-function retainedFileMatches(root: string, path: string, expectedSha256: string, cause: string): void {
-  let bytes: Buffer;
+function failTransition(cause: string): never {
+  throw new Error(cause);
+}
+
+function requireTransition(condition: unknown, cause: string): asserts condition {
+  if (!condition) failTransition(cause);
+}
+
+function readRetainedBytes(root: string, path: string, cause: string): Buffer {
   try {
-    bytes = requireSafeRepositoryAccess(root).readBytes(path, 'historical corrective transition record');
+    return requireSafeRepositoryAccess(root).readBytes(path, 'historical corrective transition record');
   } catch {
-    historicalCorrectiveSuccessorDeny(cause);
+    return failTransition(cause);
   }
-  requireSuccessor(createHash('sha256').update(bytes!).digest('hex') === expectedSha256, cause);
+}
+
+/** Hash-check retained bytes, then parse them as a JSON record (content beyond the hash). */
+function readRetainedJson(input: {
+  readonly root: string;
+  readonly path: string;
+  readonly expectedSha256: string;
+  readonly hashCause: string;
+  readonly contentCause: string;
+}): Record<string, unknown> {
+  const bytes = readRetainedBytes(input.root, input.path, input.hashCause);
+  requireTransition(createHash('sha256').update(bytes).digest('hex') === input.expectedSha256, input.hashCause);
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  } catch {
+    return failTransition(input.contentCause);
+  }
+  requireTransition(isPlainRecord(value), input.contentCause);
+  return value;
+}
+
+function parseOperationPlan(
+  record: Record<string, unknown>,
+  schemas: readonly string[],
+  contentCause: string,
+): Record<string, unknown> {
+  requireTransition(
+    typeof record.schema === 'string' &&
+      schemas.includes(record.schema) &&
+      Number.isSafeInteger(record.revision) &&
+      (record.revision as number) >= 1 &&
+      record.phase === 'applied' &&
+      record.maintenance_released === true &&
+      typeof record.plan_digest === 'string' &&
+      digestPattern.test(record.plan_digest) &&
+      isPlainRecord(record.plan) &&
+      record.plan_digest === canonicalJsonDigest(record.plan),
+    contentCause,
+  );
+  return record.plan;
+}
+
+function requireTransitionDigest(value: unknown): value is string {
+  return typeof value === 'string' && digestPattern.test(value);
+}
+
+function checkOperationPlan(input: {
+  readonly plan: Record<string, unknown>;
+  readonly operationId: string;
+  readonly baselineConfigDigest: string;
+  readonly targetConfigDigest: string;
+  readonly workspaceId: string;
+  readonly identity: WorkIdentity;
+  readonly bundleDigest: string | undefined;
+}): void {
+  const { plan } = input;
+  requireTransition(
+    plan.operation_id === input.operationId &&
+      plan.old_config_digest === input.baselineConfigDigest &&
+      plan.target_config_digest === input.targetConfigDigest &&
+      plan.workspace_id === input.workspaceId &&
+      plan.repository_id === input.identity.repository_id &&
+      canonicalJson(plan.project_ids) === canonicalJson(input.identity.project_ids) &&
+      requireTransitionDigest(plan.initialization_schema_digest) &&
+      requireTransitionDigest(plan.selector_digest) &&
+      requireTransitionDigest(plan.state_digest) &&
+      requireTransitionDigest(plan.bundle_digest) &&
+      typeof plan.token === 'string' &&
+      plan.token.length > 0 &&
+      (input.bundleDigest === undefined || plan.bundle_digest === input.bundleDigest),
+    'transition operation record content differs from its retained plan',
+  );
+}
+
+function checkInitializationReceipt(input: {
+  readonly receipt: Record<string, unknown>;
+  readonly targetConfigDigest: string;
+  readonly workspaceId: string;
+  readonly identity: WorkIdentity;
+  readonly config: AgentRuntimeConfig;
+  readonly initializationSchemaDigest: string;
+}): void {
+  const { receipt } = input;
+  requireTransition(
+    receipt.config_digest === input.targetConfigDigest &&
+      receipt.workspace_id === input.workspaceId &&
+      receipt.repository_id === input.identity.repository_id &&
+      receipt.bundle === input.config.runtime.bundle &&
+      receipt.schema_sha256 === input.initializationSchemaDigest &&
+      receipt.integrations_digest === canonicalJsonDigest(input.config.integrations) &&
+      Array.isArray(receipt.project_ids) &&
+      input.identity.project_ids.every((project) => (receipt.project_ids as readonly unknown[]).includes(project)),
+    'transition receipt record content differs from the transition target',
+  );
+}
+
+interface LiveBundlePlanes {
+  readonly codeDigest: string;
+  readonly schemaDigest: string;
+  readonly codePaths: readonly string[];
+}
+
+/** Executing-bundle planes, derived from the running package — never from the request alone. */
+function liveBundlePlanes(bundle: string): LiveBundlePlanes {
+  const access = runtimePackageAccess(),
+    codePaths = runtimePackageCodePaths(bundle, access),
+    snapshot = snapshotRuntimePackageSources(access, bundle, codePaths),
+    schemaEntry = snapshot.entries.find(
+      (entry) => entry.path === bundle + '/schemas/agent-runtime-config.v1.schema.json',
+    );
+  requireTransition(
+    schemaEntry?.exists === true,
+    'transition runtime-code or schema plane differs from the accepted current bundle',
+  );
+  return { codeDigest: snapshot.digest, schemaDigest: schemaEntry!.sha256, codePaths };
+}
+
+/** Principal-bound authorization returned by the trusted verifier and compared by the Host. */
+export interface HistoricalCorrectiveSuccessorAuthorization {
+  readonly schema: 'HistoricalCorrectiveSuccessorAuthorization/v1';
+  readonly request_digest: string;
+  readonly principal: string;
+  readonly transition_digest: string;
 }
 
 /**
- * D-3 join verification: the Host itself resolves the retained operation
- * record of the existing owning transition operation (operation and
- * receipt bytes are hash-checked from the repository), joins the A
- * baseline to B on the configuration, runtime-code and schema planes, and
- * never lets caller-supplied material select the proof.
+ * A1-pattern trusted verifier injected into the Host: it rebuilds the D-3
+ * proof from the retained operation/receipt/manifest records and the Host
+ * retained fence, derives the executing-bundle planes itself, and returns a
+ * principal-bound authorization the Host compares against the request.
+ * Caller-supplied material alone selects and proves nothing.
  */
-export function verifyHistoricalCorrectiveTransitionJoin(input: {
+export interface HistoricalCorrectiveSuccessorVerifier {
+  readonly principal: string;
+  readonly verify: (
+    request: HistoricalCorrectiveSuccessorRequest,
+    snapshot: HostStateSnapshot,
+    hostFence: MaintenanceFence | null,
+  ) => HistoricalCorrectiveSuccessorAuthorization | null;
+}
+
+function rebuildHistoricalTransitionProof(input: {
   readonly root: string;
-  readonly workspaceId: string;
-  readonly identity: WorkIdentity;
-  readonly priorBinding: WorkState['binding'];
-  readonly config: AgentRuntimeConfig;
-  readonly targetRuntimeCodeDigest: string;
-  readonly targetSchemaDigest: string;
-  readonly sourceTransition: DeliveredContinuationProof;
-}): void {
-  const { priorBinding, sourceTransition } = input,
-    binding = deliveredContinuationProofBinding(sourceTransition);
-  requireSuccessor(binding.workspace_id === input.workspaceId, 'transition workspace differs from the Host workspace');
-  requireSuccessor(
-    canonicalJson(binding.project_ids) === canonicalJson(input.identity.project_ids),
+  readonly request: HistoricalCorrectiveSuccessorRequest;
+  readonly snapshot: HostStateSnapshot;
+  readonly hostFence: MaintenanceFence | null;
+}): HistoricalCorrectiveSuccessorAuthorization {
+  const { request, snapshot } = input,
+    work = snapshot.work;
+  requireTransition(work !== null, 'transition work is unavailable in the Host snapshot');
+  const priorBinding = work!.binding,
+    sourceTransition = request.sourceTransition,
+    binding = deliveredContinuationProofBinding(sourceTransition),
+    workspaceId = work!.workspace_id,
+    targetConfigDigest = runtimeConfigDigest(request.config);
+  requireTransition(binding.workspace_id === workspaceId, 'transition workspace differs from the Host workspace');
+  requireTransition(
+    canonicalJson(binding.project_ids) === canonicalJson(request.identity.project_ids),
     'transition projects differ from the work identity',
   );
-  requireSuccessor(
+  requireTransition(
     sourceTransition.baseline_config_digest === priorBinding.config_digest,
     'transition baseline differs from the retained A binding',
   );
-  requireSuccessor(
-    sourceTransition.transition.target_config_digest === runtimeConfigDigest(input.config),
+  requireTransition(
+    sourceTransition.transition.target_config_digest === targetConfigDigest,
     'transition target differs from the current configuration B',
   );
-  requireSuccessor(
-    priorBinding.config_digest !== sourceTransition.transition.target_config_digest,
-    'work is already bound to the transition target configuration',
+  requireTransition(
+    priorBinding.config_digest !== targetConfigDigest ||
+      priorBinding.runtime_code_digest !== request.targetRuntimeCodeDigest ||
+      priorBinding.schema_digest !== request.targetSchemaDigest,
+    'work is already bound to the transition target configuration and runtime planes',
+  );
+  let deliveredConfigDigest: string;
+  try {
+    deliveredConfigDigest = runtimeConfigDigest(loadRuntimeConfig(input.root));
+  } catch {
+    return failTransition('transition target differs from the delivered configuration on disk');
+  }
+  requireTransition(
+    deliveredConfigDigest === targetConfigDigest,
+    'transition target differs from the delivered configuration on disk',
+  );
+  const live = liveBundlePlanes(request.config.runtime.bundle);
+  requireTransition(
+    request.targetRuntimeCodeDigest === live.codeDigest && request.targetSchemaDigest === live.schemaDigest,
+    'transition runtime-code or schema plane differs from the accepted current bundle',
   );
   if (sourceTransition.status === 'closed_config_rebind_proven') {
     const transition = sourceTransition.transition;
-    retainedFileMatches(
-      input.root,
-      transition.operation_path,
-      transition.operation_sha256,
-      'transition operation record differs from its retained bytes',
-    );
-    retainedFileMatches(
-      input.root,
-      transition.receipt_path,
-      transition.receipt_sha256,
-      'transition receipt record differs from its retained bytes',
-    );
-    requireSuccessor(
-      transition.repository_id === input.identity.repository_id &&
+    requireTransition(
+      transition.repository_id === request.identity.repository_id &&
         transition.prior_runtime_code_digest === priorBinding.runtime_code_digest &&
-        transition.target_runtime_code_digest === input.targetRuntimeCodeDigest &&
-        transition.target_schema_digest === input.targetSchemaDigest,
+        transition.target_runtime_code_digest === request.targetRuntimeCodeDigest &&
+        transition.target_schema_digest === request.targetSchemaDigest,
       'transition runtime-code or schema plane differs from the accepted current bundle',
     );
-    return;
+    const operation = readRetainedJson({
+        root: input.root,
+        path: transition.operation_path,
+        expectedSha256: transition.operation_sha256,
+        hashCause: 'transition operation record differs from its retained bytes',
+        contentCause: 'transition operation record content differs from its retained plan',
+      }),
+      plan = parseOperationPlan(
+        operation,
+        ['ConfigRebindOperation/v1'],
+        'transition operation record content differs from its retained plan',
+      );
+    requireTransition(
+      transition.operation_plan_digest === operation.plan_digest,
+      'transition operation record content differs from its retained plan',
+    );
+    checkOperationPlan({
+      plan,
+      operationId: sourceTransition.operation_id,
+      baselineConfigDigest: sourceTransition.baseline_config_digest,
+      targetConfigDigest: transition.target_config_digest,
+      workspaceId,
+      identity: request.identity,
+      bundleDigest: undefined,
+    });
+    const receipt = readRetainedJson({
+      root: input.root,
+      path: transition.receipt_path,
+      expectedSha256: transition.receipt_sha256,
+      hashCause: 'transition receipt record differs from its retained bytes',
+      contentCause: 'transition receipt record content differs from the transition target',
+    });
+    checkInitializationReceipt({
+      receipt,
+      targetConfigDigest: transition.target_config_digest,
+      workspaceId,
+      identity: request.identity,
+      config: request.config,
+      initializationSchemaDigest: plan.initialization_schema_digest as string,
+    });
+    const intakeRef = work!.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+    requireTransition(
+      intakeRef !== undefined &&
+        transition.original_intake_ref === intakeRef.path &&
+        transition.original_intake_sha256 === intakeRef.sha256,
+      'transition intake record differs from the admitted work intake',
+    );
+    const intakeBytes = readRetainedBytes(
+      input.root,
+      intakeRef!.path,
+      'transition intake record differs from the admitted work intake',
+    );
+    requireTransition(
+      createHash('sha256').update(intakeBytes).digest('hex') === intakeRef!.sha256,
+      'transition intake record differs from the admitted work intake',
+    );
+    let intakePaths: readonly string[];
+    try {
+      const intake: unknown = JSON.parse(intakeBytes.toString('utf8'));
+      requireTransition(
+        isPlainRecord(intake) &&
+          Array.isArray(intake.runtime_code_paths) &&
+          intake.runtime_code_paths.length > 0 &&
+          intake.runtime_code_paths.every((entry) => typeof entry === 'string' && entry.length > 0),
+        'transition intake record content differs from the admitted work intake',
+      );
+      intakePaths = intake.runtime_code_paths as string[];
+    } catch {
+      return failTransition('transition intake record content differs from the admitted work intake');
+    }
+    const readManifestSnapshot = (
+      path: string,
+      sha256: string,
+      paths: readonly string[],
+      hashCause: string,
+      contentCause: string,
+    ) => {
+      const value = readRetainedJson({ root: input.root, path, expectedSha256: sha256, hashCause, contentCause });
+      try {
+        return snapshotRuntimeManifestSources(value, request.config.runtime.bundle, [...paths]);
+      } catch {
+        return failTransition(contentCause);
+      }
+    };
+    const parentSnapshot = readManifestSnapshot(
+      transition.parent_manifest_ref,
+      transition.parent_manifest_digest,
+      intakePaths!,
+      'transition parent manifest record differs from its retained bytes',
+      'transition parent manifest record content differs from the retained manifest',
+    );
+    requireTransition(
+      parentSnapshot.digest === transition.prior_runtime_code_digest,
+      'transition parent runtime-code plane differs from the retained manifest',
+    );
+    const successorSnapshot = readManifestSnapshot(
+      transition.successor_manifest_ref,
+      transition.successor_manifest_digest,
+      live.codePaths,
+      'transition successor manifest record differs from its retained bytes',
+      'transition successor manifest record content differs from the retained manifest',
+    );
+    requireTransition(
+      successorSnapshot.digest === transition.target_runtime_code_digest,
+      'transition successor runtime-code plane differs from the retained manifest',
+    );
+    const systemUpdate = readRetainedJson({
+      root: input.root,
+      path: transition.system_update_ref,
+      expectedSha256: transition.system_update_sha256,
+      hashCause: 'transition system update record differs from its retained bytes',
+      contentCause: 'transition system update record content differs from its retained bytes',
+    });
+    requireTransition(
+      systemUpdate.operation_id === transition.system_update_operation_id &&
+        systemUpdate.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
+        systemUpdate.runtime_accepted === false,
+      'transition system update record content differs from its retained bytes',
+    );
+    const sourceCorrection = readRetainedJson({
+      root: input.root,
+      path: transition.source_correction_ref,
+      expectedSha256: transition.source_correction_sha256,
+      hashCause: 'transition source correction record differs from its retained bytes',
+      contentCause: 'transition source correction record content differs from its retained bytes',
+    });
+    requireTransition(
+      isPlainRecord(sourceCorrection.project) &&
+        sourceCorrection.project.repository_id === request.identity.repository_id &&
+        sourceCorrection.project.config_digest === transition.target_config_digest &&
+        typeof sourceCorrection.commit === 'string' &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceCorrection.commit) &&
+        isPlainRecord(sourceCorrection.source_inventory),
+      'transition source correction record content differs from its retained bytes',
+    );
+  } else {
+    const transition = sourceTransition.transition;
+    requireTransition(
+      transition.operation_path.endsWith(
+        `/${sourceTransition.operation_id}/runtime-config-delivery-operation.v1.json`,
+      ) ||
+        transition.operation_path.endsWith(`/${sourceTransition.operation_id}/runtime-config-rebind-operation.v1.json`),
+      'transition operation path differs from its retained operation identity',
+    );
+    const operation = readRetainedJson({
+        root: input.root,
+        path: transition.operation_path,
+        expectedSha256: transition.operation_sha256,
+        hashCause: 'transition operation record differs from its retained bytes',
+        contentCause: 'transition operation record content differs from its retained plan',
+      }),
+      plan = parseOperationPlan(
+        operation,
+        ['ConfigRebindOperation/v1', 'SourceDeliveryConfigRebindOperation/v1'],
+        'transition operation record content differs from its retained plan',
+      );
+    requireTransition(
+      transition.operation_plan_digest === operation.plan_digest,
+      'transition operation record content differs from its retained plan',
+    );
+    checkOperationPlan({
+      plan,
+      operationId: sourceTransition.operation_id,
+      baselineConfigDigest: sourceTransition.baseline_config_digest,
+      targetConfigDigest: transition.target_config_digest,
+      workspaceId,
+      identity: request.identity,
+      bundleDigest: transition.fence.binding.bundle_digest,
+    });
+    const receipt = readRetainedJson({
+      root: input.root,
+      path: transition.receipt_path,
+      expectedSha256: transition.receipt_sha256,
+      hashCause: 'transition receipt record differs from its retained bytes',
+      contentCause: 'transition receipt record content differs from the transition target',
+    });
+    checkInitializationReceipt({
+      receipt,
+      targetConfigDigest: transition.target_config_digest,
+      workspaceId,
+      identity: request.identity,
+      config: request.config,
+      initializationSchemaDigest: plan.initialization_schema_digest as string,
+    });
+    const hostFence = input.hostFence;
+    requireTransition(
+      hostFence !== null && canonicalJson(hostFence) === canonicalJson(transition.fence),
+      'transition released fence differs from the Host retained fence',
+    );
   }
-  const transition = sourceTransition.transition;
-  retainedFileMatches(
-    input.root,
-    transition.operation_path,
-    transition.operation_sha256,
-    'transition operation record differs from its retained bytes',
-  );
-  retainedFileMatches(
-    input.root,
-    transition.receipt_path,
-    transition.receipt_sha256,
-    'transition receipt record differs from its retained bytes',
-  );
-  requireSuccessor(
-    transition.fence.status === 'released' &&
-      transition.fence.workspace_id === input.workspaceId &&
-      canonicalJson(transition.fence.binding.project_ids) === canonicalJson(input.identity.project_ids),
-    'transition released fence differs from the Host workspace or work identity',
-  );
+  return Object.freeze({
+    schema: 'HistoricalCorrectiveSuccessorAuthorization/v1' as const,
+    request_digest: canonicalJsonDigest(request),
+    principal: 'vida-agent-historical-corrective-successor',
+    transition_digest: sourceTransition.transition_digest,
+  });
+}
+
+export function createHistoricalCorrectiveSuccessorVerifier(root: string): HistoricalCorrectiveSuccessorVerifier {
+  return {
+    principal: 'vida-agent-historical-corrective-successor',
+    verify: (request, snapshot, hostFence) => rebuildHistoricalTransitionProof({ root, request, snapshot, hostFence }),
+  };
+}
+
+/**
+ * A-side (stage -> assignment role/profile) map read from the retained
+ * transition operation plan, for the assignment-index stability audit.
+ * Lenient by design (no hash trust): the D-3 proof join revalidates the
+ * retained bytes; an unreadable baseline simply denies the audit.
+ */
+export function historicalBaselineAssignments(
+  root: string,
+  sourceTransition: DeliveredContinuationProof,
+  workflowId: string,
+): ReadonlyMap<string, readonly { readonly role: string; readonly profile: string }[]> | undefined {
+  try {
+    const bytes = requireSafeRepositoryAccess(root).readBytes(
+        sourceTransition.transition.operation_path,
+        'historical corrective transition record',
+      ),
+      record: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+    if (!isPlainRecord(record) || !isPlainRecord(record.plan)) return undefined;
+    const plan = record.plan,
+      inputs = isPlainRecord(plan.baseline_inputs) ? plan.baseline_inputs : null,
+      texts = [
+        typeof plan.baseline_yaml === 'string' ? plan.baseline_yaml : '',
+        inputs && isPlainRecord(inputs.flows) && typeof inputs.flows.text === 'string' ? inputs.flows.text : '',
+        inputs && isPlainRecord(inputs.agents) && typeof inputs.agents.text === 'string' ? inputs.agents.text : '',
+      ].filter((text) => text.length > 0);
+    for (const text of texts) {
+      const doc: unknown = parseYaml(text);
+      if (!isPlainRecord(doc) || !isPlainRecord(doc.workflows)) continue;
+      const workflow: unknown = doc.workflows[workflowId];
+      if (!isPlainRecord(workflow) || !Array.isArray(workflow.stages)) continue;
+      const assignments = new Map<string, { role: string; profile: string }[]>();
+      for (const stage of workflow.stages) {
+        if (!isPlainRecord(stage) || typeof stage.id !== 'string' || !Array.isArray(stage.assignments))
+          return undefined;
+        const entries: { role: string; profile: string }[] = [];
+        for (const assignment of stage.assignments) {
+          if (
+            !isPlainRecord(assignment) ||
+            typeof assignment.role !== 'string' ||
+            typeof assignment.profile !== 'string'
+          )
+            return undefined;
+          entries.push({ role: assignment.role, profile: assignment.profile });
+        }
+        assignments.set(stage.id, entries);
+      }
+      return assignments;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const receiptKeys = [

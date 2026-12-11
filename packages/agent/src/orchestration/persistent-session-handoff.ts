@@ -47,6 +47,7 @@ import {
   type SessionProducerHandle,
 } from '../host-state.js';
 import { loadProjectSetContext } from '../config/project-context.js';
+import { createHistoricalCorrectiveSuccessorVerifier } from './historical-corrective-rebind.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './final-assurance.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { captureRuntimeInitializationAuthority } from '../runtime-initialization.js';
@@ -2550,6 +2551,7 @@ export function openConfiguredMastraSessionLedger(
         () => ledger,
       ),
     };
+    const historicalCorrectiveVerifier = createHistoricalCorrectiveSuccessorVerifier(repositoryRoot);
     hostState = new HostStateStore(
       database,
       workspaceId,
@@ -2560,6 +2562,9 @@ export function openConfiguredMastraSessionLedger(
       repositoryRoot,
       undefined,
       taskSourceVerifier,
+      undefined,
+      false,
+      historicalCorrectiveVerifier,
     );
     ledger = new MastraSessionLedger(database, workspaceId, config, repositoryRoot, hostState);
     return ledger;
