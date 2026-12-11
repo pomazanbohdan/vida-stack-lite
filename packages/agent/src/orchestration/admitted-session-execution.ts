@@ -101,8 +101,15 @@ export function assertAdmittedRuntimeCodeCurrent(
   const initialView = continuations?.initial;
   const initialReceipt = initialView?.receipt ?? null;
   const configuredContinuation = continuations?.configured;
+  // Historical corrective successor join: the Host-stored successor receipt
+  // joins the unchanged protected intake (inventory A) to the successor
+  // binding (inventory B) for corrective frontiers, which cannot obtain a
+  // configured-frontier continuation receipt. It is a third exclusive join.
+  const historicalSuccessor = journal
+    ? (store.readHistoricalCorrectiveSuccessor?.(identity, journal.attempt) ?? null)
+    : null;
   requireExecution(
-    !(initialReceipt && configuredContinuation),
+    !(initialReceipt && configuredContinuation) && !(historicalSuccessor && (initialReceipt || configuredContinuation)),
     'multiple Host runtime continuation records are ambiguous',
   );
   let initialEndpoint: { digest: string; paths: readonly string[] } | undefined;
@@ -136,56 +143,98 @@ export function assertAdmittedRuntimeCodeCurrent(
       adoptedCode?.currentRuntimeCodePaths ?? completedRecovery?.record.request.currentRuntimeCodePaths ?? currentPaths;
     initialEndpoint = { digest: expectedCurrentCode, paths: expectedCurrentPaths };
   } else if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(currentPaths)) {
-    const receipt = configuredContinuation?.original;
-    requireExecution(
-      receipt &&
-        receipt.request.sourceTransition.status === 'closed_config_rebind_proven' &&
-        receipt.historical_capture === null &&
-        receipt.frontier_snapshot !== undefined,
-      'admitted runtime inventory differs; qualified runtime repair/rebind is required',
-    );
-    validateConfiguredFrontierReceiptStructure({ receipt });
-    const recovery = configuredContinuation?.recovery ?? null;
-    const request = receipt.request,
-      transition = recovery?.request.sourceTransition.transition ?? request.sourceTransition.transition,
-      intakeRef = work.artifacts.find(
-        (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
-      ),
-      project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids),
-      schemaDigest = createHash('sha256')
-        .update(
-          readRuntimePackageResourceBytes(
-            packageAccess,
-            'schemas/agent-runtime-config.v1.schema.json',
-            'current runtime schema',
-          ),
-        )
-        .digest('hex');
-    requireExecution(
-      intakeRef &&
-        'original_intake_ref' in transition &&
-        transition.original_intake_ref === intakeRef.path &&
-        transition.original_intake_sha256 === intakeRef.sha256 &&
-        request.nativeSessionHandle === intake.native_session_handle &&
-        receipt.prior_work.execution.run_id === work.execution.run_id &&
-        receipt.prior_work.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
-        receipt.prior_work.binding.config_digest === request.priorConfigDigest &&
-        (recovery?.successor_work.binding.runtime_code_digest ?? request.targetRuntimeCodeDigest) ===
-          projectRecoveryRuntimeCodeAncestor(
-            work,
-            host.runtimeCodeContinuations,
-            recovery?.work_version.revision ?? receipt.work_version.revision,
-            recovery,
-            receipt,
-          ).binding.runtime_code_digest &&
-        request.targetConfigDigest === runtimeConfigDigest(config) &&
-        request.targetConfigDigest === work.binding.config_digest &&
-        (recovery?.successor_work.binding.schema_digest ?? request.targetSchemaDigest) === schemaDigest &&
-        schemaDigest === work.binding.schema_digest &&
-        (recovery?.request.targetProjectContextDigest ?? request.targetProjectContextDigest) ===
-          project.project_context_digest,
-      'admitted runtime continuation does not bind the protected intake and current endpoint',
-    );
+    if (historicalSuccessor && !configuredContinuation) {
+      const receipt = historicalSuccessor,
+        intakeRef = work.artifacts.find(
+          (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
+        ),
+        priorIntakeRef = receipt.prior_work.artifacts.find(
+          (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
+        ),
+        historicalSchemaDigest = createHash('sha256')
+          .update(
+            readRuntimePackageResourceBytes(
+              packageAccess,
+              'schemas/agent-runtime-config.v1.schema.json',
+              'current runtime schema',
+            ),
+          )
+          .digest('hex');
+      // The stored receipt joins A intake to B binding on every plane; the
+      // final digest check below binds the live bundle snapshot to the same
+      // successor code digest, so post-successor bundle drift still denies.
+      requireExecution(
+        journal !== null &&
+          receipt.attempt === journal.attempt &&
+          canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
+          canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(work.binding) &&
+          receipt.prior_work.execution.run_id === work.execution.run_id &&
+          receipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
+          receipt.native_session_handle === intake.native_session_handle &&
+          intakeRef !== undefined &&
+          priorIntakeRef !== undefined &&
+          priorIntakeRef.path === intakeRef.path &&
+          priorIntakeRef.sha256 === intakeRef.sha256 &&
+          receipt.target_config_digest === work.binding.config_digest &&
+          receipt.target_runtime_code_digest === work.binding.runtime_code_digest &&
+          receipt.target_schema_digest === work.binding.schema_digest &&
+          receipt.target_config_digest === runtimeConfigDigest(config) &&
+          receipt.target_schema_digest === historicalSchemaDigest &&
+          historicalSchemaDigest === work.binding.schema_digest,
+        'historical corrective successor does not bind the protected intake and successor endpoint',
+      );
+    } else {
+      const receipt = configuredContinuation?.original;
+      requireExecution(
+        receipt &&
+          receipt.request.sourceTransition.status === 'closed_config_rebind_proven' &&
+          receipt.historical_capture === null &&
+          receipt.frontier_snapshot !== undefined,
+        'admitted runtime inventory differs; qualified runtime repair/rebind is required',
+      );
+      validateConfiguredFrontierReceiptStructure({ receipt });
+      const recovery = configuredContinuation?.recovery ?? null;
+      const request = receipt.request,
+        transition = recovery?.request.sourceTransition.transition ?? request.sourceTransition.transition,
+        intakeRef = work.artifacts.find(
+          (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
+        ),
+        project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids),
+        schemaDigest = createHash('sha256')
+          .update(
+            readRuntimePackageResourceBytes(
+              packageAccess,
+              'schemas/agent-runtime-config.v1.schema.json',
+              'current runtime schema',
+            ),
+          )
+          .digest('hex');
+      requireExecution(
+        intakeRef &&
+          'original_intake_ref' in transition &&
+          transition.original_intake_ref === intakeRef.path &&
+          transition.original_intake_sha256 === intakeRef.sha256 &&
+          request.nativeSessionHandle === intake.native_session_handle &&
+          receipt.prior_work.execution.run_id === work.execution.run_id &&
+          receipt.prior_work.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
+          receipt.prior_work.binding.config_digest === request.priorConfigDigest &&
+          (recovery?.successor_work.binding.runtime_code_digest ?? request.targetRuntimeCodeDigest) ===
+            projectRecoveryRuntimeCodeAncestor(
+              work,
+              host.runtimeCodeContinuations,
+              recovery?.work_version.revision ?? receipt.work_version.revision,
+              recovery,
+              receipt,
+            ).binding.runtime_code_digest &&
+          request.targetConfigDigest === runtimeConfigDigest(config) &&
+          request.targetConfigDigest === work.binding.config_digest &&
+          (recovery?.successor_work.binding.schema_digest ?? request.targetSchemaDigest) === schemaDigest &&
+          schemaDigest === work.binding.schema_digest &&
+          (recovery?.request.targetProjectContextDigest ?? request.targetProjectContextDigest) ===
+            project.project_context_digest,
+        'admitted runtime continuation does not bind the protected intake and current endpoint',
+      );
+    }
   }
   const current = snapshotRuntimePackageSources(packageAccess, config.runtime.bundle, currentPaths);
   if (initialEndpoint) {

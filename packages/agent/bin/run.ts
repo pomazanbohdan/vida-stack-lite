@@ -9123,7 +9123,36 @@ export async function run(args: string[] = process.argv.slice(2)) {
           revision: Number(requireOption(values.expected_revision, '--expected-revision')),
           digest: requireOption(values.expected_digest, '--expected-digest'),
         };
-        if (bindingNow && (needsSuccessorByConfig || needsSuccessorByPlanes)) {
+        // Already-successor-bound re-entry (e.g. a guard/authorize-blocked
+        // first invocation committed the successor): the retained receipt
+        // joins this binding, so skip the commit and refresh the journal
+        // expected version past the successor's +1 bump (digest unchanged)
+        // instead of denying stale or committing a second successor.
+        const existingSuccessor =
+          bindingNow !== undefined
+            ? (ledger.hostState.readHistoricalCorrectiveSuccessor?.(admissionIdentity, context.attempt) ?? null)
+            : null;
+        const planTransitionDigest =
+          successorPlan === null
+            ? null
+            : (successorPlan.source_transition as { transition_digest?: string }).transition_digest;
+        const alreadySuccessorBound =
+          existingSuccessor !== null &&
+          bindingNow !== undefined &&
+          canonicalJsonDigest(existingSuccessor.successor_binding) === canonicalJsonDigest(bindingNow) &&
+          (successorPlan === null || existingSuccessor.transition_digest === planTransitionDigest);
+        if (
+          existingSuccessor !== null &&
+          bindingNow !== undefined &&
+          canonicalJsonDigest(existingSuccessor.successor_binding) === canonicalJsonDigest(bindingNow) &&
+          successorPlan !== null &&
+          existingSuccessor.transition_digest !== planTransitionDigest
+        )
+          fail(
+            'GAP-VIDA-RUN-CONTEXT-001',
+            'Work already has a historical corrective successor binding for a different transition; denied without any CAS write.',
+          );
+        if (bindingNow && !alreadySuccessorBound && (needsSuccessorByConfig || needsSuccessorByPlanes)) {
           if (!successorPlan)
             fail(
               'GAP-VIDA-RUN-CONTEXT-001',
@@ -9169,6 +9198,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
           // version internally instead of failing stale after commit.
           expected.revision = journalAfter!.version.revision;
           expected.digest = journalAfter!.version.digest;
+        } else if (bindingNow && alreadySuccessorBound) {
+          const journalNow = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+          requireRunValue(journalNow, 'Correction journal is unavailable for the historical successor re-entry.');
+          if (
+            journalNow!.version.digest !== expected.digest ||
+            (journalNow!.version.revision !== expected.revision &&
+              journalNow!.version.revision !== expected.revision + 1)
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
+          expected.revision = journalNow!.version.revision;
+          expected.digest = journalNow!.version.digest;
         } else if (bindingNow && !successorPlan) {
           // Schema-only successor detection when no plan was supplied: the
           // live executing-bundle schema plane decides, not the request.

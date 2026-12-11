@@ -23,7 +23,13 @@ import {
   historicalCorrectiveSuccessorBinding,
   validateHistoricalCorrectiveSuccessorRequest,
 } from '../../src/orchestration/historical-corrective-rebind.ts';
-import { HostStateStore, type HostStateSnapshot, type MaintenanceFence, type WorkState } from '../../src/host-state.ts';
+import {
+  HostStateStore,
+  type HostStateSnapshot,
+  type MaintenanceFence,
+  type WorkIdentity,
+  type WorkState,
+} from '../../src/host-state.ts';
 import {
   buildSessionBridgeRequest,
   parseSessionBridgeRunState,
@@ -48,6 +54,7 @@ import {
   createFailedFinalCorrectionFixture,
   writeFailedFinalPreparationInputs,
 } from '../helpers/failed-final-correction-fixture.ts';
+import { assertAdmittedRuntimeCodeCurrent } from '../../src/orchestration/admitted-session-execution.ts';
 import {
   historicalFixture,
   registerRuntimeConfigFixtureCleanup,
@@ -85,6 +92,119 @@ function livePlanes(config: AgentRuntimeConfig) {
     );
   if (!schemaEntry?.exists) throw new Error('Live schema entry missing');
   return { codeDigest: snapshot.digest, schemaDigest: schemaEntry.sha256, codePaths, entries: snapshot.entries };
+}
+
+const workRowById = (database: Database, workId: string) =>
+  database
+    .query(
+      "SELECT revision,payload,digest FROM agent_host_state WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
+    )
+    .get(workId) as { revision: number; payload: string; digest: string } | null;
+
+/**
+ * Rewrite the protected intake with the prior bundle inventory (live minus
+ * the A2 successor module), refreshing only the artifact ref SHA — the
+ * 0.1.34-intake vs 0.1.35-live shape the equal-inventory fixtures masked.
+ */
+function mutateIntakeToStaleInventory(input: {
+  readonly root: string;
+  readonly database: Database;
+  readonly identity: WorkIdentity;
+}): number {
+  const row = workRowById(input.database, input.identity.work_id);
+  if (!row) throw new Error('Stale-intake fixture work row missing');
+  const work = JSON.parse(row.payload) as MutableFixture<WorkState>,
+    ref = work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+  if (!ref) throw new Error('Stale-intake fixture intake ref missing');
+  const intake = JSON.parse(readFileSync(path.join(input.root, ref.path), 'utf8')) as {
+    runtime_code_paths: string[];
+  };
+  const stale = intake.runtime_code_paths.filter(
+    (entry) => entry !== 'vida-agent/src/orchestration/historical-corrective-rebind.ts',
+  );
+  if (stale.length === intake.runtime_code_paths.length) throw new Error('Stale-intake fixture inventory unchanged');
+  const bytes = Buffer.from(JSON.stringify({ ...intake, runtime_code_paths: stale }));
+  writeFileSync(path.join(input.root, ref.path), bytes);
+  ref.sha256 = sha(bytes);
+  input.database
+    .query(
+      "UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
+    )
+    .run(canonicalJson(work), canonicalJsonDigest(work), input.identity.work_id);
+  return stale.length;
+}
+
+/**
+ * Attach an A-derived current `implementation_policy` reference (record_id
+ * `prewriter-<uuid>`, A config digest) at PLAN — the sd-task shape whose
+ * fresh B prerequisite previously appended beside it.
+ */
+function insertDerivedImplementationPolicyRef(input: {
+  readonly root: string;
+  readonly database: Database;
+  readonly identity: WorkIdentity;
+}): string {
+  const row = workRowById(input.database, input.identity.work_id);
+  if (!row) throw new Error('Derived-ref fixture work row missing');
+  const work = JSON.parse(row.payload) as MutableFixture<WorkState>,
+    recordId = 'prewriter-' + randomUUID(),
+    recordPath = `.agent/work/${input.identity.work_id}/preparations/implementation-policy-${recordId}.v1.json`,
+    bytes = Buffer.from(
+      json({
+        schema: 'LifecyclePreparationObservation/v1',
+        record_id: recordId,
+        kind: 'implementation_policy',
+        work_id: input.identity.work_id,
+        attempt: 1,
+        source_revision: work.binding.work_source_revision,
+        scope_id: work.binding.scope_id,
+        config_digest: work.binding.config_digest,
+        ac_ids: work.binding.ac_ids,
+        observed_at: new Date().toISOString(),
+        observer_id: 'fixture:a2-derived-prewriter',
+        status: 'pass',
+        evidence_refs: ['local://fixture/derived-prewriter'],
+        observations: ['root_cause_owner', 'affected_callers', 'existing_primitives'].map((mechanic) => ({
+          mechanic,
+          actual: 'Derived under configuration A by the admitted prewriter.',
+          evidence_ref: 'local://fixture/derived-prewriter',
+        })),
+        gaps: [],
+      }),
+    );
+  mkdirSync(path.join(input.root, path.dirname(recordPath)), { recursive: true });
+  writeFileSync(path.join(input.root, recordPath), bytes);
+  work.revision += 1;
+  work.lifecycle = {
+    ...work.lifecycle,
+    revision: work.lifecycle.revision + 1,
+    references: [
+      ...work.lifecycle.references,
+      {
+        schema: 'LifecycleArtifactReference/v1',
+        kind: 'implementation_policy',
+        artifact_schema: 'LifecyclePreparationObservation/v1',
+        record_id: recordId,
+        path: recordPath,
+        sha256: sha(bytes),
+        source_revision: work.binding.work_source_revision,
+        scope_id: work.binding.scope_id,
+        ac_ids: [...work.binding.ac_ids],
+        generation: null,
+        implementation_fingerprint: null,
+        delivery_cycle_id: null,
+        principal: null,
+        decision: null,
+        disposition: 'current',
+      },
+    ],
+  };
+  input.database
+    .query(
+      "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
+    )
+    .run(work.revision, canonicalJson(work), canonicalJsonDigest(work), input.identity.work_id);
+  return recordId;
 }
 
 /** Install the proof fence as the Host retained maintenance fence record. */
@@ -1999,6 +2119,329 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
       readFileSync(path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json'), 'utf8'),
     ) as { config_digest: string };
     expect(authority.config_digest).toBe(targetConfigDigest);
+    completed = true;
+  } finally {
+    if (clockHeld) setSystemTime();
+    f.close(completed);
+  }
+}, 180_000);
+
+test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with pre-successor journal version authorizes', async () => {
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+  let clockHeld = false;
+  try {
+    const live = livePlanes(f.config);
+    // Masked-case regression: protected intake carries the prior bundle
+    // inventory (266 = live − successor module), not the live inventory.
+    const staleCount = mutateIntakeToStaleInventory({ root: f.root, database: f.database, identity: f.identity });
+    expect(staleCount).toBe(live.codePaths.length - 1);
+    // Unjoined mismatch still denies fail-closed before any successor.
+    expect(() => assertAdmittedRuntimeCodeCurrent(f.root, f.store, f.identity)).toThrow(
+      /admitted runtime inventory differs/,
+    );
+    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const work0 = initial.host.work!;
+    const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+    if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
+    writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
+    const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
+    const requestPath = path.join(f.root, 'terminal-release.json');
+    writeFileSync(
+      requestPath,
+      json({
+        schema: 'TerminalOwnerReleaseRequest/v1',
+        kind: 'ordinary_completed_writer_failed_test',
+        identity: f.identity,
+        attempt: 1,
+        userRequestPointer: 'fixture:a2-stale-cli-release',
+        requestIntent: 'next_work',
+      }),
+    );
+    const releaseArgs = (mode: string) => [
+      '--release-terminal-owner',
+      'true',
+      '--mode',
+      mode,
+      '--project-root',
+      f.root,
+      '--native-session-handle',
+      'session',
+      '--baseline-config',
+      'baseline.yaml',
+      '--request',
+      'terminal-release.json',
+    ];
+    setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
+    clockHeld = true;
+    const inspected = record(await run(releaseArgs('inspect')));
+    writeFileSync(requestPath, json(inspected.request));
+    expect(record(await run(releaseArgs('apply'))).status).toBe('terminal_owner_released');
+    const released = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const releasedWork = released.host.work!;
+    let configB = withProfileModel(f.config, 'fixture-model-b');
+    const targetConfigDigest = runtimeConfigDigest(configB);
+    writeFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), stringifyYaml(configB));
+    configB = loadRuntimeConfig(f.root);
+    expect(runtimeConfigDigest(configB)).toBe(targetConfigDigest);
+    const initializationPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
+    const initialization = JSON.parse(readFileSync(initializationPath, 'utf8')) as { config_digest: string };
+    initialization.config_digest = targetConfigDigest;
+    writeFileSync(initializationPath, json(initialization));
+    const proof = historicalTransitionProof({
+      root: f.root,
+      workId: f.identity.work_id,
+      workspaceId: f.store.workspaceId,
+      projectIds: f.identity.project_ids,
+      repositoryId: work0.binding.repository_id,
+      bundle: configB.runtime.bundle,
+      integrationsDigest: canonicalJsonDigest(configB.integrations),
+      baselineConfigDigest: releasedWork.binding.config_digest,
+      targetConfigDigest,
+      baselineYaml,
+    });
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    const predictedWork: WorkState = {
+      ...releasedWork,
+      binding: historicalCorrectiveSuccessorBinding(releasedWork.binding, {
+        targetConfigDigest,
+        targetRuntimeCodeDigest: live.codeDigest,
+        targetSchemaDigest: live.schemaDigest,
+      }),
+      lifecycle: {
+        ...releasedWork.lifecycle,
+        config_binding: {
+          config_digest: targetConfigDigest,
+          schema_digest: live.schemaDigest,
+          runtime_code_digest: live.codeDigest,
+        },
+      },
+    };
+    const { preparationPath } = await writeFailedFinalPreparationInputs({
+      root: f.root,
+      work: predictedWork,
+      attempt: 1,
+    });
+    const planPath = path.join(f.root, '.agent/work', f.identity.work_id, 'correction-plan.json');
+    const writePlan = (stageIds: string[]) =>
+      writeFileSync(
+        planPath,
+        json({
+          schema: 'CorrectiveExecutionPlan/v1',
+          work_id: f.identity.work_id,
+          attempt: 1,
+          stage_ids: stageIds,
+          user_instruction_ref: 'fixture:a2-stale-cli',
+          preparation_path: preparationPath,
+          historical_successor: {
+            native_session_handle: 'session',
+            target_runtime_code_digest: live.codeDigest,
+            target_schema_digest: live.schemaDigest,
+            source_transition: proof,
+          },
+        }),
+      );
+    const correctArgs = (revision: string, digest: string) => [
+      '--project-root',
+      f.root,
+      '--repository',
+      f.identity.repository_id,
+      '--project',
+      f.identity.project_ids[0]!,
+      '--work-path',
+      'AGENT.sidecar.md',
+      '--work-id',
+      f.identity.work_id,
+      '--attempt',
+      '1',
+      '--scope-digest',
+      releasedWork.binding.work_source_revision,
+      '--team',
+      'default-development',
+      '--kind',
+      'task',
+      '--intent',
+      'task_execution',
+      '--workflow',
+      'task_execution',
+      '--correct',
+      planPath,
+      '--expected-revision',
+      revision,
+      '--expected-digest',
+      digest,
+    ];
+    // First invocation commits the successor (journal +1) and reaches
+    // authorize under B — denied there on stage selection, proving the
+    // stale-inventory guard joined via the successor receipt.
+    writePlan(['develop_task']);
+    await assert.rejects(
+      run(correctArgs(String(released.journal!.version.revision), released.journal!.version.digest)),
+      /corrective stage selection differs/,
+    );
+    expect(f.store.readHistoricalCorrectiveSuccessor(f.identity, 1)?.successor_binding.config_digest).toBe(
+      targetConfigDigest,
+    );
+    expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(released.journal!.version.revision + 1);
+    // Re-entry in one --correct invocation with the stale pre-successor
+    // journal version: no double successor, refreshed lineage, authorize.
+    writePlan(['develop_task', 'validate_focused', 'test_task']);
+    const result = record(
+      await run(correctArgs(String(released.journal!.version.revision), released.journal!.version.digest)),
+    );
+    expect(result.status).toBe('correction_authorized');
+    expect(f.store.readHostStateSnapshot(f.identity).work?.binding.config_digest).toBe(targetConfigDigest);
+    expect(f.store.readHostStateSnapshot(f.identity).work?.lifecycle.assurance.correction_count).toBe(1);
+    expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(released.journal!.version.revision + 2);
+    const authority = JSON.parse(
+      readFileSync(path.join(f.root, '.agent/work', f.identity.work_id, 'correction-1-authorization.json'), 'utf8'),
+    ) as { config_digest: string };
+    expect(authority.config_digest).toBe(targetConfigDigest);
+    completed = true;
+  } finally {
+    if (clockHeld) setSystemTime();
+    f.close(completed);
+  }
+}, 180_000);
+
+test('A2 PLAN supersede: successor-joined prepare retires A-derived implementation_policy ref', async () => {
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+  let clockHeld = false;
+  try {
+    const derivedRecordId = insertDerivedImplementationPolicyRef({
+      root: f.root,
+      database: f.database,
+      identity: f.identity,
+    });
+    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const work0 = initial.host.work!;
+    expect(work0.lifecycle.phase).toBe('PLAN');
+    expect(
+      work0.lifecycle.references
+        .filter((ref) => ref.kind === 'implementation_policy' && ref.disposition === 'current')
+        .map((ref) => ref.record_id),
+    ).toEqual([derivedRecordId]);
+    const ticket = initial.host.ledger!.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
+    if (!ticket?.expires_at) throw new Error('Fixture ticket expiry missing');
+    writeFileSync(path.join(f.root, 'baseline.yaml'), readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml')));
+    const baselineYaml = readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8');
+    const requestPath = path.join(f.root, 'terminal-release.json');
+    writeFileSync(
+      requestPath,
+      json({
+        schema: 'TerminalOwnerReleaseRequest/v1',
+        kind: 'ordinary_completed_writer_failed_test',
+        identity: f.identity,
+        attempt: 1,
+        userRequestPointer: 'fixture:a2-plan-supersede-release',
+        requestIntent: 'next_work',
+      }),
+    );
+    const releaseArgs = (mode: string) => [
+      '--release-terminal-owner',
+      'true',
+      '--mode',
+      mode,
+      '--project-root',
+      f.root,
+      '--native-session-handle',
+      'session',
+      '--baseline-config',
+      'baseline.yaml',
+      '--request',
+      'terminal-release.json',
+    ];
+    setSystemTime(new Date(Date.parse(ticket.expires_at) + 1));
+    clockHeld = true;
+    const inspected = record(await run(releaseArgs('inspect')));
+    writeFileSync(requestPath, json(inspected.request));
+    expect(record(await run(releaseArgs('apply'))).status).toBe('terminal_owner_released');
+    const released = f.store.readWorkSessionSnapshot(f.identity, 1);
+    const releasedWork = released.host.work!;
+    let configB = withProfileModel(f.config, 'fixture-model-b');
+    const targetConfigDigest = runtimeConfigDigest(configB);
+    writeFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), stringifyYaml(configB));
+    configB = loadRuntimeConfig(f.root);
+    const proof = historicalTransitionProof({
+      root: f.root,
+      workId: f.identity.work_id,
+      workspaceId: f.store.workspaceId,
+      projectIds: f.identity.project_ids,
+      repositoryId: work0.binding.repository_id,
+      bundle: configB.runtime.bundle,
+      integrationsDigest: canonicalJsonDigest(configB.integrations),
+      baselineConfigDigest: releasedWork.binding.config_digest,
+      targetConfigDigest,
+      baselineYaml,
+    });
+    if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    const successorRequest = () => {
+      const snap = f.store.readHostStateSnapshot(f.identity),
+        journal = f.store.readWorkSessionJournal(f.identity);
+      if (!snap.workVersion || !snap.ledgerVersion || !journal || snap.maintenanceGeneration === undefined)
+        throw new Error('Successor fixture versions missing');
+      return {
+        identity: f.identity,
+        attempt: 1,
+        expectedWork: snap.workVersion,
+        expectedLedger: snap.ledgerVersion,
+        expectedJournal: journal.version,
+        expectedMaintenanceGeneration: snap.maintenanceGeneration,
+        nativeSessionHandle: 'session',
+        config: configB,
+        targetRuntimeCodeDigest: work0.binding.runtime_code_digest,
+        targetSchemaDigest: work0.binding.schema_digest,
+        sourceTransition: proof,
+      };
+    };
+    const committed = f.store.commitHistoricalCorrectiveSuccessor(successorRequest() as never);
+    expect(committed.status).toBe('committed');
+    const successorWork = committed.snapshot.work!;
+    expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
+    expect(
+      successorWork.lifecycle.references
+        .filter((ref) => ref.kind === 'implementation_policy' && ref.disposition === 'current')
+        .map((ref) => ref.record_id),
+    ).toEqual([derivedRecordId]);
+    // Already-successor-bound re-entry returns the retained receipt.
+    const reentered = f.store.commitHistoricalCorrectiveSuccessor(successorRequest() as never);
+    expect(reentered.status).toBe('already_committed');
+    expect(reentered.snapshot.workVersion).toEqual(committed.snapshot.workVersion);
+    const ledgerB = new MastraSessionLedger(f.database, f.store.workspaceId, configB, f.root, f.store);
+    const successorJournal = ledgerB.resume(f.identity.work_id, 1)!;
+    const { preparationPath } = await writeFailedFinalPreparationInputs({
+      root: f.root,
+      work: successorWork,
+      attempt: 1,
+    });
+    const prepared = prepareLifecycleForCorrection({
+      root: f.root,
+      config: configB,
+      store: f.store,
+      identity: f.identity,
+      journal: successorJournal,
+      preparationPath,
+    });
+    expect(prepared.work?.lifecycle.phase).toBe('VERIFY');
+    const policyRefs = prepared.work!.lifecycle.references.filter((ref) => ref.kind === 'implementation_policy');
+    expect(policyRefs.filter((ref) => ref.disposition === 'current').map((ref) => ref.record_id)).toEqual([
+      'implementation_policy',
+    ]);
+    expect(policyRefs.find((ref) => ref.record_id === derivedRecordId)?.disposition).toBe('retired');
+    const execution = f.store.authorizeCorrectiveExecution({
+      identity: f.identity,
+      attempt: 1,
+      expectedWork: prepared.workVersion!,
+      expectedLedger: prepared.ledgerVersion!,
+      expectedJournal: successorJournal.version,
+      stageIds: ['develop_task', 'validate_focused', 'test_task'],
+      userInstructionRef: 'fixture:a2-plan-supersede',
+      config: configB,
+    });
+    expect(execution.correction_generation).toBe(1);
     completed = true;
   } finally {
     if (clockHeld) setSystemTime();

@@ -1208,6 +1208,14 @@ function prepareLifecycleAssurance(
     });
     work = host.work!;
   };
+  // Successor-joined preparation supersedes A-derived current references:
+  // a fresh B-bound prerequisite of a singleton kind retires the prior
+  // current ref of that kind (recorded 'retired', never deleted) instead of
+  // appending beside it. Without a successor receipt the prior behavior
+  // (multiple-current denial at CAS validation) is preserved fail-closed.
+  const successorJoined =
+    successorReceipt !== null &&
+    canonicalJsonDigest(successorReceipt.successor_binding) === canonicalJsonDigest(work!.binding);
   const append = (refs: LifecycleArtifactReference[], extra: Partial<WorkState['lifecycle']> = {}) => {
     const fresh = refs.filter((ref) => {
       const old = work!.lifecycle.references.find(
@@ -1217,7 +1225,14 @@ function prepareLifecycleAssurance(
       requireAssurance(canonicalJson(old) === canonicalJson(ref), 'preparation reference retry differs');
       return false;
     });
-    if (fresh.length || Object.keys(extra).length)
+    const retiring = successorJoined
+      ? work!.lifecycle.references.filter(
+          (old) =>
+            old.disposition === 'current' &&
+            fresh.some((ref) => ref.kind === old.kind && ref.record_id !== old.record_id),
+        )
+      : [];
+    if (fresh.length || retiring.length || Object.keys(extra).length)
       commit({
         ...work!,
         revision: work!.revision + 1,
@@ -1225,7 +1240,12 @@ function prepareLifecycleAssurance(
           ...work!.lifecycle,
           ...extra,
           revision: work!.revision + 1,
-          references: [...work!.lifecycle.references, ...fresh],
+          references: [
+            ...work!.lifecycle.references.map((old) =>
+              retiring.includes(old) ? { ...old, disposition: 'retired' as const } : old,
+            ),
+            ...fresh,
+          ],
         },
       });
   };

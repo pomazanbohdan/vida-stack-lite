@@ -4950,6 +4950,7 @@ function validateProgress(
   documentationContext: DocumentationVerificationContext | undefined,
   taskSourceResourceAdditions: readonly string[],
   admissionHistory: readonly LifecycleArtifactReference[],
+  allowPrerequisiteSupersede = false,
 ): void {
   requireState(
     work.revision === (before.work?.revision ?? 0) + 1 && ledger.revision === (before.ledger?.revision ?? 0) + 1,
@@ -4957,7 +4958,9 @@ function validateProgress(
   );
   if (before.work) {
     const old = before.work;
-    validateLifecycleProgress(old, work, documentationContext, admissionHistory);
+    validateLifecycleProgress(old, work, documentationContext, admissionHistory, {
+      allowPrerequisiteSupersede,
+    });
     requireState(
       sameJson(old.execution.assignment_attempts, work.execution.assignment_attempts),
       'attempt history requires its dedicated transaction',
@@ -8875,6 +8878,10 @@ export class HostStateStore {
     taskSourceResourceAdditions: readonly string[] = [],
     pendingReceipt?: TaskSourceResourceTransitionReceipt,
   ): void {
+    // Prerequisite supersede is permitted only for works joined by a
+    // retained historical corrective successor receipt whose successor
+    // binding is the current binding (the A2 PLAN-append shape).
+    const lineage = this.#historicalCorrectiveLineage(work);
     validateProgress(
       before,
       work,
@@ -8882,6 +8889,7 @@ export class HostStateStore {
       documentationContext,
       taskSourceResourceAdditions,
       this.#admissionHistory(work, pendingReceipt).references,
+      lineage !== undefined && sameJson(lineage.successorBinding, work.binding),
     );
     if (work.lease && work.lifecycle.assurance.correction_count > 0) {
       const ticket = ledger.tickets.find(({ ticket_id }) => ticket_id === work.lease!.ticket_id);
@@ -15740,10 +15748,18 @@ export class HostStateStore {
       if (!work || !ledger || !host.workVersion || !host.ledgerVersion)
         deny('work or ledger is unavailable for the successor transaction');
       const existing = this.#readHistoricalCorrectiveSuccessorReceipt(request.identity, request.attempt);
+      // Idempotent re-entry: an exact retry (prior versions) or an
+      // already-successor-bound re-entry (current successor binding, same
+      // transition and target planes) returns the retained receipt without
+      // another CAS write; later authorize CAS fences still apply.
       if (
         existing &&
-        sameJson(existing.prior_work_version, request.expectedWork) &&
-        existing.transition_digest === request.sourceTransition.transition_digest
+        existing.transition_digest === request.sourceTransition.transition_digest &&
+        (sameJson(existing.prior_work_version, request.expectedWork) ||
+          (sameJson(existing.successor_binding, work!.binding) &&
+            existing.target_config_digest === runtimeConfigDigest(request.config) &&
+            existing.target_runtime_code_digest === request.targetRuntimeCodeDigest &&
+            existing.target_schema_digest === request.targetSchemaDigest))
       )
         return Object.freeze({
           status: 'already_committed' as const,

@@ -2596,6 +2596,13 @@ inventory only through the validated Host-stored normal continuation receipt.
 Join its original intake reference, owner and prior binding with the current
 runtime/configuration/schema and ProjectContext. Keep the protected original
 intake unchanged. Ordinary admission still requires its original inventory.
+For historical corrective rebinding, the Host-stored historical corrective
+successor receipt is an admitted join of the same kind: its successor binding
+equals the current Work binding on every plane, its prior Work carries the
+identical protected intake reference, and its target configuration,
+runtime-code and schema digests equal the current configuration and executing
+bundle, whose live snapshot digest the guard still binds. A work with no such
+receipt, or with coexisting initial/configured receipts, receives no join.
 This Source branch requires the qualified whole repair checkpoint before its
 first active receipt; installed delivery and actual original-work restoration
 remain pending.

@@ -527,6 +527,7 @@ export function validateLifecycleProgress(
   after: LifecycleWorkState,
   documentationContext?: DocumentationVerificationContext,
   admissionHistory: readonly LifecycleArtifactReference[] = [],
+  options?: { readonly allowPrerequisiteSupersede?: boolean },
 ): void {
   validateLifecycleAggregate(before, admissionHistory);
   validateLifecycleAggregate(after, admissionHistory);
@@ -613,26 +614,49 @@ export function validateLifecycleProgress(
       before.lifecycle.phase === 'VERIFY' && added.some((reference) => reference.kind === 'review_packet'),
       'review generation requires a new review packet during verification',
     );
-  validateLifecycleReferencePreservation(before.lifecycle.references, after.lifecycle.references);
+  validateLifecycleReferencePreservation(before.lifecycle.references, after.lifecycle.references, options);
 }
+
+const prerequisiteSupersedeKinds = new Set<LifecycleArtifactKind>([
+  'source_plan',
+  'platform_knowledge',
+  'implementation_policy',
+  'change_impact_pre',
+  'documentation_validation',
+]);
 
 /** Preserve retained references while ordinary lifecycle admission validates new ones. */
 export function validateLifecycleReferencePreservation(
   before: readonly LifecycleArtifactReference[],
   after: readonly LifecycleArtifactReference[],
+  options?: { readonly allowPrerequisiteSupersede?: boolean },
 ): void {
   const afterReferences = new Map(after.map((reference) => [`${reference.kind}:${reference.record_id}`, reference]));
   requireLifecycle(afterReferences.size === after.length, 'duplicate lifecycle reference identity');
   for (const reference of before) {
     const next = afterReferences.get(`${reference.kind}:${reference.record_id}`);
     requireLifecycle(next !== undefined, 'lifecycle references are append-only');
-    if (canonicalJsonDigest(reference) !== canonicalJsonDigest(next))
+    if (canonicalJsonDigest(reference) !== canonicalJsonDigest(next)) {
+      // Successor-joined preparation supersede (typed by the Host lineage
+      // gate): a prior current prerequisite may retire only when a fresh
+      // current replacement of the same singleton kind is present and no
+      // other field changes. Default-deny preserves append-only otherwise.
+      const supersedeAllowed =
+        options?.allowPrerequisiteSupersede === true &&
+        prerequisiteSupersedeKinds.has(reference.kind) &&
+        reference.disposition === 'current' &&
+        next.disposition === 'retired' &&
+        canonicalJsonDigest({ ...reference, disposition: 'retired' }) === canonicalJsonDigest(next) &&
+        after.filter((candidate) => candidate.kind === reference.kind && candidate.disposition === 'current').length ===
+          1;
       requireLifecycle(
-        reference.kind === 'feedback_consumption' &&
-          reference.disposition === 'current' &&
-          next.disposition === 'consumed' &&
-          canonicalJsonDigest({ ...reference, disposition: 'consumed' }) === canonicalJsonDigest(next),
+        supersedeAllowed ||
+          (reference.kind === 'feedback_consumption' &&
+            reference.disposition === 'current' &&
+            next.disposition === 'consumed' &&
+            canonicalJsonDigest({ ...reference, disposition: 'consumed' }) === canonicalJsonDigest(next)),
         'lifecycle reference replacement or invalidation requires a typed operation',
       );
+    }
   }
 }

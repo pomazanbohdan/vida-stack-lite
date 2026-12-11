@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.js';
 import { runtimePackageCodePaths } from '../src/config/runtime-config.js';
 import {
   assertAdmittedRuntimeCodeCurrent,
@@ -80,6 +82,71 @@ test.each(['runtime', 'context'] as const)(
     }
   },
 );
+
+test('admitted runtime guard denies a stale-inventory intake with no successor or continuation join', () => {
+  const f = fixture(false, true);
+  try {
+    const input = f.prepare('stale-inventory', 'user:stale-inventory');
+    input.intakePath = '.agent/work/stale-inventory/raw-intake.json';
+    writeFileSync(
+      path.join(f.root, input.intakePath),
+      JSON.stringify({
+        schema: 'VidaLocalSessionIntake/v1',
+        work_item: input.workItem,
+        native_session_handle: input.nativeSessionHandle,
+        scope_path: input.scopePath,
+        acceptance_path: input.acceptancePath,
+        runtime_code_paths: input.runtimeCodePaths,
+        route: input.route,
+        risk: input.risk,
+        change_kind: input.changeKind,
+      }),
+    );
+    const result = f.admit(input);
+    if (result.host.work === null) throw new Error('Admitted fixture has no Host work');
+    const work = result.host.work,
+      identity = {
+        repository_id: work.binding.repository_id,
+        project_ids: work.binding.project_ids,
+        integrations_digest: work.binding.integrations_digest,
+        work_id: 'stale-inventory',
+      },
+      reference = work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+    if (reference === undefined) throw new Error('Canonical intake artifact is missing');
+    // Prior-bundle inventory: live inventory minus the successor module.
+    // Only the artifact SHA is refreshed; no join record exists.
+    const intake = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8')) as {
+      runtime_code_paths: string[];
+    };
+    const stale = intake.runtime_code_paths.filter(
+      (entry) => entry !== 'vida-agent/src/orchestration/historical-corrective-rebind.ts',
+    );
+    expect(stale.length).toBe(intake.runtime_code_paths.length - 1);
+    const bytes = Buffer.from(JSON.stringify({ ...intake, runtime_code_paths: stale }));
+    writeFileSync(path.join(f.root, reference.path), bytes);
+    const row = f.database
+      .query(
+        "SELECT payload FROM agent_host_state WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
+      )
+      .get('stale-inventory') as { payload: string };
+    const stored = JSON.parse(row.payload) as {
+      artifacts: { artifact_id: string; sha256: string }[];
+    };
+    for (const artifact of stored.artifacts)
+      if (artifact.artifact_id === 'local-session-intake')
+        artifact.sha256 = createHash('sha256').update(bytes).digest('hex');
+    f.database
+      .query(
+        "UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
+      )
+      .run(canonicalJson(stored), canonicalJsonDigest(stored), 'stale-inventory');
+    expect(() => assertAdmittedRuntimeCodeCurrent(f.root, f.store, identity)).toThrow(
+      /admitted runtime inventory differs/,
+    );
+  } finally {
+    f.close();
+  }
+});
 
 test('admission rejects a canonical intake that normalization expands beyond the reader limit', () => {
   const f = fixture(false, true);
