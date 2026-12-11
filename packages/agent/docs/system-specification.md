@@ -2600,11 +2600,89 @@ This Source branch requires the qualified whole repair checkpoint before its
 first active receipt; installed delivery and actual original-work restoration
 remain pending.
 
-Before changing an active strict artifact schema, qualify and ship its supported
-artifact/dependency repair command. Same-attempt correction still requires current
-scope/configuration and base-to-corrective engine authority before admission.
-Historical corrective rebinding remains a GAP; receipt adoption and disposal
-alone do not authorize execution. Source implementation is not installed proof.
+Same-attempt correction still requires current scope/configuration and
+base-to-corrective engine authority before admission. Before changing an
+active strict artifact schema, qualify and ship its supported
+artifact/dependency repair command; runtime readers do not fall back to
+prior shapes. Historical corrective rebinding is the continuation, within
+the original work and attempt admitted under an earlier configuration A,
+of a correction whose accepted focused negative findings were recorded in
+the completed journal prefix under their original configuration bindings
+and whose next corrective generation is authorized after a proven
+delivered transition to the current configuration B and, where that
+transition changed an artifact schema, after the shipped repair has
+restored the attempt's artifacts to the strict current shape.
+
+It is admitted only when the transition is proven by Host verification
+against the retained operation record of its existing owning operation —
+exact operation identity and released fence and, where the transition
+delivered a new bundle, its installation lineage joining the A baseline
+to B; caller-supplied material alone does not select or prove the
+transition. The proven transition commits a successor Work binding at B —
+the configuration digest, runtime-code digest, runtime source revision
+and schema digest of the accepted
+current initialization and executing bundle, with repository, project,
+integration and workflow identity, scope identity, source revision,
+acceptance set and correction generation count unchanged — retaining the
+A binding of every completed attempt immutably. The same work, attempt
+and base run, the same accepted scope path set, and the completed journal
+prefix, assignment attempts and negative findings remain immutable under
+their original identities and configuration bindings. Before the
+successor binding commits, the successor transaction pre-evaluates every
+predicate decidable from the retained records and B — failed and writer
+stage presence and kind in B, a completed original writer attempt
+retained for every develop writer in the failed-stage ancestor closure
+under B, retained assignment-index role/profile
+stability in B, UNKNOWN or unsettled issued effects, current Source
+equal to the journal fingerprint and seal, and
+repository/project/integration/workflow, scope, acceptance and source
+revision equality — and a failure of any of them denies at the successor
+transaction before its commit.
+
+The corrective generation is then authorized under B through the
+existing Host correction operation against the successor binding, binding
+the base run and the new corrective engine subrun, the preserved next
+generation (never reset, never reusing a lease generation as its ordinal,
+and including the next generation after one or more fully settled earlier
+generations), unchanged scope, source revision and acceptance, the
+current configuration B, predecessor attempts and failed actions, and an
+attributable instruction reference; no authorization artifact is ever
+rewritten, and a generation authorized under A is not executed under B.
+
+Admission still requires the VERIFY phase preserved, a live exact-path
+lease reacquired under B through the lease-reacquisition Host transaction
+for this family before authorization (correction itself reacquires
+nothing), current scope and acceptance equal to the admitted binding, the
+current Source equal to the journal fingerprint and seal, every issued
+action terminally settled, a completed original writer attempt retained,
+and the failed stages present as focused validate/test stages with their
+writer in the current workflow closure; receipt adoption and disposal
+alone do not authorize execution, and a further FAIL again stops until
+another explicit owner authorization.
+
+Every other historical input — an unproven, foreign or ambiguous
+transition; changed repository, project, integration or workflow
+identity; changed scope, acceptance, source revision or Source
+fingerprint; a failed or writer stage absent from B; an expired lease not
+reacquired under B; any UNKNOWN or otherwise unsettled issued effect; a
+generation authorized under A presented for execution under B; a
+corrective generation already issued in part; a failed frontier
+whose A-side entry state has no supported release route to a
+transitionable state (a settled read-only corrective generation; a
+generation-0 validator FAIL without the failed-tester frontier; a
+write generation ending in validator FAIL without a terminal
+tester outcome); or
+artifacts still in a
+prior shape — is denied at the successor transaction or at
+authorization without any CAS write at the denying step, with an
+error naming its cause: a denial decidable before apply names the inspect
+route of its owning operation where that operation provides one, and an
+apply-only denial names its apply-time cause and disposition, claims no
+planner-inspect result, and does not present an inspect route as its
+diagnosis. Its history remains retained and fenced.
+
+This paragraph defines the Source-contract supported set. Source checks
+do not establish installed correction.
 
 Acceptance evidence: isolated historical predicate controls in
 `tests/runtime-config-rebind.test.ts`, concurrent completed/failed journal
@@ -2612,6 +2690,7 @@ controls in `tests/bun/host-state.test.mjs`, and configured terminal-validator
 capability controls in `tests/final-assurance.test.mjs`. Required full-chain
 qualification additionally covers initialize A, admit work under A, deliver B,
 preserve history, diagnose/release only eligible A ownership, repair/adopt B,
+commit the successor binding and reacquire the exact-path lease under B,
 correct within the original attempt, and restart/interruption at each boundary.
 Missing installed/native/caller and attributable user-testing evidence remains
 Runtime GAP; fixture success never supplies it.

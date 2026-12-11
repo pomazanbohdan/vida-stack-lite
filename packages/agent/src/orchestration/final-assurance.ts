@@ -16,6 +16,9 @@ import { parseObservedTesterVerdict } from './observed-testing.js';
 import { verifyDocumentationClearReference } from '../documentation/clear.js';
 import { validateObservedEvidenceReferences } from './observed-receipt-evidence.js';
 import { runtimeCodeContinuationProtectedWorkDigest } from './qualified-runtime-code-continuation.js';
+import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
+
+export type { CorrectiveAuthorityLineage };
 
 const text = z.string().min(1).max(512);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -193,11 +196,12 @@ export function validateWorkSessionBindingAndReturnCorrectiveAuthority(
   state: WorkSessionRunBinding,
   root?: string,
   capturedScope?: Buffer,
+  lineage?: CorrectiveAuthorityLineage,
 ): CorrectiveAuthorization | null {
   validateWorkSessionRunBinding(work, state);
   const execution = state.corrective_execution;
   if (!execution) return null;
-  return readValidatedCorrectiveAuthority(work, state, execution, root, capturedScope);
+  return readValidatedCorrectiveAuthority(work, state, execution, root, capturedScope, lineage);
 }
 
 type CorrectiveAuthorityContract = Pick<
@@ -222,6 +226,7 @@ function readValidatedCorrectiveAuthority(
   execution: CorrectiveExecution,
   root?: string,
   capturedScope?: Buffer,
+  lineage?: CorrectiveAuthorityLineage,
 ): CorrectiveAuthorization {
   requireAssurance(root, 'corrective session binding differs');
   requireAssurance(
@@ -264,18 +269,33 @@ function readValidatedCorrectiveAuthority(
     },
     authorityBindingJson = canonicalJson(authorityBinding),
     expectedBindingJson = canonicalJson(expectedBinding);
+  // Authority-lineage join (S-D2): the consumed gen-N authority names the
+  // retained A binding; it validates against the successor B binding only
+  // when A is the retained per-attempt binding joined A→B for this attempt
+  // and every other contract field is equal.
+  const lineageJoined =
+    lineage !== undefined &&
+    authority.config_digest === lineage.priorBinding.config_digest &&
+    canonicalJson(work.binding) === canonicalJson(lineage.successorBinding) &&
+    canonicalJson({ ...authorityBinding, config_digest: lineage.successorBinding.config_digest }) ===
+      expectedBindingJson;
   requireAssurance(
     Buffer.byteLength(authorityBindingJson, 'utf8') <= 64 * 1024 &&
       Buffer.byteLength(expectedBindingJson, 'utf8') <= 64 * 1024 &&
-      authorityBindingJson === expectedBindingJson,
+      (authorityBindingJson === expectedBindingJson || lineageJoined),
     'corrective authority contract differs',
   );
   verifyCorrectiveScope(work, root, authority.allowed_paths, capturedScope);
   return authority;
 }
 /** One current Host binding for the base run and explicitly authorized engine subrun. */
-export function validateWorkSessionBinding(work: WorkState, state: WorkSessionRunBinding, root?: string): void {
-  validateWorkSessionBindingAndReturnCorrectiveAuthority(work, state, root);
+export function validateWorkSessionBinding(
+  work: WorkState,
+  state: WorkSessionRunBinding,
+  root?: string,
+  lineage?: CorrectiveAuthorityLineage,
+): void {
+  validateWorkSessionBindingAndReturnCorrectiveAuthority(work, state, root, undefined, lineage);
 }
 /** Completed waves retain terminal failures; a downstream wave may remain wholly unissued. */
 export function settledSessionItems(journal: MastraSessionLedgerState) {
@@ -405,6 +425,15 @@ export const correctiveExecutionPlanSchema = z
     implementation_paths: z.array(text).min(1).optional(),
     user_instruction_ref: text,
     preparation_path: text,
+    historical_successor: z
+      .object({
+        native_session_handle: text,
+        target_runtime_code_digest: digest,
+        target_schema_digest: digest,
+        source_transition: z.unknown(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 const correctiveRecoverySchema = z
@@ -448,13 +477,20 @@ export function readCorrectivePacketJournals(
   journal: MastraSessionLedgerSnapshot,
   workflow?: AgentRuntimeConfig['workflows'][string],
   capturedScope?: Buffer,
+  lineage?: CorrectiveAuthorityLineage,
 ): {
   readonly planning: MastraSessionLedgerState;
   readonly predecessor: MastraSessionLedgerState;
   readonly implementationPaths?: readonly string[];
   readonly retained: RetainedFocusedEvidence | null;
 } {
-  const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(work, journal.state, root, capturedScope);
+  const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
+    work,
+    journal.state,
+    root,
+    capturedScope,
+    lineage,
+  );
   requireAssurance(authority, 'corrective planning requested for base execution');
   const access = requireSafeRepositoryAccess(root);
   const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
@@ -486,7 +522,10 @@ export function readCorrectivePacketJournals(
         archivedWork.execution.run_id === work.execution.run_id &&
         archivedWork.lifecycle.assurance.correction_count === generation - 1 &&
         (canonicalJsonDigest(archivedWork.binding) === bindingDigest ||
-          runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest) &&
+          runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest ||
+          // Archive-lineage comparator: an A-captured archive is immutable
+          // evidence joined A→B by the retained successor record.
+          (lineage !== undefined && canonicalJson(archivedWork.binding) === canonicalJson(lineage.priorBinding))) &&
         state.workspace_id === work.workspace_id &&
         state.work_id === journal.state.work_id &&
         state.attempt === journal.state.attempt &&
@@ -1023,11 +1062,26 @@ function prepareLifecycleAssurance(
     'preparation work/attempt differs',
   );
   const workflow = config.workflows[work.binding.workflow_id];
+  // Resolved from the Host's retained successor record when present; bound
+  // preparation stores without the reader simply carry no lineage.
+  const successorReader = (
+    store as unknown as {
+      readHistoricalCorrectiveSuccessor?: (
+        identity: WorkIdentity,
+        attempt: number,
+      ) => { readonly prior_work: WorkState; readonly successor_binding: WorkState['binding'] } | null;
+    }
+  ).readHistoricalCorrectiveSuccessor;
+  const successorReceipt =
+    typeof successorReader === 'function' ? successorReader.call(store, identity, journal.state.attempt) : null;
+  const lineage: CorrectiveAuthorityLineage | undefined = successorReceipt
+    ? { priorBinding: successorReceipt.prior_work.binding, successorBinding: successorReceipt.successor_binding }
+    : undefined;
   const retained =
     workflow && readOnlyCorrective(workflow, journal.state.corrective_execution)
-      ? readCorrectivePacketJournals(root, work, journal, workflow).retained
+      ? readCorrectivePacketJournals(root, work, journal, workflow, undefined, lineage).retained
       : null;
-  if (!retained) validateWorkSessionBinding(work, journal.state, root);
+  if (!retained) validateWorkSessionBinding(work, journal.state, root, lineage);
   requireAssurance(
     journal.state.work_id === identity.work_id &&
       (goal === 'correction' || (journal.state.step_id === null && journal.state.items.length === 0)),

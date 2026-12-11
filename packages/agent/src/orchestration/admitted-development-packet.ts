@@ -119,6 +119,7 @@ export interface AdmittedDevelopmentPacketInput {
         | 'readInitialSourceFrontierCodeRebindReceipt'
         | 'readCompletedSourceReportRecoveryReceipt'
         | 'readQualifiedRuntimeCodeContinuations'
+        | 'readHistoricalCorrectiveSuccessor'
       >
     >;
   readonly ledger: MastraSessionLedgerSnapshot;
@@ -980,8 +981,22 @@ export function buildAdmittedDevelopmentPacket(
       (stage) => stage.kind === 'research' || stage.kind === 'synthesize',
     ).map((stage) => stage.id),
   );
+  const successorReceipt =
+    input.sourceStore?.readHistoricalCorrectiveSuccessor?.(identity, ledger.state.attempt) ?? null;
   const correctiveJournals = ledger.state.corrective_execution
-    ? readCorrectivePacketJournals(root, work, ledger, config.workflows[workflowId], scopeBytes)
+    ? readCorrectivePacketJournals(
+        root,
+        work,
+        ledger,
+        config.workflows[workflowId],
+        scopeBytes,
+        successorReceipt
+          ? {
+              priorBinding: successorReceipt.prior_work.binding,
+              successorBinding: successorReceipt.successor_binding,
+            }
+          : undefined,
+      )
     : null;
   const planning = correctiveJournals?.planning ?? ledger.state;
   if (!correctiveJournals) validateWorkSessionBinding(work, planning, root);

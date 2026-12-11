@@ -9108,6 +9108,35 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const plan = correctiveExecutionPlanSchema.parse(readBoundedReport(values.correct));
         if (plan.work_id !== context.work_id || plan.attempt !== context.attempt)
           fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction plan belongs to another work or attempt.');
+        const { runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
+        const beforeSuccessor = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+        if (beforeSuccessor.work && beforeSuccessor.work.binding.config_digest !== runtimeConfigDigest(config)) {
+          if (!plan.historical_successor)
+            fail(
+              'GAP-VIDA-RUN-CONTEXT-001',
+              'Historical corrective successor requires its proven transition plan; denied without any CAS write (apply-time cause: successor transaction, not a planner-inspect result).',
+            );
+          const journalBefore = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+          requireRunValue(journalBefore, 'Correction journal is unavailable for the historical successor.');
+          requireRunValue(
+            beforeSuccessor.workVersion && beforeSuccessor.ledgerVersion,
+            'Historical corrective successor has no current Host CAS versions.',
+          );
+          ledger.hostState.commitHistoricalCorrectiveSuccessor({
+            identity: admissionIdentity,
+            attempt: context.attempt,
+            expectedWork: beforeSuccessor.workVersion!,
+            expectedLedger: beforeSuccessor.ledgerVersion!,
+            expectedJournal: journalBefore!.version,
+            expectedMaintenanceGeneration: beforeSuccessor.maintenanceGeneration!,
+            nativeSessionHandle: plan.historical_successor!.native_session_handle,
+            config,
+            targetRuntimeCodeDigest: plan.historical_successor!.target_runtime_code_digest,
+            targetSchemaDigest: plan.historical_successor!.target_schema_digest,
+            sourceTransition: plan.historical_successor!
+              .source_transition as import('../src/orchestration/delivered-work-continuation.ts').DeliveredContinuationProof,
+          });
+        }
         assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
         const expected = {
           revision: Number(requireOption(values.expected_revision, '--expected-revision')),

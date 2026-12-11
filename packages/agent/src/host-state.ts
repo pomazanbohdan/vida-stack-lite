@@ -110,6 +110,7 @@ import {
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
   configuredReadonlyAssignment,
   selectCorrectiveEvidence,
+  type CorrectiveAuthorityLineage,
   type FinalAssuranceState,
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
@@ -246,6 +247,14 @@ import type {
   DeliveredWorkContinuationVerifier,
 } from './orchestration/delivered-work-continuation.js';
 import { projectConfiguredPrewriterContinuationRequests } from './orchestration/delivered-work-continuation.js';
+import {
+  historicalCorrectiveSuccessorBinding,
+  validateHistoricalCorrectiveSuccessorReceipt,
+  validateHistoricalCorrectiveSuccessorRequest,
+  verifyHistoricalCorrectiveTransitionJoin,
+  type HistoricalCorrectiveSuccessorReceipt,
+  type HistoricalCorrectiveSuccessorRequest,
+} from './orchestration/historical-corrective-rebind.js';
 import {
   validateInitialSourceContinuationLineage,
   type InitialSourceContinuationLineageView,
@@ -2939,6 +2948,7 @@ type StoredWorkHistoryRecord =
   | { readonly kind: 'initial-source'; readonly receipt: InitialSourceContinuationReceipt }
   | { readonly kind: 'initial-frontier-code'; readonly receipt: InitialSourceFrontierCodeRebindReceipt }
   | { readonly kind: 'completed-source-report-recovery'; readonly receipt: CompletedSourceReportRecoveryReceipt }
+  | { readonly kind: 'historical-corrective'; readonly receipt: HistoricalCorrectiveSuccessorReceipt }
   | { readonly kind: 'qualified-runtime-code'; readonly receipt: QualifiedRuntimeCodeContinuationReceipt };
 interface StoredWorkHistory {
   readonly records: readonly StoredWorkHistoryRecord[];
@@ -3576,9 +3586,12 @@ type PendingWorkHistoryReceipt =
   | ExpiredLeaseRuntimeBindingHistory
   | DeliveredWorkContinuationReceipt
   | FailedPrewriterRecoveryReceipt
+  | HistoricalCorrectiveSuccessorReceipt
   | TaskSourceResourceTransitionReceipt;
 function pendingWorkHistoryRecord(receipt: PendingWorkHistoryReceipt): StoredWorkHistoryRecord {
   switch (receipt.schema) {
+    case 'HistoricalCorrectiveSuccessorReceipt/v1':
+      return { kind: 'historical-corrective', receipt };
     case 'FailedPrewriterRecoveryReceipt/v1':
       return { kind: 'failed-prewriter', receipt };
     case 'VidaRuntimeCodeRebindAuthorization/v1':
@@ -3601,6 +3614,7 @@ function storedWorkHistoryRevision(record: StoredWorkHistoryRecord): number {
     case 'completed-source-report-recovery':
       return record.receipt.record.prior_work_version.revision;
     case 'failed-prewriter':
+    case 'historical-corrective':
     case 'initial-source':
     case 'runtime':
     case 'expired-lease-runtime':
@@ -3708,7 +3722,7 @@ function storedWorkHistoryTables(database: Database, cache?: StoredWorkHistoryRe
     (
       database
         .query(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_qualified_runtime_code_continuation','agent_host_runtime_code_rebind','agent_host_delivered_work_continuation','agent_host_initial_source_continuation','agent_host_initial_source_frontier_code_rebind','agent_host_completed_source_report_recovery','agent_host_failed_prewriter_recovery','agent_host_task_source_resource_transition')",
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_qualified_runtime_code_continuation','agent_host_runtime_code_rebind','agent_host_delivered_work_continuation','agent_host_initial_source_continuation','agent_host_initial_source_frontier_code_rebind','agent_host_completed_source_report_recovery','agent_host_failed_prewriter_recovery','agent_host_historical_corrective_successor','agent_host_task_source_resource_transition')",
         )
         .all() as { name: string }[]
     ).map((row) => row.name),
@@ -3741,6 +3755,7 @@ function loadStoredWorkHistory(
       ...initialFrontierCodeHistoryRecords(database, workspaceId, workId, availableTables),
       ...completedReportRecoveryHistoryRecords(database, workspaceId, workId, availableTables),
       ...failedPrewriterHistoryRecords(database, workspaceId, workId, availableTables),
+      ...historicalCorrectiveHistoryRecords(database, workspaceId, workId, availableTables),
       ...qualifiedRuntimeCodeContinuations.map((receipt) => ({ kind: 'qualified-runtime-code', receipt }) as const),
     ],
     qualifiedRuntimeCodeContinuations,
@@ -3774,6 +3789,72 @@ function cachedStoredWorkHistory(
   if (canCache) cache!.set(key, freezeJsonValue({ ...history, records: [...history.records] }));
   return history;
 }
+function historicalCorrectiveHistoryRecords(
+  database: Database,
+  workspaceId: string,
+  workId: string,
+  availableTables: ReadonlySet<string>,
+): StoredWorkHistoryRecord[] {
+  if (!historyTableExists(database, 'agent_host_historical_corrective_successor', availableTables)) return [];
+  const rows = database
+    .query(
+      'SELECT payload,digest,attempt,prior_revision FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=?',
+    )
+    .all(workspaceId, workId) as { payload: string; digest: string; attempt: number; prior_revision: number }[];
+  return rows.map((row) => {
+    const parsed: unknown = JSON.parse(row.payload);
+    requireState(
+      canonicalJsonDigest(parsed) === row.digest,
+      'historical corrective successor history checksum differs; history remains retained and fenced',
+    );
+    const receipt = validateHistoricalCorrectiveSuccessorReceipt(parsed);
+    requireState(
+      receipt.identity.work_id === workId &&
+        receipt.attempt === row.attempt &&
+        receipt.prior_work_version.revision === row.prior_revision,
+      'historical corrective successor history row identity differs; history remains retained and fenced',
+    );
+    return { kind: 'historical-corrective', receipt } as const;
+  });
+}
+
+function rewindHistoricalCorrectiveBinding(
+  candidate: WorkState,
+  expected: WorkState['binding'],
+  receipt: HistoricalCorrectiveSuccessorReceipt,
+  bindings: Map<string, WorkState['binding']>,
+): WorkState['binding'] {
+  const prior = receipt.prior_work;
+  requireState(
+    validateWorkState(prior) &&
+      prior.workspace_id === candidate.workspace_id &&
+      sameJson(workIdentity(prior), receipt.identity) &&
+      sameJson(receipt.identity, workIdentity(candidate)) &&
+      sameJson(receipt.prior_work_version, version(prior)) &&
+      receipt.work_version.revision === receipt.prior_work_version.revision + 1 &&
+      receipt.work_version.revision <= candidate.revision &&
+      (candidate.revision !== receipt.work_version.revision || sameJson(receipt.work_version, version(candidate))) &&
+      sameJson(expected, receipt.successor_binding) &&
+      sameJson(
+        receipt.successor_binding,
+        historicalCorrectiveSuccessorBinding(prior.binding, {
+          targetConfigDigest: receipt.target_config_digest,
+          targetRuntimeCodeDigest: receipt.target_runtime_code_digest,
+          targetSchemaDigest: receipt.target_schema_digest,
+        }),
+      ) &&
+      prior.execution.run_id === candidate.execution.run_id &&
+      prior.execution.input_digest === candidate.execution.input_digest &&
+      sameJson(
+        candidate.execution.assignment_attempts.slice(0, prior.execution.assignment_attempts.length),
+        prior.execution.assignment_attempts,
+      ),
+    'historical corrective successor binding history is not continuous; history remains retained and fenced',
+  );
+  for (const attempt of prior.execution.assignment_attempts) bindings.set(attempt.attempt_id, prior.binding);
+  return prior.binding;
+}
+
 function retainQualifiedTerminalBindings(
   candidate: WorkState,
   receipt: QualifiedRuntimeCodeContinuationReceipt,
@@ -3898,6 +3979,10 @@ function checkedStoredWork(
     }
     if (record.kind === 'task-source-resource') {
       expected = rewindTaskSourceWorkHistory(candidate, expected, record.receipt, bindings);
+      continue;
+    }
+    if (record.kind === 'historical-corrective') {
+      expected = rewindHistoricalCorrectiveBinding(candidate, expected, record.receipt, bindings);
       continue;
     }
     if (record.kind === 'qualified-runtime-code') {
@@ -9434,7 +9519,7 @@ export class HostStateStore {
       return null;
     }
     const state = parseMastraSessionLedgerState(row.value);
-    validateWorkSessionBinding(work, state, this.#repositoryRoot);
+    validateWorkSessionBinding(work, state, this.#repositoryRoot, this.#historicalCorrectiveLineage(work));
     requireState(
       state.schema === 'MastraSessionLedger/v1' &&
         state.workspace_id === this.#workspaceId &&
@@ -15534,6 +15619,453 @@ export class HostStateStore {
     }).immediate();
   }
 
+  #readHistoricalCorrectiveSuccessorReceipt(
+    identity: WorkIdentity,
+    attempt: number,
+  ): HistoricalCorrectiveSuccessorReceipt | null {
+    if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return null;
+    const row = this.#database
+      .query(
+        'SELECT payload,digest FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? AND attempt=? ORDER BY prior_revision DESC LIMIT 1',
+      )
+      .get(this.#workspaceId, identity.work_id, attempt) as { payload: string; digest: string } | null;
+    if (!row) return null;
+    const parsed: unknown = JSON.parse(row.payload);
+    requireState(
+      canonicalJsonDigest(parsed) === row.digest,
+      'historical corrective successor history checksum differs; history remains retained and fenced',
+    );
+    const receipt = validateHistoricalCorrectiveSuccessorReceipt(parsed);
+    requireState(
+      sameJson(receipt.identity, identity) && receipt.attempt === attempt,
+      'historical corrective successor history identity differs; history remains retained and fenced',
+    );
+    return receipt;
+  }
+
+  /** Retained successor record for the lineage join; null before any successor commits. */
+  readHistoricalCorrectiveSuccessor(
+    identity: WorkIdentity,
+    attempt: number,
+  ): HistoricalCorrectiveSuccessorReceipt | null {
+    return this.#database
+      .transaction(() => this.#readHistoricalCorrectiveSuccessorReceipt(identity, attempt))
+      .deferred();
+  }
+
+  #historicalCorrectiveLineage(work: WorkState): CorrectiveAuthorityLineage | undefined {
+    if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return undefined;
+    const rows = this.#database
+      .query(
+        'SELECT payload,digest,attempt FROM agent_host_historical_corrective_successor WHERE workspace_id=? AND work_id=? ORDER BY prior_revision DESC',
+      )
+      .all(this.#workspaceId, work.binding.lifecycle_work_id) as { payload: string; digest: string; attempt: number }[];
+    for (const row of rows) {
+      const parsed: unknown = JSON.parse(row.payload);
+      if (canonicalJsonDigest(parsed) !== row.digest) continue;
+      let receipt: HistoricalCorrectiveSuccessorReceipt;
+      try {
+        receipt = validateHistoricalCorrectiveSuccessorReceipt(parsed);
+      } catch {
+        continue;
+      }
+      if (sameJson(receipt.successor_binding, work.binding))
+        return { priorBinding: receipt.prior_work.binding, successorBinding: receipt.successor_binding };
+    }
+    return undefined;
+  }
+
+  /**
+   * Historical corrective successor transaction (placement (a2), own Host
+   * operation in the delivered-transition family): pre-evaluates every
+   * authorize-decidable predicate, then commits the B successor binding
+   * (all planes + lifecycle mirror) and the exact-path lease reacquisition
+   * in one immediate transaction. Denials name their cause and perform no
+   * CAS write at the denying (successor-transaction) step.
+   */
+  commitHistoricalCorrectiveSuccessor(input: HistoricalCorrectiveSuccessorRequest): {
+    readonly status: 'committed' | 'already_committed';
+    readonly snapshot: HostStateSnapshot;
+    readonly receipt: HistoricalCorrectiveSuccessorReceipt;
+  } {
+    requireState(this.#repositoryRoot, 'historical corrective successor requires a bound repository');
+    const request = validateHistoricalCorrectiveSuccessorRequest(input),
+      deny = (cause: string): never => {
+        throw new HostStateError(
+          `historical corrective successor denied: ${cause}; denied at the successor transaction without any CAS write; history remains retained and fenced`,
+        );
+      };
+    return this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
+      this.assertSessionProducerWriteAllowed();
+      this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
+      const host = this.#read(request.identity),
+        work = host.work,
+        ledger = host.ledger;
+      if (!work || !ledger || !host.workVersion || !host.ledgerVersion)
+        deny('work or ledger is unavailable for the successor transaction');
+      const existing = this.#readHistoricalCorrectiveSuccessorReceipt(request.identity, request.attempt);
+      if (
+        existing &&
+        sameJson(existing.prior_work_version, request.expectedWork) &&
+        existing.transition_digest === request.sourceTransition.transition_digest
+      )
+        return Object.freeze({
+          status: 'already_committed' as const,
+          snapshot: this.#read(request.identity),
+          receipt: snapshot(existing),
+        });
+      matchesExpected(host.workVersion, request.expectedWork);
+      matchesExpected(host.ledgerVersion, request.expectedLedger);
+      const row = readWorkspaceMastraSqlRow(
+        this.#database,
+        this.#workspaceId,
+        request.identity.work_id,
+        request.attempt,
+      );
+      if (!row || row.revision !== request.expectedJournal.revision || row.digest !== request.expectedJournal.digest)
+        deny('corrective journal CAS conflict');
+      const journal = parseMastraSessionLedgerState(row!.value);
+      if (
+        canonicalJsonDigest(journal) !== row!.digest ||
+        journal.work_id !== request.identity.work_id ||
+        journal.attempt !== request.attempt ||
+        journal.workspace_id !== this.#workspaceId ||
+        journal.run_id !== (journal.corrective_execution?.engine_run_id ?? work!.execution.run_id)
+      )
+        deny('corrective journal identity differs');
+      if (existing) deny('work already has a historical corrective successor binding');
+      if (!sameJson(workIdentity(work!), request.identity)) deny('work identity differs from the successor request');
+      // Phase is preserved by construction; preparation walks EXECUTE→VERIFY
+      // (or INTAKE→…→VERIFY) before authorization, which still requires VERIFY.
+      if (
+        !work!.execution.assignment_attempts.every(
+          (attempt) => attempt.status === 'completed' || attempt.status === 'no_effect',
+        )
+      )
+        deny('unknown or unsettled Host assignment effects');
+      const count = work!.lifecycle.assurance.correction_count,
+        allItems = [...journal.completed.flatMap((wave) => wave.items), ...journal.items],
+        inert = (item: (typeof journal.items)[number]) =>
+          item.issue_id === null && item.observation === null && !item.host_reservation;
+      if (
+        journal.corrective_execution &&
+        (allItems.length === 0 ||
+          (journal.completed.length === 0 && journal.items.length > 0 && journal.items.every(inert)))
+      )
+        deny('generation authorized under A presented for execution under B');
+      const workflow = request.config.workflows[work!.binding.workflow_id];
+      if (!workflow) deny('workflow identity is absent in B');
+      let failedItems: ReturnType<typeof selectCorrectiveEvidence>['failed'];
+      try {
+        failedItems = selectCorrectiveEvidence(journal, workflow!).failed;
+      } catch (error) {
+        deny(
+          `unsettled issued effects or failed stage evidence differs in B (${error instanceof Error ? error.message : String(error)})`,
+        );
+      }
+      if (
+        request.config.repository.repository_id !== work!.binding.repository_id ||
+        request.config.repository.repository_id !== request.identity.repository_id
+      )
+        deny('changed repository identity in B');
+      // Integration identity is retained by construction: the request
+      // identity must equal the retained binding identity (checked above),
+      // the successor binding retains integrations_digest, and the proven
+      // transition target digest binds the whole B configuration.
+      const failedStageKinds = failedItems!.map(
+        (item) => workflow!.stages.find((stage) => stage.id === item.request.stage_id)?.kind,
+      );
+      if (count === 0) {
+        const testerShape =
+          !journal.corrective_execution &&
+          failedItems!.length === 1 &&
+          failedStageKinds[0] === 'test' &&
+          journal.step_id !== null &&
+          journal.items.length === 1 &&
+          journal.items[0]!.observation?.status === 'reported_failed';
+        if (!testerShape)
+          deny(
+            'failed frontier entry has no supported release route to a transitionable state (generation-0 requires the single failed-tester frontier)',
+          );
+      } else {
+        const execution = journal.corrective_execution,
+          validatePass = allItems.some(
+            (item) =>
+              workflow!.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'validate' &&
+              item.observation?.status === 'reported_complete' &&
+              parseObservedValidatorVerdict(item.observation).verdict === 'pass',
+          ),
+          developPresent = allItems.some(
+            (item) =>
+              workflow!.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop' &&
+              item.request.corrective_execution !== undefined,
+          ),
+          writeShape =
+            execution != null &&
+            execution.correction_generation === count &&
+            failedItems!.length === 1 &&
+            failedStageKinds[0] === 'test' &&
+            validatePass &&
+            developPresent;
+        if (!writeShape)
+          deny(
+            'failed frontier entry has no supported release route to a transitionable state (settled generation requires validate PASS with terminal tester FAIL on a write correction)',
+          );
+      }
+      const ancestors = new Set<string>(),
+        pending = failedItems!.map((item) => item.request.stage_id);
+      while (pending.length) {
+        const id = pending.pop()!;
+        if (ancestors.has(id)) continue;
+        ancestors.add(id);
+        pending.push(...(workflow!.stages.find((stage) => stage.id === id)?.required_after ?? []));
+      }
+      const writers = workflow!.stages.filter((stage) => stage.kind === 'develop' && ancestors.has(stage.id));
+      if (
+        writers.length === 0 ||
+        !writers.every((stage) =>
+          work!.execution.assignment_attempts.some(
+            (attempt) => attempt.stage_id === stage.id && attempt.status === 'completed',
+          ),
+        )
+      )
+        deny('completed original writer attempt missing for a develop writer in the B closure');
+      for (const item of allItems) {
+        const stage = workflow!.stages.find((entry) => entry.id === item.request.stage_id);
+        if (!stage) deny(`retained stage ${item.request.stage_id} is absent in B`);
+        const assignment = stage!.assignments[item.request.assignment_index];
+        if (!assignment || assignment.role !== item.request.role) deny('retained assignment-index role differs in B');
+      }
+      const source = snapshotDeclaredSources(
+        requireSafeRepositoryAccess(this.#repositoryRoot!),
+        work!.lifecycle.scope.allowed_paths,
+      );
+      if (
+        !journal.source_scope ||
+        source.digest !== journal.source_scope.digest ||
+        (work!.lifecycle.seal !== null && source.digest !== work!.lifecycle.seal.implementation_fingerprint)
+      )
+        deny('current Source differs from the journal fingerprint or seal');
+      verifyHistoricalCorrectiveTransitionJoin({
+        root: this.#repositoryRoot!,
+        workspaceId: this.#workspaceId,
+        identity: request.identity,
+        priorBinding: work!.binding,
+        config: request.config,
+        targetRuntimeCodeDigest: request.targetRuntimeCodeDigest,
+        targetSchemaDigest: request.targetSchemaDigest,
+        sourceTransition: request.sourceTransition,
+      });
+      const ticketsForWork = ledger!.tickets.filter((ticket) => ticket.work_id === request.identity.work_id);
+      let priorTicket = ticketsForWork.find((ticket) => ticket.ticket_id === work!.lease?.ticket_id);
+      if (work!.lease) {
+        if (
+          !priorTicket ||
+          priorTicket.status !== 'active' ||
+          !priorTicket.expires_at ||
+          Date.parse(priorTicket.expires_at) > Date.now()
+        )
+          deny('work still holds a live lease; release eligible A ownership before the successor transaction');
+        if (work!.lease.thread_id !== request.nativeSessionHandle)
+          deny('expired lease owner differs from the reacquiring native session');
+      } else {
+        if (work!.execution.status !== 'suspended')
+          deny('released suspended entry state is required before the successor transaction');
+        priorTicket = ticketsForWork
+          .filter(
+            (ticket) =>
+              ticket.status === 'released' &&
+              ticket.thread_id === request.nativeSessionHandle &&
+              ticket.source_revision === work!.binding.work_source_revision,
+          )
+          .sort((left, right) => right.sequence - left.sequence)[0];
+        if (!priorTicket) deny('released original owner ticket is missing or foreign for the reacquisition');
+      }
+      const expiredLeasePath = work!.lease !== null,
+        priorClaim = ledger!.claims.find(
+          (claim) =>
+            claim.ticket_id === priorTicket!.ticket_id && claim.status === (expiredLeasePath ? 'active' : 'released'),
+        );
+      if (!priorClaim) deny('original owner claim is missing or foreign for the reacquisition');
+      const resources = [...priorClaim!.resources];
+      if (resources.length === 0 || !resources.every((resource) => work!.binding.allowed_resources.includes(resource)))
+        deny('original owner resources differ from the admitted binding resources');
+      if (
+        ledger!.tickets.some(
+          (ticket) =>
+            ticket.ticket_id !== priorTicket!.ticket_id &&
+            ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
+            ticket.exclusive_resources.some((resource) => resources.includes(resource)),
+        )
+      )
+        deny('overlapping owner or FIFO waiter blocks lease reacquisition');
+      const now = Date.now(),
+        createdAt = new Date(now).toISOString(),
+        expiresAt = new Date(now + 60 * 60 * 1000).toISOString(),
+        ticketId = 'ticket-' + randomUUID(),
+        claimId = 'claim-' + randomUUID(),
+        generation = ledger!.open_generation,
+        successorBinding = historicalCorrectiveSuccessorBinding(work!.binding, {
+          targetConfigDigest: runtimeConfigDigest(request.config),
+          targetRuntimeCodeDigest: request.targetRuntimeCodeDigest,
+          targetSchemaDigest: request.targetSchemaDigest,
+        }),
+        nextWork: WorkState = {
+          ...work!,
+          revision: work!.revision + 1,
+          binding: successorBinding,
+          lease: {
+            ticket_id: ticketId,
+            thread_id: request.nativeSessionHandle,
+            generation,
+          },
+          execution: { ...work!.execution, status: 'active' },
+          lifecycle: {
+            ...work!.lifecycle,
+            revision: work!.revision + 1,
+            config_binding: {
+              config_digest: runtimeConfigDigest(request.config),
+              schema_digest: request.targetSchemaDigest,
+              runtime_code_digest: request.targetRuntimeCodeDigest,
+            },
+          },
+        },
+        newTicket = {
+          ...priorTicket!,
+          ticket_id: ticketId,
+          generation,
+          sequence: ledger!.next_sequence,
+          status: 'active' as const,
+          claim_ids: [claimId],
+          expires_at: expiresAt,
+          created_at: createdAt,
+          active_resources: [...resources],
+          blocked_resources: [],
+          exclusive_resources: [...priorTicket!.exclusive_resources],
+        },
+        newClaim = {
+          ...priorClaim!,
+          claim_id: claimId,
+          ticket_id: ticketId,
+          generation,
+          status: 'active' as const,
+          lease_expires_at: expiresAt,
+          created_at: createdAt,
+          renewed_at: createdAt,
+        },
+        nextLedger = checkedLedger({
+          ...ledger!,
+          revision: ledger!.revision + 1,
+          next_sequence: ledger!.next_sequence + 1,
+          tickets: [
+            ...ledger!.tickets.map((ticket) =>
+              ticket.ticket_id === priorTicket!.ticket_id && expiredLeasePath
+                ? {
+                    ...ticket,
+                    status: 'read_only' as const,
+                    active_resources: [],
+                    blocked_resources: [],
+                    expires_at: null,
+                  }
+                : ticket,
+            ),
+            newTicket,
+          ],
+          claims: [
+            ...ledger!.claims.map((claim) =>
+              claim.claim_id === priorClaim!.claim_id && expiredLeasePath
+                ? { ...claim, status: 'recovered' as const }
+                : claim,
+            ),
+            newClaim,
+          ],
+        }),
+        receipt: HistoricalCorrectiveSuccessorReceipt = {
+          schema: 'HistoricalCorrectiveSuccessorReceipt/v1',
+          identity: request.identity,
+          attempt: request.attempt,
+          operation_id: request.sourceTransition.operation_id,
+          transition_digest: request.sourceTransition.transition_digest,
+          prior_config_digest: work!.binding.config_digest,
+          target_config_digest: runtimeConfigDigest(request.config),
+          target_runtime_code_digest: request.targetRuntimeCodeDigest,
+          target_schema_digest: request.targetSchemaDigest,
+          prior_work: work!,
+          prior_work_version: host.workVersion!,
+          successor_binding: successorBinding,
+          work_version: version(nextWork)!,
+          native_session_handle: request.nativeSessionHandle,
+          created_at: createdAt,
+          rights_granted: false,
+          accepted_result: false,
+          runtime_acceptance: false,
+        };
+      validateHistoricalCorrectiveSuccessorReceipt(receipt);
+      requireState(
+        sameJson(this.#checkedWork(nextWork, receipt), nextWork),
+        'historical corrective successor Work invalid',
+      );
+      validatePair(nextWork, nextLedger);
+      this.#database.exec(
+        'CREATE TABLE IF NOT EXISTS agent_host_historical_corrective_successor (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,prior_revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt,prior_revision))',
+      );
+      const inserted = this.#database
+        .query('INSERT INTO agent_host_historical_corrective_successor VALUES(?,?,?,?,?,?)')
+        .run(
+          this.#workspaceId,
+          request.identity.work_id,
+          request.attempt,
+          host.workVersion!.revision,
+          canonicalJson(receipt),
+          canonicalJsonDigest(receipt),
+        );
+      requireState(inserted.changes === 1, 'historical corrective successor insertion differs');
+      const cache = this.#storedWorkHistoryReadCache;
+      if (cache) {
+        cache.delete(canonicalJson([this.#workspaceId, request.identity.work_id]));
+        delete cache.availableTables;
+      }
+      for (const [kind, id, value, expected] of [
+        ['work', identityKey(request.identity), nextWork, host.workVersion!],
+        ['ledger', 'shared', nextLedger, host.ledgerVersion!],
+      ] as const) {
+        const changed = this.#database
+          .query(
+            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
+          )
+          .run(
+            value.revision,
+            canonicalJson(value),
+            canonicalJsonDigest(value),
+            this.#workspaceId,
+            kind,
+            id,
+            expected.revision,
+            expected.digest,
+          );
+        requireState(changed.changes === 1, 'historical corrective successor Host CAS conflict');
+      }
+      const bumped = this.#database
+        .query(
+          'UPDATE agent_host_mastra_session_ledger SET revision=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
+        )
+        .run(
+          row!.revision + 1,
+          this.#workspaceId,
+          request.identity.work_id,
+          request.attempt,
+          row!.revision,
+          row!.digest,
+        );
+      requireState(bumped.changes === 1, 'historical corrective successor Journal CAS conflict');
+      return Object.freeze({
+        status: 'committed' as const,
+        snapshot: this.#read(request.identity),
+        receipt: snapshot(receipt),
+      });
+    }).immediate();
+  }
+
   assertCorrectiveExecution(identity: WorkIdentity, attempt: number, value: CorrectiveExecution): void {
     const work = this.#read(identity).work;
     requireState(work, 'corrective execution work unavailable');
@@ -15550,6 +16082,8 @@ export class HostStateStore {
         work,
         { attempt, run_id: execution.engine_run_id, corrective_execution: execution },
         this.#repositoryRoot,
+        undefined,
+        this.#historicalCorrectiveLineage(work),
       );
     requireState(payload, 'corrective execution authority payload unavailable');
     const authority = this.#correctiveAuthority(work, execution.stage_ids[0]!, {
@@ -15612,12 +16146,18 @@ export class HostStateStore {
       const reference = { schema: ref.artifact_schema, path: ref.path, sha256: ref.sha256 };
       const authority = this.#readCorrectiveAuthorityPayload(ref, verified);
       if (authority.correction_generation !== generation) continue;
+      const lineage = this.#historicalCorrectiveLineage(work);
       requireState(
         authority.work_id === work.binding.lifecycle_work_id &&
           authority.run_id === work.execution.run_id &&
           authority.source_revision === work.binding.work_source_revision &&
           authority.scope_id === work.binding.scope_id &&
-          authority.config_digest === work.binding.config_digest &&
+          (authority.config_digest === work.binding.config_digest ||
+            // Authority-lineage join at the journal-read site: the consumed
+            // gen-N authority may name the retained A binding joined A→B.
+            (lineage !== undefined &&
+              authority.config_digest === lineage.priorBinding.config_digest &&
+              sameJson(work.binding, lineage.successorBinding))) &&
           sameJson(authority.ac_ids, work.binding.ac_ids) &&
           authority.stage_ids.includes(stageId) &&
           authority.predecessor_attempt_ids.every((id) =>
