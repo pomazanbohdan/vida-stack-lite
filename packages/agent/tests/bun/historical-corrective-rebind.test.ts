@@ -21,8 +21,9 @@ import {
 import {
   createHistoricalCorrectiveSuccessorVerifier,
   historicalCorrectiveSuccessorBinding,
+  validateHistoricalCorrectiveSuccessorRequest,
 } from '../../src/orchestration/historical-corrective-rebind.ts';
-import { HostStateStore, type WorkState } from '../../src/host-state.ts';
+import { HostStateStore, type HostStateSnapshot, type MaintenanceFence, type WorkState } from '../../src/host-state.ts';
 import {
   buildSessionBridgeRequest,
   parseSessionBridgeRunState,
@@ -50,6 +51,7 @@ import {
 import {
   historicalFixture,
   registerRuntimeConfigFixtureCleanup,
+  retainedSourceCorrectionFixture,
   withDatabase,
   type MutableFixture,
 } from '../helpers/runtime-config-rebind-fixture.ts';
@@ -115,6 +117,24 @@ function successorStore(database: Database, workspaceId: string, root: string): 
 }
 
 /**
+ * Owner fence binding (runtime-config-rebind.ts fenceBinding): the released
+ * Host fence for a transition must carry exactly this binding, derived from
+ * the retained plan and its plan digest alone.
+ */
+function ownerFenceBinding(plan: Record<string, unknown>, planDigest: string) {
+  return {
+    schema: 'MaintenanceFenceBinding/v1' as const,
+    project_ids: plan.project_ids as string[],
+    operation_id: plan.operation_id as string,
+    manifest_digest: planDigest,
+    request_digest: planDigest,
+    bindings_digest: canonicalJsonDigest({ selector: plan.selector_digest, state: plan.state_digest }),
+    closure_digest: canonicalJsonDigest({ old_receipt: plan.baseline_receipt, target: plan.target_config_digest }),
+    bundle_digest: plan.bundle_digest as string,
+  };
+}
+
+/**
  * Fabricate a closed-config transition proof backed by retained records with
  * real content shapes (applied operation plan + initialization receipt), so
  * the trusted D-3 verifier rebuilds it from the retained bytes themselves.
@@ -169,13 +189,15 @@ function historicalTransitionProof(input: {
       state_digest: digestOf('state:' + operationId),
       token: randomUUID(),
     },
-    planDigest = canonicalJsonDigest(plan),
+    // Owner-shaped delivery digest (runtime-config-rebind-fixture.ts:1848):
+    // SourceDelivery operations digest {schema, plan}, never the plan alone.
+    planDigest = canonicalJsonDigest({ schema: 'SourceDeliveryConfigRebindOperation/v1', plan }),
     operationBytes = input.forgeContent
       ? Buffer.from(json({ schema: 'FixtureTransitionOperation/v1', operation_id: operationId }))
       : Buffer.from(
           json({
             schema: 'SourceDeliveryConfigRebindOperation/v1',
-            revision: 2,
+            revision: 4,
             phase: 'applied',
             maintenance_released: true,
             plan,
@@ -218,16 +240,7 @@ function historicalTransitionProof(input: {
       revision: 1,
       generation: 1,
       status: 'released' as const,
-      binding: {
-        schema: 'MaintenanceFenceBinding/v1' as const,
-        project_ids: [...input.projectIds],
-        operation_id: operationId,
-        manifest_digest: digestOf('manifest:' + operationId),
-        request_digest: digestOf('fence-request:' + operationId),
-        bindings_digest: digestOf('bindings:' + operationId),
-        closure_digest: digestOf('closure:' + operationId),
-        bundle_digest: bundleDigest,
-      },
+      binding: ownerFenceBinding(plan, planDigest),
       token_digest: digestOf('token:' + operationId),
     },
     native_self_attestation_digest: digestOf('attestation:' + operationId),
@@ -663,7 +676,9 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       .run(journalRow.payload, journalRow.digest, f.identity.work_id);
 
     // Forged self-consistent proof: hash-valid but content-free operation
-    // record. The trusted verifier rebuilds from retained contents and denies.
+    // record (no plan, hence no baseline_yaml). Denied at the assignment-
+    // index baseline audit, before the verifier runs; the verifier-specific
+    // negatives below carry a parseable baseline so they reach the verifier.
     deniedSuccessor(
       successorRequest({
         sourceTransition: historicalTransitionProof({
@@ -680,8 +695,152 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
           forgeContent: true,
         }),
       }),
-      /assignment-index baseline|operation record content/,
+      /assignment-index baseline is unavailable/,
     );
+    // Verifier-reaching negatives (V-a2fix-sonnet M-1): each retained record
+    // below keeps a parseable baseline_yaml so the baseline audit passes and
+    // the trusted D-3 verifier itself denies; deniedSuccessor asserts rows
+    // unchanged, successor table included.
+    const goodOperationBytes = readFileSync(operationPath);
+    const receiptAbsPath = path.join(f.root, proof.transition.receipt_path);
+    const goodReceiptBytes = readFileSync(receiptAbsPath);
+    const retargetedProof = (mutate: (transition: Record<string, unknown>) => void): Record<string, unknown> => {
+      const copy = record(JSON.parse(JSON.stringify(proof)));
+      const transition = record(copy.transition);
+      mutate(transition);
+      copy.transition_digest = canonicalJsonDigest(transition);
+      return copy;
+    };
+    // B-1 pinpoint: delivery record carrying the wrong-formula (plan-only)
+    // digest denies in the verifier's owner-formula digest check.
+    const wrongFormula = record(JSON.parse(goodOperationBytes.toString('utf8')));
+    wrongFormula.plan_digest = canonicalJsonDigest(wrongFormula.plan);
+    const wrongFormulaBytes = Buffer.from(json(wrongFormula));
+    writeFileSync(operationPath, wrongFormulaBytes);
+    deniedSuccessor(
+      successorRequest({
+        sourceTransition: retargetedProof((transition) => {
+          transition.operation_sha256 = sha(wrongFormulaBytes);
+          transition.operation_plan_digest = wrongFormula.plan_digest;
+        }),
+      }),
+      /trusted transition proof does not rebuild \(transition operation record content differs/,
+    );
+    writeFileSync(operationPath, goodOperationBytes);
+    // Plan content mismatch with a correctly recomputed owner digest: the
+    // digest check passes, the plan-to-proof content join denies.
+    const planTampered = record(JSON.parse(goodOperationBytes.toString('utf8')));
+    record(planTampered.plan).target_config_digest = digestOf('foreign-plan-target');
+    planTampered.plan_digest = canonicalJsonDigest({
+      schema: 'SourceDeliveryConfigRebindOperation/v1',
+      plan: planTampered.plan,
+    });
+    const planTamperedBytes = Buffer.from(json(planTampered));
+    writeFileSync(operationPath, planTamperedBytes);
+    deniedSuccessor(
+      successorRequest({
+        sourceTransition: retargetedProof((transition) => {
+          transition.operation_sha256 = sha(planTamperedBytes);
+          transition.operation_plan_digest = planTampered.plan_digest;
+        }),
+      }),
+      /trusted transition proof does not rebuild \(transition operation record content differs/,
+    );
+    writeFileSync(operationPath, goodOperationBytes);
+    // Receipt content mismatch (receipt config digest joined to proof target).
+    const receiptTampered = record(JSON.parse(goodReceiptBytes.toString('utf8')));
+    receiptTampered.config_digest = digestOf('foreign-receipt-config');
+    const receiptTamperedBytes = Buffer.from(json(receiptTampered));
+    writeFileSync(receiptAbsPath, receiptTamperedBytes);
+    deniedSuccessor(
+      successorRequest({
+        sourceTransition: retargetedProof((transition) => {
+          transition.receipt_sha256 = sha(receiptTamperedBytes);
+        }),
+      }),
+      /trusted transition proof does not rebuild \(transition receipt record content differs/,
+    );
+    writeFileSync(receiptAbsPath, goodReceiptBytes);
+    // Host retained fence differs from the proof fence (released, token swapped).
+    setHostFence(f.database, f.store.workspaceId, {
+      ...(proof.transition.fence as unknown as Record<string, unknown>),
+      token_digest: digestOf('foreign-fence-token'),
+    });
+    deniedSuccessor(
+      successorRequest(),
+      /trusted transition proof does not rebuild \(transition released fence differs from the Host retained fence\)/,
+    );
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    // Host fence equals the proof fence, but its binding is not
+    // fenceBinding(plan, plan_digest): the full A1 fence join denies.
+    const fenceBindingTamperedProof = retargetedProof((transition) => {
+      record(record(transition.fence).binding).closure_digest = digestOf('foreign-closure');
+    });
+    setHostFence(f.database, f.store.workspaceId, record(record(fenceBindingTamperedProof.transition).fence));
+    deniedSuccessor(
+      successorRequest({ sourceTransition: fenceBindingTamperedProof }),
+      /trusted transition proof does not rebuild \(transition released fence differs from the retained operation plan\)/,
+    );
+    setHostFence(f.database, f.store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    // Plane ties: request targets must equal the executing-bundle planes.
+    deniedSuccessor(
+      successorRequest({ targetRuntimeCodeDigest: digestOf('foreign-runtime-code') }),
+      /trusted transition proof does not rebuild \(transition runtime-code or schema plane differs/,
+    );
+    deniedSuccessor(
+      successorRequest({ targetSchemaDigest: digestOf('foreign-schema') }),
+      /trusted transition proof does not rebuild \(transition runtime-code or schema plane differs/,
+    );
+    // Delivered-config tie: proof and request agree on a foreign target
+    // that is not the configuration delivered on disk.
+    const configForeignModel = withProfileModel(configB, 'fixture-model-foreign');
+    deniedSuccessor(
+      successorRequest({
+        config: configForeignModel,
+        sourceTransition: historicalTransitionProof({
+          root: f.root,
+          workId: f.identity.work_id,
+          workspaceId: f.store.workspaceId,
+          projectIds: f.identity.project_ids,
+          repositoryId: work0.binding.repository_id,
+          bundle: f.config.runtime.bundle,
+          integrationsDigest: canonicalJsonDigest(f.config.integrations),
+          baselineConfigDigest: work0.binding.config_digest,
+          targetConfigDigest: runtimeConfigDigest(configForeignModel),
+          baselineYaml: readFileSync(path.join(f.root, 'baseline.yaml'), 'utf8'),
+        }),
+      }),
+      /trusted transition proof does not rebuild \(transition target differs from the delivered configuration on disk\)/,
+    );
+    // A verifier returning a foreign authorization is denied by the Host
+    // comparison before any CAS write.
+    const rowsBeforeStub = rawRows(f.database);
+    const stubStore = new HostStateStore(
+      f.database,
+      f.store.workspaceId,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      f.root,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      {
+        principal: 'vida-agent-historical-corrective-successor',
+        verify: () => ({
+          schema: 'HistoricalCorrectiveSuccessorAuthorization/v1' as const,
+          request_digest: digestOf('stub-request'),
+          principal: 'vida-agent-historical-corrective-successor',
+          transition_digest: proof.transition_digest,
+        }),
+      },
+    );
+    expect(() => stubStore.commitHistoricalCorrectiveSuccessor(successorRequest() as never)).toThrow(
+      /trusted transition authorization differs/,
+    );
+    expect(rawRows(f.database)).toEqual(rowsBeforeStub);
     // Held maintenance fence in the Host retained fence record blocks the transaction.
     const heldRequest = successorRequest();
     setHostFence(f.database, f.store.workspaceId, {
@@ -1272,6 +1431,57 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       });
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(database, store.workspaceId, proof.transition.fence as unknown as Record<string, unknown>);
+    // Archived-journal negative (M-3): tamper one archived (recovery-1)
+    // item's retained role while live items stay clean, so only the archived
+    // audit entry can deny. The stored work's recovery reference SHA is
+    // updated to the tampered archive so the audit parses it.
+    const archiveDenyPath = path.join(f.root, subject.recoveryPath),
+      archiveDenyBytes = readFileSync(archiveDenyPath),
+      tamperedArchive = JSON.parse(archiveDenyBytes.toString('utf8')) as MutableFixture<{
+        original_journal: { state: MastraSessionLedgerState };
+      }>,
+      archivedItem = [
+        ...tamperedArchive.original_journal.state.completed.flatMap((wave) => wave.items),
+        ...tamperedArchive.original_journal.state.items,
+      ][0];
+    if (!archivedItem) throw new Error('Archived fixture item missing');
+    archivedItem.request.role = 'foreign-archived-role';
+    const tamperedArchiveBytes = Buffer.from(json(tamperedArchive));
+    writeFileSync(archiveDenyPath, tamperedArchiveBytes);
+    const workRowBeforeDeny = database.query("SELECT payload,digest FROM agent_host_state WHERE kind='work'").get() as {
+        payload: string;
+        digest: string;
+      },
+      tamperedWorkRow = JSON.parse(workRowBeforeDeny.payload) as MutableFixture<WorkState>;
+    tamperedWorkRow.lifecycle.references = tamperedWorkRow.lifecycle.references.map((ref) =>
+      ref.kind === 'recovery' && ref.record_id === 'recovery-1' ? { ...ref, sha256: sha(tamperedArchiveBytes) } : ref,
+    );
+    database
+      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
+      .run(canonicalJson(tamperedWorkRow), canonicalJsonDigest(tamperedWorkRow));
+    const rowsBeforeArchivedDeny = rawRows(database),
+      denySnap = store.readHostStateSnapshot(subject.identity),
+      denyJournal = store.readWorkSessionJournal(subject.identity)!;
+    expect(() =>
+      store.commitHistoricalCorrectiveSuccessor({
+        identity: subject.identity,
+        attempt: 1,
+        expectedWork: denySnap.workVersion!,
+        expectedLedger: denySnap.ledgerVersion!,
+        expectedJournal: denyJournal.version,
+        expectedMaintenanceGeneration: denySnap.maintenanceGeneration!,
+        nativeSessionHandle: 'fixture-thread',
+        config: configB,
+        targetRuntimeCodeDigest: released.host.work!.binding.runtime_code_digest,
+        targetSchemaDigest: released.host.work!.binding.schema_digest,
+        sourceTransition: proof,
+      }),
+    ).toThrow(/assignment-index role differs/);
+    expect(rawRows(database)).toEqual(rowsBeforeArchivedDeny);
+    writeFileSync(archiveDenyPath, archiveDenyBytes);
+    database
+      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
+      .run(workRowBeforeDeny.payload, workRowBeforeDeny.digest);
     const snap = store.readHostStateSnapshot(subject.identity),
       journalSnap = store.readWorkSessionJournal(subject.identity)!;
     const committed = store.commitHistoricalCorrectiveSuccessor({
@@ -1946,6 +2156,64 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
       intakeRef,
     });
     if (proof.status !== 'closed_config_rebind_proven') throw new Error('Fixture proof shape missing');
+    // Host retained released fence (A1 reader join): binding is exactly
+    // fenceBinding(retained plan, plan_digest) for the rebind operation.
+    const rebindOperation = record(
+        JSON.parse(readFileSync(path.join(subject.f.root, proof.transition.operation_path), 'utf8')),
+      ),
+      rebindFence = {
+        schema: 'MaintenanceFence/v1' as const,
+        workspace_id: store.workspaceId,
+        revision: 1,
+        generation: 1,
+        status: 'released' as const,
+        binding: ownerFenceBinding(record(rebindOperation.plan), rebindOperation.plan_digest as string),
+        token_digest: digestOf('rebind-fence-token'),
+      };
+    setHostFence(database, store.workspaceId, rebindFence as unknown as Record<string, unknown>);
+    const rebindRequest = () => {
+        const freshSnap = store.readHostStateSnapshot(subject.identity),
+          freshJournal = store.readWorkSessionJournal(subject.identity)!;
+        return {
+          identity: subject.identity,
+          attempt: 1,
+          expectedWork: freshSnap.workVersion!,
+          expectedLedger: freshSnap.ledgerVersion!,
+          expectedJournal: freshJournal.version,
+          expectedMaintenanceGeneration: freshSnap.maintenanceGeneration!,
+          nativeSessionHandle: 'fixture-thread',
+          config: configB,
+          targetRuntimeCodeDigest: live.codeDigest,
+          targetSchemaDigest: live.schemaDigest,
+          sourceTransition: proof,
+        };
+      },
+      deniedRebind = (request: unknown, pattern: RegExp) => {
+        const before = rawRows(database);
+        expect(() => store.commitHistoricalCorrectiveSuccessor(request as never)).toThrow(pattern);
+        expect(rawRows(database)).toEqual(before);
+      };
+    // Rebind-branch fence negative: Host fence binding closure differs from
+    // fenceBinding(plan, plan_digest) — the verifier denies in-branch.
+    setHostFence(database, store.workspaceId, {
+      ...rebindFence,
+      binding: { ...rebindFence.binding, closure_digest: digestOf('foreign-rebind-closure') },
+    } as unknown as Record<string, unknown>);
+    deniedRebind(
+      rebindRequest(),
+      /trusted transition proof does not rebuild \(transition released fence differs from the retained operation plan\)/,
+    );
+    setHostFence(database, store.workspaceId, rebindFence as unknown as Record<string, unknown>);
+    // Rebind-branch manifest negative: successor manifest bytes tampered
+    // after proof issuance no longer match the retained digest.
+    const successorAbsPath = path.join(subject.f.root, proof.transition.successor_manifest_ref),
+      successorGoodBytes = readFileSync(successorAbsPath);
+    writeFileSync(successorAbsPath, Buffer.concat([successorGoodBytes, Buffer.from(' ')]));
+    deniedRebind(
+      rebindRequest(),
+      /trusted transition proof does not rebuild \(transition successor manifest record differs/,
+    );
+    writeFileSync(successorAbsPath, successorGoodBytes);
     const snap = store.readHostStateSnapshot(subject.identity),
       journalSnap = store.readWorkSessionJournal(subject.identity)!;
     const committed = store.commitHistoricalCorrectiveSuccessor({
@@ -2004,4 +2272,135 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
   } finally {
     database.close();
   }
+}, 180_000);
+
+/**
+ * B-1 positive control (V-a2fix-sonnet): a genuine
+ * `closed_config_transition_proven` proof over the repo's owner-shaped
+ * retained fixture (assembled exactly as the A1 owner reader returns it
+ * from the fixture's owner-built completion — see the Windows note below)
+ * (`retainedSourceCorrectionFixture`, runtime-config-rebind-fixture.ts —
+ * revision-4 applied Source-delivery record whose plan_digest is
+ * `canonicalJsonDigest({schema, plan})`) is ACCEPTED by the trusted A2
+ * verifier, while the same record under the old plan-only digest formula
+ * and a content-tampered plan (digest recomputed) are denied.
+ */
+test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by trusted verifier; wrong-formula and tampered plans denied', async () => {
+  const retained = await retainedSourceCorrectionFixture();
+  const { f } = retained;
+  // The genuine proof exactly as the A1 owner reader returns it
+  // (readClosedSourceConfigTransition, runtime-config-rebind.ts:4024-4033)
+  // over the fixture's owner-built completion. The reader call itself is
+  // not used here: its retained-custody synchronous lock is unavailable on
+  // Windows (the same pre-existing failure hits the retained tests in
+  // runtime-config-rebind.test.ts on this platform).
+  const proof = {
+    status: 'closed_config_transition_proven' as const,
+    operation_id: 'retained-source-transition',
+    baseline_config_digest: f.receipt.config_digest,
+    transition: retained.completion,
+    transition_digest: canonicalJsonDigest(retained.completion),
+    caller_owner_cas_required: true as const,
+    runtime_accepted: false as const,
+    writes_host_state: false as const,
+  };
+  const config = loadRuntimeConfig(f.root),
+    live = livePlanes(config),
+    verifier = createHistoricalCorrectiveSuccessorVerifier(f.root),
+    genuineProof = proof as unknown as DeliveredContinuationProof,
+    snapshot = {
+      work: {
+        workspace_id: f.workspace,
+        artifacts: [],
+        binding: {
+          config_digest: proof.baseline_config_digest,
+          runtime_code_digest: digestOf('owner-shaped-prior-code'),
+          runtime_source_revision: digestOf('owner-shaped-prior-code'),
+          schema_digest: digestOf('owner-shaped-prior-schema'),
+        },
+      },
+      ledger: null,
+      workVersion: null,
+      ledgerVersion: null,
+      maintenanceGeneration: proof.transition.fence.generation,
+    } as unknown as HostStateSnapshot,
+    hostFence = proof.transition.fence as unknown as MaintenanceFence;
+  const buildRequest = (sourceTransition: DeliveredContinuationProof) =>
+    validateHistoricalCorrectiveSuccessorRequest({
+      identity: {
+        repository_id: f.receipt.repository_id,
+        project_ids: [...f.receipt.project_ids],
+        integrations_digest: f.receipt.integrations_digest,
+        work_id: 'owner-shaped-work',
+      },
+      attempt: 1,
+      expectedWork: { revision: 1, digest: digestOf('owner-shaped-work-version') },
+      expectedLedger: { revision: 1, digest: digestOf('owner-shaped-ledger-version') },
+      expectedJournal: { revision: 1, digest: digestOf('owner-shaped-journal-version') },
+      expectedMaintenanceGeneration: proof.transition.fence.generation,
+      nativeSessionHandle: 'session',
+      config,
+      targetRuntimeCodeDigest: live.codeDigest,
+      targetSchemaDigest: live.schemaDigest,
+      sourceTransition,
+    });
+  // Positive control: the genuine owner-produced proof verifies.
+  const authorization = verifier.verify(buildRequest(genuineProof), snapshot, hostFence);
+  expect(authorization).not.toBeNull();
+  expect(authorization?.schema).toBe('HistoricalCorrectiveSuccessorAuthorization/v1');
+  expect(authorization?.principal).toBe('vida-agent-historical-corrective-successor');
+  expect(authorization?.transition_digest).toBe(proof.transition_digest);
+
+  const operationAbsPath = path.join(f.root, retained.operationPath),
+    genuineOperationBytes = readFileSync(operationAbsPath),
+    retargetedGenuineProof = (mutate: (transition: Record<string, unknown>) => void) => {
+      const copy = record(JSON.parse(JSON.stringify(proof)));
+      const transition = record(copy.transition);
+      mutate(transition);
+      copy.transition_digest = canonicalJsonDigest(transition);
+      return copy as unknown as DeliveredContinuationProof;
+    };
+  // Wrong-formula negative: same genuine plan, plan-only digest.
+  const wrongFormula = record(JSON.parse(genuineOperationBytes.toString('utf8')));
+  expect(wrongFormula.schema).toBe('SourceDeliveryConfigRebindOperation/v1');
+  wrongFormula.plan_digest = canonicalJsonDigest(wrongFormula.plan);
+  const wrongFormulaBytes = Buffer.from(json(wrongFormula));
+  writeFileSync(operationAbsPath, wrongFormulaBytes);
+  expect(() =>
+    verifier.verify(
+      buildRequest(
+        retargetedGenuineProof((transition) => {
+          transition.operation_sha256 = sha(wrongFormulaBytes);
+          transition.operation_plan_digest = wrongFormula.plan_digest;
+        }),
+      ),
+      snapshot,
+      hostFence,
+    ),
+  ).toThrow(/transition operation record content differs/);
+  writeFileSync(operationAbsPath, genuineOperationBytes);
+  // Content-tampered plan with correctly recomputed owner digest: the
+  // plan-to-proof content join denies.
+  const tampered = record(JSON.parse(genuineOperationBytes.toString('utf8')));
+  record(tampered.plan).target_config_digest = digestOf('owner-shaped-foreign-target');
+  tampered.plan_digest = canonicalJsonDigest({ schema: tampered.schema, plan: tampered.plan });
+  const tamperedBytes = Buffer.from(json(tampered));
+  writeFileSync(operationAbsPath, tamperedBytes);
+  expect(() =>
+    verifier.verify(
+      buildRequest(
+        retargetedGenuineProof((transition) => {
+          transition.operation_sha256 = sha(tamperedBytes);
+          transition.operation_plan_digest = tampered.plan_digest;
+        }),
+      ),
+      snapshot,
+      hostFence,
+    ),
+  ).toThrow(/transition operation record content differs/);
+  writeFileSync(operationAbsPath, genuineOperationBytes);
+  // Restored genuine bytes verify again.
+  expect(verifier.verify(buildRequest(genuineProof), snapshot, hostFence)?.transition_digest).toBe(
+    proof.transition_digest,
+  );
 }, 180_000);
