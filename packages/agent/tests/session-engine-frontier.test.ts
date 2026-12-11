@@ -960,3 +960,64 @@ test('rejects adjacent large inode identities at the admitted snapshot close fen
     }
   });
 });
+
+test('A1 retained engine census ceiling denies as availability bound, not target absence', () => {
+  // Row-count ceiling: the healthy retained frontier plus 256 unrelated
+  // rows (257 total) denies on the census bound, never on target identity.
+  withFixture(({ binding, work, journal, databasePath, runId }) => {
+    expect(readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal }).status).toBe('suspended');
+    const database = new Database(databasePath, { strict: true });
+    try {
+      const insert = database.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))');
+      for (let index = 0; index < 256; index += 1) {
+        insert.run('unrelated-workflow', `unrelated-run-${index}`, JSON.stringify({ padding: index }));
+      }
+    } finally {
+      database.close();
+    }
+    let failure: unknown;
+    try {
+      readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    const message = failure instanceof Error ? failure.message : '';
+    expect(message).toContain('retained unissued engine census exceeds bound');
+    expect(message).not.toContain('identity is missing or ambiguous');
+    // The target row remains present: the ceiling is not evidence of absence.
+    const check = new Database(databasePath, { strict: true });
+    try {
+      const row = check
+        .query<{ count: number }, [string]>('SELECT count(*) AS count FROM mastra_workflow_snapshot WHERE run_id=?')
+        .get(runId);
+      expect(row?.count).toBe(1);
+    } finally {
+      check.close();
+    }
+  });
+  // Byte ceiling: one oversized unrelated row denies on the census bound
+  // before any identity result for the retained run.
+  withFixture(({ binding, work, journal, databasePath, runId }) => {
+    const database = new Database(databasePath, { strict: true });
+    try {
+      database
+        .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,?)')
+        .run('unrelated', 'unrelated', 'x'.repeat(8 * 1024 * 1024 + 1));
+    } finally {
+      database.close();
+    }
+    expect(() => readRetainedUnissuedSessionEngineSnapshot(binding, { work, journal })).toThrow(
+      'retained unissued engine census bytes exceed bound',
+    );
+    const check = new Database(databasePath, { strict: true });
+    try {
+      const row = check
+        .query<{ count: number }, [string]>('SELECT count(*) AS count FROM mastra_workflow_snapshot WHERE run_id=?')
+        .get(runId);
+      expect(row?.count).toBe(1);
+    } finally {
+      check.close();
+    }
+  });
+});
