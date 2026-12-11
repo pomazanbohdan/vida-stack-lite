@@ -145,7 +145,7 @@ const commandDefinitions: Record<Command, CommandDefinition> = {
       '--context-file': { arity: 'scalar', value: 'PATH', description: 'Read the applicability context JSON from this repository-relative file.' },
       '--limit': { arity: 'scalar', value: 'N', description: 'Return at most N rows.' },
       '--offset': { arity: 'scalar', value: 'N', description: 'Skip N rows after deduplication.' },
-      '--all': { arity: 'switch', description: 'Return every row instead of the default first page of 10.' },
+      '--all': { arity: 'switch', description: 'Return every row instead of the default first page of 20.' },
     },
     examples: ['search --capability test-design acceptance-design', 'search --domain engineering operations --form procedure checklist', 'search --for "acceptance criteria" --strict'],
   },

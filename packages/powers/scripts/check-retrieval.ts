@@ -102,6 +102,9 @@ export function checkReport(
         issues.push({ code: 'RETRIEVAL_ID_UNKNOWN', message: `unknown instruction id ${id}`, intent: intent.name, instruction_id: id });
         continue;
       }
+      if (instruction.moduleAtoms !== undefined) {
+        issues.push({ code: 'RETRIEVAL_CARRIER_ID', message: `instruction ${id} is a module carrier; select one of its atom IDs (members), not the carrier`, intent: intent.name, instruction_id: id });
+      }
       if (seen.has(id)) {
         issues.push({ code: 'RETRIEVAL_ID_REUSED', message: `instruction ${id} is used by ${String(seen.get(id))} and ${intent.name}`, intent: intent.name, instruction_id: id });
       } else {

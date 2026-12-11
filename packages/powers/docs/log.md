@@ -1,5 +1,32 @@
 # Directory Update Log
 
+## 2026-12-11
+
+* **vp-mode retrieval refinement (owner review, Sonnet xhigh validation):**
+  `SKILL.md` now requires a facet-derived intent table for multi-facet goals
+  (ranked overflow facets become gaps; the receipt intents are the table's
+  durable form), a false-friend guard (check the resolved tag's dictionary
+  description against the facet; `--strict` catches only weak/ambiguous), an
+  exhaustion-based saturation stop with a writer-asserted `stopReason`, the
+  explicit carrier rule (carriers are never selectable; only `matched` member
+  atoms are recorded in report rows/ids), and receipt embedding (report JSON
+  verbatim plus catalog/profile SHA-256 in the same artifact).
+  `references/examples.md` gained worked code-audit and Ukrainian-diagnostics
+  intent tables (per-facet `tags --query`; uncovered facets are recorded as
+  gaps, never filled from a neighbouring capability); `references/bundle.md`
+  duplicates were reduced to pointers. `check-retrieval.ts` now rejects module
+  carrier IDs in `ids` (`RETRIEVAL_CARRIER_ID`; previously accepted), AC-73
+  updated. Catalog revision 8080 adds cache aliases
+  (`cache-eviction`/`cache-expiry`/`cache-invalidation`/`cache-staleness` →
+  `cache-design`) with benchmark cases; the `--all` help text now says 20.
+  SR-93 documents the `members:` carrier annotation. Dropped after validation:
+  `search --json`, extra search-row fields, carrier row expansion, new tags and
+  a pre-`get` byte budget. Corpus gaps recorded instead of new tags:
+  thread-safety, defensive-copy and decimal-rounding have no dedicated
+  instructions. Evidence: targeted suites 128 + 133 pass, typecheck 119 files,
+  `check-corpus` 0 issues / 2,402 instructions, `check-vector` 52 batches.
+  OKF/docs keep one pre-existing unresolved archive link in `acceptance.md`.
+
 ## 2026-11-25
 
 * **D19 H1 one-off decision gate.** Source admission verifies a Root-observed

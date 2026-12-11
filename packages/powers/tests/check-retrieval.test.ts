@@ -78,6 +78,19 @@ test('rejects an unknown id, a reused id and an id outside the intent', async ()
   expect(misplaced.issues.map((issue) => issue.code)).toContain('RETRIEVAL_ID_NOT_IN_INTENT');
 });
 
+test('rejects a module carrier id in ids', async () => {
+  const carrier = await checkRetrievalReport(catalogPath, await reportFile({
+    intents: [{
+      name: 'chaos',
+      terms: ['chaos', 'failure', 'injection'],
+      ids: ['module-wondelai-skills-skills-release-it-skill-md-f628fff6-c01'],
+      rows: ['module-wondelai-skills-skills-release-it-skill-md-f628fff6-c01'],
+    }],
+  }));
+  expect(carrier.ok).toBe(false);
+  expect(carrier.issues.map((issue) => issue.code)).toContain('RETRIEVAL_CARRIER_ID');
+});
+
 test('accepts a declared canonical tag when the fallback changed the terms', async () => {
   const declared = await checkRetrievalReport(catalogPath, await reportFile({
     intents: [
