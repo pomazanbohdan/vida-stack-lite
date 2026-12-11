@@ -1124,7 +1124,9 @@ the maintained Host reader. It creates no nested SQLite transaction. New
 generation, current configuration, scoped Source, original issue and exact
 released owner. The ticket, claim and release must agree on work, thread,
 generation, resources and Source provenance; the claim/release revision interval
-must be valid and no later operation may reuse that ticket.
+must be valid and no later operation may reuse that ticket. Like the base route,
+this family is Source-only (logical bundle `packages/agent`); consumer roots
+refuse at the historical-baseline gate.
 
 Apply uses one immediate Host transaction under the producer fence. It rechecks
 the maintenance generation and all snapshot versions, then rebuilds the exact
@@ -2811,7 +2813,9 @@ suspension; the prior historical and unissued request formats stay unchanged.
 
 `run --release-readonly-bookkeeping-owner true` uses the distinct
 `ReadonlyBookkeepingOwnerReleaseRequest/v1` and `readonly_bookkeeping` predicate.
-It releases only the original readonly owner. Every committed activation plan
+Like the base route, this family is Source-only (logical bundle `packages/agent`);
+consumer roots refuse at the historical-baseline gate. It releases only the
+original readonly owner. Every committed activation plan
 must bind to the original action, issue, ticket and scope, and its canonical
 history prefix must pass strict validation. Normalization plans require a
 matching completed observation and the committed physical record/changelog

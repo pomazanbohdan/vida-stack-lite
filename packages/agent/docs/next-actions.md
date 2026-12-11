@@ -59,6 +59,13 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 За QC-15=A (2026-12-11) у 0.1.33 поставлено всю дельту `main` поза Task 6 із явними диспозиціями: intake `d9d3672e` (обмеження канонічного intake до 32768 байт після нормалізації) — із регресійним тестом; коміти контуру якості — як докази під NA:114/NA:138 (контури лишаються відкритими, QC-10 не вирішено); інсталятор — під NA:317; текст T3 (spec/дослідження) — лише як документація (етап E за рішенням 17, Runtime-змін не заявлено); не пов’язані коміти Powers/sidecar/.gitignore збережено в історії `main` без ефекту на Agent.
 
+A0 verify-first (2026-12-11): hook timeout — backlog, не відтворено на обох версіях Bun; трасування TASK —
+not-reproduced-exercised на встановленій 0.1.33; known-failed read-only корекція — not-reproduced-exercised (scoped: same-attempt операції `--recover-failed-prewriter-owner` / `--transition-failed-prewriter` не прогнано — P0-залишок без змін),
+а unobserved-activated consumer repair закрито як Source-only designed refusal (рішення власника A, 2026-12-11;
+scope-формулювання додано до spec). Consumer reachability of activated unobserved recovery — окреме non-P0
+backlog-питання до власника spec (не дефект, пріоритет задачі не призначався); B1 закрито; докази r175 збережено
+(6658 файлів).
+
 Під час init відсутній фізичний корінь тепер ідентифікується за проєктом і шляхом із моделі. На 5dc46a93 пройшли 205/205 тестів bun-cli-init. Нативний Linux-кандидат підтвердив дві відмови до запису й успішну ініціалізацію з наявними коренями. Покриття init-core.ts становить 448/544 гілок. Frozen CRAP і повна кваліфікація відкриті. [Регресії та нативна перевірка](../../../.agent/work/task6-init-missing-root-r193/WORK.md)
 
 На приватному Linux-кандидаті 5dc46a93 пройшли 14 перевірок clean-init, включно з контрольованим перериванням у фазі initializing, відмовами для застарілого хешу й незавершеного retire, точним відновленням і повтором retire. Хеші квитанції, старого YAML і термінального журналу звірено; фінальний inspect повернув absent. [Нативний сценарій відновлення](../../../.agent/work/task6-native-clean-init-r194/WORK.md)
@@ -172,7 +179,7 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 
 **P1 · повторні читання прибрано в Source.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
 
-1. Прив’язати перевірений Source до нативної поставки через чинного власника.
+1. Прив’язати перевірений Source до нативної поставки через чинного власника — **закрито перевіркою A0/B1**: `51cd8a6e`, `2ea7707a`, `52082b35` є предками `a64f7283`, а квитанції поставки v0.1.32 прив’язують цей коміт до нативних артефактів ([докази A0/B1](../../../.agent/work/agent-flow-reactualize/a0/b1-source-native-link.md)).
 2. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення. У трьох Linux-повторах для кожного розміру після завершення звільнення й GC проба не виявила живих декодованих Work у кандидата.
 3. На Source `032814cd` Linux відхилив прострочений повтор за 2,58 с при ліміті 5 с. Усі 17 тверджень і чотири суміжні сценарії пройшли. Робочі каталоги фікстур розміщено в tmpfs. [Відмова](../../../.agent/work/t6-stale-retry-r57/vida-stale-retry-r57-9txgblos/stock-verification.json) · [Суміжні сценарії](../../../.agent/work/t6-stale-retry-r57/vida-no-effect-r57-9g1m3nhi/neighbor-verification.json)
 4. На 100 Work у перевіреному Source кількість читань переліку таблиць історії скоротилася зі 100 до одного за транзакційний обхід. Звільнення fence робить окремі читання до й після перевірки дозволу. Повтор відхиляє пошкоджений запис у новій таблиці зі збереженням fence. [Контролі](../../../.agent/work/t6-stale-retry-r57/history-windows.stderr)
