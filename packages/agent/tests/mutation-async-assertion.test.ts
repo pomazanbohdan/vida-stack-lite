@@ -9,6 +9,7 @@ import {
   confirmedRunnerOutcome,
   junitOutcome,
   nativeMutationActivationHitCount,
+  observeJUnitCases,
   parseMutationBodyEvents,
   type MutationJUnitCase,
 } from '../tooling/mutation-evidence.js';
@@ -130,7 +131,6 @@ async function runAdapterChild(
       body: fileBody,
     }),
   );
-  const sourceFile = sourceFiles[0]!.file;
   const receiptFile = path.join(root, `body-${suffix}.jsonl`);
   const junitFile = path.join(root, `junit-${suffix}.xml`);
   await mkdir(path.join(root, 'tests'), { recursive: true });
@@ -180,17 +180,18 @@ async function runAdapterChild(
     throw new Error(`Adapter child did not produce JUnit: ${stderr}`, { cause: error });
   });
   const bodyEventBytes = await readFile(receiptFile);
+  // Evidence records bind canonical forward-slash relative paths (the preload
+  // test key, MutationBodyEvent/v1 and per-test capture all emit that form);
+  // derive expectations in the same form instead of the host separator.
+  const selectedTests = sourceFiles.map(({ file }) => path.relative(root, file).replaceAll('\\', '/'));
   return {
     exitCode,
     stderr,
     junit,
-    events: parseMutationBodyEvents(
-      bodyEventBytes,
-      sourceFiles.map(({ file }) => path.relative(root, file)),
-    ),
+    events: parseMutationBodyEvents(bodyEventBytes, selectedTests),
     bodyEventBytes,
-    selectedTest: path.relative(root, sourceFile),
-    selectedTests: sourceFiles.map(({ file }) => path.relative(root, file)),
+    selectedTest: selectedTests[0]!,
+    selectedTests,
   };
 }
 
@@ -470,9 +471,22 @@ test('failed result classification settles its body before a late task', async (
     expect(() => junitOutcome(classified.junit, [classified.selectedTest], [], classified.events)).toThrow(
       'JUnit failure is not proven to be a Bun assertion failure.',
     );
-    expect(classified.stderr).toMatch(
-      /\(pass\)[^\n]*failed result classification settles its body before a late task/u,
-    );
+    // Structured JUnit cases bind the sibling outcome; console pass lines are
+    // not emitted for piped (non-TTY) Bun reporters.
+    const classifiedCases: MutationJUnitCase[] = [];
+    observeJUnitCases(classified.junit, [classified.selectedTest], (row) => classifiedCases.push(row));
+    expect(classifiedCases).toEqual([
+      {
+        test_file: classified.selectedTest,
+        name: '[mutation-body:1] result classification throws after the body returns',
+        outcome: 'failed',
+      },
+      {
+        test_file: classified.selectedTest,
+        name: '[mutation-body:2] failed result classification settles its body before a late task',
+        outcome: 'passed',
+      },
+    ]);
 
     const foreign = await runAdapterChild(root, body, 'foreign', {
       activeMutantId: `foreign-${mutant!.local_id}`,
@@ -1175,7 +1189,18 @@ test('survives catch',()=>expect(true).toBe(true));`,
     'caught-scope',
     { capture: true },
   );
-  expect(child.stderr).toMatch(/\(pass\).*survives catch/u);
+  // Structured JUnit cases bind the surviving body; console pass lines are
+  // not emitted for piped (non-TTY) Bun reporters.
+  const caughtCases: MutationJUnitCase[] = [];
+  observeJUnitCases(child.junit, [child.selectedTest], (row) => caughtCases.push(row));
+  expect(caughtCases).toEqual([
+    {
+      test_file: child.selectedTest,
+      name: `[mutation-body:1] [mutation-file:${Buffer.from(child.selectedTest).toString('base64url')}] survives catch`,
+      outcome: 'passed',
+    },
+    { test_file: child.selectedTest, name: '(unnamed)', outcome: 'failed' },
+  ]);
   expect(child.stderr).toContain('Mutation per-test capture does not support describe.each.');
   expect(existsSync(path.join(root, 'adapters-caught-scope', 'per-test-coverage.json'))).toBe(false);
   expect(() => junitOutcome(child.junit, [child.selectedTest], [], child.events)).toThrow();
