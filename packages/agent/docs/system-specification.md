@@ -2416,11 +2416,19 @@ bytes are missing or fail their canonical check is denied at lookup and
 referred to the delivered-work-continuation repair route
 (`reconcile-artifacts --kind delivered-work-continuation`). This denial is
 scoped to delivered-work continuation creation inputs: initial-source
-continuation (spec:3451-3474) and initial-source-frontier code adoption
-(spec:3476-3503), qualified code continuation (spec:3504 section),
-failed-prewriter recovery and transition (spec:2733-2764), owner-release
-families (spec:1198-1209, :2784-2812) and ordinary corrective resume keep
-their existing owners and are not denied by this paragraph. UNKNOWN as a
+continuation ("Initial unissued Source continuation" section) and
+initial-source-frontier code adoption ("Initial-source frontier code
+adoption" section), qualified code continuation ("Qualified code
+continuation after an installed update" section), failed-prewriter
+recovery and transition (the `run --recover-failed-prewriter-owner true`
+and `run --transition-failed-prewriter true` operations), owner-release
+families (the suspended-engine-frontier owner-release paragraph under
+"Partial Source accounting after owner retirement" in the "Terminal
+observations and exact owner release" section, and the unissued-empty
+preparation release with the `run --release-unissued-owner true` and
+`run --release-settled-research-owner true` operations) and ordinary
+corrective resume keep their existing owners and are not denied by this
+paragraph. UNKNOWN as a
 creation input — an unknown-status snapshot or an issued item with no
 observation that this creation attempt did not issue, other than the exact
 captured pending item of shape (1) as an issued, unobserved item without a
