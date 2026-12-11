@@ -4222,7 +4222,7 @@ function checkedStoredWork(
       if (action?.kind === 'configured_frontier') {
         requireState(
           receipt.historical_capture === null && receipt.frontier_snapshot !== undefined,
-          'configured-frontier history snapshot is missing',
+          'configured-frontier history snapshot is missing; referred to the delivered-work-continuation repair route (reconcile-artifacts --kind delivered-work-continuation)',
         );
         validateConfiguredFrontierReceiptStructure({ receipt: receipt as ConfiguredFrontierReceipt });
         requireState(
@@ -13233,7 +13233,7 @@ export class HostStateStore {
             proofBinding.workspace_id === this.#workspaceId &&
             sameJson(proofBinding.project_ids, input.identity.project_ids) &&
             work.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status)),
-          'original unissued frontier Work, Journal or owner differs',
+          'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write',
         );
         if (input.sourceTransition.status === 'closed_config_rebind_proven')
           contract.validateContinuationSourceChangePaths(work, input.authorizedSourceChanges);
@@ -13344,7 +13344,7 @@ export class HostStateStore {
             input.action.request.role === 'correctness-validator' &&
             input.action.request.assignment_index === 0 &&
             input.action.request.corrective_execution === undefined,
-          'original known-terminal work, captured body, owner or current review action changed',
+          'original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write',
         );
       }
       requireState(work && ledger && journal, 'original continuation state is missing');
@@ -13369,7 +13369,10 @@ export class HostStateStore {
         capturedItem,
         verifiedCapturedContinuationPredecessors(this.#repositoryRoot, journal, work, capture, capturedItem),
       );
-      requireState(!unresolved, 'issued or reserved action has an unresolved outcome and cannot be reissued');
+      requireState(
+        !unresolved,
+        'issued or reserved action has an unresolved outcome and cannot be reissued; denied at creation without any CAS write',
+      );
       if (action.kind === 'configured_frontier') {
         contract.validateConfiguredFrontierOwnerRelease({
           work,
@@ -13412,7 +13415,7 @@ export class HostStateStore {
                 ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
                 ticket.exclusive_resources.some((resource) => priorTicket.exclusive_resources.includes(resource)),
             ),
-          'original execution owner release or FIFO position changed',
+          'original execution owner release or FIFO position changed; denied at creation without any CAS write',
         );
       }
       return projectedFrontier;
@@ -14921,7 +14924,7 @@ export class HostStateStore {
     if (receipt.request.action.kind === 'configured_frontier') {
       requireState(
         receipt.historical_capture === null && receipt.frontier_snapshot !== undefined,
-        'configured-frontier lookup immutable beforeimage is missing',
+        'configured-frontier lookup immutable beforeimage is missing; referred to the delivered-work-continuation repair route (reconcile-artifacts --kind delivered-work-continuation)',
       );
       const frontier = receipt as ConfiguredFrontierReceipt,
         // checkedStoredWork has validated this immutable receipt and its engine snapshot.

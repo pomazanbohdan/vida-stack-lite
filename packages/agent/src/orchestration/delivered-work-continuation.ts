@@ -261,7 +261,7 @@ export function validateConfiguredFrontierOwnerRelease(input: {
           ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(other.status) &&
           other.exclusive_resources.some((resource) => resources.includes(resource)),
       ),
-    'configured frontier original release, resources or FIFO changed',
+    'configured frontier original release, resources or FIFO changed; denied without any CAS write',
   );
   return { ticket, claim: claims[0]!, release, resources };
 }
@@ -815,7 +815,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       wave?.length === 1 &&
       wave[0]!.id === 'review_source_prewrite' &&
       wave[0]!.kind !== 'develop',
-    'current prewriter does not replace the exact unissued developer wave',
+    'current prewriter does not replace the exact unissued developer wave; denied without any CAS write — correct the current configuration to insert exactly one review_source_prewrite wave ahead of the developer and re-plan the corrected configuration (planner inspect is not presented as the diagnosis for this denial)',
   );
   const priorObservations = journal.completed.flatMap((entry) => entry.items.map((item) => item.observation));
   requireContinuation(

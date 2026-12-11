@@ -2375,8 +2375,68 @@ current read-only review from its Host continuation receipt before ordinary
 engine lookup. It issues and reports that action through the existing journal
 CAS. It preserves the old terminal snapshot and calls neither engine start nor
 resume. Lost issuance acknowledgement retains the same issue and UNKNOWN;
-an exact report retry returns the persisted result. Unsupported frontier
-continuations remain an explicit GAP and cannot start a replacement workflow.
+an exact report retry returns the persisted result. Delivered-work continuation creation after a proven delivered configuration
+transition is supported for exactly two shapes, continued under the original
+attempt and retained run: (1) a captured known-terminal synthesis, which
+returns one new read-only review action over its exact retained receipt and
+body and never replays the old issue or synthesis; and (2) a persisted wholly
+unissued single retained developer frontier whose current configuration
+inserts exactly one read-only prewriter wave ahead of that developer at the
+same run and wave step — projection binds the exact retained developer
+request as the immutable beforeimage, creation replaces only that successor
+prewriter wave with reviewers derived from the protected intake and current
+configuration, and the retained developer request is never issued here: it
+advances only after the complete current prewriter reports and the retained
+run resumes. The completed prefix, run identity, attempt and acceptance are
+preserved and the accepted scope path set is unchanged; the Source scope
+digest is rebound only through the exact authorized beforeimage bridge. No
+replacement workflow or new run is started, creation and consumption require
+no hand-edited Work, Ledger, Journal or receipt state, and no issued,
+reserved, observed or corrective frontier item is reissued. The exact
+captured pending item of shape (1) is exempt only as an issued, unobserved
+item; a host reservation or research normalization on it still denies.
+Every other creation input in this family — a terminal run without the
+exact capture, a mixed, missing, duplicate, unobserved, reserved or
+writer-bound frontier item, failed frontier items, a corrective frontier,
+a multi-request or non-developer unissued frontier, a wholly unissued
+frontier whose current configuration does not insert exactly one prewriter
+wave ahead of the developer, or any input in a non-eligible phase or lease
+state — is denied at creation without any CAS write. A denial
+decidable by the planner surfaces at the planner inspect/plan route
+(`vida-agent reconcile-artifacts --kind runtime-code --basis
+configured-frontier-continuation|delivered-config-continuation --mode
+inspect`); a denial decidable only at apply — including a current
+configuration that does not insert exactly one prewriter wave ahead of the
+developer and Host phase, lease and owner-release revalidation at apply —
+denies at apply without any CAS write, with an error naming its apply-time
+cause and disposition; no planner-inspect result is claimed for it and that
+inspect route is not presented as its diagnosis (it serves to re-plan the
+corrected configuration). A stored receipt whose snapshot
+bytes are missing or fail their canonical check is denied at lookup and
+referred to the delivered-work-continuation repair route
+(`reconcile-artifacts --kind delivered-work-continuation`). This denial is
+scoped to delivered-work continuation creation inputs: initial-source
+continuation (spec:3451-3474) and initial-source-frontier code adoption
+(spec:3476-3503), qualified code continuation (spec:3504 section),
+failed-prewriter recovery and transition (spec:2733-2764), owner-release
+families (spec:1198-1209, :2784-2812) and ordinary corrective resume keep
+their existing owners and are not denied by this paragraph. UNKNOWN as a
+creation input — an unknown-status snapshot or an issued item with no
+observation that this creation attempt did not issue, other than the exact
+captured pending item of shape (1) as an issued, unobserved item without a
+host reservation or research normalization — denies creation and is never
+cleared by continuation; an UNKNOWN created by this
+continuation's own issued review is retained, remains fenced until a
+terminal result, an exact report retry, a
+no-effect proof through its owning operation, or reconciliation through that
+operation, and is never replayed. The 256-row/8MiB engine-census ceiling is
+an availability GAP, not a shape denial under this paragraph and not
+evidence of target-run absence. This paragraph
+defines the Source-contract supported set; installed delivery and chained
+configuration/code proof for this family remain pending under the
+installed-evidence rule (missing installed/native/caller and attributable
+user-testing evidence remains a Runtime GAP; fixture success never supplies
+it) — Source checks do not establish installed continuation.
 
 The artifact reconciliation owner provides `--kind delivered-work-continuation`
 with `inspect`, `plan`, `apply` and `resume` for a stale stored receipt digest.
@@ -2392,7 +2452,7 @@ exact resume checks the dependency tuple and afterimage. Changed payload,
 state, owner or dependency denies. This is consistency evidence, not package
 qualification or Runtime acceptance.
 
-The future configured-frontier validator requires immutable engine snapshot
+The configured-frontier validator requires immutable engine snapshot
 bytes bound to the old unissued developer action and completed prefix. Its old
 request retains the original configuration and Source scope. The action binds
 the current target configuration and Source scope separately. Changed Source

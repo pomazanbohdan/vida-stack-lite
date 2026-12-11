@@ -3652,3 +3652,270 @@ test('Host preserves an issued UNKNOWN journal action and denies continuation wi
   } finally {
   }
 });
+
+// A1 negative matrix (draft §4 test item 3, QC-13=A/D-11a). Planner-decidable
+// cases deny at the planner projection/reader surface (existing surface kept);
+// apply-only cases deny at Host/prewriter apply with cause+disposition text.
+test('A1 configured projection matrix: U-2/U-3a/U-4/U-5/U-7 deny without mutating inputs', () => {
+  const { engine, journal, source, oldRequest } = prewriterProjectionFixture();
+  const targetConfigDigest = runtimeConfigDigest(continuationFixtureConfig());
+  const project = (input: unknown) =>
+    invokeUnknownBoundary(projectConfiguredFrontierContinuationAction, undefined, [input]);
+  // Positive control: the exact wholly-unissued developer frontier projects.
+  expect(project({ engine, journal, targetConfigDigest, currentSourceScope: source })).toMatchObject({
+    kind: 'configured_frontier',
+    request: oldRequest,
+  });
+  const item = requireFixtureValue(journal.items[0], 'A1 fixture journal item');
+  const prefixObservation = requireFixtureValue(
+    requireFixtureValue(journal.completed[0], 'A1 fixture completed wave').items[0]?.observation,
+    'A1 fixture prefix observation',
+  );
+  const issuedJournal = {
+    ...journal,
+    items: journal.items.map((entry) => ({ ...entry, issue_id: '22222222-2222-4222-8222-222222222222' })),
+  };
+  const observedJournal = {
+    ...journal,
+    items: journal.items.map((entry) => ({
+      ...entry,
+      observation: {
+        ...structuredClone(prefixObservation),
+        action_id: oldRequest.action_id,
+        issue_id: '22222222-2222-4222-8222-222222222222',
+        status: 'reported_complete' as const,
+      },
+    })),
+  };
+  const failedJournal = {
+    ...journal,
+    items: journal.items.map((entry) => ({
+      ...entry,
+      observation: {
+        ...structuredClone(prefixObservation),
+        action_id: oldRequest.action_id,
+        issue_id: '22222222-2222-4222-8222-222222222222',
+        status: 'reported_failed' as const,
+      },
+    })),
+  };
+  const reservedJournal = {
+    ...journal,
+    items: journal.items.map((entry) => ({ ...entry, host_reservation: { issued: true } }) as unknown as typeof entry),
+  };
+  const mixedJournal = {
+    ...journal,
+    items: [item, { ...item, issue_id: '33333333-3333-4333-8333-333333333333' }],
+  };
+  const multiEngine = { ...engine, requests: [oldRequest, { ...oldRequest, action_id: '9'.repeat(64) }] };
+  const multiJournal = {
+    ...journal,
+    items: [item, { request: { ...oldRequest, action_id: '9'.repeat(64) }, issue_id: null, observation: null }],
+  };
+  const unknownEngine = { ...engine, status: 'unknown' as const };
+  const cases: ReadonlyArray<readonly [string, unknown]> = [
+    ['U-2 issued', { engine, journal: issuedJournal, targetConfigDigest, currentSourceScope: source }],
+    ['U-2 observed', { engine, journal: observedJournal, targetConfigDigest, currentSourceScope: source }],
+    ['U-2 reserved', { engine, journal: reservedJournal, targetConfigDigest, currentSourceScope: source }],
+    ['U-5 failed', { engine, journal: failedJournal, targetConfigDigest, currentSourceScope: source }],
+    ['U-4 mixed', { engine, journal: mixedJournal, targetConfigDigest, currentSourceScope: source }],
+    [
+      'U-7 multi-request',
+      { engine: multiEngine, journal: multiJournal, targetConfigDigest, currentSourceScope: source },
+    ],
+    ['U-3a unknown-status', { engine: unknownEngine, journal, targetConfigDigest, currentSourceScope: source }],
+  ];
+  for (const [label, input] of cases) {
+    const before = structuredClone(input);
+    expect(() => project(input), label).toThrow();
+    expect(input, label).toEqual(before);
+  }
+  expect({ engine, journal }).toEqual(structuredClone({ engine, journal }));
+});
+
+test('A1 U-6 corrective creation input denies at the prewriter projection without mutating inputs', () => {
+  const { binding, journal } = prewriterProjectionFixture();
+  const correctiveJournal = structuredClone(journal);
+  (correctiveJournal as unknown as Record<string, unknown>).corrective_execution = {
+    schema: 'CorrectiveExecution/v1',
+  };
+  const changed = { ...binding, journal: correctiveJournal };
+  const beforeEngine = structuredClone(changed.engine);
+  const beforeJournal = structuredClone(changed.journal);
+  expect(() =>
+    invokeUnknownBoundary(continuationProjection.projectConfiguredPrewriterContinuationRequests, undefined, [changed]),
+  ).toThrow(/current prewriter context or original journal differs/);
+  expect(changed.engine).toEqual(beforeEngine);
+  expect(changed.journal).toEqual(beforeJournal);
+});
+
+test('A1 U-11 characterization (confirmed D-11a): planner projection alone does not classify it; apply-time prewriter denies naming cause/disposition', () => {
+  const { binding, engine, journal, source, developerIndex } = prewriterProjectionFixture();
+  const stepId = 'wave-' + developerIndex;
+  const frontierEngine = { ...structuredClone(engine), step_id: stepId };
+  const frontierJournal = { ...structuredClone(journal), step_id: stepId };
+  // Characterization under confirmed D-11(a) (WORK.md:54): the configured
+  // planner's projection face returns ready for this input; only the
+  // apply-time prewriter projection denies it. Not a permanent expectation
+  // independent of confirmed D-11(a).
+  expect(
+    projectConfiguredFrontierContinuationAction({
+      engine: frontierEngine,
+      journal: frontierJournal,
+      targetConfigDigest: runtimeConfigDigest(continuationFixtureConfig()),
+      currentSourceScope: source,
+    }),
+  ).toMatchObject({ kind: 'configured_frontier' });
+  const changedBinding = { ...binding, engine: frontierEngine, journal: frontierJournal };
+  const beforeEngine = structuredClone(changedBinding.engine);
+  const beforeJournal = structuredClone(changedBinding.journal);
+  let message = '';
+  try {
+    continuationProjection.projectConfiguredPrewriterContinuationRequests(changedBinding);
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error);
+  }
+  expect(message).toContain('current prewriter does not replace the exact unissued developer wave');
+  expect(message).toContain('denied without any CAS write');
+  expect(message).toContain(
+    'correct the current configuration to insert exactly one review_source_prewrite wave ahead of the developer',
+  );
+  expect(message).toContain('planner inspect is not presented as the diagnosis for this denial');
+  expect(message).not.toContain('continuation_ready');
+  expect(changedBinding.engine).toEqual(beforeEngine);
+  expect(changedBinding.journal).toEqual(beforeJournal);
+});
+
+test('A1 U-8 stored snapshot: missing/corrupt frontier_snapshot denies at the repair validator without mutating the receipt', () => {
+  const input = configuredFrontierRepairFixture(true);
+  const { receipt } = input;
+  expect(validateConfiguredFrontierRepairReceipt(input).branch).toBe('configured_frontier');
+  const snapshotBefore = structuredClone(receipt.frontier_snapshot);
+  const { frontier_snapshot: _droppedSnapshot, ...receiptWithoutSnapshot } = receipt;
+  const missing: unknown = { ...input, receipt: receiptWithoutSnapshot };
+  expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [missing])).toThrow(
+    /immutable snapshot is malformed/,
+  );
+  const corrupt: unknown = {
+    ...input,
+    receipt: {
+      ...receipt,
+      frontier_snapshot: {
+        ...receipt.frontier_snapshot,
+        snapshot_bytes_base64: Buffer.from('changed').toString('base64'),
+      },
+    },
+  };
+  expect(() => invokeUnknownBoundary(validateConfiguredFrontierRepairReceipt, undefined, [corrupt])).toThrow(
+    /snapshot bytes or checksum differs/,
+  );
+  expect(receipt.frontier_snapshot).toEqual(snapshotBefore);
+});
+
+test('A1 U-8 lookup: stored receipt without frontier_snapshot denies at lookup naming the repair route', async () => {
+  const input = configuredFrontierRepairFixture(true);
+  const f = await continuationFixture({ identity: input.receipt.request.identity });
+  seedFrontierHostFixture(f, input);
+  const { frontier_snapshot: _droppedSnapshot, ...receiptWithoutSnapshot } = input.receipt;
+  const payload = canonicalJson(receiptWithoutSnapshot);
+  const digest = createHash('sha256').update(payload).digest('hex');
+  f.db
+    .query(
+      'UPDATE agent_host_delivered_work_continuation SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
+    )
+    .run(payload, digest, f.workspaceId, f.identity.work_id);
+  expect(() => f.store.readDeliveredWorkContinuation(f.identity, 1)).toThrow(
+    /configured-frontier history snapshot is missing; referred to the delivered-work-continuation repair route \(reconcile-artifacts --kind delivered-work-continuation\)/,
+  );
+});
+
+test('A1 Host creation matrix: U-1/U-10 deny at creation without CAS write, then shape (1) positive continues', async () => {
+  const f = await continuationFixture();
+  const request = continuationRequestFor(f);
+  const before = f.store.readHostStateSnapshot(f.identity);
+  const journalBefore = f.db
+    .query(
+      'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
+    )
+    .get(fixtureWorkspace, f.identity.work_id, 1);
+  const expectUnchanged = () => {
+    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+    expect(
+      f.db
+        .query(
+          'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
+        )
+        .get(fixtureWorkspace, f.identity.work_id, 1),
+    ).toEqual(journalBefore);
+    expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 1)).toBeNull();
+  };
+  const action = request.action;
+  if (action.kind !== 'historical_terminal_review') throw new Error('A1 Host fixture requires a historical action');
+  // U-1: terminal run without the exact capture (capture binding mismatch).
+  await Promise.resolve(
+    expect(
+      f.store.continueDeliveredWork({
+        ...request,
+        action: { ...action, capture: { ...action.capture, action_id: '9'.repeat(64) } },
+      }),
+    ).rejects.toThrow(
+      'original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write',
+    ),
+  );
+  expectUnchanged();
+  // U-10: replacement-workflow attempt (run identity differs from retained run).
+  await Promise.resolve(
+    expect(
+      f.store.continueDeliveredWork({
+        ...request,
+        action: { ...action, request: { ...action.request, run_id: 'foreign-run' } },
+      }),
+    ).rejects.toThrow(/denied at creation without any CAS write/),
+  );
+  expectUnchanged();
+  // Shape (1) positive: exact captured known-terminal synthesis continues,
+  // and exact retry returns already_continued with no second issuance.
+  const result = await f.store.continueDeliveredWork(request);
+  expect(result.status).toBe('continued');
+  expect(result.action).toEqual(request.action);
+  const retry = await f.store.continueDeliveredWork(request);
+  expect(retry).toEqual({ ...result, status: 'already_continued', action: null });
+});
+
+test('A1 Host matrix: U-3a input UNKNOWN and U-9 queued-owner deny at creation without CAS write', async () => {
+  const journalQuery =
+    'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?';
+  const unknownFixture = await continuationFixture({ uncertain: true });
+  const unknownRequest = continuationRequestFor(unknownFixture);
+  const unknownBefore = unknownFixture.store.readHostStateSnapshot(unknownFixture.identity);
+  const unknownJournalBefore = unknownFixture.db
+    .query(journalQuery)
+    .get(fixtureWorkspace, unknownFixture.identity.work_id, 1);
+  await Promise.resolve(
+    expect(unknownFixture.store.continueDeliveredWork(unknownRequest)).rejects.toThrow(
+      /unresolved outcome and cannot be reissued; denied at creation without any CAS write/,
+    ),
+  );
+  expect(unknownFixture.store.readHostStateSnapshot(unknownFixture.identity)).toEqual(unknownBefore);
+  expect(unknownFixture.db.query(journalQuery).get(fixtureWorkspace, unknownFixture.identity.work_id, 1)).toEqual(
+    unknownJournalBefore,
+  );
+  expect(unknownFixture.store.readDeliveredWorkContinuationReceipt(unknownFixture.identity, 1)).toBeNull();
+
+  const queuedFixture = await continuationFixture({ queued: true });
+  const queuedRequest = continuationRequestFor(queuedFixture);
+  const queuedBefore = queuedFixture.store.readHostStateSnapshot(queuedFixture.identity);
+  const queuedJournalBefore = queuedFixture.db
+    .query(journalQuery)
+    .get(fixtureWorkspace, queuedFixture.identity.work_id, 1);
+  await Promise.resolve(
+    expect(queuedFixture.store.continueDeliveredWork(queuedRequest)).rejects.toThrow(
+      /original execution owner release or FIFO position changed; denied at creation without any CAS write/,
+    ),
+  );
+  expect(queuedFixture.store.readHostStateSnapshot(queuedFixture.identity)).toEqual(queuedBefore);
+  expect(queuedFixture.db.query(journalQuery).get(fixtureWorkspace, queuedFixture.identity.work_id, 1)).toEqual(
+    queuedJournalBefore,
+  );
+  expect(queuedFixture.store.readDeliveredWorkContinuationReceipt(queuedFixture.identity, 1)).toBeNull();
+});

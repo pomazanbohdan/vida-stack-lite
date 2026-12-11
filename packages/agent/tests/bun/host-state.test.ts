@@ -4843,7 +4843,9 @@ test('trusted Host continuation atomically retains historical evidence and never
           ...request,
           expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 },
         }),
-      ).rejects.toThrow('original known-terminal work, captured body, owner or current review action changed'),
+      ).rejects.toThrow(
+        'original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write',
+      ),
     );
     expect(current.store.readHostStateSnapshot(current.identity)).toEqual(before);
     expect(current.store.readWorkSessionJournal(current.identity)).toEqual(journalBefore);
@@ -4930,7 +4932,9 @@ test('trusted Host continuation atomically retains historical evidence and never
     );
     expect(() => {
       throw absentAttempt;
-    }).toThrow('original known-terminal work, captured body, owner or current review action changed');
+    }).toThrow(
+      'original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write',
+    );
     expect(readFixtureHostRows(current.db)).toEqual(persistedRows);
     expect(receiptRows.get()).toEqual(receiptRow);
     expect(current.store.readDeliveredWorkContinuation(current.identity, 1)).toEqual(lookup);
@@ -5530,6 +5534,79 @@ test.each([
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
     expect(f.store.readHistoricalTerminalSynthesisCapture(f.identity, 1, f.capture.action_id)).toEqual(capture);
     expect(f.store.readDeliveredWorkContinuation(f.identity, 1)).toBeNull();
+    expect(f.db.inTransaction).toBe(false);
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(
+      [
+        () => {
+          cleanupContinuationFixtures();
+        },
+      ],
+      primaryFailure,
+    );
+  }
+});
+
+test('A1 captured pending item with research normalization denies continuation without changing native state', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
+  retainContinuationFixtureRoot(root);
+  let primaryFailure: { error: unknown } | undefined;
+  try {
+    const f = await continuationFixture({
+      root,
+      capturedPending: true,
+      journalItemsBeforeCapture: (items) => {
+        const item = firstOf(items, 'A1 captured pending normalization item');
+        const issueId = requiredValue(item.issue_id, 'A1 captured pending normalization issue');
+        const body = {
+          schema: 'ObservedResearchRecordPlan/v1' as const,
+          binding: {
+            work_id: 'work-1',
+            attempt: 1,
+            run_id: item.request.run_id,
+            action_id: item.request.action_id,
+            issue_id: issueId,
+            scope_id: 'scope-fixture',
+            scope_digest: item.request.scope_digest,
+            source_revision: item.request.scope_digest,
+            source_scope_digest: item.request.scope_digest,
+            config_digest: item.request.config_digest,
+            maintenance_generation: 1,
+            lease_ticket_id: 'ticket-original',
+            lease_thread_id: 'fixture-thread',
+            lease_generation: 1,
+          },
+          observation_digest: 'a'.repeat(64),
+          result_digest: 'b'.repeat(64),
+          record_path: 'research/result.research.json',
+          record_pre_sha256: null,
+          record_sha256: 'c'.repeat(64),
+          changelog_path: 'research/CHANGELOG.jsonl',
+          changelog_pre_sha256: null,
+          changelog_sha256: 'd'.repeat(64),
+          before_digest: null,
+        };
+        return [
+          {
+            ...item,
+            research_activation: capturedPendingActivation(item),
+            research_normalization: { ...body, digest: canonicalJsonDigest(body) },
+          },
+        ];
+      },
+    });
+    const rows = readFixtureHostRows(f.db);
+    const journal = f.store.readWorkSessionJournal(f.identity);
+    await expectRejection(
+      f.store.continueDeliveredWork(continuationRequestFor(f)),
+      /unresolved outcome and cannot be reissued; denied at creation without any CAS write/,
+    );
+    expect(readFixtureHostRows(f.db)).toEqual(rows);
+    expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
+    expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 1)).toBeNull();
     expect(f.db.inTransaction).toBe(false);
   } catch (error) {
     primaryFailure = { error };
@@ -7853,7 +7930,7 @@ test(
             ...request,
             expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 },
           }),
-          'original unissued frontier Work, Journal or owner differs',
+          'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write',
         );
         expect(verify).not.toHaveBeenCalled();
         expect(readFixtureHostRows(db)).toEqual(persistedBefore);
@@ -7890,7 +7967,7 @@ test(
           removeJournalOnVerify = removedJournal;
           await expectRejection(
             store.continueDeliveredWork(request),
-            'original unissued frontier Work, Journal or owner differs',
+            'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write',
           );
           expect(removeJournalOnVerify).toBeUndefined();
           expect(verify).toHaveBeenCalledTimes(2);
