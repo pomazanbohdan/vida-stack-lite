@@ -4,6 +4,7 @@ import {
   saveReleaseState as save,
   releaseDirectory as directory,
   releaseJournalFile as journalFile,
+  isSqliteBusy,
   operationMutex,
   withReleaseAdmission,
   withReleaseRepairLocks,
@@ -2104,15 +2105,6 @@ function inspectIssuedReleaseLaunch(
   return null;
 }
 
-/** @param {unknown} error */
-function isSqliteBusy(error: unknown) {
-  return (
-    error !== null &&
-    typeof error === 'object' &&
-    (('errcode' in error && error.errcode === 5) || ('code' in error && error.code === 'SQLITE_BUSY'))
-  );
-}
-
 /** @param {string} root @param {string} operation @param {ReleaseWorkerKind} kind @param {ReleaseJournalState} state @param {ServiceOperationCustody | null} prior */
 async function preparedReleaseLaunchProof(
   root: string,
@@ -2276,32 +2268,42 @@ async function runReservedReleaseWorkerEntry(
 ) {
   if (typeof options.launchCapability !== 'string')
     throw new Error('Initialized release worker has no private launch capability; preserve its reservation.');
-  let admitted = false;
-  let lastBusy;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      await withReleaseAdmission(repositoryRoot, () => {
+  return runAfterReleaseWorkerAdmission(
+    () =>
+      withReleaseAdmission(repositoryRoot, () => {
         const current = releaseState(journalFile(repositoryRoot, operation));
         if (current.operation_id !== operation || current.pid !== process.pid || current.status !== 'running')
           throw new Error('Initialized worker process differs from its persisted release launch.');
-      });
-      admitted = true;
-      break;
+      }),
+    async () => {
+      options.reservedPid = process.pid;
+      const result = await runInitializedReleaseWorker(repositoryRoot, operation, kind, options);
+      if (result === null)
+        throw new Error('Initialized workspace admission disappeared before the reserved worker claimed it.');
+      return result;
+    },
+  );
+}
+
+/** Only admission can be retried. A worker failure may follow an effect. */
+export async function runAfterReleaseWorkerAdmission<T>(
+  admit: () => Promise<void>,
+  start: () => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await admit();
     } catch (error) {
       if (!isSqliteBusy(error)) throw error;
-      lastBusy = error;
-      if (attempt < 7) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (attempt === 8)
+        throw new Error('Initialized release worker admission remains ambiguous; preserve its one-shot reservation.', {
+          cause: error,
+        });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      continue;
     }
+    return start();
   }
-  if (!admitted)
-    throw new Error('Initialized release worker admission remains ambiguous; preserve its one-shot reservation.', {
-      cause: lastBusy,
-    });
-  options.reservedPid = process.pid;
-  const result = await runInitializedReleaseWorker(repositoryRoot, operation, kind, options);
-  if (result === null)
-    throw new Error('Initialized workspace admission disappeared before the reserved worker claimed it.');
-  return result;
 }
 
 /** @param {readonly string[]} args @param {string} operation @param {string} folder */

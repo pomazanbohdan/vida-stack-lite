@@ -548,7 +548,7 @@ function isNodeSqliteModule(value: unknown): value is typeof import('node:sqlite
   return isRecord(value) && typeof value.DatabaseSync === 'function';
 }
 
-function isSqliteBusy(error: unknown): boolean {
+export function isSqliteBusy(error: unknown): boolean {
   return (
     error !== null &&
     typeof error === 'object' &&

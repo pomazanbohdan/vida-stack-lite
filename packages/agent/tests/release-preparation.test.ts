@@ -16,7 +16,16 @@ import {
   runReleasePreparation,
 } from '../bin/release-preparation.ts';
 import { releaseJSON, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
-import { prepareReleaseAfterPublication } from '../../../tooling/agent/release-local.ts';
+import {
+  prepareReleaseAfterPublication,
+  runAfterReleaseWorkerAdmission,
+} from '../../../tooling/agent/release-local.ts';
+import {
+  closeServiceOperationDatabase,
+  readServiceOperationCustodyForOperation,
+  reserveServiceOperationLaunch,
+} from '../src/config/service-operation-custody.ts';
+import { openCustodyFixture } from './helpers/service-custody-fixture.ts';
 
 type PreparedRelease = Parameters<typeof publishReleasePreparation>[1];
 
@@ -115,6 +124,82 @@ function targetAt(intent: PreparationIntent, index: number): PreparationTarget {
 function operationJournalPath(prepared: PreparedRelease): string {
   return `.agent/work/agent-local-release/${prepared.operation_id}/release.json`;
 }
+
+test('release admission recognizes only structured SQLite busy codes', () => {
+  for (const error of [{ errcode: 5 }, { code: 'SQLITE_BUSY' }]) assert.ok(releaseArtifacts.isSqliteBusy(error));
+  for (const error of [null, 'SQLITE_BUSY', new Error('SQLITE_BUSY'), { errcode: '5' }, { code: 'SQLITE_LOCKED' }])
+    assert.equal(releaseArtifacts.isSqliteBusy(error), false);
+});
+
+test('a busy release mutex admits one worker after unlock and never retries a worker failure', async () => {
+  const { root, database, workspaceId } = openCustodyFixture('release-worker-reservation-');
+  const operation = 'busy-worker';
+  const reserve = () =>
+    reserveServiceOperationLaunch(database, workspaceId, 'release-worker', operation, 'b'.repeat(64), 'e'.repeat(64));
+  const readReservation = () => readServiceOperationCustodyForOperation(database, workspaceId, operation);
+  try {
+    reserve();
+    const before = readReservation();
+    assert.equal(before?.phase, 'launching');
+    const held = releaseArtifacts.operationMutex(root, operation);
+    assert.ok(held);
+    let attempts = 0;
+    let starts = 0;
+    const failure = Object.assign(new Error('worker outcome unknown'), { code: 'SQLITE_BUSY' });
+    const admit = () => {
+      attempts += 1;
+      const lock = releaseArtifacts.operationMutex(root, operation);
+      if (!lock) {
+        held.close();
+        return Promise.reject(Object.assign(new Error('busy'), { errcode: 5 }));
+      }
+      lock.close();
+      return Promise.resolve();
+    };
+    await assert.rejects(
+      runAfterReleaseWorkerAdmission(admit, () => {
+        starts += 1;
+        return Promise.reject(failure);
+      }),
+      (error: unknown) => error === failure,
+    );
+    assert.equal(attempts, 2);
+    assert.equal(starts, 1);
+    assert.throws(reserve, /no exact prepared image/);
+    assert.deepEqual(readReservation(), before);
+  } finally {
+    closeServiceOperationDatabase(database);
+  }
+  rmSync(root, { recursive: true });
+});
+
+test('release admission stops at eight busy attempts and propagates unrelated errors immediately', async () => {
+  for (const busy of [true, false]) {
+    let attempts = 0;
+    let starts = 0;
+    const failure = Object.assign(new Error('SQLITE_BUSY'), { code: busy ? 'SQLITE_BUSY' : 'SQLITE_IOERR' });
+    await assert.rejects(
+      runAfterReleaseWorkerAdmission(
+        () => {
+          attempts += 1;
+          return Promise.reject(failure);
+        },
+        () => {
+          starts += 1;
+          return Promise.resolve();
+        },
+      ),
+      (error: unknown) =>
+        busy
+          ? error instanceof Error &&
+            error.cause === failure &&
+            error.message.includes('preserve its one-shot reservation')
+          : error === failure,
+    );
+    assert.equal(attempts, busy ? 8 : 1);
+    assert.equal(starts, 0);
+  }
+});
 
 test('version-only publication records ordered intent images and the exact pending pointer', async () => {
   const root = ownedRoot();
