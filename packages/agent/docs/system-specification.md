@@ -2610,6 +2610,16 @@ the stored successor receipt joins the exact work, attempt and base run and
 its successor binding equals the current binding on every plane. The general
 prerequisite check and the task-synthesis recheck share this one predicate;
 absent, foreign or ambiguous receipts receive no join and the packet denies.
+On a successor-bound Work the same join admits the retained A-bound scoped
+Source authorization (`execution_approval`) and A-bound lifecycle
+preparation records in writer approval and task-source preflight: the
+artifact bytes and reference digests are unchanged, the artifact's prior
+configuration, scope revision, workflow and implementation paths must equal
+the retained prior Work in the Host successor receipt, a fresh corrective
+generation must have been authorized under the current configuration, and
+the planning-journal observations those preparations cite are indexed under
+the joined prior configuration. Absent, foreign or ambiguous receipts, or a
+missing fresh generation, receive no join and the checks deny.
 This Source branch requires the qualified whole repair checkpoint before its
 first active receipt; installed delivery and actual original-work restoration
 remain pending.

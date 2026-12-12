@@ -46,6 +46,11 @@ import type { LocalSourceWriteAuthorization } from './local-source-authorization
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
 import type { MastraLedgerItem, MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { parseSessionBridgeObservation, type SessionBridgeObservation } from './mastra-session-bridge-contract.js';
+import {
+  hasFreshCorrectiveGeneration,
+  historicalCorrectiveAuthorizationConfigMatches,
+  historicalCorrectivePreparationConfigMatches,
+} from './historical-corrective-rebind.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 
 type PolicyDerivedInput =
@@ -1276,7 +1281,12 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       reference.disposition === 'current',
   );
   requireCurrent(context.preparations.length === currentReferences.length, 'current preparation set is incomplete');
-  const journalItems = sourcePreparationJournalEvidence(journal, work, context.planningJournal);
+  const journalItems = sourcePreparationJournalEvidence(
+    journal,
+    work,
+    context.planningJournal,
+    context.successorReceipt ?? null,
+  );
   const records = new Map<string, ReturnType<typeof lifecyclePreparationObservationSchema.parse>>();
   const mechanics: Readonly<Record<string, readonly string[]>> = {
     source_plan: ['scope_acceptance_trace', 'verification_rollback'],
@@ -1285,6 +1295,20 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
     change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
     documentation_validation: ['current_inventory', 'current_clear'],
   };
+  const preparationConfigMatches = (configDigest: string): boolean =>
+    historicalCorrectivePreparationConfigMatches({
+      receipt: context.successorReceipt ?? null,
+      identity: {
+        repository_id: binding.repository_id,
+        project_ids: binding.project_ids,
+        integrations_digest: binding.integrations_digest,
+        work_id: binding.lifecycle_work_id,
+      },
+      attempt: journal.state.attempt,
+      work,
+      configDigest,
+      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state),
+    });
   for (const item of context.preparations) {
     const reference = item.reference;
     requireCurrent(
@@ -1312,7 +1336,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
         prepared.attempt === journal.state.attempt &&
         prepared.source_revision === binding.work_source_revision &&
         prepared.scope_id === binding.scope_id &&
-        prepared.config_digest === binding.config_digest &&
+        preparationConfigMatches(prepared.config_digest) &&
         canonicalJsonDigest(prepared.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
         prepared.status === 'pass' &&
         prepared.gaps.length === 0 &&
@@ -1503,6 +1527,20 @@ function validateTaskSourceMutationBinding(input: {
       ) === true
     );
   };
+  const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
+    receipt: context.successorReceipt ?? null,
+    identity: {
+      repository_id: work.binding.repository_id,
+      project_ids: work.binding.project_ids,
+      integrations_digest: work.binding.integrations_digest,
+      work_id: work.binding.lifecycle_work_id,
+    },
+    attempt: context.journal.state.attempt,
+    work,
+    authorization,
+    currentConfigDigest: request.config_digest,
+    correctionAuthorized: hasFreshCorrectiveGeneration(work, context.journal.state),
+  });
   requireCurrent(
     reference.kind === 'execution_approval' &&
       reference.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
@@ -1517,7 +1555,7 @@ function validateTaskSourceMutationBinding(input: {
       authorization.work_id === request.work_id &&
       authorization.attempt === context.journal.state.attempt &&
       authorization.scope_digest === authorizationSourceRevision &&
-      authorization.config_digest === request.config_digest &&
+      authorizationConfigMatches &&
       authorization.workflow_id === work.binding.workflow_id &&
       authorization.native_session_handle === request.thread_id &&
       authorization.stage_ids.length > 0 &&

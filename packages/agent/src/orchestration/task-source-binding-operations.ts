@@ -31,6 +31,11 @@ import {
   readInitialSourceContinuationLineageView,
   type InitialSourceContinuationLineageView,
 } from './admitted-development-packet.js';
+import {
+  hasFreshCorrectiveGeneration,
+  historicalCorrectiveAuthorizationConfigMatches,
+  type HistoricalCorrectiveSuccessorReceipt,
+} from './historical-corrective-rebind.js';
 
 export type TaskSourceBindingOperationMode = 'prepare' | 'inspect' | 'issue' | 'report' | 'recover';
 
@@ -189,6 +194,7 @@ function currentSourceAuthority(
   config: ReturnType<typeof loadRuntimeConfig>,
   identity: WorkIdentity,
   initialContinuation: InitialSourceContinuationLineageView | null,
+  successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
 ): { readonly source_authorization_sha256: string; readonly source_scope_digest: string } {
   const work = currentWork;
   requireOperation(
@@ -260,6 +266,19 @@ function currentSourceAuthority(
   );
   const implementationPaths = [...work.binding.implementation_paths].sort();
   requireOperation(
+    !(successorReceipt && initialContinuation),
+    'task source operation authorization continuation is ambiguous',
+  );
+  const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
+    receipt: successorReceipt,
+    identity,
+    attempt: request.attempt,
+    work,
+    authorization,
+    currentConfigDigest: request.config_digest,
+    correctionAuthorized: hasFreshCorrectiveGeneration(work, journal),
+  });
+  requireOperation(
     validDigest(reference.sha256) &&
       sha256 === reference.sha256 &&
       authorization.schema === 'LocalSourceWriteAuthorization/v1' &&
@@ -269,7 +288,7 @@ function currentSourceAuthority(
       authorization.work_id === request.work_id &&
       authorization.attempt === request.attempt &&
       authorization.scope_digest === authorizationSourceRevision &&
-      authorization.config_digest === request.config_digest &&
+      authorizationConfigMatches &&
       authorization.workflow_id === work.binding.workflow_id &&
       authorization.native_session_handle === request.thread_id &&
       canonicalJsonDigest([...authorization.implementation_paths].sort()) ===
@@ -352,6 +371,7 @@ export async function executeTaskSourceBindingOperation(input: {
           root,
         ),
         initialContinuation = readInitialSourceContinuationLineageView(store, identity, request.attempt),
+        successorReceipt = store.readHistoricalCorrectiveSuccessor(identity, request.attempt),
         verifyCurrent = (context: {
           readonly work: NonNullable<HostStateSnapshot['work']>;
           readonly ledger: NonNullable<HostStateSnapshot['ledger']>;
@@ -372,6 +392,7 @@ export async function executeTaskSourceBindingOperation(input: {
             currentConfig,
             identity,
             initialContinuation,
+            successorReceipt,
           );
         };
       if (input.mode === 'prepare')

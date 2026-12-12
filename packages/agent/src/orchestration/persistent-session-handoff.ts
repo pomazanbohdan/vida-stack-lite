@@ -368,6 +368,9 @@ function sourceWritePreflightResolver(
     const stage = config.workflows[request.workflow_id]?.stages.find((candidate) => candidate.id === request.stage_id),
       assignment = stage?.assignments[request.assignment_index];
     if (!assignment) throw new Error('Source preflight Host assignment is not configured');
+    const continuation = sourcePreflightContinuation(store, request.identity, journal.state.attempt),
+      successorReceipt = store.readHistoricalCorrectiveSuccessor(request.identity, journal.state.attempt);
+    requireState(!(successorReceipt && continuation), 'multiple Host Source continuation records are ambiguous');
     const stable = {
       hostSnapshot,
       journal,
@@ -378,7 +381,8 @@ function sourceWritePreflightResolver(
       taskPacket,
       scopeBytes,
       acceptanceBytes,
-      continuation: sourcePreflightContinuation(store, request.identity, journal.state.attempt),
+      continuation,
+      successorReceipt,
       preparations,
       localAuthorizationSha256: localAuthorization.sha256,
       projectId,
@@ -429,6 +433,8 @@ function sourceWritePreflightResolver(
         canonicalJsonDigest(current.taskPacket) !== canonicalJsonDigest(initial.taskPacket) ||
         sourcePreflightContinuationDigest(current.continuation) !==
           sourcePreflightContinuationDigest(initial.continuation) ||
+        canonicalJsonDigest(current.successorReceipt ?? null) !==
+          canonicalJsonDigest(initial.successorReceipt ?? null) ||
         !current.scopeBytes.equals(initial.scopeBytes) ||
         !current.acceptanceBytes.equals(initial.acceptanceBytes) ||
         canonicalJsonDigest(
@@ -459,6 +465,7 @@ function sourceWritePreflightResolver(
       scopeBytes: initial.scopeBytes,
       acceptanceBytes: initial.acceptanceBytes,
       continuation: initial.continuation,
+      successorReceipt: initial.successorReceipt,
       preparations: initial.preparations,
       workflowHostCapability,
       assertCurrent,
@@ -575,6 +582,9 @@ function taskSourceMutationPolicyResolver(
       sourceAuthorization.sha256 === sourceAuthorizationReference.sha256 && assignment,
       'task-source policy current Source authorization or assignment is invalid',
     );
+    const continuation = sourcePreflightContinuation(store, expectedIdentity, journal.state.attempt),
+      successorReceipt = store.readHistoricalCorrectiveSuccessor(expectedIdentity, journal.state.attempt);
+    requireState(!(successorReceipt && continuation), 'multiple Host Source continuation records are ambiguous');
     return {
       hostSnapshot,
       journal,
@@ -586,7 +596,8 @@ function taskSourceMutationPolicyResolver(
       scopeBytes,
       acceptanceBytes,
       preparations,
-      continuation: sourcePreflightContinuation(store, expectedIdentity, journal.state.attempt),
+      continuation,
+      successorReceipt,
       sourceAuthorizationReference,
       sourceAuthorization: sourceAuthorization.authorization,
       sourceAuthorizationSha256: sourceAuthorization.sha256,
@@ -676,6 +687,8 @@ function taskSourceMutationPolicyResolver(
                 digest: createHash('sha256').update(bytes).digest('hex'),
               })),
             ) &&
+          canonicalJsonDigest(current.successorReceipt ?? null) ===
+            canonicalJsonDigest(initial.successorReceipt ?? null) &&
           current.sourceAuthorizationSha256 === initial.sourceAuthorizationSha256,
         'task-source policy inputs changed during asynchronous evaluation',
       );
@@ -702,6 +715,7 @@ function taskSourceMutationPolicyResolver(
       scopeBytes: initial.scopeBytes,
       acceptanceBytes: initial.acceptanceBytes,
       continuation: initial.continuation,
+      successorReceipt: initial.successorReceipt,
       preparations: initial.preparations,
       workflowHostCapability,
       assertCurrent,

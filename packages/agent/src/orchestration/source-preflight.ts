@@ -31,6 +31,11 @@ import {
   isInitialSourceContinuationReceipt,
   type AcceptedSourceContinuation,
 } from './admitted-development-packet.js';
+import {
+  hasFreshCorrectiveGeneration,
+  historicalCorrectivePreparationConfigMatches,
+  type HistoricalCorrectiveSuccessorReceipt,
+} from './historical-corrective-rebind.js';
 
 const sourcePrewriterSecurityRiskFlags = new Set(['security', 'data_loss', 'migration', 'high']);
 type LifecyclePreparationObservation = ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
@@ -79,6 +84,8 @@ export interface SourceWritePreflightInput {
   readonly acceptanceBytes: Uint8Array;
   /** Trusted Host-owned continuation custody; absent for an ordinary current admission. */
   readonly continuation?: AcceptedSourceContinuation | null;
+  /** Host-stored historical corrective successor receipt; joins retained A-bound evidence on a successor-bound Work. */
+  readonly successorReceipt?: HistoricalCorrectiveSuccessorReceipt | null;
   /** Current preparation artifacts required by the Work lifecycle state and selected route. */
   readonly preparations: readonly SourcePreflightArtifactInput[];
 }
@@ -585,7 +592,21 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   );
   if (input.preparations.length !== currentPreparationReferences.length)
     fail('preparation artifacts do not match current applicable lifecycle references');
-  const journalEvidence = sourcePreparationJournalEvidence(journal, work, input.planningJournal);
+  const journalEvidence = sourcePreparationJournalEvidence(
+    journal,
+    work,
+    input.planningJournal,
+    input.successorReceipt ?? null,
+  );
+  const preparationConfigMatches = (configDigest: string): boolean =>
+    historicalCorrectivePreparationConfigMatches({
+      receipt: input.successorReceipt ?? null,
+      identity,
+      attempt: journal.state.attempt,
+      work,
+      configDigest,
+      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state),
+    });
   const references: LifecycleArtifactReference[] = [];
   const records = new Map<PreparationKind, LifecyclePreparationObservation>();
   for (const item of input.preparations) {
@@ -610,7 +631,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
       record.attempt !== journal.state.attempt ||
       record.source_revision !== binding.work_source_revision ||
       record.scope_id !== binding.scope_id ||
-      record.config_digest !== binding.config_digest ||
+      !preparationConfigMatches(record.config_digest) ||
       !same(record.ac_ids, binding.ac_ids) ||
       record.status !== 'pass' ||
       record.gaps.length !== 0

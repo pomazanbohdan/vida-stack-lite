@@ -20,10 +20,13 @@ import {
 } from '../../src/orchestration/scoped-source-snapshot.ts';
 import {
   createHistoricalCorrectiveSuccessorVerifier,
+  hasFreshCorrectiveGeneration,
+  historicalCorrectiveAuthorizationConfigMatches,
   historicalCorrectiveSuccessorBinding,
   validateHistoricalCorrectiveSuccessorRequest,
   type HistoricalCorrectiveSuccessorReceipt,
 } from '../../src/orchestration/historical-corrective-rebind.ts';
+import { readLocalSourceWriteAuthorization } from '../../src/orchestration/local-source-authorization.ts';
 import { buildAdmittedDevelopmentPacket } from '../../src/orchestration/admitted-development-packet.ts';
 import {
   HostStateStore,
@@ -2308,13 +2311,16 @@ test('A2 stale-inventory CLI: guard joins via successor receipt; re-entry with p
 }, 180_000);
 
 /**
- * Packet-guard successor join (Phase E2 blocker): after a genuine
- * `--correct` successor+authorize under B, the A-configured planning items
- * of the verified recovery-1 prefix must pass the admitted development
- * packet predicate — through the CLI `--issue-wave` path — with a stale
- * (differing) intake inventory as well as an equal one. Absent, foreign
+ * Packet-guard + approval-artifact successor joins (Phase E2 blockers):
+ * after a genuine `--correct` successor+authorize under B, the A-configured
+ * planning items of the verified recovery-1 prefix must pass the admitted
+ * development packet predicate — through the CLI `--issue-wave` path — with
+ * a stale (differing) intake inventory as well as an equal one, and the
+ * retained A-bound scoped Source authorization must join through the same
+ * Host successor receipt so the writer item issues. Absent, foreign
  * (attempt/base-run/endpoint) and ambiguous successor receipts deny the
- * same items at packet level before any wave is issued.
+ * same items at packet level, and absent/foreign receipts do not join the
+ * authorization artifact.
  */
 async function packetJoinScenario(staleInventory: boolean): Promise<void> {
   const label = staleInventory ? 'differing-inventory' : 'equal-inventory';
@@ -2554,37 +2560,75 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
       buildAdmittedDevelopmentPacket(packetInput(receipt, { request: { action: { kind: 'configured_frontier' } } })),
     ).toThrow(/multiple Host Source continuation records are ambiguous/);
 
-    // CLI path: resume, then --issue-wave. The packet check now passes
-    // inside the CLI (the A-configured planning items join via the
-    // successor receipt, in both inventory shapes); the wave then stops
-    // downstream at the still-A-bound source-write approval verifier
-    // ('workflow approval denied'), before any writer issuance. That
-    // downstream join is a separate owner and is not claimed here.
+    // Approval-artifact join (matcher level): the retained A-bound scoped
+    // authorization joins the B request only through the genuine Host
+    // successor receipt with a fresh corrective generation; absent or
+    // foreign receipts, and no fresh generation, do not join it.
+    const authorizationRef = successorWork.lifecycle.references.find(
+      (ref) => ref.kind === 'execution_approval' && ref.disposition === 'current',
+    );
+    if (!authorizationRef) throw new Error('Packet-join execution_approval reference missing');
+    const authorization = readLocalSourceWriteAuthorization(f.root, authorizationRef.path).authorization;
+    expect(authorization.config_digest).toBe(receipt.prior_config_digest);
+    expect(authorization.config_digest).not.toBe(successorWork.binding.config_digest);
+    const correctionAuthorized = hasFreshCorrectiveGeneration(successorWork, planningJournal.state);
+    expect(correctionAuthorized).toBe(true);
+    const authorizationMatches = (
+      successor: HistoricalCorrectiveSuccessorReceipt | null,
+      authorized: boolean = correctionAuthorized,
+      artifact = authorization,
+    ): boolean =>
+      historicalCorrectiveAuthorizationConfigMatches({
+        receipt: successor,
+        identity: f.identity,
+        attempt: 1,
+        work: successorWork,
+        authorization: artifact,
+        currentConfigDigest: successorWork.binding.config_digest,
+        correctionAuthorized: authorized,
+      });
+    expect(authorizationMatches(receipt)).toBe(true);
+    expect(authorizationMatches(null)).toBe(false);
+    expect(authorizationMatches(receipt, false)).toBe(false);
+    const foreignAuthAttempt = cloneReceipt();
+    foreignAuthAttempt.attempt = 99;
+    expect(authorizationMatches(foreignAuthAttempt)).toBe(false);
+    const foreignAuthRun = cloneReceipt();
+    foreignAuthRun.prior_work.execution = { ...foreignAuthRun.prior_work.execution, run_id: 'foreign-base-run' };
+    expect(authorizationMatches(foreignAuthRun)).toBe(false);
+    const foreignAuthEndpoint = cloneReceipt();
+    foreignAuthEndpoint.target_config_digest = 'f'.repeat(64);
+    foreignAuthEndpoint.successor_binding = { ...foreignAuthEndpoint.successor_binding, config_digest: 'f'.repeat(64) };
+    expect(authorizationMatches(foreignAuthEndpoint)).toBe(false);
+    // Ordinary current-config artifact: no receipt needed (unchanged path).
+    expect(
+      authorizationMatches(null, false, { ...authorization, config_digest: successorWork.binding.config_digest }),
+    ).toBe(true);
+
+    // CLI path: resume, then --issue-wave. The packet check passes inside
+    // the CLI (the A-configured planning items join via the successor
+    // receipt, in both inventory shapes), the source-write approval
+    // verifier joins the retained A-bound authorization through the same
+    // receipt, and the writer item is issued.
     const resumed = record(await run(baseArgs));
     const resumedVersion = record(resumed.state_version);
-    let downstreamDenial = '';
-    try {
-      const issued = record(
-        await run([
-          ...baseArgs,
-          '--issue-wave',
-          'true',
-          '--expected-revision',
-          String(resumedVersion.revision),
-          '--expected-digest',
-          String(resumedVersion.digest),
-        ]),
-      );
-      downstreamDenial = `unexpectedly issued: ${String(issued.status)}`;
-    } catch (error) {
-      downstreamDenial = error instanceof Error ? error.message : String(error);
-    }
-    expect(downstreamDenial).toContain('workflow approval denied');
-    expect(downstreamDenial).not.toContain('admitted development packet');
+    const issued = record(
+      await run([
+        ...baseArgs,
+        '--issue-wave',
+        'true',
+        '--expected-revision',
+        String(resumedVersion.revision),
+        '--expected-digest',
+        String(resumedVersion.digest),
+      ]),
+    );
+    expect(typeof issued.status).toBe('string');
     const issuedJournal = f.store.readWorkSessionJournal(f.identity)!;
     const writerItem = issuedJournal.state.items.find((item) => item.request.stage_id === 'develop_task');
-    expect(writerItem?.issue_id ?? null).toBeNull();
-    expect(writerItem?.observation ?? null).toBeNull();
+    expect(writerItem).toBeDefined();
+    expect(writerItem!.issue_id).not.toBeNull();
+    expect(writerItem!.observation).toBeNull();
     completed = true;
   } finally {
     if (clockHeld) setSystemTime();
@@ -2592,11 +2636,11 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
   }
 }
 
-test('A2 packet join: A planning items pass CLI packet check (differing stale inventory); downstream approval stops wave', async () => {
+test('A2 packet join: A planning items pass CLI packet check (differing stale inventory); writer issues', async () => {
   await packetJoinScenario(true);
 }, 240_000);
 
-test('A2 packet join: A planning items pass CLI packet check (equal inventory); downstream approval stops wave', async () => {
+test('A2 packet join: A planning items pass CLI packet check (equal inventory); writer issues', async () => {
   await packetJoinScenario(false);
 }, 240_000);
 

@@ -768,6 +768,114 @@ export function validateHistoricalCorrectiveSuccessorReceipt(value: unknown): Hi
   return receipt;
 }
 
+/**
+ * The one successor-join predicate for retained A-bound evidence on a
+ * successor-bound Work: the Host-stored receipt must join the exact Work,
+ * attempt and base run, its successor binding must equal the current Work
+ * binding on every plane, and the successor binding must derive from the
+ * retained prior binding by changing only the configuration/runtime-code/
+ * schema planes. Absent or foreign receipts join nothing (fail-closed).
+ */
+export function historicalCorrectiveSuccessorJoin(input: {
+  readonly receipt: HistoricalCorrectiveSuccessorReceipt | null | undefined;
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly work: WorkState;
+}): HistoricalCorrectiveSuccessorReceipt | null {
+  const receipt = input.receipt ?? null;
+  if (!receipt) return null;
+  const { identity, attempt, work } = input;
+  const joined =
+    canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
+    receipt.attempt === attempt &&
+    receipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
+    receipt.prior_work.execution.run_id === work.execution.run_id &&
+    canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(work.binding) &&
+    receipt.target_config_digest === work.binding.config_digest &&
+    receipt.target_runtime_code_digest === work.binding.runtime_code_digest &&
+    receipt.target_schema_digest === work.binding.schema_digest &&
+    receipt.prior_config_digest === receipt.prior_work.binding.config_digest &&
+    canonicalJsonDigest(receipt.successor_binding) ===
+      canonicalJsonDigest(
+        historicalCorrectiveSuccessorBinding(receipt.prior_work.binding, {
+          targetConfigDigest: receipt.target_config_digest,
+          targetRuntimeCodeDigest: receipt.target_runtime_code_digest,
+          targetSchemaDigest: receipt.target_schema_digest,
+        }),
+      );
+  return joined ? receipt : null;
+}
+
+/** True only when authorize has issued the current corrective generation. */
+export function hasFreshCorrectiveGeneration(
+  work: Pick<WorkState, 'lifecycle'>,
+  journalState: { readonly corrective_execution?: { readonly correction_generation: number } | null },
+): boolean {
+  const generation = work.lifecycle.assurance.correction_count;
+  return generation >= 1 && journalState.corrective_execution?.correction_generation === generation;
+}
+
+export interface HistoricalCorrectiveAuthorizationBinding {
+  readonly config_digest: string;
+  readonly scope_digest: string;
+  readonly workflow_id: string;
+  readonly work_id: string;
+  readonly implementation_paths: readonly string[];
+}
+
+/**
+ * Accept the retained A-bound scoped Source authorization on a
+ * successor-bound Work only through the successor join: the Host receipt
+ * joins the artifact's exact prior configuration, scope revision, workflow
+ * and implementation paths (verified against the retained prior Work in
+ * the receipt), and a fresh corrective generation must have been
+ * authorized under B. Callers still verify every other binding against
+ * the current Work/request; intake artifact bytes are never rewritten.
+ */
+export function historicalCorrectiveAuthorizationConfigMatches(input: {
+  readonly receipt: HistoricalCorrectiveSuccessorReceipt | null | undefined;
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly work: WorkState;
+  readonly authorization: HistoricalCorrectiveAuthorizationBinding;
+  readonly currentConfigDigest: string;
+  readonly correctionAuthorized: boolean;
+}): boolean {
+  if (input.authorization.config_digest === input.currentConfigDigest) return true;
+  if (!input.correctionAuthorized) return false;
+  const join = historicalCorrectiveSuccessorJoin(input);
+  if (!join) return false;
+  const prior = join.prior_work.binding;
+  return (
+    input.authorization.config_digest === join.prior_config_digest &&
+    input.authorization.config_digest === prior.config_digest &&
+    input.authorization.scope_digest === prior.work_source_revision &&
+    input.authorization.workflow_id === prior.workflow_id &&
+    input.authorization.work_id === prior.lifecycle_work_id &&
+    canonicalJsonDigest([...input.authorization.implementation_paths].sort()) ===
+      canonicalJsonDigest([...prior.implementation_paths].sort())
+  );
+}
+
+/** Accept a retained A-bound preparation record through the same join. */
+export function historicalCorrectivePreparationConfigMatches(input: {
+  readonly receipt: HistoricalCorrectiveSuccessorReceipt | null | undefined;
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly work: WorkState;
+  readonly configDigest: string;
+  readonly correctionAuthorized: boolean;
+}): boolean {
+  if (input.configDigest === input.work.binding.config_digest) return true;
+  if (!input.correctionAuthorized) return false;
+  const join = historicalCorrectiveSuccessorJoin(input);
+  return (
+    join !== null &&
+    input.configDigest === join.prior_config_digest &&
+    input.configDigest === join.prior_work.binding.config_digest
+  );
+}
+
 function sameBindingIdentity(binding: WorkState['binding'], identity: WorkIdentity): boolean {
   return (
     binding.repository_id === identity.repository_id &&

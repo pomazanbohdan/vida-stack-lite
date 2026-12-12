@@ -5,6 +5,10 @@ import type {
   MastraSessionLedgerSnapshot,
   MastraSessionLedgerState,
 } from './persistent-session-handoff.js';
+import {
+  historicalCorrectiveSuccessorJoin,
+  type HistoricalCorrectiveSuccessorReceipt,
+} from './historical-corrective-rebind.js';
 
 const internalReference = /^(?:agent|artifact|history|issue|local|mcp|pr):\/\/[A-Za-z0-9][A-Za-z0-9._~:/#-]*$/;
 const relativePath = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*(?:#[A-Za-z0-9._~:/;=-]+)?$/;
@@ -82,6 +86,7 @@ function preparationObservationMatches(
   item: MastraLedgerItem,
   state: MastraSessionLedgerState,
   work: WorkState,
+  joinedPriorConfigDigest: string | null,
 ): boolean {
   const observation = item.observation;
   return Boolean(
@@ -91,7 +96,8 @@ function preparationObservationMatches(
     observation.issue_id === item.issue_id &&
     item.request.run_id === state.run_id &&
     item.request.workflow_id === work.binding.workflow_id &&
-    item.request.config_digest === work.binding.config_digest &&
+    (item.request.config_digest === work.binding.config_digest ||
+      item.request.config_digest === joinedPriorConfigDigest) &&
     item.request.scope_digest === work.binding.work_source_revision,
   );
 }
@@ -121,12 +127,13 @@ function appendPreparationJournalEvidence(
   evidence: Map<string, MastraLedgerItem>,
   state: MastraSessionLedgerState,
   work: WorkState,
+  joinedPriorConfigDigest: string | null = null,
 ): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(state.run_id)) return;
   const items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
   const counts = observationMultiplicity(items);
   for (const item of items) {
-    if (!preparationObservationMatches(item, state, work)) continue;
+    if (!preparationObservationMatches(item, state, work, joinedPriorConfigDigest)) continue;
     const observation = item.observation!;
     const entry = counts.get(JSON.stringify([item.request.action_id, observation.output_digest]));
     if (
@@ -144,15 +151,36 @@ function appendPreparationJournalEvidence(
   }
 }
 
-/** Pure index over trusted current and already authenticated original planning state; no recovery reads. */
+/**
+ * Pure index over trusted current and already authenticated original planning
+ * state; no recovery reads. When a Host successor receipt is supplied, items
+ * of the authenticated planning journal may carry the joined prior (A)
+ * configuration; current-journal items must still carry the current binding.
+ */
 export function sourcePreparationJournalEvidence(
   journal: MastraSessionLedgerSnapshot,
   work: WorkState,
   planning?: MastraSessionLedgerState | null,
+  successorReceipt?: HistoricalCorrectiveSuccessorReceipt | null,
 ): ReadonlyMap<string, MastraLedgerItem> {
   validateOriginalPlanningJournal(journal, work, planning);
   const evidence = new Map<string, MastraLedgerItem>();
-  if (planning) appendPreparationJournalEvidence(evidence, planning, work);
+  if (planning) {
+    const join =
+      successorReceipt &&
+      historicalCorrectiveSuccessorJoin({
+        receipt: successorReceipt,
+        identity: {
+          repository_id: work.binding.repository_id,
+          project_ids: work.binding.project_ids,
+          integrations_digest: work.binding.integrations_digest,
+          work_id: work.binding.lifecycle_work_id,
+        },
+        attempt: journal.state.attempt,
+        work,
+      });
+    appendPreparationJournalEvidence(evidence, planning, work, join ? join.prior_config_digest : null);
+  }
   appendPreparationJournalEvidence(evidence, journal.state, work);
   return evidence;
 }

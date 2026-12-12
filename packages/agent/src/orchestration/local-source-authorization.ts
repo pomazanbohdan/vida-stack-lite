@@ -19,6 +19,10 @@ import {
   acceptedSourceAuthorizationRevision,
   readInitialSourceContinuationLineageView,
 } from './admitted-development-packet.js';
+import {
+  hasFreshCorrectiveGeneration,
+  historicalCorrectiveAuthorizationConfigMatches,
+} from './historical-corrective-rebind.js';
 
 const authorizationSchema = z
   .object({
@@ -80,6 +84,21 @@ export function createLocalSourceWriteApprovalVerifier(
       const initialContinuation = journal
         ? readInitialSourceContinuationLineageView(store, request.identity, journal.attempt)
         : null;
+      // Historical corrective successor join: the retained A-bound scoped
+      // authorization may join the B request only through the Host-stored
+      // successor receipt. A successor coexisting with an initial or
+      // configured-frontier continuation is ambiguous and joins nothing.
+      let successorReceipt: ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>;
+      try {
+        successorReceipt = journal ? store.readHistoricalCorrectiveSuccessor(request.identity, journal.attempt) : null;
+        if (
+          successorReceipt &&
+          (initialContinuation || store.readConfiguredFrontierRecoveryView(request.identity, journal!.attempt))
+        )
+          return null;
+      } catch {
+        return null;
+      }
       const references = work.lifecycle.references.filter((item) => isCurrentLocalSourceAuthorizationReference(item));
       if (references.length !== 1) return null;
       const reference = references[0]!;
@@ -103,11 +122,20 @@ export function createLocalSourceWriteApprovalVerifier(
         return null;
       }
       const { authorization, sha256 } = bound;
+      const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
+        receipt: successorReceipt,
+        identity: request.identity,
+        attempt: journal?.attempt ?? authorization.attempt,
+        work,
+        authorization,
+        currentConfigDigest: request.config_digest,
+        correctionAuthorized: journal !== null && hasFreshCorrectiveGeneration(work, journal.state),
+      });
       if (
         sha256 !== reference.sha256 ||
         authorization.work_id !== request.identity.work_id ||
         authorization.scope_digest !== authorizationSourceRevision ||
-        authorization.config_digest !== request.config_digest ||
+        !authorizationConfigMatches ||
         authorization.workflow_id !== request.workflow_id ||
         !authorization.stage_ids.includes(request.stage_id) ||
         (authorization.native_session_handle !== request.lease.thread_id &&

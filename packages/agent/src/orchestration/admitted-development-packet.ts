@@ -70,6 +70,7 @@ import {
 import { parseObservedValidatorVerdict } from './observed-validation.js';
 import { parseObservedTesterVerdict } from './observed-testing.js';
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
+import { historicalCorrectiveSuccessorJoin } from './historical-corrective-rebind.js';
 
 const Ajv2020Constructor = Ajv2020 as unknown as new (options: { strict: boolean; allErrors: boolean }) => {
   compile(schema: object): (value: unknown) => boolean;
@@ -1009,19 +1010,12 @@ export function buildAdmittedDevelopmentPacket(
   // single predicate backs both the general prerequisite check below and
   // the task-synthesis recheck; absent, foreign or ambiguous receipts join
   // nothing and the checks deny fail-closed.
-  const successorJoin =
-    successorReceipt !== null &&
-    canonicalJsonDigest(successorReceipt.identity) === canonicalJsonDigest(identity) &&
-    successorReceipt.attempt === ledger.state.attempt &&
-    successorReceipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
-    successorReceipt.prior_work.execution.run_id === work.execution.run_id &&
-    canonicalJsonDigest(successorReceipt.successor_binding) === canonicalJsonDigest(binding) &&
-    successorReceipt.target_config_digest === binding.config_digest &&
-    successorReceipt.target_runtime_code_digest === binding.runtime_code_digest &&
-    successorReceipt.target_schema_digest === binding.schema_digest &&
-    successorReceipt.prior_config_digest === successorReceipt.prior_work.binding.config_digest
-      ? successorReceipt
-      : null;
+  const successorJoin = historicalCorrectiveSuccessorJoin({
+    receipt: successorReceipt,
+    identity,
+    attempt: ledger.state.attempt,
+    work,
+  });
   const successorPrefixDigests = correctiveJournals
     ? new Set(
         correctiveJournals.planning.completed.flatMap((wave) => wave.items).map((item) => canonicalJsonDigest(item)),
