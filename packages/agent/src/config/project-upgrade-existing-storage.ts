@@ -184,7 +184,7 @@ function schema(database: Database): SchemaObject[] {
 }
 
 function tableNames(objects: readonly SchemaObject[]): string[] {
-  return objects.filter((object) => object.type === 'table').map((object) => object.name);
+  return objects.flatMap((object) => (object.type === 'table' ? [object.name] : []));
 }
 
 function canonicalSqlValues(values: readonly SqlValue[]): unknown[] {

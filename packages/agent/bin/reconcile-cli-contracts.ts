@@ -753,8 +753,7 @@ function reconcileExample(required: string[], kind: string, mode: string) {
   const prefix = `vida-agent reconcile-artifacts${kind === 'research-records' ? '' : ` --kind ${kind}`} --mode ${mode}`;
 
   return `${prefix}${required
-    .filter((name) => !['--kind', '--mode'].includes(name))
-    .map((name) => ` ${name} ${helpSampleValues[name] ?? 'VALUE'}`)
+    .flatMap((name) => (!['--kind', '--mode'].includes(name) ? [` ${name} ${helpSampleValues[name] ?? 'VALUE'}`] : []))
     .join('')}`;
 }
 

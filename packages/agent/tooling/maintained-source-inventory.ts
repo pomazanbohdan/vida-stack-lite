@@ -254,8 +254,8 @@ function includedByPackageFiles(file: string, included: readonly RegExp[], exclu
 
 /** One owner for package-files glob selection, including exclusions and recursive `**`. */
 export function selectMaintainedSourcePaths(files: readonly string[], patterns: readonly string[]): string[] {
-  const included = patterns.filter((pattern) => !pattern.startsWith('!')).map(globRegExp);
-  const excluded = patterns.filter((pattern) => pattern.startsWith('!')).map((pattern) => globRegExp(pattern.slice(1)));
+  const included = patterns.flatMap((pattern) => (pattern.startsWith('!') ? [] : [globRegExp(pattern)]));
+  const excluded = patterns.flatMap((pattern) => (pattern.startsWith('!') ? [globRegExp(pattern.slice(1))] : []));
 
   return files.filter((file) => includedByPackageFiles(file, included, excluded)).sort(comparePaths);
 }

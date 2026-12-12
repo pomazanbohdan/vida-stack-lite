@@ -1607,9 +1607,9 @@ test(
       expect(authority.stage_ids).toEqual(request.stageIds);
       expect(authority.allowed_paths).toEqual([...before.work.lifecycle.scope.allowed_paths]);
       expect(authority.failed_action_ids).toEqual(
-        [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items]
-          .filter((item) => item.observation?.status === 'reported_failed')
-          .map((item) => item.request.action_id),
+        [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items].flatMap((item) =>
+          item.observation?.status === 'reported_failed' ? [item.request.action_id] : [],
+        ),
       );
       expect(createHash('sha256').update(authorityBytes).digest('hex')).toBe(issued.authorization.sha256);
       expect(f.store.retrieveCorrectiveAuthorization(lookup)).toEqual(issued);
@@ -15771,8 +15771,11 @@ for (const phase of [
         const startedAt = Date.now(),
           deadline = startedAt + 12_000;
 
-        while (!existsSync(marker) && !terminal && Date.now() < deadline)
+        for (;;) {
+          if (existsSync(marker) || terminal || Date.now() >= deadline) break;
+
           await new Promise<void>((resolve) => setTimeout(resolve, 25));
+        }
 
         if (!existsSync(marker))
           throw new Error(

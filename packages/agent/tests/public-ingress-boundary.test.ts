@@ -467,12 +467,7 @@ describe('direct maintained-source completeness', () => {
 
     for (const [file, expectedKeys] of schemaSpecs) {
       collect(JSON.parse(readFileSync(path.join(packageRoot, 'schemas', file), 'utf8')), file, []);
-      expect(
-        leaves
-          .filter((leaf) => leaf.file === file)
-          .map((leaf) => leaf.key)
-          .sort(),
-      ).toEqual([...expectedKeys].sort());
+      expect(leaves.flatMap((leaf) => (leaf.file === file ? [leaf.key] : [])).sort()).toEqual([...expectedKeys].sort());
     }
 
     expect(leaves).toHaveLength(16);

@@ -520,9 +520,7 @@ function assertArgvSelection(
     if (testArgument.test(argument) && !selectedSet.has(argument.replace(/^\.\//u, '')))
       failClaim('Coverage shard argv contains an unselected sibling test.');
 
-  const argvTests = argv
-    .filter((argument) => testArgument.test(argument))
-    .map((argument) => argument.replace(/^\.\//u, ''));
+  const argvTests = argv.flatMap((argument) => (testArgument.test(argument) ? [argument.replace(/^\.\//u, '')] : []));
 
   if (argv.filter((argument) => testArgument.test(argument)).some((argument) => !argument.startsWith('./')))
     failClaim('Coverage shard argv must use explicit paths for every assigned test.');

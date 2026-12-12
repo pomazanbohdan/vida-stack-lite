@@ -277,9 +277,9 @@ function runStaticGates(
     env,
   );
 
-  const files = trackedFiles
-    .filter((file) => classifyMaintainedSourcePath(file) === 'typescript')
-    .map((file) => path.resolve(root, file));
+  const files = trackedFiles.flatMap((file) =>
+    classifyMaintainedSourcePath(file) === 'typescript' ? [path.resolve(root, file)] : [],
+  );
   // The snapshot owner checks and cleans this parent; keep generated config outside its raw tree.
 
   const configPath = path.join(path.dirname(root), 'tsconfig.staged.json');

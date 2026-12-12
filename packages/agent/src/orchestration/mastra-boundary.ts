@@ -516,9 +516,11 @@ function diagnosticRedactionFields(config: AgentRuntimeConfig): readonly string[
           'sessionid',
           'state',
           ...config.observability.redact_fields,
-        ]
-          .map((field) => field.replace(/[^A-Za-z0-9]/g, '').toLowerCase())
-          .filter(Boolean),
+        ].flatMap((field) => {
+          const normalized = field.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+
+          return normalized ? [normalized] : [];
+        }),
       );
 
       diagnosticRedactionFieldCache.set(config, fields);

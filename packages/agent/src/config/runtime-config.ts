@@ -2334,9 +2334,11 @@ function assertProjectOutputClosure(
   const initialization = outputs.filter((output) => output.path === PROJECT_INITIALIZATION_PATH);
   const isConfigInput = (file: string): boolean => Object.values(PROJECT_CONFIGURATION_PATHS).includes(file as never);
 
-  const prepared = outputs
-    .filter((output) => output.path !== PROJECT_INITIALIZATION_PATH && !isConfigInput(output.path))
-    .map(({ path: file, sha256 }) => ({ path: file, sha256 }));
+  const prepared = outputs.flatMap((output) =>
+    output.path !== PROJECT_INITIALIZATION_PATH && !isConfigInput(output.path)
+      ? [{ path: output.path, sha256: output.sha256 }]
+      : [],
+  );
 
   const expected = preparedArtifacts.filter((output) => !isConfigInput(output.path));
   assertCondition(initialization.length === 1, 'activated project initialization output is missing or duplicated');

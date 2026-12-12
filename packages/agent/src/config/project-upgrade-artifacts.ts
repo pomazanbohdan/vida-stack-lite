@@ -195,25 +195,25 @@ function localInstructions(
   config: AgentRuntimeConfig,
   dependencies: readonly ProjectUpgradeDependency[],
 ): PreparedProjectUpgradeArtifact[] {
-  return dependencies
-    .filter(
-      (entry) =>
-        entry.path.startsWith(instructionRoot + '/') && entry.path !== config.paths.defaults.documentation_policy_path,
-    )
-    .map((entry) => {
-      requireArtifact(entry.bytes !== null, 'captured local instruction is missing');
-      requireArtifact(
-        entry.path.endsWith('.md'),
-        'unsupported structured local instruction format at ' +
-          entry.path +
-          '; preserve the owner-authored bytes and migrate it with an explicitly supported schema reader',
-      );
+  return dependencies.flatMap((entry) => {
+    if (!entry.path.startsWith(instructionRoot + '/') || entry.path === config.paths.defaults.documentation_policy_path)
+      return [];
 
-      return {
+    requireArtifact(entry.bytes !== null, 'captured local instruction is missing');
+    requireArtifact(
+      entry.path.endsWith('.md'),
+      'unsupported structured local instruction format at ' +
+        entry.path +
+        '; preserve the owner-authored bytes and migrate it with an explicitly supported schema reader',
+    );
+
+    return [
+      {
         path: migratedProjectLayoutPath(entry.path),
         after: instruction(entry.bytes, entry.path, 'VidaProjectInstruction/v1'),
-      };
-    });
+      },
+    ];
+  });
 }
 
 /** Complete deterministic staging closure. Its metadata is not an activation or workspace authorization. */

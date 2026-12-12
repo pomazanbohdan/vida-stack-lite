@@ -10232,9 +10232,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const writerFailedActionIds =
           writerJournal === null
             ? []
-            : [...writerJournal.state.completed.flatMap((wave) => wave.items), ...writerJournal.state.items]
-                .filter((item) => item.observation?.status === 'reported_failed')
-                .map((item) => item.request.action_id);
+            : [...writerJournal.state.completed.flatMap((wave) => wave.items), ...writerJournal.state.items].flatMap(
+                (item) => (item.observation?.status === 'reported_failed' ? [item.request.action_id] : []),
+              );
         // After authorization the corrective journal is fresh; its failed
         // action lives in the authority, so join it for the precommit guard.
 

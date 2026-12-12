@@ -1069,9 +1069,9 @@ function changedCapturedInputPaths(anchor: CoverageReviewInventory, current: Cov
     ]),
   );
 
-  return [...current.sources, ...current.test_inputs, ...current.tool_inputs]
-    .filter((entry) => anchorDigests.has(entry.path) && anchorDigests.get(entry.path) !== entry.sha256)
-    .map((entry) => entry.path);
+  return [...current.sources, ...current.test_inputs, ...current.tool_inputs].flatMap((entry) =>
+    anchorDigests.has(entry.path) && anchorDigests.get(entry.path) !== entry.sha256 ? [entry.path] : [],
+  );
 }
 
 export function coverageReviewInputPaths(
@@ -1099,8 +1099,7 @@ export function coverageReviewInputPaths(
   const changedPaths = new Set<string>();
 
   const renamed_paths = changes
-    .filter((change): change is Extract<CoverageReviewGitChange, { status: 'R' }> => change.status === 'R')
-    .map(({ old_path, path: new_path }) => ({ old_path, new_path }))
+    .flatMap((change) => (change.status === 'R' ? [{ old_path: change.old_path, new_path: change.path }] : []))
     .sort((left, right) =>
       left.old_path === right.old_path
         ? left.new_path.localeCompare(right.new_path)

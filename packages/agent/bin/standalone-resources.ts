@@ -47,8 +47,11 @@ export function discoveryResourceIdentity(index: readonly ResourceIndexEntry[]) 
   const owned = new Set(standaloneDiscoveryFiles);
 
   const selected = index
-    .filter((entry) => owned.has(entry.path) || entry.path.startsWith('instructions/'))
-    .map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }))
+    .flatMap((entry) =>
+      owned.has(entry.path) || entry.path.startsWith('instructions/')
+        ? [{ path: entry.path, bytes: entry.bytes, sha256: entry.sha256 }]
+        : [],
+    )
     .sort((a, b) => a.path.localeCompare(b.path, 'en'));
 
   return { index: selected, payloadId: resourceDigest(JSON.stringify(selected)) };

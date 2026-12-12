@@ -1614,9 +1614,7 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
           binding.selection.risk_flags,
           binding.lifecycleRisk ?? prior.lifecycle.risk,
         ).waves.entries(),
-      ]
-        .filter(([, wave]) => !wave.every((stage) => stage.assignments.length === 0))
-        .map(([index]) => index),
+      ].flatMap(([index, wave]) => (wave.every((stage) => stage.assignments.length === 0) ? [] : [index])),
       currentWaveIndex = currentWave ? Number(currentWave[1]) : -1,
       currentPosition = plannedWaves.indexOf(currentWaveIndex);
 

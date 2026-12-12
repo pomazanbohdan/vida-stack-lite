@@ -2783,13 +2783,17 @@ export function resolveInstructionActivation(
   const requiredIds = [...new Set([...mandatoryInstructionIds(context), ...context.required_instruction_ids])];
 
   const gaps: readonly InstructionActivationGap[] = [
-    ...requiredIds
-      .filter((instructionId) => !bindings.some((binding) => binding.instruction_id === instructionId))
-      .map((instruction_id) => ({
-        code: 'GAP-INSTRUCTION-MISSING-001' as const,
-        instruction_id,
-        blocking: true as const,
-      })),
+    ...requiredIds.flatMap((instruction_id) =>
+      !bindings.some((binding) => binding.instruction_id === instruction_id)
+        ? [
+            {
+              code: 'GAP-INSTRUCTION-MISSING-001' as const,
+              instruction_id,
+              blocking: true as const,
+            },
+          ]
+        : [],
+    ),
     ...completenessActivationGaps(context, bindings),
   ];
 

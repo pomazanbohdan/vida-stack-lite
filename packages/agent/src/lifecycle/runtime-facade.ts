@@ -239,13 +239,12 @@ export function statusDelta(previous: RuntimeAssuranceContext, current: RuntimeA
 
   if (previous.work_id !== current.work_id) fail('assurance status work id mismatch');
 
-  const changed = deltaFields
-    .filter(
-      (field) =>
-        stable([previous[field] === undefined, pick(previous, field, null)]) !==
-        stable([current[field] === undefined, pick(current, field, null)]),
-    )
-    .map((field) => ({ field, value: pick(current, field, null) }));
+  const changed = deltaFields.flatMap((field) =>
+    stable([previous[field] === undefined, pick(previous, field, null)]) !==
+    stable([current[field] === undefined, pick(current, field, null)])
+      ? [{ field, value: pick(current, field, null) }]
+      : [],
+  );
 
   return Object.freeze({
     schema: deltaSchema,

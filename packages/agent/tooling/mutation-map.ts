@@ -868,34 +868,37 @@ export function globalMutationMap(
     globally_qualified: false,
     sources: sources.map((source) => ({
       ...source,
-      assignments: partitions
-        .filter((partition) =>
-          (partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : [])).includes(
+      assignments: partitions.flatMap((partition) => {
+        if (
+          !(partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : [])).includes(
             source.path,
-          ),
+          )
         )
-        .map((partition) => {
-          const observation = observations.get(partition.name);
+          return [];
 
-          const status =
-            observation?.status ??
-            (staticSources.has(source.path) && partition.environment === 'static'
-              ? 'validated-static-export-only'
-              : partition.environment === 'pending'
-                ? 'pending-behavior-tests'
-                : selectedSet.has(partition.name)
-                  ? 'awaiting-generated-universe'
-                  : 'omitted-from-execution');
+        const observation = observations.get(partition.name);
 
-          return {
+        const status =
+          observation?.status ??
+          (staticSources.has(source.path) && partition.environment === 'static'
+            ? 'validated-static-export-only'
+            : partition.environment === 'pending'
+              ? 'pending-behavior-tests'
+              : selectedSet.has(partition.name)
+                ? 'awaiting-generated-universe'
+                : 'omitted-from-execution');
+
+        return [
+          {
             partition: partition.name,
             environment: partition.environment ?? null,
             status,
             mutant_count:
               observation?.source_counts?.[source.path] ?? (status === 'validated-static-export-only' ? 0 : null),
             map: observation?.map ?? null,
-          };
-        }),
+          },
+        ];
+      }),
     })),
     function_links: 'reuse-byte-bound-inventory-or-remain-unresolved',
     scenario_links: 'reuse-reviewed-relations-or-remain-unreviewed',

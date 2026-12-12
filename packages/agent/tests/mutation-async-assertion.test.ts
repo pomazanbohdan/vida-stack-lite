@@ -407,13 +407,14 @@ test('unrelated assertion after a later activating hook', () => expect(3).toBe(4
     expect(staleOutcome).toMatchObject({ tests: 3, failures: 2, errors: 0, outcome: 'killed' });
 
     const staleFailureIds = staleCases
-      .filter((row) => row.outcome === 'failed')
-      .map((row) => {
+      .flatMap((row) => {
+        if (row.outcome !== 'failed') return [];
+
         const match = /^\[mutation-body:(\d+)\]/u.exec(row.name);
 
         if (!match) throw new Error(`Failed JUnit case has no body identity: ${row.name}`);
 
-        return Number(match[1]);
+        return [Number(match[1])];
       })
       .sort((left, right) => left - right);
 

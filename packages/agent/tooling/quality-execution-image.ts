@@ -787,14 +787,14 @@ export async function prepareQualityExecutionImage(args: {
   );
   const source = publishedGitTree(sourceRepository);
 
-  const semanticInputs = [...source.entries.keys()]
-    .filter((file) => classifyMaintainedSourcePath(file) === 'typescript')
-    .map((file) => {
-      const logical = canonicalCapturedModulePath(sourcePackage, path.join(sourceRepository, file));
-      assert(logical !== null, `Compiler input has no admitted captured path: ${file}`);
+  const semanticInputs = [...source.entries.keys()].flatMap((file) => {
+    if (classifyMaintainedSourcePath(file) !== 'typescript') return [];
 
-      return logical;
-    });
+    const logical = canonicalCapturedModulePath(sourcePackage, path.join(sourceRepository, file));
+    assert(logical !== null, `Compiler input has no admitted captured path: ${file}`);
+
+    return [logical];
+  });
 
   if (source.entries.has('package.json')) semanticInputs.push('_repository/compiler/package.json');
 

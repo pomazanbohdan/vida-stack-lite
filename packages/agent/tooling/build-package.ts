@@ -207,9 +207,9 @@ async function emitCapturedPackage(candidateRoot: string) {
   if (declarationResult.status !== 0)
     throw new Error('captured SDK declaration emission failed: ' + declarationResult.stderr + declarationResult.stdout);
 
-  const schemaNames = packageFiles
-    .filter((file) => file.startsWith('dist/schemas/') && file.endsWith('.schema.json'))
-    .map((file) => file.slice('dist/schemas/'.length));
+  const schemaNames = packageFiles.flatMap((file) =>
+    file.startsWith('dist/schemas/') && file.endsWith('.schema.json') ? [file.slice('dist/schemas/'.length)] : [],
+  );
 
   if (schemaNames.some((name) => !/^[a-z0-9.-]+\.schema\.json$/u.test(name)))
     throw new Error('candidate package schema path must be one canonical filename');

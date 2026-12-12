@@ -80,8 +80,9 @@ export function findMaintainedJavaScriptViolations(
   files: readonly string[],
 ): Array<{ path: string; extension: string }> {
   return files
-    .filter((file) => classifyMaintainedSourcePath(file) === 'javascript')
-    .map((file) => ({ path: file, extension: path.posix.extname(file) }))
+    .flatMap((file) =>
+      classifyMaintainedSourcePath(file) === 'javascript' ? [{ path: file, extension: path.posix.extname(file) }] : [],
+    )
     .sort((left, right) => comparePaths(left.path, right.path));
 }
 

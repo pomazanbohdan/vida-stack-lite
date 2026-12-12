@@ -1220,9 +1220,9 @@ function prepareExistingReconciliation(
   packageAccess: SafeRepositoryAccess,
   productRequest?: InitializationRequest,
 ): { receipt: RuntimeInitializationReceipt; existing: boolean; evidence: TemplateEvidence[] } {
-  const present = outputs
-    .map(([, output]) => output)
-    .filter((output) => access.fileExists(output, 'existing project integration file'));
+  const present = outputs.flatMap(([, output]) =>
+    access.fileExists(output, 'existing project integration file') ? [output] : [],
+  );
 
   if (productRequest?.productModel) {
     const actual = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(

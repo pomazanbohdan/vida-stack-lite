@@ -301,7 +301,7 @@ function dependencyMaps(stages: readonly WorkflowObligationStage[]): {
 }
 
 function acyclicReady(dependencies: ReadonlyMap<string, ReadonlySet<string>>): string[] {
-  return [...dependencies].filter(([, stageDependencies]) => stageDependencies.size === 0).map(([id]) => id);
+  return [...dependencies].flatMap(([id, stageDependencies]) => (stageDependencies.size === 0 ? [id] : []));
 }
 
 function releaseDependents(

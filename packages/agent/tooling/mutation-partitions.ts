@@ -318,13 +318,17 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
   ];
 
   const partitions: MutationPartition[] = [
-    ...mainSlices
-      .filter((slice) => slice.environment !== 'static')
-      .map((slice) => ({
-        ...slice,
-        environment: 'main',
-        report: slice.name + '.json',
-      })),
+    ...mainSlices.flatMap((slice) =>
+      slice.environment !== 'static'
+        ? [
+            {
+              ...slice,
+              environment: 'main',
+              report: slice.name + '.json',
+            },
+          ]
+        : [],
+    ),
     ...mainSlices.filter((slice) => slice.environment === 'static'),
     {
       name: 'bun-fs-safe-attestation',

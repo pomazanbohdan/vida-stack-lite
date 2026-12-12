@@ -517,9 +517,9 @@ function indexDefaultFunctionExport(
 
   if (declaration.type !== 'ArrowFunctionExpression' && declaration.type !== 'FunctionExpression') return;
 
-  const identities = rows
-    .filter((row) => row.start === (declaration.start ?? -1) && row.end === (declaration.end ?? -1))
-    .map((row) => row.identity);
+  const identities = rows.flatMap((row) =>
+    row.start === (declaration.start ?? -1) && row.end === (declaration.end ?? -1) ? [row.identity] : [],
+  );
 
   appendExportIndex(index, 'default', identities);
 }
@@ -2610,7 +2610,7 @@ function matrixFailure(file: string, diagnostics: Diagnostic[], message: string)
 
 function assertedCaseIndex(cases: ReportCase[]): Map<string, ReportCase> {
   return new Map(
-    cases.filter((item) => !item.skipped && item.assertion).map((item) => [`${item.file}\0${item.name}`, item]),
+    cases.flatMap((item) => (!item.skipped && item.assertion ? [[`${item.file}\0${item.name}`, item]] : [])),
   );
 }
 
@@ -2920,9 +2920,7 @@ function makeQueueFunction(
 }
 
 function testHashesForFiles(hashes: Record<string, string>, files: string[]): Record<string, string> {
-  return Object.fromEntries(
-    files.filter((file) => hashes[file] !== undefined).map((file) => [file, hashes[file] ?? '']),
-  );
+  return Object.fromEntries(files.flatMap((file) => (hashes[file] !== undefined ? [[file, hashes[file] ?? '']] : [])));
 }
 
 function makeQueueJob(group: QueueGroup, index: number, workers: number): QueueJob {

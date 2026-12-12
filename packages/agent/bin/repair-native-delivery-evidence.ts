@@ -584,9 +584,11 @@ function sameClosure(root: string, expected: DependencyClosure, operation: strin
             'worker.sqlite-wal',
             'worker.sqlite-shm',
             'worker.sqlite-journal',
-            ...[...mutable]
-              .filter((p) => p.startsWith(item.path + '/') && p.slice(item.path.length + 1).indexOf('/') < 0)
-              .map((p) => p.slice(item.path.length + 1)),
+            ...[...mutable].flatMap((p) =>
+              p.startsWith(item.path + '/') && p.slice(item.path.length + 1).indexOf('/') < 0
+                ? [p.slice(item.path.length + 1)]
+                : [],
+            ),
           ])
         : item.path === '.agent/work/agent-local-release'
           ? new Set(['admission.sqlite', 'admission.sqlite-wal', 'admission.sqlite-shm', 'admission.sqlite-journal'])

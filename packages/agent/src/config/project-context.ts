@@ -275,9 +275,9 @@ export function resolveProjectPathMembership(
 
     const specificity = Math.max(
       ...matches.flatMap((candidate) =>
-        [candidate.project_root, ...candidate.product_paths]
-          .filter((value) => repositoryPathMatches(target, value, platform))
-          .map((value) => (value === '.' ? 0 : value.split('/').length)),
+        [candidate.project_root, ...candidate.product_paths].flatMap((value) =>
+          repositoryPathMatches(target, value, platform) ? [value === '.' ? 0 : value.split('/').length] : [],
+        ),
       ),
     );
 

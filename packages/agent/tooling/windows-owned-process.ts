@@ -272,7 +272,8 @@ function outputStream(
       if (cancelled || closed) return;
 
       try {
-        while (!cancelled && !closed) {
+        for (;;) {
+          if (cancelled || closed) break;
           const available = new Uint8Array(4);
           const peekOk = api.PeekNamedPipe(readHandle, null, 0, null, ptr(available), null);
 
