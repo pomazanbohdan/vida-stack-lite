@@ -9,6 +9,7 @@ import { qualityInputProjections, qualityFingerprint, readBunPin, sha256 } from 
 import { validateCurrentCoverageReportWithInputs } from './bun-coverage-report-validator.js';
 import { assertCrapPlanPrerequisites } from './crap-gate.ts';
 import { assertGlobalMutationMap } from './mutation-map.ts';
+import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,7 +86,7 @@ async function readBoundedRegularFile(file: string, label: string, byteLimit: nu
     throw new Error(`${label} is missing, linked or outside its size limit.`);
   const handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 
-  try {
+  return withOwnedHandle(handle, async () => {
     const before = await handle.stat({ bigint: true });
 
     if (!sameFile(pathInfo, before)) throw new Error(`${label} changed while opening.`);
@@ -96,9 +97,7 @@ async function readBoundedRegularFile(file: string, label: string, byteLimit: nu
       throw new Error(`${label} changed or exceeded its size limit while reading.`);
 
     return bytes;
-  } finally {
-    await handle.close();
-  }
+  });
 }
 
 function parseRecord(bytes: Buffer, label: string): Record<string, unknown> {

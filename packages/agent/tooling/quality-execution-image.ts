@@ -705,7 +705,11 @@ async function materializeImage(
 
   if (payload.dependency.mode === 'linked') {
     await verifyExternalDependency(payload);
-    await symlink(payload.dependency.root, path.join(imagePackage, 'node_modules'));
+    await symlink(
+      payload.dependency.root,
+      path.join(imagePackage, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
   } else await mkdir(path.join(imagePackage, 'node_modules'), { recursive: true });
   await mkdir(path.join(imagePackage, 'coverage'), { recursive: true });
   await mkdir(path.join(imagePackage, '.tmp'), { recursive: true });

@@ -1,26 +1,27 @@
 export type OwnedCleanupStatus = 'removed' | 'missing' | 'identity-mismatch' | 'indeterminate' | 'cleanup-failed';
 
 export async function withOwnedHandle<T>(handle: { close(): Promise<void> }, operation: () => Promise<T>): Promise<T> {
-  let outcome: { ok: true; value: T } | { ok: false; error: unknown };
+  const failures: unknown[] = [];
+  let result: { value: T } | undefined;
 
   try {
-    outcome = { ok: true, value: await operation() };
+    result = { value: await operation() };
   } catch (error) {
-    outcome = { ok: false, error };
+    failures.push(error);
   }
 
   try {
     await handle.close();
-  } catch (closeError) {
-    if (outcome.ok) throw closeError;
-    throw new AggregateError([outcome.error, closeError], 'Operation and handle close failed', {
-      cause: outcome.error,
-    });
+  } catch (error) {
+    failures.push(error);
   }
 
-  if (!outcome.ok) throw outcome.error;
+  if (failures.length > 1)
+    throw new AggregateError(failures, 'Operation and handle close failed', { cause: failures[0] });
 
-  return outcome.value;
+  if (result === undefined || failures.length === 1) throw failures[0];
+
+  return result.value;
 }
 
 /** Retain every cleanup failure and the original operation error without deleting uncertain paths. */

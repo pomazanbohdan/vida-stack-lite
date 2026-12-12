@@ -11,6 +11,7 @@ import {
 import { assertMutationSummary, readBudgetPlan } from '../tooling/quality-final.ts';
 import { qualityFingerprint, type CoverageInputs } from '../tooling/bun-coverage-evidence.ts';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
+import { checkQualityReadFailure, qualityReadFaults } from './helpers/quality-read-fault.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const originalBudgetPlan = process.env.VIDA_CRAP_BUDGET_PLAN;
@@ -216,13 +217,12 @@ test('CRAP prerequisite denies an explicit non-executable partial-plan marker', 
   expect(() => assertCrapPlanPrerequisites(partialPlanMarker, root)).toThrow(/schema or published baseline ref/u);
 });
 
-test('CRAP prerequisite accepts a nonempty disposition shape with no actual removal roles', () => {
-  const root = path.resolve(packageRoot, '../..');
-
-  const shapeOnlyPlan = {
+/** Only the prerequisite is under test. This fixture supplies no baseline evidence. */
+function prerequisitePlan(report: string) {
+  return {
     schema: 'VidaCrapBudgetPlan/v1',
     baseline_ref: 'b549951',
-    baseline_coverage_report_ref: 'packages/agent/coverage/bun-unified/coverage-final.json',
+    baseline_coverage_report_ref: report,
     baseline_coverage_report_sha256: 'a'.repeat(64),
     baseline_functions: [{ identity: 'shape-only' }],
     new_functions: [],
@@ -230,27 +230,18 @@ test('CRAP prerequisite accepts a nonempty disposition shape with no actual remo
     new_sources: [],
     removed_sources: [],
   };
-  // This is only a prerequisite shape check; it is not valid baseline evidence or an accepted complete plan.
+}
 
-  expect(() => assertCrapPlanPrerequisites(shapeOnlyPlan, root)).not.toThrow();
+test('CRAP prerequisite accepts a nonempty disposition shape with no actual removal roles', () => {
+  const root = path.resolve(packageRoot, '../..');
+  const plan = prerequisitePlan('packages/agent/coverage/bun-unified/coverage-final.json');
+  expect(() => assertCrapPlanPrerequisites(plan, root)).not.toThrow();
 });
 
 test('CRAP prerequisite rejects evidence paths that normalize to the repository parent', () => {
   const root = path.resolve(packageRoot, '../..');
-
-  const shapeOnlyPlan = {
-    schema: 'VidaCrapBudgetPlan/v1',
-    baseline_ref: 'b549951',
-    baseline_coverage_report_ref: 'packages/agent/../../..',
-    baseline_coverage_report_sha256: 'a'.repeat(64),
-    baseline_functions: [{ identity: 'shape-only' }],
-    new_functions: [],
-    removed_functions: [],
-    new_sources: [],
-    removed_sources: [],
-  };
-
-  expect(() => assertCrapPlanPrerequisites(shapeOnlyPlan, root)).toThrow(/inside the Source repository/u);
+  const plan = prerequisitePlan('packages/agent/../../..');
+  expect(() => assertCrapPlanPrerequisites(plan, root)).toThrow(/inside the Source repository/u);
 });
 
 test('final quality budget preflight rejects malformed, incomplete, non-exhaustive, non-executable, and wrong-baseline plans', async () => {
@@ -289,6 +280,13 @@ test('final quality budget preflight rejects malformed, incomplete, non-exhausti
     process.env.VIDA_CRAP_BUDGET_PLAN = planPath;
     await expectRejection(readBudgetPlan(), /./u);
   }
+});
+
+test.each(qualityReadFaults)('budget reader preserves $label failures before plan validation', async (fault) => {
+  const plan = path.join(fixtureRoot(), 'plan.json');
+  writeFileSync(plan, '{}');
+  process.env.VIDA_CRAP_BUDGET_PLAN = plan;
+  await checkQualityReadFailure(plan, fault, readBudgetPlan);
 });
 
 test('final quality budget preflight rejects a missing frozen plan before creating run inventory', async () => {

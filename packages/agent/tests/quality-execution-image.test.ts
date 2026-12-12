@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -14,7 +14,9 @@ import {
 } from '../tooling/quality-execution-image.ts';
 import { trustedStageImageStore } from '../tooling/contour-stage.ts';
 import { coverageToolInputs } from '../tooling/bun-coverage-evidence.ts';
-import { expectRejection } from './helpers/expect-rejection.ts';
+import { materializeQualityRuntimeRoot } from '../tooling/quality-runtime-root.ts';
+import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
+import { checkQualityReadFailure, qualityReadFaults } from './helpers/quality-read-fault.ts';
 
 const originalManifest = process.env.VIDA_QUALITY_IMAGE_MANIFEST;
 const originalDigest = process.env.VIDA_QUALITY_IMAGE_SHA256;
@@ -118,6 +120,21 @@ afterEach(async () => {
   for (const root of fixtureRoots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
+test.each(qualityReadFaults)('runtime source preserves $label failures before publishing the image', async (fault) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'quality-runtime-read-')));
+  fixtureRoots.push(root);
+  const source = path.join(root, 'source');
+  const recipe = path.join(root, 'recipe.json');
+  const output = path.join(root, 'runtime');
+  const dependencies = path.join(root, 'deps');
+  await mkdir(dependencies);
+  await writeFile(source, 'input');
+  await writeFile(recipe, JSON.stringify({ files: [{ source, target: '/entry' }], dependency_root: dependencies }));
+  await checkQualityReadFailure(source, fault, () => materializeQualityRuntimeRoot(recipe, output));
+  expect(await rejectionReason(readFile(path.join(output, 'entry')))).toHaveProperty('code', 'ENOENT');
+  expect(await rejectionReason(readFile(output + '.manifest.json'))).toHaveProperty('code', 'ENOENT');
+});
+
 describe('quality execution images', () => {
   test('only unstaged owned derived projections may differ from the Source commit', () => {
     expect(qualitySourceStatusAdmitted('')).toBe(true);
@@ -178,10 +195,11 @@ describe('quality execution images', () => {
     process.env.VIDA_QUALITY_IMAGE_SHA256 = image.manifest_sha256;
     expect((await loadQualityExecutionImageInputs(image.packageRoot))?.tests).toEqual(selection.tests);
     await rm(mountpoint);
-    await symlink(source.root, mountpoint);
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(source.root, mountpoint, linkType);
     await expectRejection(verifyQualityExecutionImage(image), /dependency link/u);
     await rm(mountpoint);
-    await symlink(image.dependency_root, mountpoint);
+    await symlink(image.dependency_root, mountpoint, linkType);
     const moved = image.dependency_root + '-saved';
     await rename(image.dependency_root, moved);
     await mkdir(image.dependency_root);
@@ -240,14 +258,27 @@ describe('quality execution images', () => {
     await writeFile(file, 'tampered\n');
     await expectRejection(verifyQualityExecutionImage(image), /bytes changed/u);
     await writeFile(file, originalBytes);
-    await chmod(file, 0o755);
-    await expectRejection(verifyQualityExecutionImage(image), /mode changed/u);
-    await chmod(file, 0o644);
+
+    if (process.platform !== 'win32') {
+      await chmod(file, 0o755);
+      await expectRejection(verifyQualityExecutionImage(image), /mode changed/u);
+      await chmod(file, 0o644);
+    }
 
     const savedManifest = path.join(source.storeRoot, 'manifest.saved');
     await rename(image.manifest_file, savedManifest);
     await expectRejection(prepareQualityExecutionImage({ ...source, selection, additionalToolInputs: [] }), /partial/u);
     await rename(savedManifest, image.manifest_file);
+
+    if (process.platform === 'win32') {
+      // Windows chmod cannot set execute bits. Require a real mismatch against Git's executable mode.
+      nativeGit(source.root, ['update-index', '--chmod=+x', 'packages/agent/src/host-state.ts']);
+      nativeGit(source.root, ['commit', '-m', 'require an executable image file']);
+      await expectRejection(
+        prepareQualityExecutionImage({ ...source, selection, additionalToolInputs: [] }),
+        /mode changed: src\/host-state\.ts/u,
+      );
+    }
   });
 
   test('rejects dirty captured Source and does not turn an untracked import into image input', async () => {

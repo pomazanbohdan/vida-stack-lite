@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { requireCampaignStorage } from './contour-campaign.ts';
+import { withOwnedHandle } from './owned-cleanup-completion.ts';
 
 export type QualityRuntimeRoot = {
   root: string;
@@ -193,7 +194,7 @@ async function sourceBytes(source: string): Promise<{ bytes: Buffer; source: str
   const canonical = await realpath(source);
   const handle = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 
-  try {
+  return withOwnedHandle(handle, async () => {
     const before = identity(await handle.stat({ bigint: true }));
     assert((BigInt(before.mode) & 0o170000n) === 0o100000n, 'Source must be a regular file.');
     const bytes = await handle.readFile();
@@ -202,9 +203,7 @@ async function sourceBytes(source: string): Promise<{ bytes: Buffer; source: str
     assert(sameIdentity(before, after) && sameIdentity(after, named), 'Source changed while it was read.');
 
     return { bytes, source: canonical, mode: Number(BigInt(before.mode) & 0o777n) };
-  } finally {
-    await handle.close();
-  }
+  });
 }
 
 async function ensureParentDirectories(root: string, target: string): Promise<void> {
