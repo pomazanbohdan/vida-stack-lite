@@ -520,8 +520,17 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-cli-run',
       environment: 'bun',
-      sources: ['bin/run.ts', 'src/documentation/forward-journal.ts'],
-      tests: ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts'],
+      sources: [
+        'bin/run.ts',
+        'bin/run-request-fields.ts',
+        'bin/terminal-owner-release-request.ts',
+        'src/documentation/forward-journal.ts',
+      ],
+      tests: [
+        'tests/run-entrypoint.test.ts',
+        'tests/terminal-owner-release.test.ts',
+        'tests/bun-cache-routing.test.ts',
+      ],
       report: 'mutation-bun-cli-run.json',
     },
     {
@@ -548,6 +557,8 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/contracts/acceptance-manifest-schema.ts',
         'src/orchestration/admitted-implementation-result.ts',
         'src/orchestration/observed-validation.ts',
+        'src/orchestration/observed-verdicts.ts',
+        'src/orchestration/observed-evidence-references.ts',
         'src/orchestration/observed-receipt-evidence.ts',
         'src/orchestration/scoped-source-snapshot.ts',
       ],
@@ -555,6 +566,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/admitted-development-packet.test.ts',
         'tests/acceptance-manifest-schema.test.ts',
         'tests/observed-validation.test.ts',
+        'tests/observed-testing.test.ts',
         'tests/scoped-source-snapshot.test.ts',
         'tests/stable-source-read.test.ts',
       ],

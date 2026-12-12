@@ -32,8 +32,7 @@ import { configuredContextForStage } from './configured-context.js';
 
 export { configuredContextForStage } from './configured-context.js';
 
-import { parseObservedValidatorVerdict } from './observed-validation.js';
-import { parseObservedTesterVerdict } from './observed-testing.js';
+import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { createSessionActionProjector, type SessionHandoffContext } from './session-handoff.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import { MastraSessionLedger } from './persistent-session-handoff.js';

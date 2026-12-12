@@ -11,10 +11,9 @@ import { type LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js
 import { snapshotAdmittedTaskSources, type ScopedSourceEntry } from './scoped-source-snapshot.js';
 import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
-import { parseObservedValidatorVerdict } from './observed-validation.js';
-import { parseObservedTesterVerdict } from './observed-testing.js';
+import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { verifyDocumentationClearReference } from '../documentation/clear.js';
-import { validateObservedEvidenceReferences } from './observed-receipt-evidence.js';
+import { validateObservedEvidenceReferences } from './observed-evidence-references.js';
 import { runtimeCodeContinuationProtectedWorkDigest } from './qualified-runtime-code-continuation.js';
 import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 

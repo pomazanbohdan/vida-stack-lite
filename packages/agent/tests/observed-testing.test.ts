@@ -18,6 +18,7 @@ import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.t
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { issueObservedTestReceipt } from '../src/orchestration/observed-testing.ts';
+import { parseObservedTesterVerdict } from '../src/orchestration/observed-verdicts.ts';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { HostStateStore } from '../src/host-state.ts';
 
@@ -254,6 +255,29 @@ function hostSnapshot(
     maintenanceGeneration: 0,
   };
 }
+
+test('Tester verdicts bind only their own role, status and observed references', () => {
+  const failed = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'fail', evidence_refs: evidenceRefs });
+  const foreign = JSON.stringify({
+    schema: 'VidaValidatorVerdict/v1',
+    verdict: 'pass',
+    findings: [],
+    evidence_refs: evidenceRefs,
+  });
+
+  expect(parseObservedTesterVerdict(observation).status).toBe('pass');
+  expect(parseObservedTesterVerdict({ ...observation, status: 'reported_failed', summary: failed }).status).toBe(
+    'fail',
+  );
+  expect(() => parseObservedTesterVerdict({ ...observation, summary: '{' })).toThrow(
+    'observed testing: tester summary is not structured JSON',
+  );
+  expect(() => parseObservedTesterVerdict({ ...observation, summary: foreign })).toThrow(/VidaTesterVerdict/);
+  expect(() => parseObservedTesterVerdict({ ...observation, evidence_refs: ['changed'] })).toThrow(
+    /evidence references differ/,
+  );
+  expect(() => parseObservedTesterVerdict({ ...observation, summary: failed })).toThrow(/status differs/);
+});
 
 test('a current observed tester pass remains caller report consistency, not execution proof', () => {
   const result = issueObservedTestReceipt(receiptInput);

@@ -68,8 +68,7 @@ import {
   readCorrectivePacketJournals,
   selectCorrectiveEvidence,
 } from './final-assurance.js';
-import { parseObservedValidatorVerdict } from './observed-validation.js';
-import { parseObservedTesterVerdict } from './observed-testing.js';
+import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
 import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-rebind.js';
 

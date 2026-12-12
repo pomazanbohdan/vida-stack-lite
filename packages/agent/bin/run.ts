@@ -18,6 +18,13 @@ import {
 } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { standaloneRuntime } from './bun.ts';
+import { exactKeys, isRecord, isStateVersion, isString, isStringArray, isWorkIdentity } from './run-request-fields.ts';
+import {
+  isTerminalOwnerReleaseRequest,
+  type TerminalOwnerEvidenceReference,
+  type TerminalOwnerReleaseInspection,
+  type TerminalOwnerSuspension,
+} from './terminal-owner-release-request.ts';
 import {
   runRepeatedOptions,
   runScalarOptionFields,
@@ -182,11 +189,6 @@ function parseJsonUnknown(text: string): unknown {
   return value;
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 type ActiveRuntimeSelectorRecord = Record<string, unknown> & {
   schema: string;
   generation: string;
@@ -237,11 +239,6 @@ export function recordField(value: unknown, key: string): unknown {
 /** @param {unknown} value @returns {value is unknown[]} */
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
-}
-
-/** @template {string} K @param {unknown} value @param {readonly K[]} keys @returns {value is Record<K, unknown>} */
-function exactKeys<K extends string>(value: unknown, keys: readonly K[]): value is Record<K, unknown> {
-  return isRecord(value) && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
 }
 
 /**
@@ -2520,10 +2517,6 @@ type HistoricalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').inspectHistoricalOwnerWork
 >[0];
 
-type TerminalOwnerSuspension = Parameters<
-  typeof import('../src/orchestration/suspend-local-work.ts').suspendTerminalOwnerWork
->[0];
-
 type HistoricalOwnerPredicate =
   | 'completed_readonly'
   | 'unknown_readonly'
@@ -2555,44 +2548,6 @@ type HistoricalOwnerReleaseRequest = {
   predicate: HistoricalOwnerPredicate;
   preimage_ref?: string;
   inspection?: HistoricalOwnerReleaseInspection;
-};
-
-type TerminalOwnerEvidenceReference = { path: string; sha256: string };
-
-type TerminalOwnerReleaseInspection = {
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  expectedMaintenanceGeneration: number;
-  currentConfigBinding: string;
-  authorityBinding: string;
-  baselineBinding: string;
-  engineBinding: string | null;
-  requestBinding: string;
-  evidenceBinding: string | null;
-  ownerTicketId: string;
-  ownerClaimId: string;
-  ownerGeneration: number;
-  nativeSessionHandle: string;
-};
-
-type TerminalOwnerReleaseEvidence = {
-  originalIssue: TerminalOwnerEvidenceReference;
-  originalDispatch: TerminalOwnerEvidenceReference;
-  frozenBrief: TerminalOwnerEvidenceReference;
-  currentTask: TerminalOwnerEvidenceReference;
-  currentThread: TerminalOwnerEvidenceReference;
-};
-
-type TerminalOwnerReleaseRequest = {
-  schema: 'TerminalOwnerReleaseRequest/v1';
-  kind: TerminalOwnerSuspension['kind'];
-  identity: WorkIdentity;
-  attempt: number;
-  userRequestPointer: string;
-  requestIntent: 'next_work' | 'linked_correction';
-  evidence?: TerminalOwnerReleaseEvidence;
-  inspection?: TerminalOwnerReleaseInspection;
 };
 
 type InternalRecoveryReviewInput = Parameters<
@@ -2818,11 +2773,6 @@ function runScalarFieldFor(key: string): RunScalarOptionField | undefined {
   return undefined;
 }
 
-/** @param {unknown} value @returns {value is string} */
-function isString(value: unknown): value is string {
-  return typeof value === 'string';
-}
-
 /** @param {string | undefined} value @returns {string} */
 function runOptionKey(value: string | undefined): string {
   return value ?? '';
@@ -2831,18 +2781,6 @@ function runOptionKey(value: string | undefined): string {
 /** @param {unknown} value @returns {value is string} */
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
-}
-
-/** @param {string | undefined} value @param {string} flag @returns {string} */
-/** @param {unknown} value @returns {value is WorkIdentity} */
-function isWorkIdentity(value: unknown): value is WorkIdentity {
-  return (
-    exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
-    typeof value.repository_id === 'string' &&
-    isStringArray(value.project_ids) &&
-    typeof value.integrations_digest === 'string' &&
-    typeof value.work_id === 'string'
-  );
 }
 
 /**
@@ -2888,16 +2826,6 @@ export function requireRecoveryOperation<T>(operation: T | null): T {
   if (operation === null) throw Error('Recovery review operation is unavailable');
 
   return operation;
-}
-
-/** @param {unknown} value @returns {value is string[]} */
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(isString);
-}
-
-/** @param {unknown} value @returns {value is StateVersion} */
-function isStateVersion(value: unknown): value is StateVersion {
-  return exactKeys(value, ['revision', 'digest']) && typeof value.revision === 'number' && isString(value.digest);
 }
 
 /** @param {unknown} value @returns {value is ScopedSourceSnapshot['entries'][number]} */
@@ -3157,132 +3085,6 @@ function parseHistoricalOwnerReleaseRequest(
     throw Error('Historical release request shape or predicate invalid');
 
   return value;
-}
-
-function isTerminalOwnerEvidenceReference(value: unknown): value is TerminalOwnerEvidenceReference {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['path', 'sha256']) &&
-    isString(value.path) &&
-    value.path.length <= 2048 &&
-    !value.path.includes('\\') &&
-    !/^(?:\/|[A-Za-z]:)/.test(value.path) &&
-    !/\p{Cc}/u.test(value.path) &&
-    value.path.split('/').every((part) => part && part !== '.' && part !== '..') &&
-    typeof value.sha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(value.sha256)
-  );
-}
-
-function isTerminalOwnerReleaseEvidence(value: unknown): value is TerminalOwnerReleaseEvidence {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['originalIssue', 'originalDispatch', 'frozenBrief', 'currentTask', 'currentThread']) &&
-    isTerminalOwnerEvidenceReference(value.originalIssue) &&
-    isTerminalOwnerEvidenceReference(value.originalDispatch) &&
-    isTerminalOwnerEvidenceReference(value.frozenBrief) &&
-    isTerminalOwnerEvidenceReference(value.currentTask) &&
-    isTerminalOwnerEvidenceReference(value.currentThread)
-  );
-}
-
-function isTerminalOwnerReleaseInspection(value: unknown): value is TerminalOwnerReleaseInspection {
-  return (
-    isRecord(value) &&
-    exactKeys(value, [
-      'expectedWork',
-      'expectedLedger',
-      'expectedJournal',
-      'expectedMaintenanceGeneration',
-      'currentConfigBinding',
-      'authorityBinding',
-      'baselineBinding',
-      'engineBinding',
-      'requestBinding',
-      'evidenceBinding',
-      'ownerTicketId',
-      'ownerClaimId',
-      'ownerGeneration',
-      'nativeSessionHandle',
-    ]) &&
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal) &&
-    Number.isSafeInteger(value.expectedMaintenanceGeneration) &&
-    isSha256(value.currentConfigBinding) &&
-    isSha256(value.authorityBinding) &&
-    isSha256(value.baselineBinding) &&
-    (value.engineBinding === null || isSha256(value.engineBinding)) &&
-    isSha256(value.requestBinding) &&
-    (value.evidenceBinding === null || isSha256(value.evidenceBinding)) &&
-    isBoundedIdentifier(value.ownerTicketId, 256) &&
-    isBoundedIdentifier(value.ownerClaimId, 256) &&
-    Number.isSafeInteger(value.ownerGeneration) &&
-    isBoundedIdentifier(value.nativeSessionHandle, 256)
-  );
-}
-
-function isSha256(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-}
-
-function isBoundedIdentifier(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value);
-}
-
-function isTerminalOwnerReleaseRequest(
-  value: unknown,
-  mode: 'inspect' | 'apply',
-): value is TerminalOwnerReleaseRequest {
-  if (
-    !isRecord(value) ||
-    !isWorkIdentity(value.identity) ||
-    value.identity.repository_id.length === 0 ||
-    value.identity.repository_id.length > 128 ||
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value.identity.repository_id) ||
-    value.identity.project_ids.length !== 1 ||
-    !value.identity.project_ids.every(
-      (project) => project.length > 0 && project.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(project),
-    ) ||
-    !isSha256(value.identity.integrations_digest) ||
-    value.identity.work_id.length === 0 ||
-    value.identity.work_id.length > 128 ||
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value.identity.work_id) ||
-    typeof value.attempt !== 'number' ||
-    !Number.isSafeInteger(value.attempt) ||
-    value.attempt <= 0 ||
-    !isString(value.userRequestPointer) ||
-    value.userRequestPointer.length > 2048 ||
-    !value.userRequestPointer.length ||
-    /\p{Cc}/u.test(value.userRequestPointer) ||
-    !['next_work', 'linked_correction'].includes(String(value.requestIntent)) ||
-    ![
-      'corrective_source_frontier',
-      'observed_terminal_readonly',
-      'completed_source_workflow',
-      'ordinary_completed_writer_failed_test',
-    ].includes(String(value.kind))
-  )
-    return false;
-
-  const readonly = value.kind === 'observed_terminal_readonly',
-    keys = [
-      'schema',
-      'kind',
-      'identity',
-      'attempt',
-      'userRequestPointer',
-      'requestIntent',
-      ...(readonly ? ['evidence'] : []),
-      ...(mode === 'apply' ? ['inspection'] : []),
-    ];
-
-  return (
-    exactKeys(value, keys) &&
-    value.schema === 'TerminalOwnerReleaseRequest/v1' &&
-    (!readonly || isTerminalOwnerReleaseEvidence(value.evidence)) &&
-    (mode === 'inspect' || isTerminalOwnerReleaseInspection(value.inspection))
-  );
 }
 
 function decodeTerminalOwnerText(bytes: Uint8Array, label: string): string {
@@ -12186,12 +11988,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
           const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
 
           if (reportedStage?.kind === 'validate' && reportedStage.produces.includes('ValidationReceipt/v1')) {
-            const { parseObservedValidatorVerdict } = await import('../src/orchestration/observed-validation.ts');
+            const { parseObservedValidatorVerdict } = await import('../src/orchestration/observed-verdicts.ts');
             parseObservedValidatorVerdict(observation);
           }
 
           if (issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id)?.kind === 'test') {
-            const { parseObservedTesterVerdict } = await import('../src/orchestration/observed-testing.ts');
+            const { parseObservedTesterVerdict } = await import('../src/orchestration/observed-verdicts.ts');
             parseObservedTesterVerdict(observation);
           }
 

@@ -1,4 +1,3 @@
-import z from 'zod';
 import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
@@ -15,45 +14,11 @@ import {
 } from './mastra-boundary.js';
 import type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
-import { observedReceiptEvidenceReference, validateObservedEvidenceReferences } from './observed-receipt-evidence.js';
-
-const verdictSchema = z
-  .object({
-    schema: z.literal('VidaValidatorVerdict/v1'),
-    verdict: z.enum(['pass', 'fail']),
-    findings: z.array(z.string().min(1).max(4096)).max(64),
-    evidence_refs: z.array(z.string().min(1).max(512)).min(1).max(64),
-  })
-  .strict();
-
-export type ObservedValidatorVerdict = z.infer<typeof verdictSchema>;
+import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
+import { parseObservedValidatorVerdict } from './observed-verdicts.js';
 
 function requireValidation(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('observed validation: ' + message);
-}
-
-/** Agent text is evidence data; it cannot select the validator role, packet, or source fingerprint. */
-export function parseObservedValidatorVerdict(observation: SessionBridgeObservation): ObservedValidatorVerdict {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(observation.summary);
-  } catch {
-    throw new Error('observed validation: validator summary is not structured JSON');
-  }
-
-  const verdict = verdictSchema.parse(parsed);
-  requireValidation(
-    canonicalJsonDigest(verdict.evidence_refs) === canonicalJsonDigest(observation.evidence_refs),
-    'validator evidence references differ from the observed report',
-  );
-  requireValidation(
-    (verdict.verdict === 'pass') === (observation.status === 'reported_complete'),
-    'validator status differs from structured verdict',
-  );
-  validateObservedEvidenceReferences(verdict.evidence_refs);
-
-  return verdict;
 }
 
 export function issueObservedValidationReceipt(input: {

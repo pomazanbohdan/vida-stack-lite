@@ -17,8 +17,7 @@ import {
 } from '../host-state.js';
 import { readAdmittedSessionIntakeForWork } from './admitted-session-execution.js';
 import { finalAssurancePreparationSchema, settledSessionItems } from './final-assurance.js';
-import { parseObservedTesterVerdict } from './observed-testing.js';
-import { parseObservedValidatorVerdict } from './observed-validation.js';
+import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import {
   projectQualifiedRuntimeCodeAncestor,
   type QualifiedRuntimeCodeEndpoints,

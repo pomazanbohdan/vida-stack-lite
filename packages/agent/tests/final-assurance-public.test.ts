@@ -298,7 +298,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     const result = expectReturned(() => invoke(args));
     expect(result.error).toBeUndefined();
     expect(result.signal).toBeNull();
-    expect(result.status).toBe(0);
+    expect(result.status, result.stderr).toBe(0);
     expect(typeof result.stdout).toBe('string');
 
     if (typeof result.stdout !== 'string') throw new Error('Public run succeeded without string stdout.');

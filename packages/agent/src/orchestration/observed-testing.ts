@@ -1,4 +1,3 @@
-import z from 'zod';
 import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
@@ -16,42 +15,11 @@ import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-s
 import { sessionActionsForWave } from './session-handoff.js';
 import { validateWorkSessionBinding } from './final-assurance.js';
 import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
-import type { SessionBridgeObservation } from './mastra-session-bridge.js';
-import { observedReceiptEvidenceReference, validateObservedEvidenceReferences } from './observed-receipt-evidence.js';
-
-const testVerdictSchema = z
-  .object({
-    schema: z.literal('VidaTesterVerdict/v1'),
-    status: z.enum(['pass', 'fail']),
-    evidence_refs: z.array(z.string().min(1).max(512)).min(1).max(64),
-  })
-  .strict();
+import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
+import { parseObservedTesterVerdict } from './observed-verdicts.js';
 
 function requireTest(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('observed testing: ' + message);
-}
-
-export function parseObservedTesterVerdict(observation: SessionBridgeObservation) {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(observation.summary);
-  } catch {
-    throw new Error('observed testing: tester summary is not structured JSON');
-  }
-
-  const verdict = testVerdictSchema.parse(parsed);
-  requireTest(
-    canonicalJsonDigest(verdict.evidence_refs) === canonicalJsonDigest(observation.evidence_refs),
-    'tester evidence references differ from observed report',
-  );
-  requireTest(
-    (verdict.status === 'pass') === (observation.status === 'reported_complete'),
-    'tester status differs from structured verdict',
-  );
-  validateObservedEvidenceReferences(verdict.evidence_refs);
-
-  return verdict;
 }
 
 export function buildObservedTesterInstruction(

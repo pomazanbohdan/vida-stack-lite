@@ -118,8 +118,7 @@ import {
   type FinalAssuranceState,
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
-import { parseObservedValidatorVerdict } from './orchestration/observed-validation.js';
-import { parseObservedTesterVerdict } from './orchestration/observed-testing.js';
+import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './orchestration/observed-verdicts.js';
 import {
   captureTerminalAssurancePreparation,
   requireTerminalAssuranceAuthorization,

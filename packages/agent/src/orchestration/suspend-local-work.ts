@@ -20,8 +20,7 @@ import {
 } from './final-assurance.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import type { CorrectiveExecution } from './final-assurance.js';
-import { parseObservedValidatorVerdict } from './observed-validation.js';
-import { parseObservedTesterVerdict } from './observed-testing.js';
+import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { parseObservedDeliveryProposal } from './observed-delivery.js';
 import {
   readHistoricalObservedResearchLineage,

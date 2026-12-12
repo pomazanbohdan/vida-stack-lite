@@ -610,6 +610,22 @@ test('terminal request rejects oversized, invalid UTF-8, unknown-key and unsafe-
   expect(subject.snapshot()).toEqual(before);
 });
 
+test('terminal request rejects arrays in place of kind or intent before loading the baseline', async () => {
+  const subject = readonlyFixture();
+  const before = subject.snapshot();
+  const args = subject.args('inspect');
+  args[args.indexOf('--baseline-config') + 1] = 'absent-baseline.yaml';
+
+  for (const request of [
+    { ...subject.base, kind: [subject.base.kind], evidence: undefined },
+    { ...subject.base, requestIntent: [subject.base.requestIntent] },
+  ]) {
+    subject.f.put('terminal-release.json', json(request));
+    await assert.rejects(run(args), /Terminal owner release request shape is invalid/);
+    expect(subject.snapshot()).toEqual(before);
+  }
+});
+
 test('terminal evidence rejects oversized, invalid UTF-8 and malformed JSON before effects', async () => {
   const subject = readonlyFixture(),
     before = subject.snapshot();

@@ -2448,7 +2448,12 @@ test('public test phases assign each literal test file to one phase', () => {
     assert.equal(phaseFiles('test:repair:pinned').filter((candidate) => candidate === file).length, 1);
   }
 
+  assert.ok(phaseFiles('test:run-entrypoint:pinned').includes('tests/terminal-owner-release.test.ts'));
+
   for (const file of [
+    'tests/observed-testing.test.ts',
+    'tests/observed-validation.test.ts',
+    'tests/final-assurance-public.test.ts',
     'tests/documentation-policy.test.ts',
     'tests/public-cli-fixture-timing.test.ts',
     'tests/documentation-clear-custody.test.ts',

@@ -4561,6 +4561,54 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
   }, 90_000);
 }
 
+test('run special commands reject malformed separate signals before helper dispatch', async () => {
+  const messages = [
+    'Initial source continuation requires its exact separate signal',
+    'Unprepared recovery requires its exact separate signal',
+    'Completed Source report recovery requires its exact separate signal',
+    'Failed prewriter transition requires its exact separate signal',
+    'Failed prewriter owner recovery requires its exact separate signal',
+    'Recovery review requires its exact separate signal',
+    'Historical release requires its exact separate signal',
+    'Historical normalization resume requires its exact separate signal',
+    'Historical terminal synthesis capture requires its exact separate signal',
+    'Unissued owner release requires its exact separate signal',
+    'Settled research release requires its exact separate signal',
+    'Readonly bookkeeping release requires its exact separate signal',
+    'Interrupted Source retirement requires its exact separate signal',
+    'Readonly release requires separate exact signal',
+    'Retired-source capture requires its exact separate capture signal',
+    'Stopped-source capture requires exact separate capture signal',
+    'Terminal owner release requires its exact separate signal',
+    'Expired terminal assurance requires its exact separate signal',
+  ];
+
+  expect(runSpecialModeOptions).toHaveLength(messages.length);
+  const precedingSelectors = new Set<string>();
+
+  for (const [index, contract] of runSpecialModeOptions.entries()) {
+    const message = messages[index];
+
+    if (!message) throw new Error(`Missing special-command refusal for ${contract.selector}`);
+
+    for (const args of [
+      [contract.selector, 'false'],
+      ['--mode', 'true', contract.selector],
+    ])
+      await assert.rejects(run(args), (error: unknown) => error instanceof Error && error.message === message);
+
+    for (const conflict of contract.conflicts ?? []) {
+      if (precedingSelectors.has(conflict)) continue;
+      await assert.rejects(
+        run([contract.selector, 'true', conflict, 'true']),
+        (error: unknown) => error instanceof Error && error.message === message,
+      );
+    }
+
+    precedingSelectors.add(contract.selector);
+  }
+});
+
 if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
@@ -15433,53 +15481,6 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             );
         }
       }, 90_000);
-    }
-  });
-
-  test('run special commands reject malformed separate signals before helper dispatch', async () => {
-    const messages = [
-      'Initial source continuation requires its exact separate signal',
-      'Unprepared recovery requires its exact separate signal',
-      'Completed Source report recovery requires its exact separate signal',
-      'Failed prewriter transition requires its exact separate signal',
-      'Failed prewriter owner recovery requires its exact separate signal',
-      'Recovery review requires its exact separate signal',
-      'Historical release requires its exact separate signal',
-      'Historical normalization resume requires its exact separate signal',
-      'Historical terminal synthesis capture requires its exact separate signal',
-      'Unissued owner release requires its exact separate signal',
-      'Settled research release requires its exact separate signal',
-      'Readonly bookkeeping release requires its exact separate signal',
-      'Interrupted Source retirement requires its exact separate signal',
-      'Readonly release requires separate exact signal',
-      'Retired-source capture requires its exact separate capture signal',
-      'Stopped-source capture requires exact separate capture signal',
-      'Terminal owner release requires its exact separate signal',
-    ];
-
-    expect(runSpecialModeOptions).toHaveLength(messages.length);
-    const precedingSelectors = new Set<string>();
-
-    for (const [index, contract] of runSpecialModeOptions.entries()) {
-      const message = messages[index];
-
-      if (!message) throw new Error(`Missing special-command refusal for ${contract.selector}`);
-
-      for (const args of [
-        [contract.selector, 'false'],
-        ['--mode', 'true', contract.selector],
-      ])
-        await assert.rejects(run(args), (error: unknown) => error instanceof Error && error.message === message);
-
-      for (const conflict of contract.conflicts ?? []) {
-        if (precedingSelectors.has(conflict)) continue;
-        await assert.rejects(
-          run([contract.selector, 'true', conflict, 'true']),
-          (error: unknown) => error instanceof Error && error.message === message,
-        );
-      }
-
-      precedingSelectors.add(contract.selector);
     }
   });
 

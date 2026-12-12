@@ -23,10 +23,8 @@ import type { SessionBridgeObservation, SessionBridgeRequest } from '../src/orch
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
-import {
-  issueObservedValidationReceipt,
-  parseObservedValidatorVerdict,
-} from '../src/orchestration/observed-validation.ts';
+import { issueObservedValidationReceipt } from '../src/orchestration/observed-validation.ts';
+import { parseObservedValidatorVerdict } from '../src/orchestration/observed-verdicts.ts';
 import { observedReceiptEvidenceReference } from '../src/orchestration/observed-receipt-evidence.ts';
 import { buildAdmittedImplementationResult } from '../src/orchestration/admitted-implementation-result.ts';
 import type { TrustedWorkflowAssignment, WorkflowSessionReservation } from '../src/runtime-kernel.ts';
@@ -189,6 +187,29 @@ const receiptInput = {
   actionId: request.action_id,
   authority,
 } satisfies Parameters<typeof issueObservedValidationReceipt>[0];
+
+test('Validator verdicts bind only their own role, status and observed references', () => {
+  const failed = JSON.stringify({
+    schema: 'VidaValidatorVerdict/v1',
+    verdict: 'fail',
+    findings: [],
+    evidence_refs: evidenceRefs,
+  });
+  const foreign = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'pass', evidence_refs: evidenceRefs });
+
+  expect(parseObservedValidatorVerdict(observation).verdict).toBe('pass');
+  expect(parseObservedValidatorVerdict({ ...observation, status: 'reported_failed', summary: failed }).verdict).toBe(
+    'fail',
+  );
+  expect(() => parseObservedValidatorVerdict({ ...observation, summary: '{' })).toThrow(
+    'observed validation: validator summary is not structured JSON',
+  );
+  expect(() => parseObservedValidatorVerdict({ ...observation, summary: foreign })).toThrow(/VidaValidatorVerdict/);
+  expect(() => parseObservedValidatorVerdict({ ...observation, evidence_refs: ['changed'] })).toThrow(
+    /evidence references differ/,
+  );
+  expect(() => parseObservedValidatorVerdict({ ...observation, summary: failed })).toThrow(/status differs/);
+});
 
 test('issues a role and final-fingerprint bound receipt from a matching observed validator', () => {
   expect(packet.skill_refs).toEqual([]);
