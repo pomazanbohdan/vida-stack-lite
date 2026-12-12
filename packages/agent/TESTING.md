@@ -2875,9 +2875,11 @@ an old run executed. `--commit <SHA>` binds explicit imports without a Git scan;
 `not-captured` until an attributable import supplies it. Conflicting results or
 known commits for one run are rejected.
 
-Preserve history across hosts with the tracked
-[derived contour snapshot](../../.agent/work/core-runtime-reactivation/CONTOUR-STATUS.md).
-After a fresh checkout, use its sibling JSON as `--snapshot <path>`. After all
+Preserve history across hosts with the derived contour snapshot. The historical
+pair is available in Git at `ed5062a37953769265f761482f0b83b72d9b8ed5` under
+`.agent/work/core-runtime-reactivation/` as `CONTOUR-STATUS.md` and
+`CONTOUR-STATUS.json`. Use the matching JSON as `--snapshot <path>` when
+recovering that history. Current results require fresh input bindings. After all
 Source freezes/checks finish, export the merged snapshot with `--output <directory>`
 to that same work directory and commit/push both generated files. Do not edit
 measurements manually. Output defaults to ignored coverage storage. File and
@@ -3562,10 +3564,11 @@ one PID and fixture-child observations. Native
 Bun worker/JUnit merging does not satisfy these contracts. Keep current and
 historical commands serial until the versioned protocol, custody and bounded
 pilot qualify. Keep historical baseline execution serial after current-mode
-parallelism qualifies. Read the maintained
-[design](../../.agent/work/core-runtime-reactivation/PARALLEL-TESTING-DESIGN-20261012.md)
-and [implementation plan](../../.agent/work/core-runtime-reactivation/PARALLEL-TESTING-IMPLEMENTATION-20261012.md)
-before changing the runner or parallel eligibility.
+parallelism qualifies. Before changing the runner or parallel eligibility,
+read the archived design and implementation plan with `git show` at
+`ed5062a37953769265f761482f0b83b72d9b8ed5`. Both are under
+`.agent/work/core-runtime-reactivation/` as `PARALLEL-TESTING-DESIGN-20261012.md`
+and `PARALLEL-TESTING-IMPLEMENTATION-20261012.md`.
 
 The target is one final-check owner, one run/reservation, one captured input
 snapshot and instrumented map set, and initially two direct Bun producers.

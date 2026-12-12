@@ -395,6 +395,8 @@ test('sealed admission supports the maintained attested fs-safe root and native 
 });
 
 const nativeDenials: readonly [string, string, string, number][] = [
+  ['capped Windows ancestor walk', 'Number.POSITIVE_INFINITY', '64', 1],
+  ['truncated ancestor walk', 'if (parent === ancestor) return;', 'return;', 1],
   ['foreign canonical root', 'rootRealPath: root,', 'rootRealPath: foreignRoot,', 1],
   ['missing canonical root', 'rootRealPath: root,', '', 1],
   [

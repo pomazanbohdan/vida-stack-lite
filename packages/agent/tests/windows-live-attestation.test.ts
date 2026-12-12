@@ -120,6 +120,21 @@ async function withFixture(run: (root: string) => Promise<void>): Promise<void> 
   }
 }
 
+windowsTest('Windows rejects a junction above 64 stable directory levels on a subsequent read', async () => {
+  await withFixture(async (root) => {
+    const original = path.join(root, 'a');
+    const moved = path.join(root, 'b');
+    const nested = path.resolve(original, 'd/'.repeat(65));
+    realFs.mkdirSync(nested, { recursive: true });
+    realFs.writeFileSync(path.join(nested, 'value'), 'same');
+    const access = requireSafeRepositoryAccess(nested);
+    expect(access.readCapturedBytes('value', 'before')).toEqual(Buffer.from('same'));
+    realFs.renameSync(original, moved);
+    realFs.symlinkSync(moved, original, 'junction');
+    expect(() => access.readCapturedBytes('value', 'after')).toThrow('unsafe ancestor');
+  });
+});
+
 windowsTest('Windows read-only paths capture current single-link fixture bytes', async () => {
   await withFixture(async (root) => {
     const access = requireSafeRepositoryAccess(root);

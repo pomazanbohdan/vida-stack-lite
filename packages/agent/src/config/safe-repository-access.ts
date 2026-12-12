@@ -1660,20 +1660,16 @@ function readBoundedText(fd: number, label: string): string {
 }
 
 function assertAncestorChain(root: string, label: string): void {
-  let cursor = path.resolve(root);
+  const maxDepth = process.platform === 'win32' ? Number.POSITIVE_INFINITY : 64;
+  let ancestor = path.dirname(path.resolve(root));
 
-  const chain = Array.from({ length: 64 }, () => {
-    cursor = path.dirname(cursor);
-
-    return cursor;
-  });
-
-  chain
-    .filter((cursor, index) => any(index === 0, chain[index - 1] !== cursor))
-    .forEach((cursor) => {
-      const stats = lstatSync(cursor);
-      reject(any(stats.isSymbolicLink(), !stats.isDirectory()), label + ' has an unsafe ancestor: ' + cursor);
-    });
+  for (let depth = 0; depth < maxDepth; depth += 1) {
+    const stats = lstatSync(ancestor);
+    if (stats.isSymbolicLink() || !stats.isDirectory()) fail(label + ' has an unsafe ancestor: ' + ancestor);
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return;
+    ancestor = parent;
+  }
 }
 
 function safeRelative(root: string, target: string, label: string): string[] {
