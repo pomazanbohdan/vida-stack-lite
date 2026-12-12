@@ -200,21 +200,24 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
     const issueId =
       actionId === writerActionId ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222';
 
+    const journalRequest: MastraLedgerItem['request'] = {
+      schema: 'VidaSessionRequest/v1',
+      action_id: actionId,
+      run_id: runId,
+      workflow_id: workflowId,
+      wave_index: 1,
+      bindings_manifest_ref: 'a'.repeat(64),
+      config_digest: configDigest,
+      scope_digest: 'source-1',
+      role,
+      stage_id: stageId,
+      assignment_index: assignmentIndex,
+    };
+
+    if (correctiveExecution) Object.assign(journalRequest, { corrective_execution: correctiveExecution });
+
     return {
-      request: {
-        schema: 'VidaSessionRequest/v1',
-        action_id: actionId,
-        run_id: runId,
-        workflow_id: workflowId,
-        wave_index: 1,
-        bindings_manifest_ref: 'a'.repeat(64),
-        config_digest: configDigest,
-        scope_digest: 'source-1',
-        role,
-        stage_id: stageId,
-        assignment_index: assignmentIndex,
-        ...(correctiveExecution ? { corrective_execution: correctiveExecution } : {}),
-      },
+      request: journalRequest,
       issue_id: issueId,
       observation: {
         schema: 'VidaSessionObservation/v1',
@@ -245,19 +248,25 @@ function fixture(options: FixtureOptions = {}): PreflightFixture {
 
   const journalItems = securityRequired && includeSecurityObservation ? [writerItem, reviewerItem] : [writerItem];
 
+  const journalState: Omit<MastraSessionLedgerSnapshot['state'], 'completed' | 'items'> = {
+    schema: 'MastraSessionLedger/v1',
+    workspace_id: workspaceId,
+    work_id: identity.work_id,
+    attempt: 1,
+    run_id: runId,
+    step_id: null,
+  };
+
+  if (correctiveExecution) Object.assign(journalState, { corrective_execution: correctiveExecution });
+
+  const completedJournalState: MastraSessionLedgerSnapshot['state'] = Object.assign(journalState, {
+    items: [],
+    completed: journalItems.map((item) => ({ step_id: item.request.stage_id, items: [item] })),
+  });
+
   const journal = {
     version: { revision: 1, digest: '' },
-    state: {
-      schema: 'MastraSessionLedger/v1',
-      workspace_id: workspaceId,
-      work_id: identity.work_id,
-      attempt: 1,
-      run_id: runId,
-      step_id: null,
-      ...(correctiveExecution ? { corrective_execution: correctiveExecution } : {}),
-      items: [],
-      completed: journalItems.map((item) => ({ step_id: item.request.stage_id, items: [item] })),
-    },
+    state: completedJournalState,
     resume_status: 'ready',
   } satisfies MastraSessionLedgerSnapshot;
 

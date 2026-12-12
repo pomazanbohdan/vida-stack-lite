@@ -978,36 +978,36 @@ export function writeCliCoverageReceipt(
     cliCoverageFiles(context, launch),
     'CLI Source was not instrumented.',
   );
-  writeProof(
-    context,
-    proofPath(launch.id, 'receipt.json'),
-    jsonBytes({
-      schema: 'VidaBunCoverageCliChild/v1',
-      subject_role: launch.subject_role,
-      id: launch.id,
-      run_id: context.manifest.run_id,
-      pid: process.pid,
-      parent_pid: process.ppid,
-      exit_code: exitCode,
-      argv: process.argv,
-      exec_argv: process.execArgv,
-      runtime_executable_sha256: context.manifest.runtime_executable_sha256,
-      source_fingerprint: context.manifest.source_fingerprint,
-      test_fingerprint: context.manifest.test_fingerprint,
-      tool_fingerprint: context.manifest.tool_fingerprint,
-      module_inputs: context.manifest.module_inputs,
-      manifest_sha256: context.manifest_sha256,
-      environment_sha256: launch.environment_sha256,
-      ...(launch.work_item_inputs ? { work_item_inputs: launch.work_item_inputs } : {}),
-      ...(runOperationRoles.has(launch.subject_role)
-        ? {
-            pinned_budget_ms: process.env.VIDA_PINNED_COMMAND_BUDGET_MS,
-            pinned_deadline_ms: process.env.VIDA_PINNED_COMMAND_DEADLINE_MS,
-          }
-        : {}),
-      ...captured,
-    }),
-  );
+
+  const receipt = {
+    schema: 'VidaBunCoverageCliChild/v1',
+    subject_role: launch.subject_role,
+    id: launch.id,
+    run_id: context.manifest.run_id,
+    pid: process.pid,
+    parent_pid: process.ppid,
+    exit_code: exitCode,
+    argv: process.argv,
+    exec_argv: process.execArgv,
+    runtime_executable_sha256: context.manifest.runtime_executable_sha256,
+    source_fingerprint: context.manifest.source_fingerprint,
+    test_fingerprint: context.manifest.test_fingerprint,
+    tool_fingerprint: context.manifest.tool_fingerprint,
+    module_inputs: context.manifest.module_inputs,
+    manifest_sha256: context.manifest_sha256,
+    environment_sha256: launch.environment_sha256,
+  };
+
+  if (launch.work_item_inputs) Object.assign(receipt, { work_item_inputs: launch.work_item_inputs });
+
+  if (runOperationRoles.has(launch.subject_role))
+    Object.assign(receipt, {
+      pinned_budget_ms: process.env.VIDA_PINNED_COMMAND_BUDGET_MS,
+      pinned_deadline_ms: process.env.VIDA_PINNED_COMMAND_DEADLINE_MS,
+    });
+
+  Object.assign(receipt, captured);
+  writeProof(context, proofPath(launch.id, 'receipt.json'), jsonBytes(receipt));
 }
 
 function preparedInputSnapshot(
@@ -1327,8 +1327,8 @@ export function createCliCoverageObserver(
       assert.ok(tool);
       const originalArgv = [...(args as string[])];
 
-      const launch: CliChildLaunch = {
-        schema: 'VidaBunCoverageCliLaunch/v1',
+      const launchValue = {
+        schema: 'VidaBunCoverageCliLaunch/v1' as const,
         id,
         run_id: context.manifest.run_id,
         parent_pid: process.pid,
@@ -1338,8 +1338,8 @@ export function createCliCoverageObserver(
         preload: tool,
         original_argv: originalArgv,
         effective_argv: ['--preload', path.join(context.snapshot, preload), ...originalArgv],
-        original_encoding: 'utf8',
-        capture_encoding: 'buffer',
+        original_encoding: 'utf8' as const,
+        capture_encoding: 'buffer' as const,
         cwd,
         subject_role: subject.role,
         environment_sha256: cliCoverageEnvironmentSha256(env),
@@ -1347,11 +1347,14 @@ export function createCliCoverageObserver(
         native_options: nativeOptions,
         budget_ms: runOperationRoles.has(subject.role) ? String(env.VIDA_PINNED_COMMAND_BUDGET_MS) : null,
         deadline_ms: runOperationRoles.has(subject.role) ? String(env.VIDA_PINNED_COMMAND_DEADLINE_MS) : null,
-        ...(subject.role === 'run-issue-wave' && preparedBinding && issueTargets
-          ? { prepared: { ...preparedBinding, issue_targets: issueTargets } }
-          : {}),
-        ...(workItemInputs ? { work_item_inputs: workItemInputs } : {}),
       };
+
+      if (subject.role === 'run-issue-wave' && preparedBinding && issueTargets)
+        Object.assign(launchValue, { prepared: { ...preparedBinding, issue_targets: issueTargets } });
+
+      if (workItemInputs) Object.assign(launchValue, { work_item_inputs: workItemInputs });
+
+      const launch: CliChildLaunch = launchValue;
 
       if (subject.role !== 'run-admission-prepared') checkedLaunch(context, launch, subjects);
       const launchReference = writeProof(context, proofPath(id, 'launch.json'), jsonBytes(launch));
@@ -1428,7 +1431,7 @@ export function createCliCoverageObserver(
       const stdoutReference = output('stdout.log', stdout);
       const stderrReference = output('stderr.log', stderr);
 
-      const terminal = {
+      const terminalValue = {
         schema: 'VidaBunCoverageCliTerminal/v1',
         id,
         subject_role: subject.role,
@@ -1438,9 +1441,15 @@ export function createCliCoverageObserver(
         signal: result.signal,
         error_observed: result.error !== undefined,
         process_group_state: processGroupState,
-        ...(preparedBefore ? { parent_inputs_before: preparedBefore } : {}),
-        ...(preparedAfter ? { parent_inputs_after: preparedAfter } : {}),
-        ...(preparedInputFailure ? { prepared_input_error: preparedInputFailure.message } : {}),
+      };
+
+      if (preparedBefore) Object.assign(terminalValue, { parent_inputs_before: preparedBefore });
+
+      if (preparedAfter) Object.assign(terminalValue, { parent_inputs_after: preparedAfter });
+
+      if (preparedInputFailure) Object.assign(terminalValue, { prepared_input_error: preparedInputFailure.message });
+
+      const terminal = Object.assign(terminalValue, {
         complete:
           captureAvailable &&
           result.error === undefined &&
@@ -1450,13 +1459,14 @@ export function createCliCoverageObserver(
         error: result.error?.message ?? null,
         stdout: stdoutReference,
         stderr: stderrReference,
-      };
+      });
 
       const terminalReference = writeProof(context, proofPath(id, 'terminal.json'), jsonBytes(terminal));
 
       if (preparedInputFailure) throw preparedInputFailure;
       const receiptPath = proofPath(id, 'receipt.json');
-      observations.push({
+
+      const childObservation: CliChildObservation = {
         id,
         subject_role: subject.role,
         parent_pid: process.pid,
@@ -1470,8 +1480,11 @@ export function createCliCoverageObserver(
         terminal: terminalReference,
         stdout: stdoutReference,
         stderr: stderrReference,
-        ...(processGroupState === undefined ? {} : { process_group_state: processGroupState }),
-      });
+      };
+
+      if (processGroupState !== undefined) Object.assign(childObservation, { process_group_state: processGroupState });
+
+      observations.push(childObservation);
 
       if (subject.role === 'run-admission-prepared') {
         assert.ok(terminal.complete && processGroupState === 'gone' && preparedBefore);

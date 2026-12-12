@@ -1895,6 +1895,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
       for (const entry of reviewedRemovedFunctions.values()) dispositions.push({ kind: 'removed', ...entry });
 
+      const sourceMappingPolicy: ScopedCorrespondencePolicy =
+        sourceMappingKind === 'reviewed-pairs'
+          ? { source_mapping_kind: sourceMappingKind, identity_reuses: identityReuses }
+          : { source_mapping_kind: sourceMappingKind };
+
+      if (sourceMappingKind === 'reviewed-pairs' && crossRoleIdentityReuses !== undefined)
+        Object.assign(sourceMappingPolicy, { cross_role_identity_reuses: crossRoleIdentityReuses });
+
       const helperRows = scopedCrapDispositionProof(
         originalPathRows,
         currentRows,
@@ -1905,13 +1913,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         removedSourcePaths,
         newSourcePaths,
         retainedCeilings,
-        sourceMappingKind === 'reviewed-pairs'
-          ? {
-              source_mapping_kind: sourceMappingKind,
-              identity_reuses: identityReuses,
-              ...(crossRoleIdentityReuses === undefined ? {} : { cross_role_identity_reuses: crossRoleIdentityReuses }),
-            }
-          : { source_mapping_kind: sourceMappingKind },
+        sourceMappingPolicy,
       );
 
       if (
@@ -1928,15 +1930,20 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
             : sourceMappingKind === 'reviewed-pairs'
               ? 'VidaScopedCrapBudgetReport/v3'
               : 'VidaScopedCrapBudgetReport/v2',
-        ...(crossRoleIdentityReuses === undefined ? {} : { cross_role_identity_reuses: crossRoleIdentityReuses }),
-        ...(sourceMappingKind === 'reviewed-pairs'
-          ? {
-              source_mapping_kind: sourceMappingKind,
-              identity_reuses: identityReuses,
-              new_source_paths: newSourcePaths,
-              removed_source_paths: removedSourcePaths,
-            }
-          : {}),
+      };
+
+      if (crossRoleIdentityReuses !== undefined)
+        Object.assign(result, { cross_role_identity_reuses: crossRoleIdentityReuses });
+
+      if (sourceMappingKind === 'reviewed-pairs')
+        Object.assign(result, {
+          source_mapping_kind: sourceMappingKind,
+          identity_reuses: identityReuses,
+          new_source_paths: newSourcePaths,
+          removed_source_paths: removedSourcePaths,
+        });
+
+      const completedResult = Object.assign(result, {
         status: 'scoped-proof-pass',
         contour: partition.name,
         qualification_scope: 'declared-contour-reviewed-function-budgets',
@@ -1963,12 +1970,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         functions: helperRows,
         limits:
           'Scoped local admission only. Retained roles use original Source CC lower bounds with current exact full coverage; new roles use their own independently published caps; removals carry no cap. Complete quality closure remains separate.',
-      };
+      });
 
       const scopedPath = path.join(root, 'coverage/bun-unified/diagnostics', `${report.run_id}.scoped-crap.json`);
       await mkdir(path.dirname(scopedPath), { recursive: true });
-      await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
-      process.stdout.write(JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n');
+      await writeFile(scopedPath, JSON.stringify(completedResult, null, 2) + '\n', { flag: 'wx' });
+      process.stdout.write(
+        JSON.stringify({ schema: completedResult.schema, status: completedResult.status, report: scopedPath }) + '\n',
+      );
       process.exit(0);
     }
 

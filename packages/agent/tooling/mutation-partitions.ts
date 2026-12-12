@@ -123,7 +123,17 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
 
   if (diagnosticMutantIds !== undefined) nativeDiagnosticIdSet(diagnosticMutantIds);
 
-  return {
+  const selection: {
+    partition: MutationPartition;
+    batchSize: number;
+    maxBatches: number;
+    admitComplete: boolean;
+    diagnosticMutantId: string | undefined;
+    diagnosticMutantIds: string[] | undefined;
+    perTestCapture: 'diagnostic-v2' | undefined;
+    isolatedWorkers: boolean;
+    maximumWorkers?: number;
+  } = {
     partition,
     batchSize,
     maxBatches,
@@ -132,8 +142,11 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
     diagnosticMutantIds,
     perTestCapture,
     isolatedWorkers,
-    ...(values.workers === undefined ? {} : { maximumWorkers: Number(values.workers) }),
   };
+
+  if (values.workers !== undefined) Object.assign(selection, { maximumWorkers: Number(values.workers) });
+
+  return selection;
 }
 
 /** Shared token validation for CLI requests and defensive generated-plan resolution. */

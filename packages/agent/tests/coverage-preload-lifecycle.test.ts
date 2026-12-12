@@ -210,15 +210,17 @@ for (const outcome of [
             'export function hit() { return 99; }\nexport const identity = {};\n',
           );
 
+        const childSpawnEnvironment = { ...childEnvironment };
+
+        if (outcome === 'environment-mismatch')
+          Object.assign(childSpawnEnvironment, { VIDA_TEST_ENVIRONMENT_CONTROL: 'changed' });
+
         const result = spawnSync(process.execPath, argv, {
           cwd: root,
           encoding: 'utf8',
           timeout: 20_000,
           maxBuffer: 1024 * 1024,
-          env: {
-            ...childEnvironment,
-            ...(outcome === 'environment-mismatch' ? { VIDA_TEST_ENVIRONMENT_CONTROL: 'changed' } : {}),
-          },
+          env: childSpawnEnvironment,
         });
 
         writeFileSync(path.join(root, 'child.stdout.log'), result.stdout ?? '');

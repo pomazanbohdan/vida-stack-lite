@@ -288,14 +288,17 @@ function parseRebindIntake(value: unknown): RebindIntake {
         ? undefined
         : requiredStringArray(record.runtime_code_paths, 'protected local intake runtime paths');
 
-  return {
+  const result: RebindIntake = {
     ...record,
     schema,
     native_session_handle: nativeSessionHandle,
     source_authorization_path: sourceAuthorizationPath,
     work_item: item,
-    ...(runtimeCodePaths === undefined ? {} : { runtime_code_paths: runtimeCodePaths }),
   };
+
+  if (runtimeCodePaths !== undefined) Object.assign(result, { runtime_code_paths: runtimeCodePaths });
+
+  return result;
 }
 
 function parseRuntimeCodeRebindPlan(value: unknown): RuntimeCodeRebindPlan {
@@ -2181,17 +2184,31 @@ function sameRepairIntent(
   return canonicalJsonDigest(stable(left)) === canonicalJsonDigest(stable(right));
 }
 
-function runtimeCodePlanCorrectionOptions(request: RuntimeCodeRebindPlan['request']) {
-  return {
-    ...(request.ownerNoCallPointer === undefined ? {} : { ownerNoCallPointer: request.ownerNoCallPointer }),
-    ...(request.synthesisCorrection === undefined ? {} : { correctionId: request.synthesisCorrection.correctionId }),
-    ...(request.focusedFailureCorrection
-      ? { ownerCorrectionPointer: request.focusedFailureCorrection.ownerCorrectionPointer }
-      : request.synthesisCorrection
-        ? { ownerCorrectionPointer: request.synthesisCorrection.ownerCorrectionPointer }
-        : {}),
-    ...(request.focusedFailureCorrection ? { focusedFailureCorrection: true } : {}),
-  };
+function runtimeCodePlanCorrectionOptions(
+  request: RuntimeCodeRebindPlan['request'],
+): Pick<
+  RuntimeCodeRebindPlanInput,
+  'correctionId' | 'focusedFailureCorrection' | 'ownerCorrectionPointer' | 'ownerNoCallPointer'
+> {
+  const result: Pick<
+    RuntimeCodeRebindPlanInput,
+    'correctionId' | 'focusedFailureCorrection' | 'ownerCorrectionPointer' | 'ownerNoCallPointer'
+  > = {};
+
+  if (request.ownerNoCallPointer !== undefined)
+    Object.assign(result, { ownerNoCallPointer: request.ownerNoCallPointer });
+
+  if (request.synthesisCorrection !== undefined)
+    Object.assign(result, { correctionId: request.synthesisCorrection.correctionId });
+
+  if (request.focusedFailureCorrection)
+    Object.assign(result, { ownerCorrectionPointer: request.focusedFailureCorrection.ownerCorrectionPointer });
+  else if (request.synthesisCorrection)
+    Object.assign(result, { ownerCorrectionPointer: request.synthesisCorrection.ownerCorrectionPointer });
+
+  if (request.focusedFailureCorrection) Object.assign(result, { focusedFailureCorrection: true });
+
+  return result;
 }
 
 function currentPlan(
@@ -3077,8 +3094,11 @@ async function runInitialSourceFrontierCodeRebind({
   }
 }
 
-function runtimeCodePlanOptions(values: RuntimeCodeRebindArgs, basis: string) {
-  return {
+function runtimeCodePlanOptions(
+  values: RuntimeCodeRebindArgs,
+  basis: string,
+): Omit<RuntimeCodeRebindPlanInput, 'config' | 'database' | 'root' | 'workspaceId'> {
+  const result: Omit<RuntimeCodeRebindPlanInput, 'config' | 'database' | 'root' | 'workspaceId'> = {
     projectIds: requiredRuntimeCodeOption(values, '--projects').split(','),
     workId: requiredRuntimeCodeOption(values, '--work-id'),
     attempt: Number(requiredRuntimeCodeOption(values, '--attempt')),
@@ -3089,11 +3109,18 @@ function runtimeCodePlanOptions(values: RuntimeCodeRebindArgs, basis: string) {
     actor: requiredRuntimeCodeOption(values, '--actor'),
     timestamp: requiredRuntimeCodeOption(values, '--timestamp'),
     forwardOperationId: requiredRuntimeCodeOption(values, '--forward-operation-id'),
-    ...(values['--owner-no-call-ref'] ? { ownerNoCallPointer: values['--owner-no-call-ref'] } : {}),
-    ...(values['--correction-id'] ? { correctionId: values['--correction-id'] } : {}),
-    ...(values['--owner-correction-ref'] ? { ownerCorrectionPointer: values['--owner-correction-ref'] } : {}),
-    ...(basis === 'known-terminal-verify' ? { focusedFailureCorrection: true } : {}),
   };
+
+  if (values['--owner-no-call-ref']) Object.assign(result, { ownerNoCallPointer: values['--owner-no-call-ref'] });
+
+  if (values['--correction-id']) Object.assign(result, { correctionId: values['--correction-id'] });
+
+  if (values['--owner-correction-ref'])
+    Object.assign(result, { ownerCorrectionPointer: values['--owner-correction-ref'] });
+
+  if (basis === 'known-terminal-verify') Object.assign(result, { focusedFailureCorrection: true });
+
+  return result;
 }
 
 function rebuildRuntimeContinuationPlan(

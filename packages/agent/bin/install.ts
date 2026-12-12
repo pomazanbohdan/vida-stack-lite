@@ -290,14 +290,16 @@ function installBunOptions(
   executable: string | undefined,
   timeoutMs: number,
 ): Parameters<typeof runPinnedBun>[1] {
-  return {
+  const bunOptions: Parameters<typeof runPinnedBun>[1] = {
     root,
     cwd: root,
     npmCli,
     node,
-    ...(executable === undefined ? {} : { executable }),
-    timeoutMs,
   };
+
+  if (executable !== undefined) Object.assign(bunOptions, { executable });
+
+  return Object.assign(bunOptions, { timeoutMs });
 }
 
 interface InstallOptions {
@@ -316,14 +318,18 @@ function bunInstallOptions(
   executable: string,
   options: InstallOptions,
 ): Parameters<typeof runPinnedBun>[1] {
-  return {
+  const bunOptions: Parameters<typeof runPinnedBun>[1] = {
     root,
     cwd: root,
     executable,
     timeoutMs: options.bunTimeoutMs ?? 300_000,
-    ...(options.spawn ? { spawn: options.spawn } : {}),
-    ...(options.env ? { env: options.env } : {}),
   };
+
+  if (options.spawn) Object.assign(bunOptions, { spawn: options.spawn });
+
+  if (options.env) Object.assign(bunOptions, { env: options.env });
+
+  return bunOptions;
 }
 
 function installBunProtocol(

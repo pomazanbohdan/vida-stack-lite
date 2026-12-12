@@ -103,16 +103,20 @@ function profileArguments(
     throw Error('Profile rebind excludes other configuration inputs');
   const projectRoot = requiredOption(values, '--project-root');
 
-  if (mode === 'plan')
-    return {
+  if (mode === 'plan') {
+    const request = {
       mode,
       projectRoot,
       operationId: requiredOption(values, '--operation'),
       targetPath: requiredOption(values, '--profile-target'),
       actor: requiredOption(values, '--actor'),
       instructionRef: requiredOption(values, '--instruction-ref'),
-      ...(baselinePath === undefined ? {} : { baselinePath }),
     };
+
+    if (baselinePath !== undefined) Object.assign(request, { baselinePath });
+
+    return request;
+  }
 
   return {
     mode,
@@ -148,13 +152,18 @@ export function configureArguments(args: readonly string[]): Parsed {
   if (mode === 'plan' && values.has('--operation'))
     throw Error('Configuration plan requires a profile target for an operation ID');
 
-  if (mode === 'apply')
-    return {
+  if (mode === 'apply') {
+    const request = {
       mode,
       projectRoot: requiredOption(values, '--project-root'),
       plan: requiredOption(values, '--plan'),
-      ...(values.has('--executor-model') ? { executorModel: requiredOption(values, '--executor-model') } : {}),
     };
+
+    if (values.has('--executor-model'))
+      Object.assign(request, { executorModel: requiredOption(values, '--executor-model') });
+
+    return request;
+  }
 
   return configurationRequestArguments(values, mode, projectRoot);
 }
@@ -186,10 +195,11 @@ function configurationRequestArguments(
       : { mode, executorModel, projectRoot: root, operation: requiredOption(values, '--operation') };
   }
 
-  const common = {
+  const common: { teamProjectGrants: string[]; projectMoves?: string[] } = {
     teamProjectGrants: values.get('--allow-project') ?? [],
-    ...(moves === undefined ? {} : { projectMoves: moves }),
   };
+
+  if (moves !== undefined) Object.assign(common, { projectMoves: moves });
 
   const operation = mode === 'resume' ? requiredOption(values, '--operation') : undefined;
 
@@ -205,19 +215,28 @@ function configurationRequestArguments(
     return operation === undefined ? { mode: 'plan', ...request } : { mode: 'resume', ...request, operation };
   }
 
-  return {
+  const result = {
     mode,
     setup: setupArguments(file, projectRoot),
     ...common,
-    ...(operation === undefined ? {} : { operation }),
   };
+
+  if (operation !== undefined) Object.assign(result, { operation });
+
+  return result;
 }
 
 function setupArguments(
   file: string | undefined,
   projectRoot: string | undefined,
 ): { file?: string; projectRoot?: string } {
-  return { ...(file === undefined ? {} : { file }), ...(projectRoot === undefined ? {} : { projectRoot }) };
+  const result: { file?: string; projectRoot?: string } = {};
+
+  if (file !== undefined) Object.assign(result, { file });
+
+  if (projectRoot !== undefined) Object.assign(result, { projectRoot });
+
+  return result;
 }
 
 function legacyConfigurationRequest(values: Map<string, string[]>, projects: string[]): ConsumerConfigurationRequest {
@@ -352,12 +371,15 @@ export function requestFromPlan(
           projectMappings: plan.request.projects.map((project) => project.id + '=' + project.root),
         };
 
+  const completedRequest: VersionedConsumerConfigurationRequest = {
+    ...request,
+    teamProjectGrants: plan.request.team_project_grants,
+  };
+
+  if (projectMoves !== undefined) Object.assign(completedRequest, { projectMoves });
+
   return {
-    request: {
-      ...request,
-      teamProjectGrants: plan.request.team_project_grants,
-      ...(projectMoves === undefined ? {} : { projectMoves }),
-    },
+    request: completedRequest,
     binding: plan.binding,
     operationId: plan.operation_id,
   };
@@ -401,13 +423,16 @@ async function requestForParsed(
   if (resolved.status !== 'ready') return resolved;
   const request = configurationRequestForSetup(resolved.input);
 
+  const completedRequest: typeof request = {
+    ...request,
+    teamProjectGrants: parsed.teamProjectGrants,
+  };
+
+  if (parsed.projectMoves !== undefined) Object.assign(completedRequest, { projectMoves: parsed.projectMoves });
+
   return {
     status: 'ready' as const,
-    request: {
-      ...request,
-      teamProjectGrants: parsed.teamProjectGrants,
-      ...(parsed.projectMoves === undefined ? {} : { projectMoves: parsed.projectMoves }),
-    },
+    request: completedRequest,
   };
 }
 

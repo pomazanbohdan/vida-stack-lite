@@ -697,8 +697,9 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
           tests: report.test_fingerprint,
           tools: report.tool_fingerprint,
         },
-        ...(testCases ? { test_cases: testCases } : {}),
       };
+
+      if (testCases) Object.assign(outcome, { test_cases: testCases });
 
       writeFileSync(outcomeFile, JSON.stringify(outcome));
       const output = path.join(root, 'published');
@@ -739,18 +740,20 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
       const published = path.join(output, 'CONTOUR-STATUS.json');
       const inspect = [...args, '--file', sourceFile];
       const view = JSON.parse(runContourProgress(inspect, root)) as unknown;
+
+      const expectedObservation = {
+        operation_status: status,
+        coverage_status: 'focused-diagnostic',
+        binding: { manifest_sha256: report.manifest_sha256, source_sha256: report.sources[0]!.sha256 },
+        functions: [{ identity, complexity: 2, coverage: 1, crap: 2 }],
+      };
+
+      if (testCases) Object.assign(expectedObservation, { test_cases: testCases });
+
       expect(view).toMatchObject({
         schema: 'VidaContourFileView/v1',
         file: sourceFile,
-        observations: [
-          {
-            operation_status: status,
-            coverage_status: 'focused-diagnostic',
-            binding: { manifest_sha256: report.manifest_sha256, source_sha256: report.sources[0]!.sha256 },
-            functions: [{ identity, complexity: 2, coverage: 1, crap: 2 }],
-            ...(testCases ? { test_cases: testCases } : {}),
-          },
-        ],
+        observations: [expectedObservation],
       });
       expect(readFileSync(published, 'utf8')).toBe(bytes);
 

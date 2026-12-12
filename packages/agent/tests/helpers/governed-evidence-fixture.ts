@@ -30,17 +30,22 @@ export function createGovernedEvidenceFixture(
 
   if (!binding) throw new Error('Expected a configured project binding.');
 
-  const authorizationRequest = (operationHash?: string): ProjectAuthorizationRequest => ({
-    principal: 'principal-1',
-    role: 'developer-orchestrator',
-    action: 'write',
-    tenant: project.repository_id,
-    project: binding.project_id,
-    resourceTenant: project.repository_id,
-    resourceProject: binding.project_id,
-    registryHash: project.registry_hash,
-    ...(operationHash ? { operationHash } : {}),
-  });
+  const authorizationRequest = (operationHash?: string): ProjectAuthorizationRequest => {
+    const request: ProjectAuthorizationRequest = {
+      principal: 'principal-1',
+      role: 'developer-orchestrator',
+      action: 'write',
+      tenant: project.repository_id,
+      project: binding.project_id,
+      resourceTenant: project.repository_id,
+      resourceProject: binding.project_id,
+      registryHash: project.registry_hash,
+    };
+
+    if (operationHash) Object.assign(request, { operationHash });
+
+    return request;
+  };
 
   const payload = { path: 'agent-runtime-new/example.txt', value: 'updated' };
   const operation = 'repository.write';

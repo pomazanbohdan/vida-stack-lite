@@ -2181,14 +2181,16 @@ export async function runSynthesisQualificationRepair(
       required(fresh.digest === plan.digest, 'saved repair plan differs from current preimages');
     }
 
-    const result = await applySynthesisQualificationRepair({
+    const repairInput: Parameters<typeof applySynthesisQualificationRepair>[0] = {
       repositoryRoot: root,
       plan,
       database,
       hostState,
       maintenanceReceipt,
-      ...(onPhase === undefined ? {} : { onPhase }),
-    });
+    };
+
+    if (onPhase !== undefined) Object.assign(repairInput, { onPhase });
+    const result = await applySynthesisQualificationRepair(repairInput);
 
     await hostState.releaseMaintenanceFence(maintenanceReceipt);
 

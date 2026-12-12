@@ -615,14 +615,18 @@ export function createConfiguredEdictumWorkflow(
 function issueWorkflowHostCapability(bindings: WorkflowHostBindings): WorkflowHostCapability {
   validateWorkflowHostBindings(bindings);
 
-  const capability = Object.freeze({
+  const capabilityFields = {
     schema: 'WorkflowHostCapability/v1' as const,
     authenticatedPrincipal: bindings.authenticatedPrincipal,
     repositoryRoot: bindings.repositoryRoot,
     storeId: bindings.storeId,
-    ...(bindings.configDigest === undefined ? {} : { configDigest: bindings.configDigest }),
-    consumeApproval: bindings.consumeApproval,
-  });
+  };
+
+  if (bindings.configDigest !== undefined) Object.assign(capabilityFields, { configDigest: bindings.configDigest });
+
+  const capability: WorkflowHostCapability = Object.freeze(
+    Object.assign(capabilityFields, { consumeApproval: bindings.consumeApproval }),
+  );
 
   trustedWorkflowHostCapabilities.add(capability);
   workflowHostCapabilityBindings.set(capability, Object.freeze({ ...bindings }));
@@ -1299,8 +1303,9 @@ function issueWorkflowHostProof(
   const proofBindings: WorkflowHostAuthenticationProofBindings = {
     repositoryRoot: root,
     authenticatedPrincipal,
-    ...(configuredStoreId === undefined ? {} : { configuredStoreId }),
   };
+
+  if (configuredStoreId !== undefined) Object.assign(proofBindings, { configuredStoreId });
 
   workflowHostAuthenticationProofBindings.set(proof, Object.freeze(proofBindings));
 

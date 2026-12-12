@@ -693,7 +693,7 @@ export function fuzzContourAttempt(observed: ReturnType<typeof readRetainedFuzzR
   const expected = fuzzScopes.get(report.contour);
   const selected_tests = tests.filter(({ path: file }) => expected?.some((candidate) => candidate === file));
 
-  return {
+  const attempt: Attempt = {
     ...receipt,
     contour: report.contour,
     lane: 'fuzz',
@@ -714,15 +714,20 @@ export function fuzzContourAttempt(observed: ReturnType<typeof readRetainedFuzzR
     max_entry_crap: null,
     killed: null,
     mutants: null,
-    fuzz: {
-      manifest_sha256: report.manifest_sha256,
-      operation_sha256: report.operation_sha256,
-      results_sha256: report.results_sha256,
-      execution_complete: report.execution_complete,
-      measured: report.measured,
-      ...(cases ? { cases } : {}),
-    },
   };
+
+  const fuzzEvidence: NonNullable<Attempt['fuzz']> = {
+    manifest_sha256: report.manifest_sha256,
+    operation_sha256: report.operation_sha256,
+    results_sha256: report.results_sha256,
+    execution_complete: report.execution_complete,
+    measured: report.measured,
+  };
+
+  if (cases) Object.assign(fuzzEvidence, { cases });
+  Object.assign(attempt, { fuzz: fuzzEvidence });
+
+  return attempt;
 }
 
 /** Adapts owner-issued terminal reports only. It does not re-admit their receipts or establish current freshness. */
@@ -1056,29 +1061,32 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         (row) => row.status === 0 && row.signal === null && row.error === null && row.unknown === false,
       );
 
-    return [
-      {
-        ...common,
-        contour,
-        lane: 'coverage',
-        ...selectedTests(contour, object(report.test_selection).tests, common.tests),
-        selection_artifact: receipt.artifact,
-        closure: inputClosure(digests(report.module_inputs), common.tests, common.tools, sources),
-        sources,
-        status: accepted ? 'focused-diagnostic' : 'unknown',
-        ...(artifactSha256 &&
-        typeof report.manifest_sha256 === 'string' &&
-        /^[a-f0-9]{64}$/u.test(report.manifest_sha256)
-          ? { coverage_binding: { report_sha256: artifactSha256, manifest_sha256: report.manifest_sha256 } }
-          : {}),
-        accepted,
-        coverage,
-        max_cc: functions.length ? Math.max(...functions.map((row) => number(row.complexity))) : null,
-        max_entry_crap: functions.length ? Math.max(...functions.map((row) => number(row.crap))) : null,
-        killed: null,
-        mutants: null,
-      },
-    ];
+    const coverageAttempt = {
+      ...common,
+      contour,
+      lane: 'coverage' as const,
+      ...selectedTests(contour, object(report.test_selection).tests, common.tests),
+      selection_artifact: receipt.artifact,
+      closure: inputClosure(digests(report.module_inputs), common.tests, common.tools, sources),
+      sources,
+      status: accepted ? ('focused-diagnostic' as const) : ('unknown' as const),
+    };
+
+    if (artifactSha256 && typeof report.manifest_sha256 === 'string' && /^[a-f0-9]{64}$/u.test(report.manifest_sha256))
+      Object.assign(coverageAttempt, {
+        coverage_binding: { report_sha256: artifactSha256, manifest_sha256: report.manifest_sha256 },
+      });
+
+    const completedCoverageAttempt: Attempt = Object.assign(coverageAttempt, {
+      accepted,
+      coverage,
+      max_cc: functions.length ? Math.max(...functions.map((row) => number(row.complexity))) : null,
+      max_entry_crap: functions.length ? Math.max(...functions.map((row) => number(row.crap))) : null,
+      killed: null,
+      mutants: null,
+    });
+
+    return [completedCoverageAttempt];
   }
 
   if (report.schema === 'VidaScopedCrapBudgetReport/v1') {
@@ -1644,10 +1652,10 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       if (accepted && confirmedKilled !== undefined && confirmedKilled !== killed)
         throw new Error('Accepted mutation count differs from raw runner count.');
 
-      return {
+      const mutationAttempt = {
         ...common,
         contour,
-        lane: 'mutation',
+        lane: 'mutation' as const,
         ...selectedTests(contour, binding[0]!.tests, common.tests),
         selection_artifact:
           typeof binding[0]!.test_selection_artifact === 'string'
@@ -1663,9 +1671,13 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         max_cc: null,
         max_entry_crap: null,
         killed,
-        ...(confirmedKilled !== undefined ? { confirmed_killed: confirmedKilled } : {}),
-        mutants,
       };
+
+      if (confirmedKilled !== undefined) Object.assign(mutationAttempt, { confirmed_killed: confirmedKilled });
+
+      const completedMutationAttempt: Attempt = Object.assign(mutationAttempt, { mutants });
+
+      return completedMutationAttempt;
     });
 }
 
@@ -1936,19 +1948,21 @@ export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Sn
         ? other
         : preferred;
 
-    merged.set(key(attempt), {
+    const mergedAttempt = {
       ...preferred,
       recorded_at: before.recorded_at < attempt.recorded_at ? before.recorded_at : attempt.recorded_at,
       selected_tests: selected.selected_tests,
       selection_complete: before.selection_complete || attempt.selection_complete,
       selection_artifact: selected.selection_artifact,
-      ...((before.confirmed_killed ?? attempt.confirmed_killed) !== undefined
-        ? { confirmed_killed: before.confirmed_killed ?? attempt.confirmed_killed }
-        : {}),
-      ...((before.coverage_binding ?? attempt.coverage_binding) !== undefined
-        ? { coverage_binding: before.coverage_binding ?? attempt.coverage_binding }
-        : {}),
-    });
+    };
+
+    if ((before.confirmed_killed ?? attempt.confirmed_killed) !== undefined)
+      Object.assign(mergedAttempt, { confirmed_killed: before.confirmed_killed ?? attempt.confirmed_killed });
+
+    if ((before.coverage_binding ?? attempt.coverage_binding) !== undefined)
+      Object.assign(mergedAttempt, { coverage_binding: before.coverage_binding ?? attempt.coverage_binding });
+
+    merged.set(key(attempt), mergedAttempt);
   }
 
   return {

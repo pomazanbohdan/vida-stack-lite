@@ -797,11 +797,10 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     'configured continuation receipt identity or integrity binding differs',
   );
 
-  const effective = effectiveConfiguredFrontier({
-    original: receipt,
-    recovery,
-    ...(runtimeCodeContinuations === undefined ? {} : { runtimeCodeContinuations }),
-  });
+  const frontierView: Parameters<typeof effectiveConfiguredFrontier>[0] = { original: receipt, recovery };
+
+  if (runtimeCodeContinuations !== undefined) Object.assign(frontierView, { runtimeCodeContinuations });
+  const effective = effectiveConfiguredFrontier(frontierView);
 
   const request = receipt.request;
   requireEngine(request.action.kind === 'configured_frontier', 'configured continuation action differs');

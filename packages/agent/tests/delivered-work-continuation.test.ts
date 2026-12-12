@@ -608,10 +608,10 @@ test.each([0, 12])(
       afterJournal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'post-recovery journal');
 
     for (const mode of ['status', 'inspect', 'apply']) {
-      writeFileSync(
-        path.join(root, requestPath),
-        canonicalJson({ ...recordedInput, ...(mode === 'apply' ? { request } : {}) }),
-      );
+      const recordedRequestInput = { ...recordedInput };
+
+      if (mode === 'apply') Object.assign(recordedRequestInput, { request });
+      writeFileSync(path.join(root, requestPath), canonicalJson(recordedRequestInput));
       const status = transitionFailedPrewriter(['--mode', mode, '--project-root', root, '--request', requestPath]);
       expect(status.status).toBe('failed_prewriter_transition_recorded');
 
@@ -822,10 +822,10 @@ test.each([0, 12])(
         adoptedJournal = f.store.readWorkSessionJournal(f.identity);
 
       for (const mode of ['status', 'inspect', 'apply']) {
-        writeFileSync(
-          path.join(root, requestPath),
-          canonicalJson({ ...recordedInput, ...(mode === 'apply' ? { request } : {}) }),
-        );
+        const recordedRequestInput = { ...recordedInput };
+
+        if (mode === 'apply') Object.assign(recordedRequestInput, { request });
+        writeFileSync(path.join(root, requestPath), canonicalJson(recordedRequestInput));
         expect(
           transitionFailedPrewriter(['--mode', mode, '--project-root', root, '--request', requestPath]).status,
         ).toBe('failed_prewriter_transition_recorded');
@@ -1403,12 +1403,14 @@ test('configured continuation reads actual regular commit blobs instead of trust
   trackContinuationFixtureRoot(root);
 
   const git = (args: string[], input?: string): string => {
-    const result = spawnSync('git', args, {
+    const spawnOptions = {
       cwd: root,
       windowsHide: true,
-      encoding: 'utf8',
-      ...(input === undefined ? {} : { input }),
-    });
+      encoding: 'utf8' as const,
+    };
+
+    if (input !== undefined) Object.assign(spawnOptions, { input });
+    const result = spawnSync('git', args, spawnOptions);
 
     expect(result.status, result.stderr).toBe(0);
 
@@ -2580,8 +2582,10 @@ test('future repair validates the full current prewriter wave and rejects omitte
     items: original.items.filter((item) => item.request.role !== 'security-prewriter'),
   });
 
+  const missingSecurityRecord = isPlainRecord(missingSecurity) ? { ...missingSecurity } : {};
+
   const missingRisk: unknown = {
-    ...(isPlainRecord(missingSecurity) ? missingSecurity : {}),
+    ...missingSecurityRecord,
     prewriterBinding: {
       ...input.prewriterBinding,
       selection: { ...input.prewriterBinding.selection, risk_flags: [] },
@@ -3050,6 +3054,15 @@ const bridge=await timedAsync('bridge.open',()=>MastraSessionBridge.open(args));
 const reopened=await timedAsync('bridge.reopen',()=>MastraSessionBridge.open(args)); const restart=await timedAsync('bridge.restart-snapshot',()=>reopened.snapshot());
 fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,restart,retained:host.readDeliveredWorkContinuationReceipt(value.identity,1)})); process.exit(0);`;
 
+  const childEnvironment: NodeJS.ProcessEnv = {
+    ...pinnedEnvironment(process.execPath),
+    VIDA_BRIDGE_INPUT: bridgePayload,
+    VIDA_FRONTIER_PHASE_TRACE: process.env.VIDA_FRONTIER_PHASE_TRACE === '1' ? '1' : '0',
+  };
+
+  if (process.env.VIDA_FRONTIER_CPU_PROFILE_PATH !== undefined)
+    Object.assign(childEnvironment, { VIDA_FRONTIER_CPU_PROFILE_PATH: process.env.VIDA_FRONTIER_CPU_PROFILE_PATH });
+
   const child = boundedSpawnSync(
     spawnSync,
     process.execPath,
@@ -3058,14 +3071,7 @@ fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,r
       cwd: path.join(runtimeRoot, 'packages', 'agent'),
       windowsHide: true,
       encoding: 'utf8',
-      env: {
-        ...pinnedEnvironment(process.execPath),
-        VIDA_BRIDGE_INPUT: bridgePayload,
-        VIDA_FRONTIER_PHASE_TRACE: process.env.VIDA_FRONTIER_PHASE_TRACE === '1' ? '1' : '0',
-        ...(process.env.VIDA_FRONTIER_CPU_PROFILE_PATH === undefined
-          ? {}
-          : { VIDA_FRONTIER_CPU_PROFILE_PATH: process.env.VIDA_FRONTIER_CPU_PROFILE_PATH }),
-      },
+      env: childEnvironment,
       budget: executionBudget(60_000),
     },
     'fixture same-run frontier resume',

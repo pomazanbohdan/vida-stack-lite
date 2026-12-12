@@ -789,12 +789,15 @@ export function acquireLocalSourceWriterLease(input: {
   );
   const sourceAttempt = input.expectedSessionJournal?.attempt;
 
-  const sourceRoot = resolveCurrentTaskSourceFileRoot({
-      store: input.store,
-      host: before,
-      canonicalHostRoot: input.repositoryRoot,
-      ...(sourceAttempt === undefined ? {} : { attempt: sourceAttempt }),
-    }),
+  const sourceRootInput: Parameters<typeof resolveCurrentTaskSourceFileRoot>[0] = {
+    store: input.store,
+    host: before,
+    canonicalHostRoot: input.repositoryRoot,
+  };
+
+  if (sourceAttempt !== undefined) Object.assign(sourceRootInput, { attempt: sourceAttempt });
+
+  const sourceRoot = resolveCurrentTaskSourceFileRoot(sourceRootInput),
     sourceAccess = requireSafeRepositoryAccess(sourceRoot),
     source = snapshotDeclaredSources(sourceAccess, work.lifecycle.scope.allowed_paths);
 
@@ -981,21 +984,31 @@ export function acquireLocalSourceWriterLease(input: {
     ],
   };
 
-  const host = input.store.compareAndSwapHostState({
+  const hostStateInput = {
     expectedWork: input.expectedWork,
     expectedLedger: input.expectedLedger,
     expectedMaintenanceGeneration: before.maintenanceGeneration,
-    ...(input.expectedSessionJournal ? { expectedSessionJournal: input.expectedSessionJournal } : {}),
-    nextWork: {
-      ...work,
-      revision: work.revision + 1,
-      lifecycle: { ...work.lifecycle, revision: work.revision + 1 },
-      lease: conflicts
-        ? work.lease
-        : { ticket_id: ticketId, thread_id: ticket.thread_id, generation: ticket.generation },
+  };
+
+  if (input.expectedSessionJournal)
+    Object.assign(hostStateInput, { expectedSessionJournal: input.expectedSessionJournal });
+
+  const completedHostStateInput: Parameters<HostStateStore['compareAndSwapHostState']>[0] = Object.assign(
+    hostStateInput,
+    {
+      nextWork: {
+        ...work,
+        revision: work.revision + 1,
+        lifecycle: { ...work.lifecycle, revision: work.revision + 1 },
+        lease: conflicts
+          ? work.lease
+          : { ticket_id: ticketId, thread_id: ticket.thread_id, generation: ticket.generation },
+      },
+      nextLedger,
     },
-    nextLedger,
-  });
+  );
+
+  const host = input.store.compareAndSwapHostState(completedHostStateInput);
 
   if (conflicts) throw new Error('source writer ownership is queued behind an earlier exclusive resource');
 

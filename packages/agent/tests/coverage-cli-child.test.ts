@@ -1180,8 +1180,9 @@ test('CLI observer preserves terminal and capture failures before refusing absen
         output: [null, Buffer.alloc(0), Buffer.alloc(0)],
         stdout: Buffer.alloc(0),
         stderr: Buffer.alloc(0),
-        ...(mode === 'timeout' ? { error: new Error('synthetic timeout') } : {}),
       };
+
+      if (mode === 'timeout') Object.assign(child, { error: new Error('synthetic timeout') });
 
       if (mode === 'null-capture') Reflect.set(child, 'stdout', null);
 
@@ -1993,7 +1994,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const manifestPath = path.join(root, 'manifest.json');
 
-        const childEnvironment = {
+        const childEnvironment: NodeJS.ProcessEnv = {
           ...process.env,
           BUN_OPTIONS: '',
           VIDA_BUN_COVERAGE_ROOT: root,
@@ -2007,8 +2008,9 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           VIDA_BUN_COVERAGE_TEST_SELECTION_MODE: manifest.test_selection.mode,
           VIDA_BUN_COVERAGE_ACTIVE_ARGV: JSON.stringify(argv),
           VIDA_BUN_COVERAGE_SHARD_ID: 'bun-test',
-          ...(variant === 'run' ? { BUN_TEST_WORKER_ID: '1', JEST_WORKER_ID: '1' } : {}),
         };
+
+        if (variant === 'run') Object.assign(childEnvironment, { BUN_TEST_WORKER_ID: '1', JEST_WORKER_ID: '1' });
 
         if (variant === 'run')
           Object.assign(manifest.execution_scope, {

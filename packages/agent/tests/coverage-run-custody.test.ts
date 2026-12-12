@@ -20,7 +20,11 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 import { acquireCoverageRunLock, releaseCoverageRunLock } from '../tooling/coverage-run-lock.ts';
 import { buildCoverageRunOutcome } from '../tooling/coverage-run-outcome.ts';
-import { assertCoverageShardOutcomesKnown, superviseCoverageProducers } from '../tooling/run-bun-coverage.ts';
+import {
+  assertCoverageShardOutcomesKnown,
+  superviseCoverageProducers,
+  type PreparedCoverageProducer,
+} from '../tooling/run-bun-coverage.ts';
 import {
   coverageProducerReservationSafeToRelease,
   coverageProducerTerminalKnown,
@@ -42,13 +46,16 @@ function cleanupAfterPass(root: string, check: () => void): void {
 }
 
 function producer(shard_id: string, root: string, source: string, maximum_duration_ms?: number) {
-  return {
+  const preparedProducer: PreparedCoverageProducer = {
     shard_id,
     args: ['-e', source],
     cwd: root,
     env: { ...process.env, BUN_OPTIONS: '' },
-    ...(maximum_duration_ms === undefined ? {} : { maximum_duration_ms }),
   };
+
+  if (maximum_duration_ms !== undefined) Object.assign(preparedProducer, { maximum_duration_ms });
+
+  return preparedProducer;
 }
 
 async function waitFor(check: () => boolean, timeoutMs = 1_500): Promise<void> {

@@ -995,16 +995,18 @@ export function loadProjectSetContext(
   const config = currentConfig(root, suppliedConfig);
   const ids = prepareProjectSetContext(config, repositoryId, projectIds, options);
 
-  const profiles = ids.map((projectId) =>
-    resolvePathProfileFromCurrentConfig(root, config, {
+  const profiles = ids.map((projectId) => {
+    const profileOptions: PathProfileResolutionOptions = {
       processing_scope: 'selected_project',
       repository_id: repositoryId,
       project_id: projectId,
-      ...(options.trusted_overrides?.[projectId] === undefined
-        ? {}
-        : { trusted_override: options.trusted_overrides[projectId] }),
-    }),
-  );
+    };
+
+    if (options.trusted_overrides?.[projectId] !== undefined)
+      Object.assign(profileOptions, { trusted_override: options.trusted_overrides[projectId] });
+
+    return resolvePathProfileFromCurrentConfig(root, config, profileOptions);
+  });
 
   const context = buildProjectSetContext(config, repositoryId, ids, profiles);
   assertCurrentConfigSnapshot(root, config, 'project context configuration changed during construction');
@@ -1045,7 +1047,7 @@ function buildProjectSetContext(
     const profile = profiles[index];
     enforce(profile !== undefined, 'project context path profile is unavailable: ' + projectId);
 
-    return freezeJsonValue({
+    const binding = {
       schema: 'ProjectContextProjectBinding/v1' as const,
       project_id: projectId,
       project_title: project.title,
@@ -1053,11 +1055,18 @@ function buildProjectSetContext(
       code_selectors: [...project.code_selectors],
       delivery_group: project.delivery_group,
       project_root: project.project_root,
-      ...(productById.get(projectId) === undefined ? {} : { product_definition: productById.get(projectId)! }),
+    };
+
+    if (productById.get(projectId) !== undefined)
+      Object.assign(binding, { product_definition: productById.get(projectId)! });
+
+    const completedBinding = Object.assign(binding, {
       integration_binding,
       path_profile: profile!,
       path_bindings: buildBindings(profile!),
     });
+
+    return freezeJsonValue(completedBinding);
   });
 
   const integration_bindings = project_bindings.map((binding) => binding.integration_binding);

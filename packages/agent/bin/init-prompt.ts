@@ -78,27 +78,36 @@ function promptRequest(
   missing: readonly string[],
 ): SetupPromptRequest {
   if (field === 'model') {
-    return {
+    const request: SetupPromptRequest = {
       field,
       pointer: '/model',
       missing: missingForField(field, missing),
-      ...(draft.model === undefined ? {} : { currentValue: structuredClone(draft.model) }),
     };
+
+    if (draft.model !== undefined) Object.assign(request, { currentValue: structuredClone(draft.model) });
+
+    return request;
   }
 
   if (field === 'projectRoot') {
-    return {
+    const request: SetupPromptRequest = {
       field,
       pointer: '/projectRoot',
-      ...(draft.projectRoot === undefined ? {} : { currentValue: draft.projectRoot }),
     };
+
+    if (draft.projectRoot !== undefined) Object.assign(request, { currentValue: draft.projectRoot });
+
+    return request;
   }
 
-  return {
+  const request: SetupPromptRequest = {
     field,
     pointer: '/reconcile',
-    ...(draft.reconcile === undefined ? {} : { currentValue: draft.reconcile }),
   };
+
+  if (draft.reconcile !== undefined) Object.assign(request, { currentValue: draft.reconcile });
+
+  return request;
 }
 
 export async function resolveSetupInput(

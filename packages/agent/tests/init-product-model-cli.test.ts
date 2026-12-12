@@ -299,8 +299,8 @@ function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMa
     err,
     requests,
     exit,
-    run: () =>
-      initMain({
+    run: () => {
+      const initOptions: Parameters<typeof initMain>[0] = {
         isMain: true,
         bunRuntime: true,
         args,
@@ -311,8 +311,12 @@ function initHarness(args: string[], port?: NonNullable<Parameters<typeof initMa
 
           return { initialized: true };
         },
-        ...(port === undefined ? {} : { setupPort: port }),
-      }),
+      };
+
+      if (port !== undefined) Object.assign(initOptions, { setupPort: port });
+
+      return initMain(initOptions);
+    },
   };
 }
 

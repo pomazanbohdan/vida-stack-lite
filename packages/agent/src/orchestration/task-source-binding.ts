@@ -131,22 +131,32 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   const projectIds = canonicalProjectIds(value.project_ids);
   const context = validateTaskSourceContext(value);
 
-  const request: TaskSourceBindingRequest = Object.freeze({
+  const requestValue = {
     schema: value.schema,
     operation: value.operation,
     operation_id: operationId,
     request_id: requestId,
-    ...(branchRef === undefined ? {} : { branch_ref: branchRef }),
+  };
+
+  if (branchRef !== undefined) Object.assign(requestValue, { branch_ref: branchRef });
+
+  const withHost = Object.assign(requestValue, {
     expected_host: expectedHost,
     canonical_host_root: canonicalHostRoot,
-    ...(sourceRoot === undefined ? {} : { source_root: sourceRoot }),
-    work_id: value.work_id,
-    attempt: value.attempt,
-    thread_id: value.thread_id,
-    repository_id: value.repository_id,
-    project_ids: projectIds,
-    ...context,
   });
+
+  if (sourceRoot !== undefined) Object.assign(withHost, { source_root: sourceRoot });
+
+  const request: TaskSourceBindingRequest = Object.freeze(
+    Object.assign(withHost, {
+      work_id: value.work_id,
+      attempt: value.attempt,
+      thread_id: value.thread_id,
+      repository_id: value.repository_id,
+      project_ids: projectIds,
+      ...context,
+    }),
+  );
 
   requireBinding(
     canonicalJsonDigest(request) === canonicalJsonDigest(value),
@@ -186,7 +196,7 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
     'task source report reason is invalid',
   );
 
-  const report: TaskSourceBindingReport = Object.freeze({
+  const reportValue = {
     schema: value.schema,
     operation: value.operation,
     operation_id: operationId,
@@ -195,8 +205,11 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
     expected_host: expectedHost,
     status: value.status,
     binding,
-    ...(value.reason === undefined ? {} : { reason: value.reason }),
-  });
+  };
+
+  if (value.reason !== undefined) Object.assign(reportValue, { reason: value.reason });
+
+  const report: TaskSourceBindingReport = Object.freeze(reportValue);
 
   requireBinding(
     canonicalJsonDigest(report) === canonicalJsonDigest(value),
@@ -665,29 +678,37 @@ export function createTaskSourceBinding(input: CreateTaskSourceBindingInput): Ta
     'Git HEAD is invalid',
   );
 
-  return Object.freeze({
-    schema: 'TaskSourceBinding/v1',
+  const bindingValue = {
+    schema: 'TaskSourceBinding/v1' as const,
     operation: request.operation,
     operation_id: request.operation_id,
     request_id: request.request_id,
-    ...(request.branch_ref === undefined ? {} : { branch_ref: request.branch_ref }),
-    expected_host: request.expected_host,
-    work_id: request.work_id,
-    attempt: request.attempt,
-    thread_id: request.thread_id,
-    repository_id: request.repository_id,
-    project_ids: request.project_ids,
-    canonical_host_root: request.canonical_host_root,
-    source_root: sourceRoot,
-    config_digest: request.config_digest,
-    project_context_digest: request.project_context_digest,
-    source_scope: sourceScope,
-    branch: git.branch,
-    canonical_host_common_dir: canonicalHostCommonDir,
-    common_dir: commonDir,
-    head: git.head,
-    cwd,
-  });
+  };
+
+  if (request.branch_ref !== undefined) Object.assign(bindingValue, { branch_ref: request.branch_ref });
+
+  const binding: TaskSourceBinding = Object.freeze(
+    Object.assign(bindingValue, {
+      expected_host: request.expected_host,
+      work_id: request.work_id,
+      attempt: request.attempt,
+      thread_id: request.thread_id,
+      repository_id: request.repository_id,
+      project_ids: request.project_ids,
+      canonical_host_root: request.canonical_host_root,
+      source_root: sourceRoot,
+      config_digest: request.config_digest,
+      project_context_digest: request.project_context_digest,
+      source_scope: sourceScope,
+      branch: git.branch,
+      canonical_host_common_dir: canonicalHostCommonDir,
+      common_dir: commonDir,
+      head: git.head,
+      cwd,
+    }),
+  );
+
+  return binding;
 }
 
 /** Validate persisted or received bindings without granting authority or performing effects. */
@@ -697,12 +718,16 @@ export function validateTaskSourceBinding(candidate: unknown): TaskSourceBinding
   requireBinding(value.schema === 'TaskSourceBinding/v1', 'task source binding schema is invalid');
   requireOperation(value.operation);
 
-  const request: TaskSourceBindingRequest = {
-    schema: 'TaskSourceBindingRequest/v1',
+  const requestValue = {
+    schema: 'TaskSourceBindingRequest/v1' as const,
     operation: value.operation,
     operation_id: value.operation_id,
     request_id: value.request_id,
-    ...(value.branch_ref === undefined ? {} : { branch_ref: value.branch_ref }),
+  };
+
+  if (value.branch_ref !== undefined) Object.assign(requestValue, { branch_ref: value.branch_ref });
+
+  const request: TaskSourceBindingRequest = Object.assign(requestValue, {
     expected_host: value.expected_host,
     canonical_host_root: value.canonical_host_root,
     source_root: value.source_root,
@@ -713,7 +738,7 @@ export function validateTaskSourceBinding(candidate: unknown): TaskSourceBinding
     project_ids: value.project_ids,
     config_digest: value.config_digest,
     project_context_digest: value.project_context_digest,
-  };
+  });
 
   const binding = createTaskSourceBinding({
     request,

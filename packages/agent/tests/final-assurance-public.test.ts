@@ -611,7 +611,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
                 })
               : 'Synthetic fixture focused writer outcome';
 
-      const observation = {
+      const observation: SessionBridgeObservation = {
         schema: 'VidaSessionObservation/v1',
         action_id: action.action_id,
         issue_id: randomUUID(),
@@ -621,8 +621,10 @@ test('public final assurance commits three synthetic review reverse pairs at a r
         summary,
         output_digest: canonicalJsonDigest(summary),
         evidence_refs: ['local://synthetic-fixture/focused'],
-        ...(stage === 'develop_task' ? { host_attempt_id: claimed.attempt.attempt_id, changed_paths: [] } : {}),
-      } satisfies SessionBridgeObservation;
+      };
+
+      if (stage === 'develop_task')
+        Object.assign(observation, { host_attempt_id: claimed.attempt.attempt_id, changed_paths: [] });
 
       return { request, issue_id: observation.issue_id, observation };
     };

@@ -1237,10 +1237,10 @@ export async function executeMutationCommand(
 
   try {
     if (limits.nativeStatusFile !== undefined) nativeFd = openSync(limits.nativeStatusFile, 'wx', 0o600);
-    child = await spawnMutationChild(command, cwd, {
-      ...limits,
-      ...(nativeFd === undefined ? {} : { nativeStatusFd: nativeFd }),
-    });
+    const spawnLimits = { ...limits };
+
+    if (nativeFd !== undefined) Object.assign(spawnLimits, { nativeStatusFd: nativeFd });
+    child = await spawnMutationChild(command, cwd, spawnLimits);
   } catch (error) {
     let nativeCloseError: string | null = null;
 
@@ -1254,16 +1254,21 @@ export async function executeMutationCommand(
 
     const spawnFailure = error instanceof WindowsSpawnFailure ? error : null;
 
-    return {
+    const failureResult: MutationProcessResult = {
       exitCode: null,
       signal: null,
       spawnError: spawnFailure ? 'windows-native-spawn-failed' : childErrorCode(error),
       timedOut: false,
       processCustody: spawnFailure ? { ...spawnFailure.custody, native_job: spawnFailure.custody.native_job } : null,
-      ...(limits.nativeStatusFile === undefined
-        ? {}
-        : { native_status_file: limits.nativeStatusFile, native_status_error: nativeCloseError }),
     };
+
+    if (limits.nativeStatusFile !== undefined)
+      Object.assign(failureResult, {
+        native_status_file: limits.nativeStatusFile,
+        native_status_error: nativeCloseError,
+      });
+
+    return failureResult;
   }
 
   let nativeCloseError: string | null = null;
@@ -1301,16 +1306,19 @@ async function spawnMutationChild(
   const stdio: ['ignore', 'pipe', 'pipe', number] | undefined =
     limits.nativeStatusFd === undefined ? undefined : ['ignore', 'pipe', 'pipe', limits.nativeStatusFd];
 
-  return Bun.spawn({
+  const spawnOptions = {
     cmd: command,
     cwd,
     env: limits.env ?? process.env,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-    ...(stdio ? { stdio } : {}),
-    detached: limits.ownedProcessGroup ?? false,
-  });
+    stdin: 'ignore' as const,
+    stdout: 'pipe' as const,
+    stderr: 'pipe' as const,
+  };
+
+  if (stdio) Object.assign(spawnOptions, { stdio });
+  Object.assign(spawnOptions, { detached: limits.ownedProcessGroup ?? false });
+
+  return Bun.spawn(spawnOptions);
 }
 
 async function observeMutationProcess(

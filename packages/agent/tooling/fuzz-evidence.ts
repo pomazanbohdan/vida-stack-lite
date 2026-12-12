@@ -211,15 +211,18 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
   const manifestSha256 = sha256(manifestBytes);
   const resultBytes = report.results_sha256 === null ? undefined : read(path.join(run, 'processes', fuzzResultFile));
 
-  const { report: observed, cases } = fuzzTerminalReceipt({
+  const receiptInput: Parameters<typeof fuzzTerminalReceipt>[0] = {
     runId,
     contour,
     manifestSha256,
     tests,
     outcome,
     outcomeBytes,
-    ...(resultBytes === undefined ? {} : { resultBytes }),
-  });
+  };
+
+  if (resultBytes !== undefined) Object.assign(receiptInput, { resultBytes });
+
+  const { report: observed, cases } = fuzzTerminalReceipt(receiptInput);
 
   if (canonicalJson(observed) !== canonicalJson(report)) throw new Error('Fuzz receipt differs from retained results.');
 

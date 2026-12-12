@@ -396,8 +396,8 @@ function expectedCompletedSnapshotRequests(
 ): ReturnType<typeof buildSessionBridgeRequest>[] {
   const context = { work_id: binding.workId, attempt: binding.attempt, scope_digest: binding.scopeDigest };
 
-  return binding.actionProjector.actionsForWave(context, waveIndex, [], binding.correctiveExecution).map((action) =>
-    buildSessionBridgeRequest({
+  return binding.actionProjector.actionsForWave(context, waveIndex, [], binding.correctiveExecution).map((action) => {
+    const bridgeRequest: Parameters<typeof buildSessionBridgeRequest>[0] = {
       runId: binding.runId,
       workflowId: binding.workflowId,
       configDigest: binding.configDigest,
@@ -412,9 +412,12 @@ function expectedCompletedSnapshotRequests(
         context,
       ),
       priorResults: input.observations,
-      ...(binding.correctiveExecution ? { correctiveExecution: binding.correctiveExecution } : {}),
-    }),
-  );
+    };
+
+    if (binding.correctiveExecution) Object.assign(bridgeRequest, { correctiveExecution: binding.correctiveExecution });
+
+    return buildSessionBridgeRequest(bridgeRequest);
+  });
 }
 /** @param {ReturnType<typeof buildSessionBridgeRequest>[]} expected @param {readonly {item: MastraLedgerItem, issued: ReturnType<typeof parseSessionBridgeRequest>}[]} group */
 

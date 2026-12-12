@@ -63,12 +63,15 @@ function runSourcesFixture(
 
     if (matrix !== undefined) writeFileSync(path.join(root, 'matrix.json'), JSON.stringify(matrix));
 
-    return auditSources({
+    const auditOptions: Parameters<typeof auditSources>[0] = {
       root,
       sourcePaths: Object.keys(sourceFiles),
       testPaths: Object.keys(tests).map((name) => `tests/${name}`),
-      ...(matrix === undefined ? {} : { matrixPath: 'matrix.json' }),
-    });
+    };
+
+    if (matrix !== undefined) Object.assign(auditOptions, { matrixPath: 'matrix.json' });
+
+    return auditSources(auditOptions);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1719,48 +1722,51 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
     if (!row) throw new Error('Target function was not inventoried.');
 
-    const profile = (reason: string | undefined) => ({
-      schemaVersion: 2,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
-      profiles: [
-        {
-          id: 'local-transform',
-          patterns: {
-            contract: 'missing',
-            zombies: 'present',
-            persistence: 'present',
-            restart: 'present',
-            crossSurface: 'present',
-            cas: 'present',
-            unknown: 'present',
-            auth: 'present',
-          },
-        },
-      ],
-      scenarios: [
-        {
-          id: 'no-auth-boundary',
-          profile: 'local-transform',
-          patterns: { auth: 'not-applicable' },
-          justification: 'Scenario has no authorization boundary.',
-        },
-      ],
-      functions: [
-        {
-          identity: row.identity,
-          cases: [
-            {
-              file: 'tests/target.test.mjs',
-              name: 'target ok',
-              scenario: 'no-auth-boundary',
-              ...(reason === undefined ? {} : { justification: reason }),
+    const profile = (reason: string | undefined) => {
+      const profileCase = {
+        file: 'tests/target.test.mjs',
+        name: 'target ok',
+        scenario: 'no-auth-boundary',
+      };
+
+      if (reason !== undefined) Object.assign(profileCase, { justification: reason });
+
+      return {
+        schemaVersion: 2,
+        configHash: base.inputHashes.config,
+        sourceHashes: base.inputHashes.sources,
+        testHashes: base.inputHashes.tests,
+        profiles: [
+          {
+            id: 'local-transform',
+            patterns: {
+              contract: 'missing',
+              zombies: 'present',
+              persistence: 'present',
+              restart: 'present',
+              crossSurface: 'present',
+              cas: 'present',
+              unknown: 'present',
+              auth: 'present',
             },
-          ],
-        },
-      ],
-    });
+          },
+        ],
+        scenarios: [
+          {
+            id: 'no-auth-boundary',
+            profile: 'local-transform',
+            patterns: { auth: 'not-applicable' },
+            justification: 'Scenario has no authorization boundary.',
+          },
+        ],
+        functions: [
+          {
+            identity: row.identity,
+            cases: [profileCase],
+          },
+        ],
+      };
+    };
 
     const inherited = runFixture(source, { 'target.test.mjs': testText }, profile(undefined));
     expect(inherited.functions[0]?.reviewedCases?.[0]?.justification).toBe('Scenario has no authorization boundary.');

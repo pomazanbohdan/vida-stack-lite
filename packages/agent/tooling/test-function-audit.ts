@@ -2121,13 +2121,14 @@ function captureInputs(
     packageSourcePaths,
   );
 
-  const hashes = {
+  const hashes: CapturedInputs['hashes'] = {
     sources: sourceHashes,
     tests: testHashes,
     resolution: resolutionHashes,
     config,
-    ...(matrixText === null ? {} : { matrix: hash(matrixText) }),
   };
+
+  if (matrixText !== null) Object.assign(hashes, { matrix: hash(matrixText) });
 
   return {
     sourceTexts,
@@ -2696,17 +2697,25 @@ function validRisk(risk: MatrixFunction['risk']): boolean {
 function resolvedMatrixFunction(entry: MatrixFunction, cases: PatternReport[]): ResolvedMatrixFunction {
   const patterns = mergePatternReports(cases);
 
-  return {
+  const resolvedFunction: ResolvedMatrixFunction = {
     identity: entry.identity,
     patterns,
-    cases: entry.cases.map((item) => ({
-      file: item.file,
-      name: item.name,
-      patterns: item.patterns,
-      ...(item.justification === undefined ? {} : { justification: item.justification }),
-    })),
-    ...(entry.risk ? { risk: entry.risk } : {}),
+    cases: entry.cases.map((item) => {
+      const resolvedCase: MatrixCase = {
+        file: item.file,
+        name: item.name,
+        patterns: item.patterns,
+      };
+
+      if (item.justification !== undefined) Object.assign(resolvedCase, { justification: item.justification });
+
+      return resolvedCase;
+    }),
   };
+
+  if (entry.risk) Object.assign(resolvedFunction, { risk: entry.risk });
+
+  return resolvedFunction;
 }
 
 function mergePatternReports(reports: PatternReport[]): PatternReport {
@@ -2887,6 +2896,17 @@ function makeQueueFunction(
   target: string,
   testScopeHash: string,
 ): QueueFunction {
+  const scope: QueueFunction['scope'] = {
+    sourceFiles: [row.file],
+    testFiles: directFiles.length ? directFiles : [target],
+    readOnlyInputs: [row.file, ...directFiles],
+  };
+
+  if (!directFiles.length) Object.assign(scope, { testSearchRoot: 'tests' });
+  Object.assign(scope, {
+    testCorpus: { root: 'tests', files: Object.keys(report.inputHashes.tests).length, digest: testScopeHash },
+  });
+
   return {
     identity: row.identity,
     source: row.file,
@@ -2907,13 +2927,7 @@ function makeQueueFunction(
     unreviewedPatterns: row.patterns.unreviewed,
     unknownScenarioState: row.testStatus === 'unresolved' || row.patterns.status === 'unreviewed',
     risk: row.risk ?? { priority: 'review', reviewed: false },
-    scope: {
-      sourceFiles: [row.file],
-      testFiles: directFiles.length ? directFiles : [target],
-      readOnlyInputs: [row.file, ...directFiles],
-      ...(directFiles.length ? {} : { testSearchRoot: 'tests' }),
-      testCorpus: { root: 'tests', files: Object.keys(report.inputHashes.tests).length, digest: testScopeHash },
-    },
+    scope,
     checkCommands: (directFiles.length ? directFiles : [target]).map((file) => `node bin/bun.ts test ${file}`),
     prompt: `Review ${row.identity} using the bound source, test, and audit configuration hashes. Decide the contract and applicable scenarios before writing or updating a test. Preserve UNKNOWN and do not treat labels or import references as proof. Target ${target}. Do not edit shared helpers; report any helper dependency to the owning reviewer.`,
   };
@@ -3022,15 +3036,22 @@ function normalizeCliOptions(values: Record<string, string | boolean | undefined
   const draft = cliDraft(values.draft);
   const workers = cliWorkers(values.workers);
 
-  return {
+  const cliOptions = {
     help: values.help === true,
-    ...(typeof values.source === 'string' ? { source: values.source } : {}),
-    ...(typeof values.matrix === 'string' ? { matrix: values.matrix } : {}),
-    format,
-    ...(queue ? { queue } : {}),
-    ...(draft ? { draft } : {}),
-    workers,
   };
+
+  if (typeof values.source === 'string') Object.assign(cliOptions, { source: values.source });
+
+  if (typeof values.matrix === 'string') Object.assign(cliOptions, { matrix: values.matrix });
+  Object.assign(cliOptions, { format });
+
+  if (queue) Object.assign(cliOptions, { queue });
+
+  if (draft) Object.assign(cliOptions, { draft });
+
+  const completedCliOptions: CliOptions = Object.assign(cliOptions, { format, workers });
+
+  return completedCliOptions;
 }
 
 function cliFormat(value: string | boolean | undefined): CliOptions['format'] {
@@ -3075,13 +3096,15 @@ function runCli(options: CliOptions, root: string): number {
   const testPaths = walkTests(path.join(root, 'tests')).map((file) => `tests/${file}`);
   const executingPackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-  const auditOptions: AuditOptions = {
+  const auditOptionsFields = {
     root,
-    ...(root === executingPackage ? { resolutionRoot: path.resolve(root, '../..') } : {}),
-    sourcePaths,
-    testPaths,
-    ...(options.matrix ? { matrixPath: options.matrix } : {}),
   };
+
+  if (root === executingPackage) Object.assign(auditOptionsFields, { resolutionRoot: path.resolve(root, '../..') });
+
+  const auditOptions: AuditOptions = Object.assign(auditOptionsFields, { sourcePaths, testPaths });
+
+  if (options.matrix) Object.assign(auditOptions, { matrixPath: options.matrix });
 
   const diagnostics: Diagnostic[] = [];
 

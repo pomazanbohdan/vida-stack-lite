@@ -1274,7 +1274,7 @@ function wrapTrustedHostServices(
   project: ProjectContext,
   governanceCapability: NonNullable<TrustedHostServices['governanceCapability']>,
 ): TrustedHostServices {
-  return Object.freeze({
+  const wrappedServices: TrustedHostServices = {
     governanceCapability,
     resolveIdentity: async (intent: GovernedWriteIntent, context: ProjectContext) => {
       requireTrustedHostOperation(authentication, 'runtime.write');
@@ -1318,9 +1318,13 @@ function wrapTrustedHostServices(
 
       return services.casWriter(request, context);
     },
-    ...(services.clock === undefined ? {} : { clock: services.clock }),
-    ...(services.timingSink === undefined ? {} : { timingSink: services.timingSink }),
-  });
+  };
+
+  if (services.clock !== undefined) Object.assign(wrappedServices, { clock: services.clock });
+
+  if (services.timingSink !== undefined) Object.assign(wrappedServices, { timingSink: services.timingSink });
+
+  return Object.freeze(wrappedServices);
 }
 
 function checkedMigrationRebindIdentity(request: MigrationRebindRequest): WorkIdentity {

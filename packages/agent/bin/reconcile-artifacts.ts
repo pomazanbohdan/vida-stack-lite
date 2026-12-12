@@ -346,12 +346,15 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
     }
 
-    const result = applyResearchSourceIdentityRepair({
+    const repairOptions = {
       root,
       repairId,
       resume: hasLock,
-      ...(onPhase === undefined ? {} : { onPhase }),
-    });
+    };
+
+    if (onPhase !== undefined) Object.assign(repairOptions, { onPhase });
+
+    const result = applyResearchSourceIdentityRepair(repairOptions);
 
     evidenceComplete(root, plan);
     await store.releaseMaintenanceFence(receipt);

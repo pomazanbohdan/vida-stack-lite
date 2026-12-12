@@ -785,15 +785,18 @@ describe('persistent advisory session handoff', () => {
 
         if (!action) throw new Error(`issued action ${action_id} is missing from the current handoff`);
         const share = action.stage_id === 'validate_focused';
+        const reportOptions: Parameters<typeof observed>[3] = {};
+
+        if (share)
+          Object.assign(reportOptions, {
+            toolCallRef: (sharedValidatorRef ??= 'one-focused-validator-invocation'),
+            agentId: 'same-validator',
+          });
         snapshot = active.report(
           context.work_id,
           context.attempt,
           snapshot.version,
-          observed(snapshot, action, issue_id, {
-            ...(share
-              ? { toolCallRef: (sharedValidatorRef ??= 'one-focused-validator-invocation'), agentId: 'same-validator' }
-              : {}),
-          }),
+          observed(snapshot, action, issue_id, reportOptions),
         );
       }
     }

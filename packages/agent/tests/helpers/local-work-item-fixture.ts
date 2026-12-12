@@ -113,12 +113,17 @@ function errorShape(error: unknown): NonNullable<BoundaryEvent['error']> {
   if (!(error instanceof Error)) return { name: typeof error, message: String(error) };
   const coded = error as NodeJS.ErrnoException;
 
-  return {
+  const shape = {
     name: error.name,
-    ...(coded.code ? { code: coded.code } : {}),
-    message: error.message,
-    ...(error.stack ? { stack: error.stack.slice(0, 1_200) } : {}),
   };
+
+  if (coded.code) Object.assign(shape, { code: coded.code });
+
+  const withMessage = Object.assign(shape, { message: error.message });
+
+  if (error.stack) Object.assign(withMessage, { stack: error.stack.slice(0, 1_200) });
+
+  return withMessage;
 }
 
 function beginBoundary(root: string, method: string, args: readonly unknown[]) {
@@ -152,8 +157,9 @@ function beginBoundary(root: string, method: string, args: readonly unknown[]) {
       started_at: startedAt,
       elapsed_ms: performance.now() - started,
       result,
-      ...(result === 'error' ? { error: errorShape(error) } : {}),
     };
+
+    if (result === 'error') Object.assign(event, { error: errorShape(error) });
 
     process.stderr.write(`[local-work-item-boundary] ${JSON.stringify({ sequence, phase: 'end', ...event })}\n`);
   };
@@ -216,21 +222,23 @@ function instrumentAccess(root: string, access: SafeRepositoryAccess): SafeRepos
     listFiles: (target, label) => recordSync(root, 'listFiles', [target, label], () => access.listFiles(target, label)),
     readBytes: (target, label) => recordSync(root, 'readBytes', [target, label], () => access.readBytes(target, label)),
     readText: (target, label) => recordSync(root, 'readText', [target, label], () => access.readText(target, label)),
-    ...(access.readStableBytes
-      ? {
-          readStableBytes: (target: string, label: string) =>
-            recordSync(root, 'readStableBytes', [target, label], () => access.readStableBytes!(target, label)),
-        }
-      : {}),
-    ...(access.readCapturedBytes
-      ? {
-          readCapturedBytes: (target: string, label: string, maxBytes?: number) =>
-            recordSync(root, 'readCapturedBytes', [target, label], () =>
-              access.readCapturedBytes!(target, label, maxBytes),
-            ),
-        }
-      : {}),
   };
+
+  if (access.readStableBytes) {
+    Object.assign(wrapped, {
+      readStableBytes: (target: string, label: string) =>
+        recordSync(root, 'readStableBytes', [target, label], () => access.readStableBytes!(target, label)),
+    });
+  }
+
+  if (access.readCapturedBytes) {
+    Object.assign(wrapped, {
+      readCapturedBytes: (target: string, label: string, maxBytes?: number) =>
+        recordSync(root, 'readCapturedBytes', [target, label], () =>
+          access.readCapturedBytes!(target, label, maxBytes),
+        ),
+    });
+  }
 
   return Object.freeze(wrapped);
 }
