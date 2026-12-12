@@ -171,20 +171,28 @@ function parseRunPayload(value: unknown): RunPayload {
     )
       throw new Error('issued action fields are invalid');
 
-    return {
+    const issuedAction: RunAction = {
       issue_id: action.issue_id,
       request: { action_id: request.action_id, stage_id: request.stage_id, role: request.role },
-      ...(action.host_attempt_id === undefined ? {} : { host_attempt_id: action.host_attempt_id }),
     };
+
+    if (action.host_attempt_id !== undefined) Object.assign(issuedAction, { host_attempt_id: action.host_attempt_id });
+
+    return issuedAction;
   });
 
-  return {
+  const runPayload: RunPayload = {
     schema: 'VidaAgentRunResult/v1',
     status: record.status,
-    ...(code === undefined ? {} : { code }),
-    ...(stateVersion === undefined ? {} : { state_version: stateVersion }),
-    ...(issuedActions === undefined ? {} : { issued_actions: issuedActions }),
   };
+
+  if (code !== undefined) Object.assign(runPayload, { code });
+
+  if (stateVersion !== undefined) Object.assign(runPayload, { state_version: stateVersion });
+
+  if (issuedActions !== undefined) Object.assign(runPayload, { issued_actions: issuedActions });
+
+  return runPayload;
 }
 
 function parseCoordinationLedger(value: unknown): CoordinationLedger {

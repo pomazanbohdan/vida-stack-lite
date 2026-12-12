@@ -41,12 +41,15 @@ function legacyInitializationRequest(values: InitOptions): InitializationRequest
 
   if (!values.projects.length) throw new Error('Projects must be a non-empty explicit project mapping set');
 
-  return {
+  const request: InitializationRequest = {
     projectRoot,
     repository,
     projectMappings: values.projects,
-    ...(values.reconcileExisting ? { reconcileExisting: true } : {}),
   };
+
+  if (values.reconcileExisting) Object.assign(request, { reconcileExisting: true });
+
+  return request;
 }
 
 function requiredInitOption(value: unknown): string {

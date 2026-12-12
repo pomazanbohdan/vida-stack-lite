@@ -694,11 +694,15 @@ function capture(
     repository: request.repository,
     projects: ctx.selectedProjects,
     team_project_grants: grants,
-    ...(moves.length ? { project_moves: moves } : {}),
-    ...(productRequest
-      ? { product_model: productRequest.productModel, legacy_project_id_map: productRequest.legacyProjectIdMap ?? {} }
-      : {}),
   };
+
+  if (moves.length) Object.assign(canonicalRequest, { project_moves: moves });
+
+  if (productRequest)
+    Object.assign(canonicalRequest, {
+      product_model: productRequest.productModel,
+      legacy_project_id_map: productRequest.legacyProjectIdMap ?? {},
+    });
 
   const relocationBinding = moves.length
     ? {

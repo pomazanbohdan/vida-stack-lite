@@ -205,12 +205,17 @@ function parseMainRunResult(value: unknown): MainRunResult {
     if (item.instruction_bindings !== undefined)
       instructionBindings = requireArray(item.instruction_bindings, 'Issued action instruction bindings');
 
-    return {
+    const issuedAction: IssuedAction = {
       issue_id: issueId,
       request: { action_id: actionId, stage_id: stageId },
-      ...(instructionActivation === undefined ? {} : { instruction_activation: instructionActivation }),
-      ...(instructionBindings === undefined ? {} : { instruction_bindings: instructionBindings }),
     };
+
+    if (instructionActivation !== undefined)
+      Object.assign(issuedAction, { instruction_activation: instructionActivation });
+
+    if (instructionBindings !== undefined) Object.assign(issuedAction, { instruction_bindings: instructionBindings });
+
+    return issuedAction;
   });
 
   const resumeStatus = 'resume_status' in value ? value.resume_status : undefined;
@@ -218,12 +223,15 @@ function parseMainRunResult(value: unknown): MainRunResult {
   if (resumeStatus !== undefined && typeof resumeStatus !== 'string')
     throw new Error('Launcher result has an invalid resume status.');
 
-  return {
+  const mainRunResult: MainRunResult = {
     status: value.status,
     state_version: { revision: value.state_version.revision, digest: value.state_version.digest },
     issued_actions: issuedActions,
-    ...(typeof resumeStatus === 'string' ? { resume_status: resumeStatus } : {}),
   };
+
+  if (typeof resumeStatus === 'string') Object.assign(mainRunResult, { resume_status: resumeStatus });
+
+  return mainRunResult;
 }
 
 function parseReconcileResult(value: unknown): ReconcileResult {
@@ -234,10 +242,11 @@ function parseReconcileResult(value: unknown): ReconcileResult {
   if (retainedIssueId !== undefined && typeof retainedIssueId !== 'string')
     throw new Error('Reconciliation returned an invalid retained issue ID.');
 
-  return {
-    status: value.status,
-    ...(typeof retainedIssueId === 'string' ? { retained_issue_id: retainedIssueId } : {}),
-  };
+  const reconcileResult: ReconcileResult = { status: value.status };
+
+  if (typeof retainedIssueId === 'string') Object.assign(reconcileResult, { retained_issue_id: retainedIssueId });
+
+  return reconcileResult;
 }
 
 const createFixture = (root: string, bundleName = 'agent-runtime-new', multiProject = false) => {

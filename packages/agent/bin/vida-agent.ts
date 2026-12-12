@@ -97,12 +97,16 @@ function instructionNotFound(name: string, target: string, instructions: readonl
   };
 
   error.cliCode = 'INSTRUCTION_NOT_FOUND';
-  error.details = {
+
+  const instructionErrorDetails: { instruction: string; path: string; instructions: string[]; nearest?: string } = {
     instruction: name,
     path: target,
     instructions: [...instructions],
-    ...(nearest === undefined ? {} : { nearest }),
   };
+
+  if (nearest !== undefined) Object.assign(instructionErrorDetails, { nearest });
+
+  error.details = instructionErrorDetails;
 
   return error;
 }

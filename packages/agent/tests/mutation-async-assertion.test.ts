@@ -148,6 +148,19 @@ async function runAdapterChild(
   for (const entry of sourceFiles) await writeFile(entry.file, entry.body);
   await writeFile(receiptFile, '');
 
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    AGENT_MUTATION_BODY_RECEIPTS: receiptFile,
+    AGENT_MUTATION_ADAPTER_DIRECTORY: path.join(root, `adapters-${suffix}`),
+    AGENT_MUTATION_PER_TEST_CAPTURE: options.capture ? '1' : undefined,
+    AGENT_MUTATION_NATIVE_CLI_ASSERTION: options.nativeCliAssertion ? '1' : undefined,
+  };
+
+  if (options.activeMutantId !== undefined)
+    Object.assign(childEnv, { __STRYKER_ACTIVE_MUTANT__: options.activeMutantId });
+
+  if (options.ci !== undefined) Object.assign(childEnv, { CI: options.ci });
+
   const child = Bun.spawn(
     [
       process.execPath,
@@ -168,15 +181,7 @@ async function runAdapterChild(
     {
       cwd: root,
       timeout: 2000,
-      env: {
-        ...process.env,
-        AGENT_MUTATION_BODY_RECEIPTS: receiptFile,
-        AGENT_MUTATION_ADAPTER_DIRECTORY: path.join(root, `adapters-${suffix}`),
-        AGENT_MUTATION_PER_TEST_CAPTURE: options.capture ? '1' : undefined,
-        AGENT_MUTATION_NATIVE_CLI_ASSERTION: options.nativeCliAssertion ? '1' : undefined,
-        ...(options.activeMutantId === undefined ? {} : { __STRYKER_ACTIVE_MUTANT__: options.activeMutantId }),
-        ...(options.ci === undefined ? {} : { CI: options.ci }),
-      },
+      env: childEnv,
       stdout: 'pipe',
       stderr: 'pipe',
     },

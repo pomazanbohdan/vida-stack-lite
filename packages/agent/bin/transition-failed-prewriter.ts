@@ -208,7 +208,7 @@ function transitionInput(value: unknown, inspecting: boolean): TransitionInput {
     'input attempt invalid',
   );
 
-  return {
+  const result: TransitionInput = {
     schema: 'FailedPrewriterTransitionInput/v1',
     identity: transitionIdentity(value.identity),
     attempt: value.attempt,
@@ -219,8 +219,11 @@ function transitionInput(value: unknown, inspecting: boolean): TransitionInput {
     successorManifestRef: value.successorManifestRef,
     systemUpdateRef: value.systemUpdateRef,
     sourceCorrectionRef: value.sourceCorrectionRef,
-    ...('request' in value ? { request: value.request } : {}),
   };
+
+  if ('request' in value) Object.assign(result, { request: value.request });
+
+  return result;
 }
 
 /** @param {DeliveredWorkContinuationReceipt | null} receipt @returns {receipt is ConfiguredFrontierReceipt} */

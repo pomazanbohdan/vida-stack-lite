@@ -649,15 +649,23 @@ const operationSchema = operationSchemaValue;
 const sourceCorrectionSchema = sourceCorrectionSchemaValue;
 const validateOperation = ajv.compile(/** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (operationSchema));
 
+const deliveryOperationSchema = {
+  ...operationSchema,
+  $id: 'https://agent-runtime.invalid/schemas/config-delivery-operation.v1.schema.json',
+};
+
+const deliveryOperationProperties = {};
+
+if (isPlainRecord(operationSchema.properties)) Object.assign(deliveryOperationProperties, operationSchema.properties);
+
+Object.assign(deliveryOperationProperties, { schema: { const: 'SourceDeliveryConfigRebindOperation/v1' } });
+
+const deliveryOperationSchemaWithProperties = Object.assign(deliveryOperationSchema, {
+  properties: deliveryOperationProperties,
+});
+
 const validateDeliveryOperation = ajv.compile(
-  /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ ({
-    ...operationSchema,
-    $id: 'https://agent-runtime.invalid/schemas/config-delivery-operation.v1.schema.json',
-    properties: {
-      ...(isPlainRecord(operationSchema.properties) ? operationSchema.properties : {}),
-      schema: { const: 'SourceDeliveryConfigRebindOperation/v1' },
-    },
-  }),
+  /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (deliveryOperationSchemaWithProperties),
 );
 
 const operationValidator = (delivery: boolean) => (delivery ? validateDeliveryOperation : validateOperation);
@@ -711,15 +719,20 @@ for (const field of requiredReportFields) {
   if (typeof field === 'string' && field !== 'native_self_attestation') externalReportRequired.push(field);
 }
 
-const externalSourceCorrectionReportSchema = {
+const externalSourceCorrectionReportSchemaBase = {
   ...sourceCorrectionReportSchema,
   required: externalReportRequired,
   properties: Object.fromEntries(
     Object.entries(reportProperties).filter(([name]) => name !== 'native_self_attestation'),
   ),
-  ...(typeof sourceCorrectionSchema.$schema === 'string' ? { $schema: sourceCorrectionSchema.$schema } : {}),
-  $defs: sourceCorrectionDefinitions,
 };
+
+if (typeof sourceCorrectionSchema.$schema === 'string')
+  Object.assign(externalSourceCorrectionReportSchemaBase, { $schema: sourceCorrectionSchema.$schema });
+
+const externalSourceCorrectionReportSchema = Object.assign(externalSourceCorrectionReportSchemaBase, {
+  $defs: sourceCorrectionDefinitions,
+});
 
 function validateExternalSourceCorrectionReport(value: unknown): value is SourceCorrectionExternalReportView {
   return (

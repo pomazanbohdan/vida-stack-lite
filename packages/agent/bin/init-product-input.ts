@@ -187,13 +187,16 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
     return { status: 'missing', pointers: [...missing] };
   }
 
+  const input: CompleteInitInput = {
+    projectRoot,
+    model,
+    reconcile,
+  };
+
+  if (legacyProjectIdMap !== undefined) Object.assign(input, { legacyProjectIdMap });
+
   return {
     status: 'ready',
-    input: {
-      projectRoot,
-      model,
-      reconcile,
-      ...(legacyProjectIdMap === undefined ? {} : { legacyProjectIdMap }),
-    },
+    input,
   };
 }

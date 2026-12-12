@@ -101,29 +101,37 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
   if (executorModel !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModel))
     throw Error('Invalid --executor-model');
 
-  if (mode === 'plan')
-    return {
+  if (mode === 'plan') {
+    const planResult = {
       mode,
       projectRoot,
       repository,
       projectMappings: mappings,
-      ...(executorModel === undefined ? {} : { executorModel }),
     };
+
+    if (executorModel !== undefined) Object.assign(planResult, { executorModel });
+
+    return planResult;
+  }
+
   const operationId = scalar.get('--operation-id');
   const planBinding = scalar.get('--approve-plan');
 
   if (!isOperationId(operationId) || !planBinding || !sha256Pattern.test(planBinding))
     throw Error('apply requires --operation-id and --approve-plan from the exact reviewed plan');
 
-  return {
+  const applyResult = {
     mode,
     projectRoot,
     repository,
     projectMappings: mappings,
     operationId,
     planBinding,
-    ...(executorModel === undefined ? {} : { executorModel }),
   };
+
+  if (executorModel !== undefined) Object.assign(applyResult, { executorModel });
+
+  return applyResult;
 }
 
 export async function cleanInitializationResult(args: readonly string[]): Promise<unknown> {
@@ -139,24 +147,28 @@ export async function cleanInitializationResult(args: readonly string[]): Promis
 
   if (parsed.mode === 'inspect') return inspectConsumerCleanInitialization(parsed.projectRoot);
 
-  if (parsed.mode === 'plan')
-    return planConsumerCleanInitialization({
+  if (parsed.mode === 'plan') {
+    const planInput = {
       projectRoot: parsed.projectRoot,
       repository: parsed.repository,
       projectMappings: parsed.projectMappings,
-      ...(parsed.executorModel === undefined ? {} : { executorModel: parsed.executorModel }),
-    });
+    };
+
+    if (parsed.executorModel !== undefined) Object.assign(planInput, { executorModel: parsed.executorModel });
+
+    return planConsumerCleanInitialization(planInput);
+  }
 
   if (parsed.mode === 'apply') {
-    const plan = planConsumerCleanInitialization(
-      {
-        projectRoot: parsed.projectRoot,
-        repository: parsed.repository,
-        projectMappings: parsed.projectMappings,
-        ...(parsed.executorModel === undefined ? {} : { executorModel: parsed.executorModel }),
-      },
-      parsed.operationId,
-    );
+    const applyPlanInput = {
+      projectRoot: parsed.projectRoot,
+      repository: parsed.repository,
+      projectMappings: parsed.projectMappings,
+    };
+
+    if (parsed.executorModel !== undefined) Object.assign(applyPlanInput, { executorModel: parsed.executorModel });
+
+    const plan = planConsumerCleanInitialization(applyPlanInput, parsed.operationId);
 
     if (plan.operation.binding !== parsed.planBinding) throw Error('Approved plan binding differs from current inputs');
 

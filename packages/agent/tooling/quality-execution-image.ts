@@ -341,13 +341,16 @@ function parseDependency(value: unknown): ImageManifest['dependency'] {
     'Quality image dependency metadata is invalid.',
   );
 
-  return {
+  const dependency: ImageManifest['dependency'] = {
     root: value.root,
     identity: value.identity,
     lock_sha256: value.lock_sha256,
     bun_pin: value.bun_pin,
-    ...(value.mode === 'linked' ? { mode: 'linked' as const } : {}),
   };
+
+  if (value.mode === 'linked') Object.assign(dependency, { mode: 'linked' as const });
+
+  return dependency;
 }
 
 function stringRows(value: unknown, label: string): string[] {
@@ -844,16 +847,19 @@ export async function prepareQualityExecutionImage(args: {
 
   const image: QualityExecutionImage = { ...imageWithoutManifest, manifest_file: manifestFile, manifest_sha256: '' };
 
+  const dependency: ImageManifest['dependency'] = {
+    root: dependencyRoot,
+    identity: dependencyIdentity,
+    lock_sha256: lockSha,
+    bun_pin: bunPin,
+  };
+
+  if (args.dependencyMode === 'linked') Object.assign(dependency, { mode: 'linked' as const });
+
   const payload: ImageManifest = {
     schema: 'VidaQualityExecutionImageManifest/v1',
     image,
-    dependency: {
-      root: dependencyRoot,
-      identity: dependencyIdentity,
-      lock_sha256: lockSha,
-      bun_pin: bunPin,
-      ...(args.dependencyMode === 'linked' ? { mode: 'linked' as const } : {}),
-    },
+    dependency,
     files: captured.files,
     sdk_formation_inputs: sdkRows,
     capture: {

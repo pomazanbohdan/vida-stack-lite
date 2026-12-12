@@ -483,7 +483,7 @@ export async function applyConsumerConfiguration(
       ? await derivePendingConfigurationReceipt(frozenRequest, capture, proof.assertActive, undefined, executorModel)
       : null;
 
-    const record = validateConsumerConfigurationOperation({
+    const operationInput = {
       schema:
         frozenRequest.schema === 'ConsumerConfigurationRequest/v2'
           ? 'ConsumerConfigurationOperation/v2'
@@ -500,11 +500,16 @@ export async function applyConsumerConfiguration(
       receipt: derived
         ? { before: encoded(derived.beforeReceipt), target: encoded(Buffer.from(derived.targetReceipt)) }
         : null,
-      ...(capture.relocationInventory.length
-        ? { relocation: freezeConsumerRelocation(frozenRequest, capture, initialIdentity) }
-        : {}),
-      progress: 'intent',
-    });
+    };
+
+    if (capture.relocationInventory.length)
+      Object.assign(operationInput, {
+        relocation: freezeConsumerRelocation(frozenRequest, capture, initialIdentity),
+      });
+
+    Object.assign(operationInput, { progress: 'intent' });
+
+    const record = validateConsumerConfigurationOperation(operationInput);
 
     proof.assertActive();
 

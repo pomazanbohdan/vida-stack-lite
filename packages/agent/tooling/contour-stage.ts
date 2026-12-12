@@ -101,7 +101,10 @@ async function stageExecutionImage(
     manifest !== undefined && digest !== undefined
       ? await readQualityExecutionImageDescriptor(manifest, digest)
       : await (async () => {
-          return prepareQualityExecutionImage({
+          const prepareRequest: Omit<
+            Parameters<typeof prepareQualityExecutionImage>[0],
+            'additionalToolInputs' | 'prepareSdkInputs' | 'dependencyMode'
+          > = {
             sourcePackageRoot: packageRoot,
             storeRoot: trusted
               ? trustedStageImageStore(values, repository)
@@ -112,7 +115,14 @@ async function stageExecutionImage(
               sources: partition.sources ?? [],
               tests: partition.tests ?? [],
             },
-            ...(trusted ? { dependencyMode: 'linked' as const } : {}),
+          };
+
+          if (trusted) Object.assign(prepareRequest, { dependencyMode: 'linked' as const });
+
+          const remainingPrepareRequest: Omit<
+            Parameters<typeof prepareQualityExecutionImage>[0],
+            keyof typeof prepareRequest
+          > = {
             additionalToolInputs: [
               ...mutationToolInputs,
               'tooling/contour-stage.ts',
@@ -124,7 +134,14 @@ async function stageExecutionImage(
 
               await ensureSdkCoverageInputsForTests({ root, tests, selectedInputs });
             },
-          });
+          };
+
+          const completedPrepareRequest: Parameters<typeof prepareQualityExecutionImage>[0] = Object.assign(
+            prepareRequest,
+            remainingPrepareRequest,
+          );
+
+          return prepareQualityExecutionImage(completedPrepareRequest);
         })();
 
   if (image.source_repository !== repository)
@@ -803,8 +820,9 @@ async function main(): Promise<void> {
   const laneEnvironment = {
     ...isolated.environment,
     ...frozenEnvironment,
-    ...(frozen ? { VIDA_BUN_COVERAGE_REPORT: path.resolve(values['coverage-run']!) } : {}),
   };
+
+  if (frozen) Object.assign(laneEnvironment, { VIDA_BUN_COVERAGE_REPORT: path.resolve(values['coverage-run']!) });
 
   const executionEnvironment =
     runtimeRoot || trustedRequested
@@ -824,11 +842,15 @@ async function main(): Promise<void> {
     ...isolated,
     trusted_coverage_selection_candidate: trustedCoverageCandidate,
     environment: laneEnvironment,
-    ...(ownedIdentities ? { trusted_owned_identities: ownedIdentities } : {}),
-    ...(runtimeRoot || trustedRequested
-      ? { environment_policy: 'runtime-allowlist-v1', environment_keys: Object.keys(executionEnvironment).sort() }
-      : {}),
   };
+
+  if (ownedIdentities) Object.assign(launch, { trusted_owned_identities: ownedIdentities });
+
+  if (runtimeRoot || trustedRequested)
+    Object.assign(launch, {
+      environment_policy: 'runtime-allowlist-v1',
+      environment_keys: Object.keys(executionEnvironment).sort(),
+    });
 
   record('launch', launch);
   await writeContourOutput(
@@ -846,14 +868,20 @@ async function main(): Promise<void> {
   if (trustedRequested) await assertTrustedQualityExecutionImage(image, repository);
   const started = performance.now();
 
-  const result = await executeMutationCommand(isolated.command, image.packageRoot, timeout, {
-    ...(isolated.native_status_file === undefined ? {} : { nativeStatusFile: isolated.native_status_file }),
+  const mutationLimits: Parameters<typeof executeMutationCommand>[3] = {};
+
+  if (isolated.native_status_file !== undefined)
+    Object.assign(mutationLimits, { nativeStatusFile: isolated.native_status_file });
+
+  const completedMutationLimits: Parameters<typeof executeMutationCommand>[3] = Object.assign(mutationLimits, {
     ownedProcessGroup: true,
     outputByteLimit: 128 * 1024 * 1024,
     stdoutFile: path.join(directory, 'stdout.log'),
     stderrFile: path.join(directory, 'stderr.log'),
     env: executionEnvironment,
   });
+
+  const result = await executeMutationCommand(isolated.command, image.packageRoot, timeout, completedMutationLimits);
 
   let imageFailure: { error: unknown } | undefined;
 
@@ -929,20 +957,38 @@ async function main(): Promise<void> {
     }
   }
 
-  const terminal = {
+  const terminalBase = {
     ...launch,
     result,
     elapsed_ms: performance.now() - started,
     boot_after: readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
     image_inputs_unchanged: imageFailure === undefined,
-    ...(imageFailure === undefined ? {} : { image_error: String(imageFailure.error) }),
-    ...(runtimeRoot ? { runtime_inputs_unchanged: runtimeFailure === undefined } : {}),
-    ...(runtimeFailure === undefined ? {} : { runtime_error: String(runtimeFailure.error) }),
-    ...(runtimeRoot
-      ? { namespace_termination_observed: namespaceFailure === undefined, native_namespace_status: namespaceStatus }
-      : {}),
-    ...(namespaceFailure === undefined ? {} : { namespace_error: String(namespaceFailure.error) }),
   };
+
+  if (imageFailure !== undefined) Object.assign(terminalBase, { image_error: String(imageFailure.error) });
+
+  if (runtimeRoot) Object.assign(terminalBase, { runtime_inputs_unchanged: runtimeFailure === undefined });
+
+  if (runtimeFailure !== undefined) Object.assign(terminalBase, { runtime_error: String(runtimeFailure.error) });
+
+  if (runtimeRoot)
+    Object.assign(terminalBase, {
+      namespace_termination_observed: namespaceFailure === undefined,
+      native_namespace_status: namespaceStatus,
+    });
+
+  if (namespaceFailure !== undefined) Object.assign(terminalBase, { namespace_error: String(namespaceFailure.error) });
+
+  const terminal: typeof terminalBase & {
+    image_error?: string;
+    runtime_inputs_unchanged?: boolean;
+    runtime_error?: string;
+    namespace_termination_observed?: boolean;
+    native_namespace_status?:
+      | { child_pid: number; pid_namespace: number; exit_code: number; file: string; bytes: number; sha256: string }
+      | undefined;
+    namespace_error?: string;
+  } = terminalBase;
 
   record('execution', terminal);
   let published = false;
@@ -974,7 +1020,7 @@ async function main(): Promise<void> {
       counters = { diagnostic_error: String(error) };
     }
 
-    return {
+    const diagnosticOutcome = {
       schema: 'VidaContourStageOutcome/v2',
       directory,
       contour: partition.name,
@@ -991,14 +1037,18 @@ async function main(): Promise<void> {
       source_commit: commit,
       execution_image: image,
       image_inputs_unchanged: terminal.image_inputs_unchanged,
-      ...(runtimeRoot
-        ? {
-            runtime_root: isolated.runtime_root,
-            runtime_inputs_unchanged: terminal.runtime_inputs_unchanged,
-            namespace_termination_observed: terminal.namespace_termination_observed,
-            native_namespace_status: terminal.native_namespace_status,
-          }
-        : {}),
+    };
+
+    if (runtimeRoot)
+      Object.assign(diagnosticOutcome, {
+        runtime_root: isolated.runtime_root,
+        runtime_inputs_unchanged: terminal.runtime_inputs_unchanged,
+        namespace_termination_observed: terminal.namespace_termination_observed,
+        native_namespace_status: terminal.native_namespace_status,
+      });
+
+    return {
+      ...diagnosticOutcome,
       ...counters,
       ...detail,
     };
@@ -1065,13 +1115,17 @@ async function main(): Promise<void> {
         },
       },
     );
-    record('publication', {
+
+    const publicationReceipt = {
       schema: 'VidaContourStagePublication/v1',
       source_commit: commit,
       reports: reportArgs,
       snapshot: path.join(output, 'CONTOUR-STATUS.json'),
-      ...(cacheRouting ? { cache_routing: cacheRouting } : {}),
-    });
+    };
+
+    if (cacheRouting) Object.assign(publicationReceipt, { cache_routing: cacheRouting });
+
+    record('publication', publicationReceipt);
     await writeContourOutput(
       'stdout',
       JSON.stringify(diagnostic({ publication: 'published', reports: reportArgs })) + '\n',

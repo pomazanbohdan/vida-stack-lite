@@ -479,9 +479,11 @@ async function historicalSnapshotInputs(
     ...selection,
     mode: 'published-baseline-bun-native' as const,
     tests: selection.tests,
-    ...(parsedFixture ? { published_fixture: parsedFixture } : {}),
-    ...(parsedContractInputs ? { published_contract_inputs: parsedContractInputs } : {}),
   };
+
+  if (parsedFixture) Object.assign(parsedSelection, { published_fixture: parsedFixture });
+
+  if (parsedContractInputs) Object.assign(parsedSelection, { published_contract_inputs: parsedContractInputs });
 
   const sourceJson = canonicalJson(sources);
   const toolJson = canonicalJson(toolInputs);

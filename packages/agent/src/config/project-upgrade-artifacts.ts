@@ -165,28 +165,27 @@ function preparedPolicy(config: AgentRuntimeConfig, dependencies: readonly Proje
   const value: unknown = JSON.parse(source(dependencies, originalPath));
   const policy = validateDocumentationPolicy(value, originalPath);
 
-  const after = validateDocumentationPolicy(
-    {
-      ...policy,
-      source_path: INITIALIZED_PROJECT_PATHS.documentationPolicy,
-      canonical_roots: [
-        ...new Set([...policy.canonical_roots.map(policyPath), INITIALIZED_PROJECT_PATHS.instructions]),
-      ],
-      map_paths: [
-        ...new Set([
-          ...policy.map_paths.map(policyPath),
-          ...Object.values(PROJECT_CONFIGURATION_PATHS),
-          INITIALIZED_PROJECT_PATHS.sidecar,
-          projectPolicyPath,
-          'AGENTS.md',
-          metadataPath,
-        ]),
-      ],
-      excluded_roots: policyExclusions(policy),
-      ...(typeof policy.changelog_path === 'string' ? { changelog_path: policyPath(policy.changelog_path) } : {}),
-    },
-    INITIALIZED_PROJECT_PATHS.documentationPolicy,
-  );
+  const preparedPolicyInput = {
+    ...policy,
+    source_path: INITIALIZED_PROJECT_PATHS.documentationPolicy,
+    canonical_roots: [...new Set([...policy.canonical_roots.map(policyPath), INITIALIZED_PROJECT_PATHS.instructions])],
+    map_paths: [
+      ...new Set([
+        ...policy.map_paths.map(policyPath),
+        ...Object.values(PROJECT_CONFIGURATION_PATHS),
+        INITIALIZED_PROJECT_PATHS.sidecar,
+        projectPolicyPath,
+        'AGENTS.md',
+        metadataPath,
+      ]),
+    ],
+    excluded_roots: policyExclusions(policy),
+  };
+
+  if (typeof policy.changelog_path === 'string')
+    Object.assign(preparedPolicyInput, { changelog_path: policyPath(policy.changelog_path) });
+
+  const after = validateDocumentationPolicy(preparedPolicyInput, INITIALIZED_PROJECT_PATHS.documentationPolicy);
 
   return JSON.stringify(after, null, 2) + '\n';
 }

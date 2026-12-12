@@ -129,23 +129,26 @@ function requestFixture(target: 'bun-windows-x64' | 'bun-linux-x64' = 'bun-windo
 }
 
 function profileFixture(request: ReturnType<typeof requestFixture>, artifactHosts?: string[]) {
+  const github = {
+    repository: 'pomazanbohdan/vida-stack-lite',
+    repository_id: 1340911900,
+    workflow_id: 374583166,
+    source_commit: sourceCommit,
+    workflow_path: '.github/workflows/agent-native-delivery.yml',
+    workflow_sha256: releaseDigest(workflowBytes),
+    job: request.target === 'bun-linux-x64' ? 'native-linux-x64' : 'native-windows-x64',
+    steps: [{ id: 'native-build', name: 'native-build' }],
+  };
+
+  if (artifactHosts !== undefined) Object.assign(github, { artifact_hosts: artifactHosts });
+
   return {
     issuer: 'github-actions',
     repository_id: request.repository_id,
     project_ids: request.project_ids,
     target: request.target,
     required_checks: ['native-build'],
-    github: {
-      repository: 'pomazanbohdan/vida-stack-lite',
-      repository_id: 1340911900,
-      workflow_id: 374583166,
-      source_commit: sourceCommit,
-      workflow_path: '.github/workflows/agent-native-delivery.yml',
-      workflow_sha256: releaseDigest(workflowBytes),
-      job: request.target === 'bun-linux-x64' ? 'native-linux-x64' : 'native-windows-x64',
-      steps: [{ id: 'native-build', name: 'native-build' }],
-      ...(artifactHosts === undefined ? {} : { artifact_hosts: artifactHosts }),
-    },
+    github,
   };
 }
 

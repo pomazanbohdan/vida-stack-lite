@@ -461,7 +461,7 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
   const primary = selected[0]!;
   const route = primary.selection.route;
 
-  const result: ResolvedExecutionRoute = {
+  const result = {
     route_id: primary.selection.route_id,
     tier: primary.selection.tier,
     product_id: inputValue.project_ids[0]!,
@@ -472,7 +472,11 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
     level: primary.target.level,
     team_ref: primary.target.teamRef,
     completion_profile: route.completion_profile as CompletionProfile,
-    ...(route.delivery_target === undefined ? {} : { delivery_target: route.delivery_target as string }),
+  };
+
+  if (route.delivery_target !== undefined) Object.assign(result, { delivery_target: route.delivery_target as string });
+
+  const completed: ResolvedExecutionRoute = Object.assign(result, {
     per_product: selected.map(({ selection, target }, index) => ({
       product_id: inputValue.project_ids[index]!,
       canonical_kind: inputValue.canonical_kind,
@@ -481,7 +485,7 @@ export function resolveExecutionRoute(inputValue: ValidatedRoutingInput): Resolv
       route_id: selection.route_id,
       route_digest: target.digest,
     })),
-  };
+  });
 
-  return freezeJsonValue(result) as ResolvedExecutionRoute;
+  return freezeJsonValue(completed) as ResolvedExecutionRoute;
 }

@@ -182,21 +182,34 @@ function runSelectorHelp(nested: string) {
     status: 'help',
     command: 'run',
     ...detail,
-    options: detail.options.map((name) => ({
-      name,
-      arity: 1,
-      type:
-        name === '--mode'
-          ? 'enum'
-          : name === '--project-root'
-            ? 'absolute path'
-            : name === '--native-session-handle'
-              ? 'opaque native-session handle'
-              : 'project-relative path',
-      ...(name === '--mode' ? { values: detail.modes } : {}),
-      required: !detail.optional?.includes(name),
-      ...(detail.optional?.includes(name) ? { default: 'not supplied' } : {}),
-    })),
+    options: detail.options.map((name) => {
+      const option: {
+        name: string;
+        arity: number;
+        type: 'enum' | 'absolute path' | 'opaque native-session handle' | 'project-relative path';
+        values?: string[];
+        default?: string;
+      } = {
+        name,
+        arity: 1,
+        type:
+          name === '--mode'
+            ? 'enum'
+            : name === '--project-root'
+              ? 'absolute path'
+              : name === '--native-session-handle'
+                ? 'opaque native-session handle'
+                : 'project-relative path',
+      };
+
+      if (name === '--mode') Object.assign(option, { values: detail.modes });
+
+      const optionWithRequired = Object.assign(option, { required: !detail.optional?.includes(name) });
+
+      if (detail.optional?.includes(name)) Object.assign(optionWithRequired, { default: 'not supplied' });
+
+      return optionWithRequired;
+    }),
     example: `vida-agent run ${detail.syntax
       .replace(/--mode ([^ ]+)/, (_: string, values: string) => `--mode ${values.split('|')[0]}`)
       .replace(/\[[^\]]+\]/g, '')
@@ -253,11 +266,15 @@ function reconcileCommandHelpResult(command: string) {
   const details = cliCommandContracts['reconcile-artifacts'];
   const reconcileDetails = reconcileCommandHelp();
 
-  return {
+  const result: { schema: string; status: string; command: string; alias?: string } = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
     command: 'reconcile-artifacts',
-    ...(command !== 'reconcile-artifacts' ? { alias: command } : {}),
+  };
+
+  if (command !== 'reconcile-artifacts') Object.assign(result, { alias: command });
+
+  return Object.assign(result, {
     purpose: details.purpose,
     syntax: details.syntax,
     options: reconcileDetails.optionDetails,
@@ -265,7 +282,7 @@ function reconcileCommandHelpResult(command: string) {
     kinds: reconcileDetails.kinds,
     defaultRoute: reconcileDetails.defaultRoute,
     deeperHelp: reconcileDetails.deeperHelp,
-  };
+  });
 }
 
 function reconcileCommandHelpRequest(request: HelpRequest) {
@@ -302,14 +319,27 @@ function commandHelpDetails(
 ) {
   const example = modeContract?.example ?? details.example;
 
-  return {
-    ...(details.conflicts ? { conflicts: details.conflicts } : {}),
-    ...(canonical === 'run' ? runHelpFields() : {}),
-    ...(details.constraints ? { constraints: details.constraints } : {}),
-    ...(example ? { example } : {}),
-    ...(modeContract?.optionDetails ? { optionDetails: modeContract.optionDetails } : {}),
-    ...(modes.length ? { modes } : {}),
-  };
+  const helpDetails: {
+    conflicts?: string[];
+    constraints?: string[];
+    example?: string;
+    optionDetails?: ModeHelp['optionDetails'];
+    modes?: string[];
+  } & Partial<ReturnType<typeof runHelpFields>> = {};
+
+  if (details.conflicts) Object.assign(helpDetails, { conflicts: details.conflicts });
+
+  if (canonical === 'run') Object.assign(helpDetails, runHelpFields());
+
+  if (details.constraints) Object.assign(helpDetails, { constraints: details.constraints });
+
+  if (example) Object.assign(helpDetails, { example });
+
+  if (modeContract?.optionDetails) Object.assign(helpDetails, { optionDetails: modeContract.optionDetails });
+
+  if (modes.length) Object.assign(helpDetails, { modes });
+
+  return helpDetails;
 }
 
 function standardCommandHelp(canonical: string, command: string, nested: string | undefined, modes: string[]) {
@@ -323,17 +353,23 @@ function standardCommandHelp(canonical: string, command: string, nested: string 
         ? { syntax: `vida-agent ${canonical} ${nested} <mode options>`, example: modeExample }
         : undefined;
 
-  return {
+  const result: { schema: string; status: string; command: string; alias?: string; mode?: string } = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'help',
     command: canonical,
-    ...(command !== canonical ? { alias: command } : {}),
-    ...(nested ? { mode: nested } : {}),
+  };
+
+  if (command !== canonical) Object.assign(result, { alias: command });
+
+  if (nested) Object.assign(result, { mode: nested });
+
+  const resultWithFollowing = Object.assign(result, {
     purpose: details.purpose,
     syntax: modeContract?.syntax ?? details.syntax,
     options: commandOptions(canonical, nested),
-    ...commandHelpDetails(canonical, details, modeContract, modes),
-  };
+  });
+
+  return Object.assign(resultWithFollowing, commandHelpDetails(canonical, details, modeContract, modes));
 }
 
 function rootHelpResult(argv: string[], manifest: CliManifest) {
@@ -421,11 +457,14 @@ export const cliErrorResult = (error: unknown) => {
   const code = readCliErrorProperty(error, 'cliCode');
   const details = readCliErrorProperty(error, 'details');
 
-  return {
+  const result: { schema: string; status: string; code: string; message: string; details?: unknown } = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'blocked',
     code: typeof code === 'string' && code === 'INSTRUCTION_NOT_FOUND' ? code : 'GAP-VIDA-CLI-001',
     message: cliErrorMessage(error),
-    ...(details === undefined ? {} : { details }),
   };
+
+  if (details !== undefined) Object.assign(result, { details });
+
+  return result;
 };

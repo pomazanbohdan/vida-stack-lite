@@ -260,16 +260,27 @@ export function createSessionActionProjector(
             requireCondition(toolPolicy, 'session handoff tool policy is unavailable');
             requireCondition(egressPolicy, 'session handoff egress policy is unavailable');
 
-            return {
-              action_id: canonicalJsonDigest({
-                ...(correctiveExecution ? { corrective_execution: correctiveExecution } : {}),
+            const actionDigestInput = {};
+
+            if (correctiveExecution) Object.assign(actionDigestInput, { corrective_execution: correctiveExecution });
+
+            const actionId = canonicalJsonDigest(
+              Object.assign(actionDigestInput, {
                 context,
                 workflow_id: workflowId,
                 wave_index: waveIndex,
                 stage_id: stage.id,
                 assignment_index: index,
               }),
-              ...(correctiveExecution ? { corrective_execution: correctiveExecution } : {}),
+            );
+
+            const pendingAction = {
+              action_id: actionId,
+            };
+
+            if (correctiveExecution) Object.assign(pendingAction, { corrective_execution: correctiveExecution });
+
+            const actionWithAssignment = Object.assign(pendingAction, {
               work_id: context.work_id,
               attempt: context.attempt,
               scope_digest: context.scope_digest,
@@ -281,7 +292,11 @@ export function createSessionActionProjector(
               stage_mode: stage.mode,
               required_after: stage.required_after,
               role: assignment.role,
-              ...(assignment.contour ? { contour: assignment.contour } : {}),
+            });
+
+            if (assignment.contour) Object.assign(actionWithAssignment, { contour: assignment.contour });
+
+            const completedAction: SessionAgentAction = Object.assign(actionWithAssignment, {
               model: profile.model,
               reasoning: profile.reasoning,
               mutation_scope: profile.mutation_scope,
@@ -310,7 +325,9 @@ export function createSessionActionProjector(
               consumes: stage.consumes,
               produces: stage.produces,
               prior_outcomes: outcomes,
-            };
+            });
+
+            return completedAction;
           }),
         )
         .map((action, action_order) => ({ ...action, action_order }));

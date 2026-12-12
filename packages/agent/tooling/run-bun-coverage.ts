@@ -801,12 +801,23 @@ export function prepareCurrentCoverageShardLaunches(input: {
   if (!path.isAbsolute(input.temporary_root) || path.resolve(input.temporary_root) !== input.temporary_root)
     throw new Error('Coverage shard temporary root is not canonical and absolute.');
 
-  const fallback = (reason: string, artifactSha256?: string, reviewScopeSha256?: string) => ({
-    status: 'serial-fallback' as const,
-    reason,
-    ...(artifactSha256 === undefined ? {} : { artifact_sha256: artifactSha256 }),
-    ...(reviewScopeSha256 === undefined ? {} : { review_scope_sha256: reviewScopeSha256 }),
-  });
+  const fallback = (reason: string, artifactSha256?: string, reviewScopeSha256?: string) => {
+    const fallbackResult: {
+      status: 'serial-fallback';
+      reason: string;
+      artifact_sha256?: string;
+      review_scope_sha256?: string;
+    } = {
+      status: 'serial-fallback' as const,
+      reason,
+    };
+
+    if (artifactSha256 !== undefined) Object.assign(fallbackResult, { artifact_sha256: artifactSha256 });
+
+    if (reviewScopeSha256 !== undefined) Object.assign(fallbackResult, { review_scope_sha256: reviewScopeSha256 });
+
+    return fallbackResult;
+  };
 
   const testSelectionMode = input.inputs.test_selection.mode;
 
@@ -854,15 +865,21 @@ export function prepareCurrentCoverageShardLaunches(input: {
   if (input.consumerConfiguration)
     environment.AGENT_RUNTIME_TEST_REPOSITORY_ROOT = input.consumerConfiguration.repository_root;
 
-  const scope = buildCoverageReviewScope({
+  const reviewScopeInput = {
     packageAccess,
     inputs: input.inputs,
     runtimeExecutableSha256: input.runtimeExecutableSha256,
     bunVersion: input.bunVersion,
     environment,
-    ...(input.wrappedInvocation === undefined ? {} : { wrappedInvocation: input.wrappedInvocation }),
-    ...(input.consumerConfiguration === undefined ? {} : { consumerConfiguration: input.consumerConfiguration }),
-  });
+  };
+
+  if (input.wrappedInvocation !== undefined)
+    Object.assign(reviewScopeInput, { wrappedInvocation: input.wrappedInvocation });
+
+  if (input.consumerConfiguration !== undefined)
+    Object.assign(reviewScopeInput, { consumerConfiguration: input.consumerConfiguration });
+
+  const scope = buildCoverageReviewScope(reviewScopeInput);
 
   const reviewScopeSha256 = canonicalCoverageReviewScope(scope);
   const selected = new Set(input.inputs.tests);
@@ -880,23 +897,25 @@ export function prepareCurrentCoverageShardLaunches(input: {
     const frozenScope = Object.freeze({ ...scope });
 
     try {
-      envelope = input.reviewCurrentInputs({
+      const reviewInput = {
         metadata,
         scope: frozenScope,
-        ...(input.consumerConfiguration
-          ? {
-              consumer_configuration: freezeCopiedReviewValue(input.consumerConfiguration) as DeepReadonly<
-                Awaited<ReturnType<typeof captureCoverageConsumerBinding>>
-              >,
-            }
-          : {}),
-      });
+      };
+
+      if (input.consumerConfiguration)
+        Object.assign(reviewInput, {
+          consumer_configuration: freezeCopiedReviewValue(input.consumerConfiguration) as DeepReadonly<
+            Awaited<ReturnType<typeof captureCoverageConsumerBinding>>
+          >,
+        });
+
+      envelope = input.reviewCurrentInputs(reviewInput);
     } catch {
       return fallback('review-callback-failed', undefined, reviewScopeSha256);
     }
   }
 
-  const prepared = prepareCoverageShardLaunches({
+  const shardLaunchInput = {
     root: input.root,
     temporary_root: temporaryRoot,
     run_id: input.run_id,
@@ -905,17 +924,23 @@ export function prepareCurrentCoverageShardLaunches(input: {
     selected_test_inputs: selectedTestInputs,
     eligibility: envelope,
     environment,
-    ...(input.wrappedInvocation === undefined ? {} : { wrapped_invocation: input.wrappedInvocation }),
-  });
+  };
+
+  if (input.wrappedInvocation !== undefined)
+    Object.assign(shardLaunchInput, { wrapped_invocation: input.wrappedInvocation });
+
+  const prepared = prepareCoverageShardLaunches(shardLaunchInput);
 
   if (prepared.status !== 'prepared')
     return fallback(prepared.reason, artifactSha256, prepared.reviewScopeSha256 ?? reviewScopeSha256);
 
-  return {
-    ...prepared,
-    ...(artifactSha256 === undefined ? {} : { artifact_sha256: artifactSha256 }),
-    review_scope_sha256: reviewScopeSha256,
-  };
+  const preparedResult: Extract<ReturnType<typeof prepareCoverageShardLaunches>, { status: 'prepared' }> & {
+    artifact_sha256?: string;
+  } = { ...prepared };
+
+  if (artifactSha256 !== undefined) Object.assign(preparedResult, { artifact_sha256: artifactSha256 });
+
+  return Object.assign(preparedResult, { review_scope_sha256: reviewScopeSha256 });
 }
 
 export async function superviseCoverageProducers(
@@ -980,14 +1005,19 @@ function snapshotCoverageProducerLaunches(launches: readonly PreparedCoveragePro
 function snapshotCoverageProducer(launch: PreparedCoverageProducer): PreparedCoverageProducer {
   const logFd = launch.log_fd;
 
-  return {
+  const snapshot: PreparedCoverageProducer = {
     shard_id: launch.shard_id,
     args: [...launch.args],
     cwd: launch.cwd,
     env: { ...launch.env },
-    ...(launch.maximum_duration_ms === undefined ? {} : { maximum_duration_ms: launch.maximum_duration_ms }),
-    ...(logFd === undefined ? {} : { log_fd: logFd }),
   };
+
+  if (launch.maximum_duration_ms !== undefined)
+    Object.assign(snapshot, { maximum_duration_ms: launch.maximum_duration_ms });
+
+  if (logFd !== undefined) Object.assign(snapshot, { log_fd: logFd });
+
+  return snapshot;
 }
 
 function isPreparedCoverageProducer(value: unknown): value is PreparedCoverageProducer {
@@ -1592,9 +1622,13 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   const lock = acquireCoverageRunLock(outputRoot);
   const runId = randomUUID();
 
+  const operationSelection = { mode: selectionMode, fingerprint: null };
+
+  if (focused) Object.assign(operationSelection, { contour: focused.contour });
+
   const operationOutcome: CoverageRunOutcomeInput = {
     run_id: runId,
-    selection: { mode: selectionMode, fingerprint: null, ...(focused ? { contour: focused.contour } : {}) },
+    selection: operationSelection,
     input_fingerprints: { source: null, tests: null, tools: null },
     phase: 'preflight',
     expected_producer_count: 1,
@@ -1707,21 +1741,26 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     const externalTemporaryRoot = path.resolve(process.env.TMPDIR ?? tmpdir());
     const shardReview = options.reviewCurrentInputs ?? focusedShardReview;
 
-    const shardPreparation =
-      selectionMode === 'current' && (!focused || focusedShardReview !== undefined)
-        ? prepareCurrentCoverageShardLaunches({
-            root,
-            temporary_root: externalTemporaryRoot,
-            run_id: runId,
-            inputs: lockedInputs,
-            runtimeExecutableSha256,
-            bunVersion: pinnedBun,
-            environment: process.env,
-            wrappedInvocation,
-            ...(shardReview ? { reviewCurrentInputs: shardReview } : {}),
-            ...(consumerConfiguration ? { consumerConfiguration } : {}),
-          })
-        : undefined;
+    let shardPreparation: ReturnType<typeof prepareCurrentCoverageShardLaunches> | undefined = undefined;
+
+    if (selectionMode === 'current' && (!focused || focusedShardReview !== undefined)) {
+      const shardPreparationInput = {
+        root,
+        temporary_root: externalTemporaryRoot,
+        run_id: runId,
+        inputs: lockedInputs,
+        runtimeExecutableSha256,
+        bunVersion: pinnedBun,
+        environment: process.env,
+        wrappedInvocation,
+      };
+
+      if (shardReview) Object.assign(shardPreparationInput, { reviewCurrentInputs: shardReview });
+
+      if (consumerConfiguration) Object.assign(shardPreparationInput, { consumerConfiguration });
+
+      shardPreparation = prepareCurrentCoverageShardLaunches(shardPreparationInput);
+    }
 
     const preparedShards = shardPreparation?.status === 'prepared' ? shardPreparation : undefined;
     operationOutcome.expected_producer_count = preparedShards?.launches.length ?? 1;
@@ -1801,7 +1840,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     const snapshotRelative = path.relative(root, snapshotDirectory).replaceAll('\\', '/');
     const testCasePlan = focused ? await prepareCoverageTestCases(lockedInputs) : undefined;
 
-    const manifest: RunManifest = {
+    const manifestBase: Omit<RunManifest, 'execution_scope' | 'active_argv'> = {
       schema: preparedShards ? 'VidaBunCoverageRun/v3' : 'VidaBunCoverageRun/v2',
       run_id: runId,
       bun_version: pinnedBun,
@@ -1811,61 +1850,74 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       test_selection: evidence.test_selection,
       source_maps: sourceMaps,
       instrumented_sources: instrumentedSources,
-      ...(preparedShards
-        ? {
-            coverage_plan: preparedShards.plan,
-            assignment_plan_sha256: preparedShards.binding.assignment_plan_sha256,
-            shard_invocations: [...preparedShards.invocations],
-            shard_temporary_root: externalTemporaryRoot,
-          }
-        : {}),
-      execution_scope: {
-        ...(wrappedInvocation ? { wrapper_review_clocks: true } : {}),
-        ...(consumerConfiguration ? { consumer_configuration: consumerConfiguration } : {}),
-        ...(testCasePlan ? { test_case_plan: testCasePlan } : {}),
-        ...(preparedShards
-          ? {
-              shard_eligibility: {
-                artifact_sha256: preparedShards.artifact_sha256,
-                review_scope_sha256: preparedShards.review_scope_sha256,
-              },
-            }
-          : {}),
-        ...(shardPreparation?.status === 'serial-fallback'
-          ? {
-              shard_eligibility: {
-                status: shardPreparation.status,
-                reason: shardPreparation.reason,
-                ...(shardPreparation.artifact_sha256 ? { artifact_sha256: shardPreparation.artifact_sha256 } : {}),
-                ...(shardPreparation.review_scope_sha256
-                  ? { review_scope_sha256: shardPreparation.review_scope_sha256 }
-                  : {}),
-              },
-            }
-          : {}),
-        ...(publishedFixture
-          ? {
-              fixture_child_scope: 'direct-child-process-api',
-              fixture_dependency_root: path.join(root, 'node_modules'),
-              fixture_subject_output_root: 'published-fixture/coverage',
-            }
-          : {}),
-        captured_local_modules:
-          'Bun child loads maintained Source, selected test inputs, test helpers, and declared local JavaScript/TypeScript/JSON tooling modules from the captured per-run snapshot; actual intercepted paths and SHA-256 digests are recorded in each process receipt.',
-        generated_local_modules:
-          'Local modules outside declared src, bin, tests, and tooling roots may load live generated fixture bytes; each returned path and digest is classified separately in the process receipt and is outside snapshot custody.',
-        launcher:
-          'The already-running coverage launcher executes from the checkout and is fingerprinted as a declared tool input; it is not restarted from the child snapshot. Bun loads the captured preload through an explicit CLI option, not inherited BUN_OPTIONS, so coverage instrumentation does not propagate into spawned child processes. The final CRAP subprocess executes the captured tool closure with the original package root, has a finite five-minute deadline, and retains the run lock for unknown termination.',
-        published_configuration:
-          'Published baseline tests, subjects, env-file and Bun config resolve from their disjoint captured fixture root. Regular files are read-only and byte-checked; fixture directories permit CAS sidecars without claiming filesystem confinement. Original configured repository ancestry is retained through the published test helper environment option. The fixture input modes, Git blobs and SHA-256 digests are bound in test selection; current captured tools alone measure and admit results.',
-        snapshot_limits: { max_file_bytes: 4194304, max_total_bytes: 134217728, max_paths: 20000, max_depth: 64 },
-        installed_dependencies:
-          'Locked installed npm dependencies resolve from package node_modules; their bytes are trusted declared inputs, not copied or attested per process.',
-        runtime_and_environment:
-          'Bun runtime, stdlib modules, schema/runtime files outside declared inputs, non-module filesystem reads, and inherited environment are outside snapshot custody; ambient BUN_OPTIONS is rejected.',
-      },
-      active_argv: [],
     };
+
+    if (preparedShards)
+      Object.assign(manifestBase, {
+        coverage_plan: preparedShards.plan,
+        assignment_plan_sha256: preparedShards.binding.assignment_plan_sha256,
+        shard_invocations: [...preparedShards.invocations],
+        shard_temporary_root: externalTemporaryRoot,
+      });
+
+    const manifestExecutionScope: RunManifest['execution_scope'] = {};
+
+    if (wrappedInvocation) Object.assign(manifestExecutionScope, { wrapper_review_clocks: true });
+
+    if (consumerConfiguration) Object.assign(manifestExecutionScope, { consumer_configuration: consumerConfiguration });
+
+    if (testCasePlan) Object.assign(manifestExecutionScope, { test_case_plan: testCasePlan });
+
+    if (preparedShards)
+      Object.assign(manifestExecutionScope, {
+        shard_eligibility: {
+          artifact_sha256: preparedShards.artifact_sha256,
+          review_scope_sha256: preparedShards.review_scope_sha256,
+        },
+      });
+
+    if (shardPreparation?.status === 'serial-fallback') {
+      const fallbackEligibility = {
+        status: shardPreparation.status,
+        reason: shardPreparation.reason,
+      };
+
+      if (shardPreparation.artifact_sha256)
+        Object.assign(fallbackEligibility, { artifact_sha256: shardPreparation.artifact_sha256 });
+
+      if (shardPreparation.review_scope_sha256)
+        Object.assign(fallbackEligibility, { review_scope_sha256: shardPreparation.review_scope_sha256 });
+
+      Object.assign(manifestExecutionScope, { shard_eligibility: fallbackEligibility });
+    }
+
+    if (publishedFixture)
+      Object.assign(manifestExecutionScope, {
+        fixture_child_scope: 'direct-child-process-api',
+        fixture_dependency_root: path.join(root, 'node_modules'),
+        fixture_subject_output_root: 'published-fixture/coverage',
+      });
+
+    Object.assign(manifestExecutionScope, {
+      captured_local_modules:
+        'Bun child loads maintained Source, selected test inputs, test helpers, and declared local JavaScript/TypeScript/JSON tooling modules from the captured per-run snapshot; actual intercepted paths and SHA-256 digests are recorded in each process receipt.',
+      generated_local_modules:
+        'Local modules outside declared src, bin, tests, and tooling roots may load live generated fixture bytes; each returned path and digest is classified separately in the process receipt and is outside snapshot custody.',
+      launcher:
+        'The already-running coverage launcher executes from the checkout and is fingerprinted as a declared tool input; it is not restarted from the child snapshot. Bun loads the captured preload through an explicit CLI option, not inherited BUN_OPTIONS, so coverage instrumentation does not propagate into spawned child processes. The final CRAP subprocess executes the captured tool closure with the original package root, has a finite five-minute deadline, and retains the run lock for unknown termination.',
+      published_configuration:
+        'Published baseline tests, subjects, env-file and Bun config resolve from their disjoint captured fixture root. Regular files are read-only and byte-checked; fixture directories permit CAS sidecars without claiming filesystem confinement. Original configured repository ancestry is retained through the published test helper environment option. The fixture input modes, Git blobs and SHA-256 digests are bound in test selection; current captured tools alone measure and admit results.',
+      snapshot_limits: { max_file_bytes: 4194304, max_total_bytes: 134217728, max_paths: 20000, max_depth: 64 },
+      installed_dependencies:
+        'Locked installed npm dependencies resolve from package node_modules; their bytes are trusted declared inputs, not copied or attested per process.',
+      runtime_and_environment:
+        'Bun runtime, stdlib modules, schema/runtime files outside declared inputs, non-module filesystem reads, and inherited environment are outside snapshot custody; ambient BUN_OPTIONS is rejected.',
+    });
+
+    const manifest: RunManifest = Object.assign(manifestBase, {
+      execution_scope: manifestExecutionScope,
+      active_argv: [],
+    });
 
     const manifestPath = path.join(runDirectory, 'manifest.json');
 
@@ -2210,8 +2262,11 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         rejectPureReportValidator(error);
       }
 
-      finalReport = {
-        ...(publishedReference ? { published_reference: publishedReference } : {}),
+      const finalReportBase: Record<string, unknown> = {};
+
+      if (publishedReference) Object.assign(finalReportBase, { published_reference: publishedReference });
+
+      finalReport = Object.assign(finalReportBase, {
         schema: 'VidaBunCoverageReport/v1',
         run_id: runId,
         manifest_path: path.relative(root, manifestPath).replaceAll('\\', '/'),
@@ -2232,7 +2287,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         shards: [outcome],
         processes: processReceipts,
         coverage: mergedCoverage,
-      };
+      });
 
       if (focused) focusedCounters = mergedCoverage;
     }
@@ -2453,15 +2508,18 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
           ? readBoundedInput(fuzzCapture.resultFile, runOutputRoot, 'Fuzz property output', true)
           : null;
 
-      const { report } = fuzzTerminalReceipt({
+      const fuzzReceiptInput = {
         runId,
         contour: fuzz.contour,
         manifestSha256: fuzzCapture.manifestSha256,
         tests: fuzzCapture.tests,
         outcome: fuzzOutcome.outcome,
         outcomeBytes: fuzzOutcome.bytes,
-        ...(resultBytes ? { resultBytes } : {}),
-      });
+      };
+
+      if (resultBytes) Object.assign(fuzzReceiptInput, { resultBytes });
+
+      const { report } = fuzzTerminalReceipt(fuzzReceiptInput);
 
       const file = path.join(runOutputRoot, runId + '.fuzz.json');
       writeAtomic(file, report);

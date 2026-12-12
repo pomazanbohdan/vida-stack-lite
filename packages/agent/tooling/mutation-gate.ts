@@ -87,12 +87,15 @@ export function selectMutationPartitions(args: readonly string[], partitions: Mu
     );
   const partition = requireRunnableMutationPartition(args[1], partitions);
 
-  return {
+  const selection: MutationSelection = {
     scope: 'partition-pilot',
     inventory: false,
     partitions: [partition],
-    ...(capture ? { perTestCapture: 'diagnostic-v2' as const } : {}),
   };
+
+  if (capture) Object.assign(selection, { perTestCapture: 'diagnostic-v2' as const });
+
+  return selection;
 }
 
 export function mutationJUnitCaseCensusMatches(
@@ -417,25 +420,26 @@ export async function confirmRunnerReceipt(
       };
     }
 
-    if (
-      !mutationReceiptMatches(receipt, {
-        runId,
-        partition,
-        mutantId,
-        tests,
-        inputs,
-        fingerprint,
-        junitFile,
-        command,
-        sandboxRoot,
-        stdoutFile,
-        stderrFile,
-        bodyEventsFile,
-        executionIdentity: expectedIdentity,
-        testContext,
-        ...(captureReceipt === undefined ? {} : { perTestCapture: captureReceipt }),
-      })
-    )
+    const expectedReceipt: Parameters<typeof mutationReceiptMatches>[1] = {
+      runId,
+      partition,
+      mutantId,
+      tests,
+      inputs,
+      fingerprint,
+      junitFile,
+      command,
+      sandboxRoot,
+      stdoutFile,
+      stderrFile,
+      bodyEventsFile,
+      executionIdentity: expectedIdentity,
+      testContext,
+    };
+
+    if (captureReceipt !== undefined) Object.assign(expectedReceipt, { perTestCapture: captureReceipt });
+
+    if (!mutationReceiptMatches(receipt, expectedReceipt))
       throw new Error('Runner receipt does not bind the active mutant to the current parent snapshot.');
 
     if (
@@ -501,10 +505,21 @@ export async function confirmRunnerReceipt(
       if (expectedCases && !mutationJUnitCaseCensusMatches(expectedCases, cases))
         throw new Error('Survived mutant JUnit case outcomes differ from the validated baseline census.');
 
-      return { status: result, cases, ...(nativeReceipt ? { native_receipt: nativeReceipt } : {}) };
+      const passedOutcome: ReceiptOutcome = { status: result, cases };
+
+      if (nativeReceipt) Object.assign(passedOutcome, { native_receipt: nativeReceipt });
+
+      return passedOutcome;
     }
 
-    if (result === 'killed') return { status: result, ...(nativeReceipt ? { native_receipt: nativeReceipt } : {}) };
+    if (result === 'killed') {
+      const killedOutcome: ReceiptOutcome = { status: result };
+
+      if (nativeReceipt) Object.assign(killedOutcome, { native_receipt: nativeReceipt });
+
+      return killedOutcome;
+    }
+
     throw new Error(
       `Unconfirmed runner outcome: exit=${receipt.exit_code}, JUnit=${outcome.outcome}, native failing-body hits=${requireNativeActivation && mutantId !== null ? (activationHitCount ?? 0) : 'not-required'}.`,
     );
@@ -734,8 +749,9 @@ async function runMutationGate(): Promise<void> {
             input_fingerprint: fingerprint,
             test_fingerprint: inputs.test_fingerprint,
             tool_fingerprint: inputs.tool_fingerprint,
-            ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
           };
+
+          if (perTestCapture !== undefined) Object.assign(descriptor, { per_test_capture: perTestCapture });
 
           const descriptorHandle = await open(path.join(reportDirectory, `${partition.name}.inputs.json`), 'wx', 0o600);
 

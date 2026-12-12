@@ -126,13 +126,23 @@ function payload(files: Array<{ path: string; bytes: Buffer; source_path?: strin
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, bytes);
 
-    return {
+    const entry: {
+      path: string;
+      size: number;
+      sha256: string;
+      source_path?: string;
+      source_sha256?: string;
+    } = {
       path: relative,
       size: bytes.length,
       sha256: sha(bytes),
-      ...(source_path === undefined ? {} : { source_path }),
-      ...(source_sha256 === undefined ? {} : { source_sha256 }),
     };
+
+    if (source_path !== undefined) Object.assign(entry, { source_path });
+
+    if (source_sha256 !== undefined) Object.assign(entry, { source_sha256 });
+
+    return entry;
   });
 
   const manifest = Buffer.from(

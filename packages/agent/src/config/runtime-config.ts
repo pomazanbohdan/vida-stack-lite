@@ -566,11 +566,15 @@ export function applyProductModelToRuntimeConfig(
       'product model project has no operational template: ' + product.project_id,
     );
 
-    return {
+    const mappedProject = {
       ...product,
       delivery_group: operational!.delivery_group,
-      ...(operational!.path_overrides === undefined ? {} : { path_overrides: operational!.path_overrides }),
     };
+
+    if (operational!.path_overrides !== undefined)
+      Object.assign(mappedProject, { path_overrides: operational!.path_overrides });
+
+    return mappedProject;
   });
 
   const next: AgentRuntimeConfig = {

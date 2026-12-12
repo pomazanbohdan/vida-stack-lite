@@ -654,15 +654,24 @@ export function repositoryReadOnlyObservation(access: SafeRepositoryAccess): Saf
     fail('safe repository provider does not expose verified read-only observation');
   const readBytes = (target: string, label: string) => verifiedCapture(target, label);
 
-  return Object.freeze({
+  const observation = {
     repository_root: access.repository_root,
-    ...(access.observeReadOnlyLargeFile ? { observeLargeFile: access.observeReadOnlyLargeFile } : {}),
-    ...(access.observeReadOnlyFileIdentity ? { observeFileIdentity: access.observeReadOnlyFileIdentity } : {}),
+  };
+
+  if (access.observeReadOnlyLargeFile)
+    Object.assign(observation, { observeLargeFile: access.observeReadOnlyLargeFile });
+
+  if (access.observeReadOnlyFileIdentity)
+    Object.assign(observation, { observeFileIdentity: access.observeReadOnlyFileIdentity });
+
+  const completedObservation: SafeRepositoryObservation = Object.assign(observation, {
     fileExists: observeFileExists,
     listFiles: observeListFiles,
     readBytes,
     readText: (target: string, label: string) => readBytes(target, label).toString('utf8'),
   });
+
+  return Object.freeze(completedObservation);
 }
 
 export class SafeRepositoryMoveError extends Error {
@@ -4479,7 +4488,30 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     return relative;
   };
 
-  return {
+  const repositoryAccess: Omit<
+    SafeRepositoryAccess,
+    | 'fileExists'
+    | 'listFiles'
+    | 'observeFileExists'
+    | 'observeListFiles'
+    | 'removeFile'
+    | 'moveNoReplaceAsync'
+    | 'assertDirectory'
+    | 'directoryIdentity'
+    | 'observeFileIdentity'
+    | 'ensureDirectory'
+    | 'ensureDirectoryAsync'
+    | 'writeExclusive'
+    | 'writeExclusiveAsync'
+    | 'writeExclusiveAtomicAsync'
+    | 'writeExclusiveBytesAsync'
+    | 'replaceAtomic'
+    | 'replaceAtomicAsync'
+    | 'withExclusiveLock'
+    | 'withExclusiveLockAsync'
+    | 'compareReserveReplace'
+    | 'moveDirectoryNoReplaceAsync'
+  > = {
     schema: 'SafeRepositoryAccess/v1',
     provider: 'fs-safe-windows',
     platform: process.platform,
@@ -4548,12 +4580,15 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       windowsObserveFileIdentity(root, target, label, windowsReadOnlyMetadataProvider),
     moveLargeFileNoReplace: (source, target, expected, label) =>
       windowsMoveLargeFileNoReplace(root, source, target, expected, label),
-    ...(windowsDirectoryRename
-      ? {
-          moveDirectoryNoReplaceAsync: (source: string, target: string, expected: string, label: string) =>
-            windowsMoveDirectoryNoReplace(root, source, target, expected, label),
-        }
-      : {}),
+  };
+
+  if (windowsDirectoryRename)
+    Object.assign(repositoryAccess, {
+      moveDirectoryNoReplaceAsync: (source: string, target: string, expected: string, label: string) =>
+        windowsMoveDirectoryNoReplace(root, source, target, expected, label),
+    });
+
+  const remainingRepositoryAccess: Omit<SafeRepositoryAccess, keyof typeof repositoryAccess> = {
     fileExists: (target, label) => fsSafeFileExists(root, target, label),
     listFiles: (target, label) => fsSafeListFiles(root, target, label),
     observeFileExists: (target, label) => fsSafeFileExists(root, target, label),
@@ -4611,6 +4646,10 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       };
     },
   };
+
+  const completedRepositoryAccess: SafeRepositoryAccess = Object.assign(repositoryAccess, remainingRepositoryAccess);
+
+  return completedRepositoryAccess;
 }
 
 function compareReserveReplace(

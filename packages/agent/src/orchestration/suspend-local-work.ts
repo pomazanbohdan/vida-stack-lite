@@ -186,20 +186,23 @@ function releaseTerminalOwner(
     }
   }
 
+  const terminalOwner: TerminalOwnerCoreBinding = {
+    kind: input.kind,
+    requestDigest,
+    ownerTicketId: input.ownerTicketId,
+    ownerClaimId: input.ownerClaimId,
+    ownerGeneration: input.ownerGeneration,
+  };
+
+  if (correctiveExecution) Object.assign(terminalOwner, { correctiveExecution });
+
+  if (input.kind === 'ordinary_completed_writer_failed_test')
+    Object.assign(terminalOwner, { verifiedCurrentSource: input.verifiedCurrentSource });
+
   return suspendLocalWorkCore(input, {
     capturedHost: current.host,
     inspectOnly,
-    terminalOwner: {
-      kind: input.kind,
-      requestDigest,
-      ownerTicketId: input.ownerTicketId,
-      ownerClaimId: input.ownerClaimId,
-      ownerGeneration: input.ownerGeneration,
-      ...(correctiveExecution ? { correctiveExecution } : {}),
-      ...(input.kind === 'ordinary_completed_writer_failed_test'
-        ? { verifiedCurrentSource: input.verifiedCurrentSource }
-        : {}),
-    },
+    terminalOwner,
   });
 }
 
@@ -1613,17 +1616,20 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
       : ownedQueued.map((item) => item.ticket_id)),
   ]);
 
+  const nextExecution = { ...work.execution };
+
+  if (!(completedReadonly || settledWriter || settledDeliveryFailure || terminalOwner))
+    Object.assign(nextExecution, { phase: 'awaiting_followup' });
+
+  const completedExecution: WorkState['execution'] = Object.assign(nextExecution, {
+    status: 'suspended' as const,
+  });
+
   const nextWork = {
     ...work,
     revision: work.revision + 1,
     lease: null,
-    execution: {
-      ...work.execution,
-      ...(completedReadonly || settledWriter || settledDeliveryFailure || terminalOwner
-        ? {}
-        : { phase: 'awaiting_followup' }),
-      status: 'suspended' as const,
-    },
+    execution: completedExecution,
     lifecycle: {
       ...work.lifecycle,
       revision: work.revision + 1,

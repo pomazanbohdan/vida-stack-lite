@@ -37,7 +37,7 @@ function authorization(
   action: AuthorizationAction = 'read',
   role = 'developer-orchestrator',
 ): ProjectAuthorizationRequest {
-  return {
+  const result: ProjectAuthorizationRequest = {
     principal: 'developer-1',
     role,
     action,
@@ -46,8 +46,11 @@ function authorization(
     resourceTenant: projectContext.repository_id,
     resourceProject: projectId,
     registryHash: projectContext.registry_hash,
-    ...(action === 'read' ? {} : { operationHash: 'a'.repeat(64) }),
   };
+
+  if (action !== 'read') Object.assign(result, { operationHash: 'a'.repeat(64) });
+
+  return result;
 }
 
 describe('clean v1 package surface', () => {

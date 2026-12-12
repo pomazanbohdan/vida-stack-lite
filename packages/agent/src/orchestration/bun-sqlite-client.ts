@@ -229,12 +229,12 @@ function executionEffects(
   const rowsAffected = Number(effects.changes);
   requireClient(Number.isSafeInteger(rowsAffected) && rowsAffected >= 0, 'SQLite change count is out of range');
 
-  return {
-    rowsAffected,
-    ...(kind === 'insert' && rowsAffected > 0
-      ? { lastInsertRowid: exactInsertRowid(database, effects.last_insert_rowid) }
-      : {}),
-  };
+  const result: { rowsAffected: number; lastInsertRowid?: bigint } = { rowsAffected };
+
+  if (kind === 'insert' && rowsAffected > 0)
+    Object.assign(result, { lastInsertRowid: exactInsertRowid(database, effects.last_insert_rowid) });
+
+  return result;
 }
 
 /** Execute once and preserve column positions, duplicate names, blobs and exact large integers. */
@@ -248,15 +248,17 @@ function execute(database: Database, input: string | SqliteStatement): SqliteRes
       const kind = sqliteStatementKind(parsed.sql);
 
       if (kind !== 'other') {
-        return {
+        const result: SqliteResultSet = {
           columns: [],
           columnTypes: [],
           rows: [],
           rowsAffected: changes.changes,
-          ...(kind === 'insert' && changes.changes > 0
-            ? { lastInsertRowid: exactInsertRowid(database, changes.lastInsertRowid) }
-            : {}),
         };
+
+        if (kind === 'insert' && changes.changes > 0)
+          Object.assign(result, { lastInsertRowid: exactInsertRowid(database, changes.lastInsertRowid) });
+
+        return result;
       }
 
       return {

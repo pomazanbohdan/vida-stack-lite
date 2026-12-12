@@ -55,14 +55,17 @@ function withFreshFsSafeFixture(run: (fixturePath: string, rootPath: string) => 
 function openFixtureFile(absolutePath: string, rootPath: string, ioFs?: IoFs) {
   const canonicalRoot = realpathSync(rootPath);
 
-  return openRootFileSync({
+  const params: OpenRootFileSyncParams = {
     absolutePath,
     rootPath: canonicalRoot,
     rootRealPath: canonicalRoot,
     boundaryLabel: 'fs-safe canonical-root regression',
     ...fsSafeReadFlags,
-    ...(ioFs === undefined ? {} : { ioFs }),
-  });
+  };
+
+  if (ioFs !== undefined) Object.assign(params, { ioFs });
+
+  return openRootFileSync(params);
 }
 
 function expectDeniedAndClosed(result: ReturnType<typeof openRootFileSync>, fd: number | undefined): void {

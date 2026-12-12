@@ -20,13 +20,11 @@ interface Fixture {
 }
 
 function command(root: string, args: readonly string[], input?: string, env: NodeJS.ProcessEnv = process.env): string {
-  const result = spawnSync('git', [...args], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    windowsHide: true,
-    ...(input === undefined ? {} : { input }),
-  });
+  const spawnOptions = { cwd: root, env, encoding: 'utf8' as const, windowsHide: true };
+
+  if (input !== undefined) Object.assign(spawnOptions, { input });
+
+  const result = spawnSync('git', [...args], spawnOptions);
 
   if (result.error || result.signal || result.status !== 0)
     throw new Error(`git ${args[0] ?? 'command'} failed: ${result.stderr ?? result.error?.message ?? result.signal}`);

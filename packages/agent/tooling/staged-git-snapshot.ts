@@ -80,14 +80,17 @@ function git(
   input?: Buffer,
   maxBuffer = 32 * 1024 * 1024,
 ): Buffer {
-  const result = spawnSync('git', [...args], {
+  const gitSpawnOptions = {
     cwd: root,
     env,
-    encoding: 'buffer',
+    encoding: 'buffer' as const,
     windowsHide: true,
     maxBuffer,
-    ...(input === undefined ? {} : { input }),
-  });
+  };
+
+  if (input !== undefined) Object.assign(gitSpawnOptions, { input });
+
+  const result = spawnSync('git', [...args], gitSpawnOptions);
 
   return checkedGitOutput(args, result);
 }

@@ -22304,8 +22304,9 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         decision_pointer: '.agent/decisions/coordination.json',
         created_at: '2026-09-18T00:01:00.000Z',
       });
-      input.nextLedger.rebinds.push({
-        schema: 'CoordinationScopeRebind/v1',
+
+      const scopeRebind = {
+        schema: 'CoordinationScopeRebind/v1' as const,
         rebind_id: 'rebind-work',
         work_id: identity.work_id,
         previous_ticket_id: null,
@@ -22314,7 +22315,11 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         thread_id: 'thread',
         source_revision: 'source',
         resources: ['file:src/task.ts'],
-        ...(withClaimedResources ? { claimed_resources: ['file:src/task.ts'] } : {}),
+      };
+
+      if (withClaimedResources) Object.assign(scopeRebind, { claimed_resources: ['file:src/task.ts'] });
+
+      const completedScopeRebind = Object.assign(scopeRebind, {
         retired_claim_ids: [],
         reason: 'scope correction',
         decided_by: 'principal-1',
@@ -22323,6 +22328,8 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
         to_ledger_revision: input.nextLedger.revision,
         created_at: '2026-09-18T00:01:00.000Z',
       });
+
+      input.nextLedger.rebinds.push(completedScopeRebind);
       const rebound = commitHostState(input);
       expect(atIndex(rebound.ledger.dispositions, 0, 'committed disposition').subject_id).toBe('claim-work');
       expect(atIndex(rebound.ledger.rebinds, 0, 'committed scope rebind').ticket_id).toBe('ticket-work');

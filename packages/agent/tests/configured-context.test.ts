@@ -206,32 +206,35 @@ describe('configured local context', () => {
       const readVerifiedCaptureBytes = access.readVerifiedCaptureBytes;
       const readStableBytes = access.readStableBytes;
 
-      return {
-        ...access,
-        ...(readVerifiedCaptureBytes
-          ? {
-              readVerifiedCaptureBytes: function (target: string, label: string, maxBytes?: number): Buffer {
-                observations.push({ method: 'verified', target, maxBytes });
+      const spiedAccess: ReturnType<typeof originalRequire> = { ...access };
 
-                return readVerifiedCaptureBytes.call(access, target, label, maxBytes);
-              },
-            }
-          : {}),
-        ...(readStableBytes
-          ? {
-              readStableBytes: function (target: string, label: string): Buffer | null {
-                observations.push({ method: 'stable', target, maxBytes: undefined });
+      if (readVerifiedCaptureBytes)
+        Object.assign(spiedAccess, {
+          readVerifiedCaptureBytes: function (target: string, label: string, maxBytes?: number): Buffer {
+            observations.push({ method: 'verified', target, maxBytes });
 
-                return readStableBytes.call(access, target, label);
-              },
-            }
-          : {}),
+            return readVerifiedCaptureBytes.call(access, target, label, maxBytes);
+          },
+        });
+
+      if (readStableBytes)
+        Object.assign(spiedAccess, {
+          readStableBytes: function (target: string, label: string): Buffer | null {
+            observations.push({ method: 'stable', target, maxBytes: undefined });
+
+            return readStableBytes.call(access, target, label);
+          },
+        });
+
+      Object.assign(spiedAccess, {
         readBytes(target: string, label: string): Buffer {
           observations.push({ method: 'cas', target, maxBytes: undefined });
 
           return access.readBytes(target, label);
         },
-      };
+      });
+
+      return spiedAccess;
     });
 
     const writes = spyOn(fs, 'writeSync');

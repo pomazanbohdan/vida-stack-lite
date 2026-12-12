@@ -1837,21 +1837,27 @@ function validateAuthority(value: unknown): DecisionAuthority {
 
   if (Object.hasOwn(authority, 'checkpoint_digest')) hash(authority.checkpoint_digest, 'authority checkpoint_digest');
 
-  return {
+  const validatedAuthority: DecisionAuthority = {
     kind,
     actor,
     pointer,
     proof,
-    ...(authority.evidence_digest === undefined
-      ? {}
-      : { evidence_digest: authority.evidence_digest === null ? null : (authority.evidence_digest as string) }),
-    ...(authority.checkpoint_revision === undefined
-      ? {}
-      : { checkpoint_revision: Number(authority.checkpoint_revision) }),
-    ...(authority.checkpoint_digest === undefined
-      ? {}
-      : { checkpoint_digest: authority.checkpoint_digest === null ? null : (authority.checkpoint_digest as string) }),
   };
+
+  if (authority.evidence_digest !== undefined)
+    Object.assign(validatedAuthority, {
+      evidence_digest: authority.evidence_digest === null ? null : (authority.evidence_digest as string),
+    });
+
+  if (authority.checkpoint_revision !== undefined)
+    Object.assign(validatedAuthority, { checkpoint_revision: Number(authority.checkpoint_revision) });
+
+  if (authority.checkpoint_digest !== undefined)
+    Object.assign(validatedAuthority, {
+      checkpoint_digest: authority.checkpoint_digest === null ? null : (authority.checkpoint_digest as string),
+    });
+
+  return validatedAuthority;
 }
 
 function authorityFragment(value: string, schemaName: string, name: string): string {

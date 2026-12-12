@@ -3035,8 +3035,9 @@ describe('unprepared recovery', () => {
           fencing_token: randomUUID(),
           status,
           created_at: new Date().toISOString(),
-          ...(status === 'commit_unknown' ? { terminal_revision: 2 } : {}),
         };
+
+        if (status === 'commit_unknown') Object.assign(marker, { terminal_revision: 2 });
 
         const generation = randomUUID();
         f.db.query('INSERT INTO agent_host_governance_stores VALUES(?,?,?,?)').run(
@@ -3778,35 +3779,36 @@ function invoke(
       );
       writeFileSync(path.join(evidence, 'stdout.log'), result.stdout ?? '', { flag: 'wx' });
       writeFileSync(path.join(evidence, 'stderr.log'), result.stderr ?? '', { flag: 'wx' });
-      writeFileSync(
-        path.join(evidence, 'terminal.json'),
-        JSON.stringify({
-          pid: result.pid ?? null,
-          status: result.status,
-          signal: result.signal ?? null,
-          error: result.error
-            ? { name: result.error.name, message: result.error.message, code: result.error.code ?? null }
-            : null,
-          timeout_ms: result.timeoutMs ?? null,
-          timed_out: result.timedOut ?? false,
-          cleanup_attempted: result.cleanupAttempted ?? false,
-          cleanup_outcome: result.cleanupOutcome ?? null,
-          cleanup_status: result.cleanupStatus ?? null,
-          cleanup_error_code: result.cleanupErrorCode ?? null,
-          unknown: true,
-          command_outcome_unknown: commandOutcomeUnknown(result),
-          ...(observingPrepared ? { process_group_state: processGroupState ?? 'unknown' } : {}),
-          stdout_available: result.stdout !== undefined && result.stdout !== null,
-          stderr_available: result.stderr !== undefined && result.stderr !== null,
-          stdout_encoding:
-            typeof result.stdout === 'string' ? 'utf8' : Buffer.isBuffer(result.stdout) ? 'buffer' : null,
-          stderr_encoding:
-            typeof result.stderr === 'string' ? 'utf8' : Buffer.isBuffer(result.stderr) ? 'buffer' : null,
-          capture_encoding: Buffer.isBuffer(result.stdout) || Buffer.isBuffer(result.stderr) ? 'buffer' : 'utf8',
-          capture_complete: false,
-        }),
-        { flag: 'wx' },
-      );
+
+      const terminalEvidence = {
+        pid: result.pid ?? null,
+        status: result.status,
+        signal: result.signal ?? null,
+        error: result.error
+          ? { name: result.error.name, message: result.error.message, code: result.error.code ?? null }
+          : null,
+        timeout_ms: result.timeoutMs ?? null,
+        timed_out: result.timedOut ?? false,
+        cleanup_attempted: result.cleanupAttempted ?? false,
+        cleanup_outcome: result.cleanupOutcome ?? null,
+        cleanup_status: result.cleanupStatus ?? null,
+        cleanup_error_code: result.cleanupErrorCode ?? null,
+        unknown: true,
+        command_outcome_unknown: commandOutcomeUnknown(result),
+      };
+
+      if (observingPrepared) Object.assign(terminalEvidence, { process_group_state: processGroupState ?? 'unknown' });
+
+      Object.assign(terminalEvidence, {
+        stdout_available: result.stdout !== undefined && result.stdout !== null,
+        stderr_available: result.stderr !== undefined && result.stderr !== null,
+        stdout_encoding: typeof result.stdout === 'string' ? 'utf8' : Buffer.isBuffer(result.stdout) ? 'buffer' : null,
+        stderr_encoding: typeof result.stderr === 'string' ? 'utf8' : Buffer.isBuffer(result.stderr) ? 'buffer' : null,
+        capture_encoding: Buffer.isBuffer(result.stdout) || Buffer.isBuffer(result.stderr) ? 'buffer' : 'utf8',
+        capture_complete: false,
+      });
+
+      writeFileSync(path.join(evidence, 'terminal.json'), JSON.stringify(terminalEvidence), { flag: 'wx' });
     } catch (error) {
       diagnosticFailures.push(error);
     }
@@ -5659,15 +5661,22 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           : undefined;
 
         if (info.isDirectory()) {
-          entries.push({ path: child, kind: 'directory', ...(metadata ? { metadata } : {}) });
+          const directoryEntry: (typeof entries)[number] = { path: child, kind: 'directory' };
+
+          if (metadata) Object.assign(directoryEntry, { metadata });
+
+          entries.push(directoryEntry);
           visit(child);
         } else if (info.isFile()) {
-          entries.push({
+          const fileEntry: (typeof entries)[number] = {
             path: child,
             kind: 'file',
             bytes: readFileSync(file).toString('base64'),
-            ...(metadata ? { metadata } : {}),
-          });
+          };
+
+          if (metadata) Object.assign(fileEntry, { metadata });
+
+          entries.push(fileEntry);
         } else throw new Error('authority fixture contains an unsupported entry');
       }
     };
@@ -5919,13 +5928,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           .map((entry) => {
             const change = documentationChangeByPath.get(entry.path);
 
-            if (entry.path === 'vida-agent/bin/run.mjs')
-              return {
+            if (entry.path === 'vida-agent/bin/run.mjs') {
+              const launcherManifestEntry = {
                 path: entry.path,
                 sha256: launcherSha,
                 size: launcher.length,
-                ...(entry.source_sha256 === undefined ? {} : { source_sha256: launcherSha }),
               };
+
+              if (entry.source_sha256 !== undefined)
+                Object.assign(launcherManifestEntry, { source_sha256: launcherSha });
+
+              return launcherManifestEntry;
+            }
 
             return change ? { path: entry.path, sha256: digestBytes(change.bytes), size: change.bytes.length } : entry;
           }),
@@ -7653,8 +7667,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           plan_sha256: 'f'.repeat(64),
           payload_manifest_sha256: parentPayloadManifestSha256,
           state_policy: 'clean_start_no_ticket_transfer',
-          ...(scenario === 'repair-parent-selector-extra-field' ? { unexpected_field: 'fixture' } : {}),
         };
+
+        if (scenario === 'repair-parent-selector-extra-field')
+          Object.assign(parentIntent, { unexpected_field: 'fixture' });
 
         const parentEvidence = Object.fromEntries(
           ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'].map((kind, index) => {
@@ -7867,8 +7883,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           generation: childGeneration,
           selector_sha256: childSha,
           first_admitted_work_attempt: null,
-          ...(scenario === 'repair-release-proof-extra-field' ? { unexpected_field: 'fixture' } : {}),
         };
+
+        if (scenario === 'repair-release-proof-extra-field')
+          Object.assign(repairCutoff, { unexpected_field: 'fixture' });
 
         const childCommit = {
           schema: 'VidaActiveLauncherRepairSelectorCommit/v1',
@@ -13630,7 +13648,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             historyId = acceptedReview.history_id;
           }
 
-          return {
+          const report = {
             schema: kind === 'review' ? 'FinalAssuranceReview/v1' : 'FinalAssuranceReverse/v1',
             work_id: packet.work_id,
             attempt: packet.attempt,
@@ -13640,8 +13658,14 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             generation: packet.generation,
             implementation_fingerprint: packet.implementation_fingerprint,
             scope_id: packet.scope_id,
-            ...(kind === 'review' ? { perspective: action.perspective } : {}),
-            ...(kind === 'reverse' ? { review_action_id: reviewActionId, review_issue_id: reviewIssueId } : {}),
+          };
+
+          if (kind === 'review') Object.assign(report, { perspective: action.perspective });
+
+          if (kind === 'reverse')
+            Object.assign(report, { review_action_id: reviewActionId, review_issue_id: reviewIssueId });
+
+          Object.assign(report, {
             agent_id: agentId,
             history_id: historyId,
             tool_call_ref: `fixture:${kind}-${String(action.perspective)}`,
@@ -13652,8 +13676,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               tests_security_rollback: 'pass',
               evidence_invalidation_binding: 'pass',
             },
-            ...(kind === 'review' ? { findings: [] } : {}),
-          };
+          });
+
+          if (kind === 'review') Object.assign(report, { findings: [] });
+
+          return report;
         };
 
         const reportPathFor = (kind: string, action: Record<string, unknown>) => {
@@ -15702,34 +15729,38 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       writeFileSync(requestPath, '');
       const fixtureBefore = snapshotAuthorityFixture(root);
 
-      const makeInput = (mode: Mode): Record<string, unknown> => ({
-        identity: {
-          repository_id: `${config.repository.repository_id}-foreign`,
-          project_ids: config.projects.map((project) => project.project_id),
-          integrations_digest: canonicalJsonDigest(config.integrations),
-          work_id: 'unaccepted-retirement-fixture',
-        },
-        attempt: 1,
-        ...(mode === 'apply'
-          ? {
-              actionId: 'unaccepted-action',
-              issueId: 'unaccepted-issue',
-              expectedWork: { revision: 1, digest: 'fixture-work' },
-              expectedLedger: { revision: 1, digest: 'fixture-ledger' },
-              expectedJournal: { revision: 1, digest: 'fixture-journal' },
-              expectedMaintenanceGeneration: 0,
-              decisionPointer: 'fixture:decision',
-              evidence: {
-                schema: 'InterruptedSourceRetirementEvidence/v1',
-                source_thread_id: 'fixture-thread',
-                source_thread_status: 'interrupted',
-                read_thread_ref: 'fixture:read',
-                list_agents_ref: 'fixture:list',
-                active_source_writer_ids: [],
-              },
-            }
-          : {}),
-      });
+      const makeInput = (mode: Mode): Record<string, unknown> => {
+        const input: Record<string, unknown> = {
+          identity: {
+            repository_id: `${config.repository.repository_id}-foreign`,
+            project_ids: config.projects.map((project) => project.project_id),
+            integrations_digest: canonicalJsonDigest(config.integrations),
+            work_id: 'unaccepted-retirement-fixture',
+          },
+          attempt: 1,
+        };
+
+        if (mode === 'apply')
+          Object.assign(input, {
+            actionId: 'unaccepted-action',
+            issueId: 'unaccepted-issue',
+            expectedWork: { revision: 1, digest: 'fixture-work' },
+            expectedLedger: { revision: 1, digest: 'fixture-ledger' },
+            expectedJournal: { revision: 1, digest: 'fixture-journal' },
+            expectedMaintenanceGeneration: 0,
+            decisionPointer: 'fixture:decision',
+            evidence: {
+              schema: 'InterruptedSourceRetirementEvidence/v1',
+              source_thread_id: 'fixture-thread',
+              source_thread_status: 'interrupted',
+              read_thread_ref: 'fixture:read',
+              list_agents_ref: 'fixture:list',
+              active_source_writer_ids: [],
+            },
+          });
+
+        return input;
+      };
 
       let finalBytes = '';
 
