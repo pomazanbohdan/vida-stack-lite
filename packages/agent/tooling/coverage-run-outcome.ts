@@ -129,13 +129,16 @@ function errorDiagnostic(error: unknown, depth = 0): CoverageRunErrorDiagnostic 
   const kind = error === null ? 'null' : typeof error;
   const causes = depth < 2 ? ownedErrorCauses(error).map((cause) => errorDiagnostic(cause, depth + 1)) : [];
 
-  return {
+  const diagnostic = {
     kind,
     name: errorText(error, 'name'),
     message: typeof error === 'string' ? error.slice(0, 256) : errorText(error, 'message'),
     code: errorText(error, 'code'),
-    ...(causes.length ? { causes } : {}),
   };
+
+  if (causes.length) Object.assign(diagnostic, { causes });
+
+  return diagnostic;
 }
 
 export function observedCoverageProducerExit(outcome: CoverageProducerOutcome): number | null {
@@ -239,8 +242,8 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
   const executionComplete = input.execution_complete === true && producerSuccess;
   const status = outcomeStatus(input, executionComplete);
 
-  const result: CoverageRunOutcome = {
-    schema: 'VidaBunCoverageOperationOutcome/v1',
+  const result = {
+    schema: 'VidaBunCoverageOperationOutcome/v1' as const,
     run_id: input.run_id,
     selection: input.selection,
     input_fingerprints: input.input_fingerprints,
@@ -278,16 +281,20 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
     report_complete: input.report_validated === true,
     report_validated: input.report_validated,
     report_rejected: input.report_rejected === true,
-    ...(input.test_cases ? { test_cases: input.test_cases } : {}),
+  };
+
+  if (input.test_cases) Object.assign(result, { test_cases: input.test_cases });
+
+  const completed: CoverageRunOutcome = Object.assign(result, {
     quality_complete: input.quality_complete,
     quality_passed: input.quality_passed,
     original_error_diagnostic: Object.hasOwn(input, 'original_error') ? errorDiagnostic(input.original_error) : null,
-  };
+  });
 
   if (Object.hasOwn(input, 'original_error'))
-    Object.defineProperty(result, 'original_error', { value: input.original_error, enumerable: false });
+    Object.defineProperty(completed, 'original_error', { value: input.original_error, enumerable: false });
 
-  return result;
+  return completed;
 }
 
 import type { CoverageTestCases } from './coverage-test-cases.ts';

@@ -941,14 +941,17 @@ function parseAbsentFileObservation(value: JsonRecord, observedPath: string): Fi
     value.sha256 === null &&
     (!Object.hasOwn(value, 'copy') || value.copy === null), 'absent native evidence file has an image');
 
-  return {
+  const result: FileObservation = {
     path: observedPath,
     kind: 'file',
     exists: false,
     identity: null,
     sha256: null,
-    ...(Object.hasOwn(value, 'copy') ? { copy: null } : {}),
   };
+
+  if (Object.hasOwn(value, 'copy')) Object.assign(result, { copy: null });
+
+  return result;
 }
 
 function parsePresentFileObservation(value: JsonRecord, observedPath: string): FileObservation {
@@ -956,14 +959,17 @@ function parsePresentFileObservation(value: JsonRecord, observedPath: string): F
   require(typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256), 'native evidence file hash invalid');
   const copy = Object.hasOwn(value, 'copy') ? releaseRelative(value.copy) : undefined;
 
-  return {
+  const result: FileObservation = {
     path: observedPath,
     kind: 'file',
     exists: true,
     identity: observedIdentity,
     sha256: value.sha256,
-    ...(copy === undefined ? {} : { copy }),
   };
+
+  if (copy !== undefined) Object.assign(result, { copy });
+
+  return result;
 }
 
 function parseDirectoryObservation(value: unknown): DirectoryObservation {

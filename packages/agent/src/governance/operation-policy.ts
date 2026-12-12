@@ -73,14 +73,16 @@ export class PolicySession {
     this.#failures = success ? 0 : this.#failures + 1;
   }
   async batchGetCounters(options?: { readonly includeTool?: string }): Promise<Record<string, number>> {
-    return {
+    const result: Record<string, number> = {
       attempts: this.#attempts,
       execs: this.#executions,
       consec_fail: this.#failures,
-      ...(options?.includeTool === undefined
-        ? {}
-        : { ['tool:' + options.includeTool]: this.#tools.get(options.includeTool) ?? 0 }),
     };
+
+    if (options?.includeTool !== undefined)
+      Object.assign(result, { ['tool:' + options.includeTool]: this.#tools.get(options.includeTool) ?? 0 });
+
+    return result;
   }
 }
 

@@ -72,8 +72,9 @@ test('configured Cedar remains default-deny for deterministic role and scope com
       resourceTenant: repositoryId,
       resourceProject: projectId,
       registryHash: projectContext.registry_hash,
-      ...(action === 'read' ? {} : { operationHash: 'a'.repeat(64) }),
     };
+
+    if (action !== 'read') Object.assign(request, { operationHash: 'a'.repeat(64) });
 
     const identity = Object.freeze({
       schema: 'TrustedProjectIdentity/v1',

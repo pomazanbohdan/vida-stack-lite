@@ -156,13 +156,16 @@ const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationPara
       () => successResult.response.diagnostics.reason,
     ][Number(successful)]!();
 
-    return allowed
-      ? {
-          decision: 'allow',
-          diagnostics: successResult.response.diagnostics.reason,
-          ...(receipt === undefined ? {} : { receipt }),
-        }
-      : deny(diagnostics);
+    if (!allowed) return deny(diagnostics);
+
+    const authorization: ProjectAuthorizationResult = {
+      decision: 'allow',
+      diagnostics: successResult.response.diagnostics.reason,
+    };
+
+    if (receipt !== undefined) Object.assign(authorization, { receipt });
+
+    return authorization;
   };
 
   const factories = [() => deny(['authorization claims do not satisfy the configured project boundary']), execute];

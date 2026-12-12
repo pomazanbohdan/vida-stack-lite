@@ -445,12 +445,14 @@ export async function executeDocumentationClearOperation(
       ? (JSON.parse(access.readText(baselinePath, 'documentation baseline')) as DocumentationClearCheckpoint)
       : undefined;
 
-  const checkpoint = produceDocumentationClearCheckpoint({
+  const checkpointInput: DocumentationClearInput = {
     ...input,
     cycle,
     phase: mode,
-    ...(baseline ? { baseline, baseline_path: baselinePath } : {}),
-  });
+  };
+
+  if (baseline) Object.assign(checkpointInput, { baseline, baseline_path: baselinePath });
+  const checkpoint = produceDocumentationClearCheckpoint(checkpointInput);
 
   if (checkpoint.status === 'blocked') throw new Error(`documentation CLEAR blocked: ${checkpoint.gaps.join(', ')}`);
   const target = mode === 'baseline' ? baselinePath : closeoutPath;

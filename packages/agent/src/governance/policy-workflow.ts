@@ -153,15 +153,18 @@ function initialState(sessionId: string, definition: WorkflowDefinition): Policy
 }
 
 function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState): Record<string, unknown> {
-  return {
+  const result: Record<string, unknown> = {
     name: definition.metadata.name,
     version: definition.metadata.version,
     activeStage: state.activeStage,
     completedStages: [...state.completedStages],
     blockedReason: state.blockedReason,
     pendingApproval: { ...state.pendingApproval },
-    ...(state.lastBlockedAction ? { lastBlockedAction: { ...state.lastBlockedAction } } : {}),
   };
+
+  if (state.lastBlockedAction) Object.assign(result, { lastBlockedAction: { ...state.lastBlockedAction } });
+
+  return result;
 }
 
 function acceptedResult(stage: WorkflowStage, state: WorkflowState): boolean {
@@ -180,21 +183,26 @@ function gateRecord(
   evidence: string,
   message: string,
 ): Record<string, unknown> {
-  return {
+  const result: Record<string, unknown> = {
     name: `${definition.metadata.name}:${stage.id}:${kind}`,
     type: 'workflow_gate',
     passed,
     message,
-    metadata: {
-      workflow_name: definition.metadata.name,
-      stage_id: stage.id,
-      gate_kind: kind,
-      gate_condition: condition,
-      gate_passed: passed,
-      gate_evidence: evidence,
-      ...(kind === 'approval' && !passed ? { approval_requested_for: stage.id } : {}),
-    },
   };
+
+  const metadata: Record<string, unknown> = {
+    workflow_name: definition.metadata.name,
+    stage_id: stage.id,
+    gate_kind: kind,
+    gate_condition: condition,
+    gate_passed: passed,
+    gate_evidence: evidence,
+  };
+
+  if (kind === 'approval' && !passed) Object.assign(metadata, { approval_requested_for: stage.id });
+  Object.assign(result, { metadata });
+
+  return result;
 }
 
 /** Mastra owns the graph and snapshots. These steps only evaluate policy; they cannot execute tools. */
@@ -384,11 +392,14 @@ export class PolicyWorkflowRuntime {
     if (!state.completedStages.includes(stage.id)) state.completedStages.push(stage.id);
     const nextStage = this.definition.stages[index + 1]?.id ?? '';
     state.activeStage = nextStage;
-    this.#events.push({
+
+    const event: Record<string, unknown> = {
       action: nextStage ? 'workflow_stage_advanced' : 'workflow_completed',
       stageId: stage.id,
-      ...(nextStage ? { toStageId: nextStage } : {}),
-    });
+    };
+
+    if (nextStage) Object.assign(event, { toStageId: nextStage });
+    this.#events.push(event);
   }
   #setEvaluation(
     state: PolicyState,
@@ -491,7 +502,10 @@ export class PolicyWorkflowRuntime {
     const stage = this.#stage(stageId);
 
     if (!stage.tools.includes(call.toolName)) throw new Error('workflow result tool is not configured for stage');
-    const input = copy({ kind: 'result' as const, stageId, call, ...(result == null ? {} : { result }) });
+    const inputDraft = { kind: 'result' as const, stageId, call };
+
+    if (result != null) Object.assign(inputDraft, { result });
+    const input = copy(inputDraft);
 
     return this.#serialized(session, async () => {
       await this.#dispatch(input);

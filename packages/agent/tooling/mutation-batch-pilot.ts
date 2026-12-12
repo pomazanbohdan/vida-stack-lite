@@ -113,8 +113,9 @@ export async function collectNativeMutationBatch(
         identity: batch.identities[offset]!,
         local_id: id,
         status: observed.status === 'passed' ? 'survived' : observed.status,
-        ...(observed.status === 'unknown' ? { reason: observed.reason } : {}),
       };
+
+      if (observed.status === 'unknown') Object.assign(row, { reason: observed.reason });
 
       results.push(row);
       progress(row, results.length);
@@ -205,12 +206,15 @@ export async function collectIsolatedNativeMutationBatch(
 
         if (status !== 'passed' && status !== 'killed' && status !== 'unknown')
           throw new Error('Isolated native mutation outcome is invalid.');
-        rows[offset] = Object.freeze({
+
+        const row: NativeBatchRow = {
           identity: identities[offset]!,
           local_id: ids[offset]!,
           status: status === 'passed' ? 'survived' : status,
-          ...(status === 'unknown' ? { reason: observed.reason } : {}),
-        });
+        };
+
+        if (status === 'unknown') Object.assign(row, { reason: observed.reason });
+        rows[offset] = Object.freeze(row);
 
         if (status === 'unknown') stopped = true;
       } catch (error) {
@@ -541,25 +545,28 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
         ? selectNativeMutationBatchWindow(plan, maxBatches, diagnosticMutantId)
         : undefined;
 
+    const inputDescriptor = {
+      schema: 'MutationInputDescriptor/v4',
+      partition: partition.name,
+      partition_sources: source.sources,
+      partition_source_inputs: source.sourceInputs,
+      partition_source_fingerprint: source.fingerprint,
+      source_fingerprint: inputs.source_fingerprint,
+      tests,
+      test_selection: inputs.test_selection,
+      test_inputs: inputs.test_inputs,
+      tool_inputs: inputs.tool_inputs,
+      input_fingerprint: fingerprint,
+      test_fingerprint: inputs.test_fingerprint,
+      tool_fingerprint: inputs.tool_fingerprint,
+    };
+
+    if (perTestCapture !== undefined) Object.assign(inputDescriptor, { per_test_capture: perTestCapture });
+
     const artifacts = {
       generated_image: record('generated-image.json', image),
       batch_plan: record('batch-plan.json', plan),
-      input_descriptor: record(`${partition.name}.inputs.json`, {
-        schema: 'MutationInputDescriptor/v4',
-        partition: partition.name,
-        partition_sources: source.sources,
-        partition_source_inputs: source.sourceInputs,
-        partition_source_fingerprint: source.fingerprint,
-        source_fingerprint: inputs.source_fingerprint,
-        tests,
-        test_selection: inputs.test_selection,
-        test_inputs: inputs.test_inputs,
-        tool_inputs: inputs.tool_inputs,
-        input_fingerprint: fingerprint,
-        test_fingerprint: inputs.test_fingerprint,
-        tool_fingerprint: inputs.tool_fingerprint,
-        ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
-      }),
+      input_descriptor: record(`${partition.name}.inputs.json`, inputDescriptor),
     };
 
     if (admitComplete && maxBatches < plan.batches.length)
@@ -897,7 +904,11 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       schema: 'MutationBatchPilotSummary/v2',
       scope: 'diagnostic-only',
       full_contour_qualification: false,
-      ...(isolatedWorkers ? { execution_mode: 'isolated-workers-diagnostic', maximum_workers: maximumWorkers } : {}),
+    };
+
+    if (isolatedWorkers)
+      Object.assign(summary, { execution_mode: 'isolated-workers-diagnostic', maximum_workers: maximumWorkers });
+    Object.assign(summary, {
       binding,
       universe_sha256: plan.universe_sha256,
       baseline_cases: baseline.cases.length,
@@ -908,19 +919,21 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       },
       resource_blocked: resourceBlocked ?? null,
       totals,
-      ...(diagnosticMutantId !== undefined
-        ? { diagnostic_selection: { local_id: diagnosticMutantId, batch_index: window!.start } }
-        : diagnosticMutantIds !== undefined
-          ? {
-              diagnostic_selection: {
-                selections: diagnosticBatchIndices!.map((index) => ({
-                  local_id: plan.batches[index]!.local_ids[0]!,
-                  batch_index: index,
-                })),
-              },
-            }
-          : {}),
-    };
+    });
+
+    if (diagnosticMutantId !== undefined)
+      Object.assign(summary, {
+        diagnostic_selection: { local_id: diagnosticMutantId, batch_index: window!.start },
+      });
+    else if (diagnosticMutantIds !== undefined)
+      Object.assign(summary, {
+        diagnostic_selection: {
+          selections: diagnosticBatchIndices!.map((index) => ({
+            local_id: plan.batches[index]!.local_ids[0]!,
+            batch_index: index,
+          })),
+        },
+      });
 
     record('terminal-summary.json', summary);
     console.log(JSON.stringify(summary));

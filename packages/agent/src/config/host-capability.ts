@@ -69,21 +69,25 @@ const linuxCapability: NativeNoFollowCapability = Object.freeze({
 function windowsCapability(access: SafeRepositoryAccess): NativeNoFollowCapability {
   const { filesystem = 'unknown', residual_risks } = access;
 
-  return {
-    schema: 'NativeNoFollowCapability/v1',
+  const result = {
+    schema: 'NativeNoFollowCapability/v1' as const,
     platform: process.platform,
     node_version: process.versions.node,
-    primitive: 'fs-safe-root-boundary',
-    provider: 'fs-safe-windows',
-    ancestor_binding: 'root-identity',
-    atomic_replace: 'fsync-temp-rename',
-    containment: 'best-effort',
-    assurance_profile: 'windows-best-effort-v1',
+    primitive: 'fs-safe-root-boundary' as const,
+    provider: 'fs-safe-windows' as const,
+    ancestor_binding: 'root-identity' as const,
+    atomic_replace: 'fsync-temp-rename' as const,
+    containment: 'best-effort' as const,
+    assurance_profile: 'windows-best-effort-v1' as const,
     filesystem,
     package: access.package!,
-    ...(Array.isArray(residual_risks) ? { residual_risks } : {}),
-    attested: access.attested && ['ntfs', 'refs'].includes(filesystem),
   };
+
+  if (Array.isArray(residual_risks)) Object.assign(result, { residual_risks });
+
+  return Object.assign(result, {
+    attested: access.attested && ['ntfs', 'refs'].includes(filesystem),
+  });
 }
 
 export function detectNativeNoFollowCapability(repositoryRoot: string): NativeNoFollowCapability | null {

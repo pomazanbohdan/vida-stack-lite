@@ -55,7 +55,10 @@ function captureWarnings<T>(action: (warnings: WarningRecord[]) => T): T {
       typeof options === 'object' && options !== null && 'code' in options ? Reflect.get(options, 'code') : undefined;
 
     const code = typeof optionCode === 'string' ? optionCode : typeof third === 'string' ? third : undefined;
-    warnings.push({ message, ...(code === undefined ? {} : { code }) });
+    const warningRecord: WarningRecord = { message };
+
+    if (code !== undefined) Object.assign(warningRecord, { code });
+    warnings.push(warningRecord);
   };
 
   if (!Reflect.set(process, 'emitWarning', replacement)) throw new Error('Could not capture process warnings');

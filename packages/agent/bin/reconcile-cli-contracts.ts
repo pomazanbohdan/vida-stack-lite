@@ -765,17 +765,38 @@ function reconcileOptionDetails(
   modeValues: string[],
   basisValues: string[] = [],
 ) {
-  return options.map((name) => ({
-    name,
-    arity: 1,
-    type: optionTypes[name] ?? 'string',
-    ...(name === '--kind' ? { values: [kind] } : {}),
-    ...(name === '--mode' ? { values: [...modeValues] } : {}),
-    ...(name === '--basis' ? { values: [...basisValues] } : {}),
-    ...(reconcileCliContracts[kind]?.values?.[name] ? { values: [...reconcileCliContracts[kind].values[name]] } : {}),
-    required: required.includes(name),
-    ...(optional.includes(name) ? { default: reconcileCliContracts[kind]?.defaults?.[name] ?? 'not supplied' } : {}),
-  }));
+  return options.map((name) => {
+    const optionDetail: {
+      name: string;
+      arity: number;
+      type: string;
+      values?: string[];
+      required?: boolean;
+      default?: string;
+    } = {
+      name,
+      arity: 1,
+      type: optionTypes[name] ?? 'string',
+    };
+
+    if (name === '--kind') Object.assign(optionDetail, { values: [kind] });
+
+    if (name === '--mode') Object.assign(optionDetail, { values: [...modeValues] });
+
+    if (name === '--basis') Object.assign(optionDetail, { values: [...basisValues] });
+
+    if (reconcileCliContracts[kind]?.values?.[name])
+      Object.assign(optionDetail, { values: [...reconcileCliContracts[kind].values[name]] });
+
+    Object.assign(optionDetail, { required: required.includes(name) });
+
+    if (optional.includes(name))
+      Object.assign(optionDetail, {
+        default: reconcileCliContracts[kind]?.defaults?.[name] ?? 'not supplied',
+      });
+
+    return optionDetail;
+  });
 }
 
 function validRuntimeHelpSelection(
@@ -810,14 +831,27 @@ function runtimeCodeHelpDetails(
   modeValues: string[],
   basisValues: string[],
 ) {
-  return options.map((name) => ({
-    name,
-    arity: 1,
-    type: optionTypes[name] ?? 'string',
-    required: required.includes(name),
-    ...(name === '--mode' ? { values: [...modeValues] } : {}),
-    ...(name === '--basis' ? { values: [...basisValues] } : {}),
-  }));
+  return options.map((name) => {
+    const optionDetail: {
+      name: string;
+      arity: number;
+      type: string;
+      required?: boolean;
+      values?: string[];
+    } = {
+      name,
+      arity: 1,
+      type: optionTypes[name] ?? 'string',
+    };
+
+    Object.assign(optionDetail, { required: required.includes(name) });
+
+    if (name === '--mode') Object.assign(optionDetail, { values: [...modeValues] });
+
+    if (name === '--basis') Object.assign(optionDetail, { values: [...basisValues] });
+
+    return optionDetail;
+  });
 }
 
 function runtimeCodeHelpResult(
@@ -840,18 +874,35 @@ function runtimeCodeHelpResult(
 
   const example = `vida-agent reconcile-artifacts${required.map((name) => ` ${name} ${samples[name] ?? 'VALUE'}`).join('')}`;
 
-  return {
+  const result: {
+    kind: string;
+    purpose: string;
+    mode: string;
+    basis?: string;
+    options?: string[];
+    required?: string[];
+    optional?: string[];
+    optionDetails?: ReturnType<typeof runtimeCodeHelpDetails>;
+    modes?: string[];
+    example?: string;
+  } = {
     kind,
     purpose: `${kind} artifact reconciliation.`,
     mode,
-    ...(basis ? { basis } : {}),
+  };
+
+  if (basis) Object.assign(result, { basis });
+
+  Object.assign(result, {
     options: [...options],
     required,
     optional: [],
     optionDetails: details,
     modes: [...modeValues],
     example,
-  };
+  });
+
+  return result;
 }
 
 function runtimeCodeHelp(
@@ -909,21 +960,46 @@ function standardReconcileHelpDetails(
   const modeValues = Object.keys(contract.optionsByMode ?? {});
   const optionDetails = reconcileOptionDetails(options, required, optional, kind, modeValues, contract.bases);
 
-  return {
+  const result: {
+    kind: string;
+    purpose: string;
+    mode: string;
+    basis?: string;
+    options?: string[];
+    optionDetails?: ReturnType<typeof reconcileOptionDetails>;
+    required?: string[];
+    optional?: string[];
+    conflicts?: string[];
+    conditionalGroups?: string[][];
+    note?: string;
+    modes?: string[];
+    example?: string;
+  } = {
     kind,
     purpose: `${kind} artifact reconciliation.`,
     mode,
-    ...(basis ? { basis } : {}),
+  };
+
+  if (basis) Object.assign(result, { basis });
+
+  Object.assign(result, {
     options: [...options],
     optionDetails,
     required,
     optional,
     conflicts: [...(contract.conflicts ?? [])],
-    ...(contract.optionalGroups ? { conditionalGroups: contract.optionalGroups } : {}),
-    ...(contract.note ? { note: contract.note } : {}),
+  });
+
+  if (contract.optionalGroups) Object.assign(result, { conditionalGroups: contract.optionalGroups });
+
+  if (contract.note) Object.assign(result, { note: contract.note });
+
+  Object.assign(result, {
     modes: [...contract.modes],
     example: reconcileExample(required, kind, mode),
-  };
+  });
+
+  return result;
 }
 
 function standardReconcileHelp(
@@ -935,13 +1011,17 @@ function standardReconcileHelp(
   if (mode && !contract.modes.includes(mode)) return undefined;
   const options = mode ? contract.optionsByMode?.[mode] : undefined;
 
-  if (!mode || !options)
-    return {
+  if (!mode || !options) {
+    const result: { kind: string; purpose: string; modes: string[]; bases?: string[] } = {
       kind,
       purpose: `${kind} artifact reconciliation.`,
       modes: [...contract.modes],
-      ...(contract.bases ? { bases: [...contract.bases] } : {}),
     };
+
+    if (contract.bases) Object.assign(result, { bases: [...contract.bases] });
+
+    return result;
+  }
 
   return standardReconcileHelpDetails(kind, contract, mode, basis, options);
 }
@@ -974,18 +1054,39 @@ function reconcileCommandRoutes(kind: string, contract: ReconcileCliContract) {
 }
 
 function reconcileRouteSummary(detail: ReconcileCliRouteSummaryInput) {
-  return {
+  const result: {
+    kind: string;
+    mode: string | undefined;
+    basis?: string;
+    options?: string[];
+    required?: string[];
+    optional?: string[];
+    conflicts?: string[];
+    conditionalGroups?: string[][] | undefined;
+    note?: string | undefined;
+    example?: string | undefined;
+  } = {
     kind: detail.kind,
     mode: detail.mode,
-    ...('basis' in detail && detail.basis ? { basis: detail.basis } : {}),
-    ...(detail.options ? { options: detail.options } : {}),
-    ...(detail.required ? { required: detail.required } : {}),
-    ...(detail.optional ? { optional: detail.optional } : {}),
-    ...(detail.conflicts?.length ? { conflicts: detail.conflicts } : {}),
-    ...('conditionalGroups' in detail ? { conditionalGroups: detail.conditionalGroups } : {}),
-    ...('note' in detail ? { note: detail.note } : {}),
-    example: detail.example,
   };
+
+  if ('basis' in detail && detail.basis) Object.assign(result, { basis: detail.basis });
+
+  if (detail.options) Object.assign(result, { options: detail.options });
+
+  if (detail.required) Object.assign(result, { required: detail.required });
+
+  if (detail.optional) Object.assign(result, { optional: detail.optional });
+
+  if (detail.conflicts?.length) Object.assign(result, { conflicts: detail.conflicts });
+
+  if ('conditionalGroups' in detail) Object.assign(result, { conditionalGroups: detail.conditionalGroups });
+
+  if ('note' in detail) Object.assign(result, { note: detail.note });
+
+  Object.assign(result, { example: detail.example });
+
+  return result;
 }
 
 /** Build command-level help only from the parser's shared reconcile declarations. */
@@ -993,12 +1094,21 @@ export function reconcileCommandHelp() {
   const kinds = reconcileKinds.map((kind) => {
     const contract = reconcileCliContracts[kind] as ReconcileCliContract;
 
-    return {
+    const kindSummary: {
+      kind: string;
+      modes: string[];
+      bases?: string[];
+      routes?: ReturnType<typeof reconcileCommandRoutes>;
+    } = {
       kind,
       modes: [...contract.modes],
-      ...(contract.bases ? { bases: [...contract.bases] } : {}),
-      routes: reconcileCommandRoutes(kind, contract),
     };
+
+    if (contract.bases) Object.assign(kindSummary, { bases: [...contract.bases] });
+
+    Object.assign(kindSummary, { routes: reconcileCommandRoutes(kind, contract) });
+
+    return kindSummary;
   });
 
   const defaultContract = reconcileCliContracts['research-records'] as ReconcileCliContract;
@@ -1006,24 +1116,41 @@ export function reconcileCommandHelp() {
   const modeValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.modes))];
   const basisValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.bases ?? []))];
 
-  const optionDetails = options.map((name) => ({
-    name,
-    arity: 1,
-    type: optionTypes[name] ?? 'string',
-    requirement: 'depends on the selected kind and mode',
-    ...(name === '--kind' ? { values: [...reconcileKinds] } : {}),
-    ...(name === '--mode' ? { values: modeValues } : {}),
-    ...(name === '--basis' ? { values: basisValues } : {}),
-    ...(() => {
-      if (['--kind', '--mode', '--basis'].includes(name)) return {};
+  const optionDetails = options.map((name) => {
+    const optionDetail: {
+      name: string;
+      arity: number;
+      type: string;
+      requirement: string;
+      values?: string[];
+    } = {
+      name,
+      arity: 1,
+      type: optionTypes[name] ?? 'string',
+      requirement: 'depends on the selected kind and mode',
+    };
 
-      const values = [
-        ...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.values?.[name] ?? [])),
-      ];
+    if (name === '--kind') Object.assign(optionDetail, { values: [...reconcileKinds] });
 
-      return values.length ? { values } : {};
-    })(),
-  }));
+    if (name === '--mode') Object.assign(optionDetail, { values: modeValues });
+
+    if (name === '--basis') Object.assign(optionDetail, { values: basisValues });
+
+    Object.assign(
+      optionDetail,
+      (() => {
+        if (['--kind', '--mode', '--basis'].includes(name)) return {};
+
+        const values = [
+          ...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.values?.[name] ?? [])),
+        ];
+
+        return values.length ? { values } : {};
+      })(),
+    );
+
+    return optionDetail;
+  });
 
   return {
     optionDetails,

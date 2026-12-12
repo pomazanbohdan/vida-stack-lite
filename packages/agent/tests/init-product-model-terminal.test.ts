@@ -143,10 +143,13 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
         draft = { ...model(), projects: [] };
       }
 
-      const result = await resolveCliSetup(
-        { ...(draft === undefined ? {} : { model: draft }), projectRoot: path.resolve('.'), reconcile: false },
-        port,
-      );
+      const setupInput: { model?: unknown; projectRoot?: string; reconcile?: boolean } = {};
+
+      if (draft !== undefined) Object.assign(setupInput, { model: draft });
+
+      Object.assign(setupInput, { projectRoot: path.resolve('.'), reconcile: false });
+
+      const result = await resolveCliSetup(setupInput, port);
 
       expect(result.status).toBe(kind === 'EOF' ? 'cancelled' : 'refused');
     } finally {
@@ -238,10 +241,11 @@ test.each(['allowed_children', 'mode', 'both'] as const)(
 
     if (hierarchy?.mode !== 'custom') throw Error('Fixture must supply a custom hierarchy');
 
-    const initial = {
-      ...(missingField === 'allowed_children' ? { mode: hierarchy.mode } : {}),
-      ...(missingField === 'mode' ? { allowed_children: hierarchy.allowed_children } : {}),
-    };
+    const initial: { mode?: typeof hierarchy.mode; allowed_children?: typeof hierarchy.allowed_children } = {};
+
+    if (missingField === 'allowed_children') Object.assign(initial, { mode: hierarchy.mode });
+
+    if (missingField === 'mode') Object.assign(initial, { allowed_children: hierarchy.allowed_children });
 
     const draft = { projectRoot: path.resolve('.'), model: withFirstHierarchy(expected, initial), reconcile: false };
     expect(await resolveSetupInput(draft)).toEqual({

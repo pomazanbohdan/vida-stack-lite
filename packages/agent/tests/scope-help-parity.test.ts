@@ -327,16 +327,22 @@ test('public CLI forwarding normalizes absolute roots and preserves native refus
 
   try {
     calls.mockImplementation(((...call: unknown[]) => {
-      if (Array.isArray(call[1]) && call[1][0] === path.join(root, 'bin/scope.ts') && fault !== undefined)
-        return {
+      if (Array.isArray(call[1]) && call[1][0] === path.join(root, 'bin/scope.ts') && fault !== undefined) {
+        const result = {
           pid: 0,
           status: null,
           signal: fault === 'signal' ? 'SIGTERM' : null,
-          ...(fault === 'error' ? { error: failure } : {}),
+        };
+
+        if (fault === 'error') Object.assign(result, { error: failure });
+        Object.assign(result, {
           output: [null, null, null],
           stdout: Buffer.alloc(0),
           stderr: Buffer.alloc(0),
-        };
+        });
+
+        return result;
+      }
 
       return Reflect.apply(originalSpawn, childProcess, call) as ReturnType<typeof spawnSync>;
     }) as typeof spawnSync);

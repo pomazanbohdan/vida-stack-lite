@@ -1,12 +1,15 @@
 import { expect } from 'bun:test';
 import fc from 'fast-check';
 
-export const parameters = Object.freeze({
+const parametersDraft: { seed: number; numRuns: number; endOnFailure: boolean; path?: string } = {
   seed: Number(process.env.FAST_CHECK_SEED ?? '20260830'),
   numRuns: Number(process.env.FAST_CHECK_NUM_RUNS ?? '1000'),
   endOnFailure: true,
-  ...(process.env.FAST_CHECK_PATH ? { path: process.env.FAST_CHECK_PATH } : {}),
-});
+};
+
+if (process.env.FAST_CHECK_PATH) Object.assign(parametersDraft, { path: process.env.FAST_CHECK_PATH });
+
+export const parameters = Object.freeze(parametersDraft);
 
 if (!Number.isSafeInteger(parameters.seed) || !Number.isSafeInteger(parameters.numRuns) || parameters.numRuns < 1)
   throw new Error('Property seed and positive run count must be safe integers.');

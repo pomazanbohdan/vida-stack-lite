@@ -1312,22 +1312,26 @@ function makePreparedJournal(
   { counterRaw, completedCreates }: Pick<ReservationInputs, 'counterRaw' | 'completedCreates'>,
   initializesStore: boolean,
 ): PreparedJournal {
-  const journal: Journal = {
-    schema: 'LocalWorkItemOperation/v1',
+  const journalValue = {
+    schema: 'LocalWorkItemOperation/v1' as const,
     operation_id: request.operation_id,
     operation,
     request_digest: requestDigest,
     request,
     policy_digest: hash(json(canonicalPolicy)),
     owner_digest: ownerHash,
-    ...(initializesStore ? { initializes_store: true } : {}),
-    status: 'pending',
-    phase: 'reserved',
+  };
+
+  if (initializesStore) Object.assign(journalValue, { initializes_store: true as const });
+
+  const journal: Journal = Object.assign(journalValue, {
+    status: 'pending' as const,
+    phase: 'reserved' as const,
     item_id: item.internal_id,
     before_hash: record.before === null ? null : hash(record.before),
     after_hash: hash(record.after),
     record_text: record.after,
-  };
+  });
 
   return { journal, raw: `${json(journal)}\n`, counterRaw, completedCreates, item };
 }
@@ -1632,12 +1636,13 @@ function inspectOwnedWorkItemStore(
   const { pending } = operations;
   const indexText = read(binding.access, p.index);
 
-  if (indexText !== makeIndex(records))
-    return {
-      status: 'needs_reconciliation',
-      ...(pending[0] ? { operation_id: pending[0] } : {}),
-      reason: 'derived index does not match current records',
-    };
+  if (indexText !== makeIndex(records)) {
+    const result = { status: 'needs_reconciliation' as const };
+
+    if (pending[0]) Object.assign(result, { operation_id: pending[0] });
+
+    return Object.assign(result, { reason: 'derived index does not match current records' });
+  }
 
   return { status: 'ready', items: records, pending_operations: pending };
 }

@@ -116,10 +116,12 @@ function requireProjectLayout(config: AgentRuntimeConfig): void {
 }
 
 function migratedProject(project: AgentRuntimeConfig['projects'][number]): AgentRuntimeConfig['projects'][number] {
-  return {
-    ...project,
-    ...(project.path_overrides === undefined ? {} : { path_overrides: migratedProfile(project.path_overrides) }),
-  };
+  const migrated: AgentRuntimeConfig['projects'][number] = { ...project };
+
+  if (project.path_overrides !== undefined)
+    Object.assign(migrated, { path_overrides: migratedProfile(project.path_overrides) });
+
+  return migrated;
 }
 
 /** Prepare current configuration bytes only. Files, databases and ownership are not changed. */

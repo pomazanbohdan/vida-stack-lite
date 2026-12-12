@@ -426,14 +426,19 @@ export function describeIssuedAction(
   const bindings = researchBindings.get(item.request.action_id);
   const researchStage = stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'research';
 
-  return {
+  const result = {
     ...action,
     instruction_activation: activation.use,
     instruction_bindings: bindings,
-    ...(researchStage
-      ? { research_instruction_activation: activation.use, research_instruction_bindings: bindings }
-      : {}),
   };
+
+  if (researchStage)
+    Object.assign(result, {
+      research_instruction_activation: activation.use,
+      research_instruction_bindings: bindings,
+    });
+
+  return result;
 }
 
 type PreparedPayloadEntry = {
@@ -1918,22 +1923,25 @@ function buildActiveSelectorState(
   forward: boolean,
   currentMutableOutput: Record<string, unknown> | null,
 ): ActiveSelectorState {
-  return {
+  const state = {
     generationRoot,
     generation: selector.generation,
     selectorSha,
     planSha256: selector.plan_sha256,
     archiveManifestSha256: selector.archive_manifest_sha256,
-    ...(selector.payload_manifest_sha256 === undefined
-      ? {}
-      : { payloadManifestSha256: selector.payload_manifest_sha256 }),
-    ...(selector.activation_decision_sha256 === undefined
-      ? {}
-      : { activationDecisionSha256: selector.activation_decision_sha256 }),
+  };
+
+  if (selector.payload_manifest_sha256 !== undefined)
+    Object.assign(state, { payloadManifestSha256: selector.payload_manifest_sha256 });
+
+  if (selector.activation_decision_sha256 !== undefined)
+    Object.assign(state, { activationDecisionSha256: selector.activation_decision_sha256 });
+
+  return Object.assign(state, {
     repaired,
     forward,
     currentMutableOutput,
-  };
+  });
 }
 
 /** @param {string} projectRoot @returns {ActiveSelectorState | null} */
@@ -3922,12 +3930,15 @@ function parseArgs(args: string[]): ParsedRunOptions {
         'Task source operations require --project-root ABSOLUTE_PATH, --task-source-operation prepare|inspect|issue|report|recover and --task-source-request RELATIVE_PATH; report also requires --task-source-report RELATIVE_PATH.',
       );
 
-    return Object.freeze({
+    const taskSourceOptions = {
       project_root: projectRoot,
       task_source_operation: operation,
       task_source_request: request,
-      ...(values.task_source_report ? { task_source_report: values.task_source_report } : {}),
-    });
+    };
+
+    if (values.task_source_report) Object.assign(taskSourceOptions, { task_source_report: values.task_source_report });
+
+    return Object.freeze(taskSourceOptions);
   }
 
   const requiredPresent = runRequiredFields.map((field) => values[field]);
@@ -5435,13 +5446,17 @@ function retiredSourceEffects(
     if (relative.startsWith('.tmp/') || relative.startsWith('.agent/')) return;
 
     if (!scope.has(relative)) throw Error('Retired-source mutation path is outside the original scope');
-    effects.push({
+
+    const effect = {
       path: relative,
       event_ref: event.id,
       kind,
       evidence_sha256: digest(Buffer.from(body)),
-      ...(patchRef ? { patch_ref: patchRef } : {}),
-    });
+    };
+
+    if (patchRef) Object.assign(effect, { patch_ref: patchRef });
+
+    effects.push(effect);
   };
 
   for (const event of items) {
@@ -7386,44 +7401,54 @@ async function releaseTerminalOwner(args: string[]): Promise<unknown> {
         ownerClaimId: inspection.ownerClaimId,
         ownerGeneration: inspection.ownerGeneration,
         nativeSessionHandle,
-      }),
-      suspension: TerminalOwnerSuspension = {
-        store,
-        identity,
-        journal: journalSnapshot,
-        expectedWork: inspection.expectedWork,
-        expectedLedger: inspection.expectedLedger,
-        expectedMaintenanceGeneration: inspection.expectedMaintenanceGeneration,
-        nativeSessionHandle,
-        userRequestPointer: base.userRequestPointer,
-        requestIntent: base.requestIntent,
-        documentationContext: {
-          repository_root: root,
-          repository_id: identity.repository_id,
-          project_id: identity.project_ids[0]!,
-          work_id: identity.work_id,
-        },
-        config: request.kind === 'corrective_source_frontier' ? currentConfig : originalConfig,
-        kind: request.kind,
-        ownerTicketId: inspection.ownerTicketId,
-        ownerClaimId: inspection.ownerClaimId,
-        ownerGeneration: inspection.ownerGeneration,
-        ...(engineSnapshot ? { engineSnapshot } : {}),
-        ...(terminalIssue ? { terminalIssue } : {}),
-        ...(verifiedCurrentSource ? { verifiedCurrentSource } : {}),
-      };
+      });
+
+    const suspensionValue = {
+      store,
+      identity,
+      journal: journalSnapshot,
+      expectedWork: inspection.expectedWork,
+      expectedLedger: inspection.expectedLedger,
+      expectedMaintenanceGeneration: inspection.expectedMaintenanceGeneration,
+      nativeSessionHandle,
+      userRequestPointer: base.userRequestPointer,
+      requestIntent: base.requestIntent,
+      documentationContext: {
+        repository_root: root,
+        repository_id: identity.repository_id,
+        project_id: identity.project_ids[0]!,
+        work_id: identity.work_id,
+      },
+      config: request.kind === 'corrective_source_frontier' ? currentConfig : originalConfig,
+      kind: request.kind,
+      ownerTicketId: inspection.ownerTicketId,
+      ownerClaimId: inspection.ownerClaimId,
+      ownerGeneration: inspection.ownerGeneration,
+    };
+
+    if (engineSnapshot) Object.assign(suspensionValue, { engineSnapshot });
+
+    if (terminalIssue) Object.assign(suspensionValue, { terminalIssue });
+
+    if (verifiedCurrentSource) Object.assign(suspensionValue, { verifiedCurrentSource });
+
+    const suspension: TerminalOwnerSuspension = suspensionValue;
 
     if (mode === 'inspect') {
       inspectTerminalOwnerWork(suspension, requestDigest);
 
-      return {
+      const inspectedResult = {
         status: 'terminal_owner_release_inspected',
         request: { ...base, inspection: currentInspection },
-        ...(sourceEvidence ? { sourceEvidence } : {}),
+      };
+
+      if (sourceEvidence) Object.assign(inspectedResult, { sourceEvidence });
+
+      return Object.assign(inspectedResult, {
         rights_granted: false,
         caller_identity_authenticated: false,
         runtime_acceptance: false,
-      };
+      });
     }
 
     if (!access.readCapturedBytes(requestPath, 'terminal owner request stability', 65536).equals(requestBytes))
@@ -8374,15 +8399,19 @@ export async function run(args: string[] = process.argv.slice(2)) {
     const { executeTaskSourceBindingOperation } =
       await import('../src/orchestration/task-source-binding-operations.ts');
 
+    const taskSourceBindingOperationArguments = {
+      repositoryRoot: values.project_root,
+      mode: values.task_source_operation,
+      requestPath: values.task_source_request,
+    };
+
+    if (values.task_source_report)
+      Object.assign(taskSourceBindingOperationArguments, { reportPath: values.task_source_report });
+
     return {
       schema: 'VidaAgentRunResult/v1',
       status: `task_source_${values.task_source_operation}`,
-      operation: await executeTaskSourceBindingOperation({
-        repositoryRoot: values.project_root,
-        mode: values.task_source_operation,
-        requestPath: values.task_source_request,
-        ...(values.task_source_report ? { reportPath: values.task_source_report } : {}),
-      }),
+      operation: await executeTaskSourceBindingOperation(taskSourceBindingOperationArguments),
       initialization_status: initialization.workspace_binding_status,
     };
   }
@@ -8626,7 +8655,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       const access = requireSafeRepositoryAccess(values.project_root);
       const initialLineage = readInitialSourceContinuationLineageView(ledger.hostState, identity, recoveryAttempt);
-      ledger.hostState.recoverExpiredLocalLease({
+
+      const expiredLeaseRecoveryArguments = {
         identity,
         attempt: recoveryAttempt,
         nativeSessionHandle,
@@ -8635,253 +8665,270 @@ export async function run(args: string[] = process.argv.slice(2)) {
         expectedLedger: host.ledgerVersion,
         expectedJournal: { revision: expectedRevision, digest: expectedDigest },
         expectedMaintenanceGeneration: host.maintenanceGeneration,
-        ...(journal.state.corrective_execution
-          ? { correctiveEngine: { config, selection: { ...selectionBase, project: pathProject.project_id } } }
-          : {}),
-        verifyCurrent: (work, state, sourceRoot) => {
-          const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
-          const corrective = state.corrective_execution;
+      };
 
-          const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
-            work,
-            state,
-            initialLineage?.completedSourceReportRecovery,
-          );
+      if (journal.state.corrective_execution)
+        Object.assign(expiredLeaseRecoveryArguments, {
+          correctiveEngine: { config, selection: { ...selectionBase, project: pathProject.project_id } },
+        });
 
-          const currentConfig = loadRuntimeConfig(values.project_root);
+      ledger.hostState.recoverExpiredLocalLease(
+        Object.assign(expiredLeaseRecoveryArguments, {
+          verifyCurrent: (
+            work: import('../src/host-state.ts').WorkState,
+            state: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerState,
+            sourceRoot: string | undefined,
+          ) => {
+            const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
+            const corrective = state.corrective_execution;
 
-          const approval = work.lifecycle.references.find(
-            (reference) =>
-              reference.kind === 'execution_approval' &&
-              reference.disposition === 'current' &&
-              reference.decision === 'approved',
-          );
+            const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
+              work,
+              state,
+              initialLineage?.completedSourceReportRecovery,
+            );
 
-          if (!approval || approval.artifact_schema !== 'LocalSourceWriteAuthorization/v1')
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires the existing attributable source authority.');
-          const existingAuthority = readLocalSourceWriteAuthorization(values.project_root, approval.path);
-          const authority = existingAuthority.authorization;
-          const acceptedAuthorityRevision = acceptedSourceAuthorizationRevision(work, state, approval, initialLineage);
+            const currentConfig = loadRuntimeConfig(values.project_root);
 
-          if (
-            existingAuthority.sha256 !== approval.sha256 ||
-            authority.schema !== 'LocalSourceWriteAuthorization/v1' ||
-            authority.action !== 'source.write' ||
-            approval.scope_id !== work.binding.scope_id ||
-            approval.source_revision !== acceptedAuthorityRevision ||
-            authority.user_instruction_ref !== approval.record_id ||
-            approval.principal !== 'local-session:' + canonicalJsonDigest(values.native_session_handle) ||
-            authority.native_session_handle !== nativeSessionHandle ||
-            authority.work_id !== values.work_id ||
-            authority.attempt !== recoveryAttempt ||
-            authority.scope_digest !== acceptedAuthorityRevision ||
-            authority.config_digest !== work.binding.config_digest ||
-            authority.workflow_id !== work.binding.workflow_id ||
-            !sameImplementationPaths(authority.implementation_paths, work.binding.implementation_paths) ||
-            authority.stage_ids.some(
-              (id) => !hasConfiguredDevelopmentStage(currentConfig, work.binding.workflow_id, id),
+            const approval = work.lifecycle.references.find(
+              (reference) =>
+                reference.kind === 'execution_approval' &&
+                reference.disposition === 'current' &&
+                reference.decision === 'approved',
+            );
+
+            if (!approval || approval.artifact_schema !== 'LocalSourceWriteAuthorization/v1')
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires the existing attributable source authority.');
+            const existingAuthority = readLocalSourceWriteAuthorization(values.project_root, approval.path);
+            const authority = existingAuthority.authorization;
+
+            const acceptedAuthorityRevision = acceptedSourceAuthorizationRevision(
+              work,
+              state,
+              approval,
+              initialLineage,
+            );
+
+            if (
+              existingAuthority.sha256 !== approval.sha256 ||
+              authority.schema !== 'LocalSourceWriteAuthorization/v1' ||
+              authority.action !== 'source.write' ||
+              approval.scope_id !== work.binding.scope_id ||
+              approval.source_revision !== acceptedAuthorityRevision ||
+              authority.user_instruction_ref !== approval.record_id ||
+              approval.principal !== 'local-session:' + canonicalJsonDigest(values.native_session_handle) ||
+              authority.native_session_handle !== nativeSessionHandle ||
+              authority.work_id !== values.work_id ||
+              authority.attempt !== recoveryAttempt ||
+              authority.scope_digest !== acceptedAuthorityRevision ||
+              authority.config_digest !== work.binding.config_digest ||
+              authority.workflow_id !== work.binding.workflow_id ||
+              !sameImplementationPaths(authority.implementation_paths, work.binding.implementation_paths) ||
+              authority.stage_ids.some(
+                (id) => !hasConfiguredDevelopmentStage(currentConfig, work.binding.workflow_id, id),
+              )
             )
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery existing source authority changed.');
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery existing source authority changed.');
 
-          if (values.rebind_current_bundle !== 'true')
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires explicit current bundle rebind.');
+            if (values.rebind_current_bundle !== 'true')
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires explicit current bundle rebind.');
 
-          for (const wave of state.completed)
-            for (const item of wave.items) {
+            for (const wave of state.completed)
+              for (const item of wave.items) {
+                const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
+                  (entry) => entry.id === item.request.stage_id,
+                );
+
+                const assignment = stage?.assignments[item.request.assignment_index];
+                const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+                const recoveredSource = initialLineage?.completedSourceReportRecovery;
+
+                const retainedInitialResult = Boolean(
+                  recoveredSource &&
+                  item.request.action_id === recoveredSource.action_id &&
+                  item.issue_id === recoveredSource.issue_id &&
+                  completedSourceJournalObservationMatches(work, item),
+                );
+
+                const retainedRequestScope = recoveredSource?.record.prior_journal.source_scope?.digest;
+
+                if (
+                  !assignment ||
+                  !profile ||
+                  (profile.mutation_scope === 'repository_source' &&
+                    !retainedInitialResult &&
+                    !(corrective && item.host_reservation)) ||
+                  item.request.role !== assignment.role ||
+                  item.request.config_digest !== work.binding.config_digest ||
+                  (item.request.scope_digest !== sourceScope.digest &&
+                    item.request.scope_digest !== retainedRequestScope &&
+                    !(corrective && item.request.scope_digest === work.binding.work_source_revision)) ||
+                  !item.observation ||
+                  item.observation.status !== 'reported_complete' ||
+                  item.observation.output_digest !== canonicalJsonDigest(item.observation.summary)
+                )
+                  fail(
+                    'GAP-VIDA-RUN-CONTEXT-001',
+                    'Expired recovery predecessor evidence is not accepted readonly current-source evidence.',
+                  );
+
+                if (item.research_normalization) {
+                  const plan = item.research_normalization;
+
+                  const artifact = work.artifacts.find(
+                    (entry) =>
+                      entry.path === plan.record_path &&
+                      entry.sha256 === plan.record_sha256 &&
+                      entry.stage_id === item.request.stage_id,
+                  );
+
+                  if (
+                    !artifact ||
+                    digest(access.readBytes(artifact.path, 'expired recovery accepted research')) !== artifact.sha256 ||
+                    plan.observation_digest !== canonicalJsonDigest(item.observation)
+                  )
+                    fail(
+                      'GAP-VIDA-RUN-CONTEXT-001',
+                      'Expired recovery requires an already admitted unchanged canonical research artifact.',
+                    );
+                } else if (
+                  stage.produces.includes('ResearchResult/v1') ||
+                  stage.produces.includes('ResearchSynthesis/v1')
+                ) {
+                  fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot import unnormalized research.');
+                }
+              }
+
+            if (
+              work.lifecycle.references.some(
+                (reference) =>
+                  reference.kind === 'execution_approval' &&
+                  reference.disposition === 'current' &&
+                  reference.artifact_schema !== 'LocalSourceWriteAuthorization/v1',
+              )
+            )
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot retain bundle-bound execution approval.');
+
+            for (const item of state.items) {
               const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
                 (entry) => entry.id === item.request.stage_id,
               );
 
               const assignment = stage?.assignments[item.request.assignment_index];
               const profile = assignment && currentConfig.agents.profiles[assignment.profile];
-              const recoveredSource = initialLineage?.completedSourceReportRecovery;
-
-              const retainedInitialResult = Boolean(
-                recoveredSource &&
-                item.request.action_id === recoveredSource.action_id &&
-                item.issue_id === recoveredSource.issue_id &&
-                completedSourceJournalObservationMatches(work, item),
-              );
-
-              const retainedRequestScope = recoveredSource?.record.prior_journal.source_scope?.digest;
 
               if (
                 !assignment ||
                 !profile ||
-                (profile.mutation_scope === 'repository_source' &&
-                  !retainedInitialResult &&
-                  !(corrective && item.host_reservation)) ||
                 item.request.role !== assignment.role ||
                 item.request.config_digest !== work.binding.config_digest ||
-                (item.request.scope_digest !== sourceScope.digest &&
-                  item.request.scope_digest !== retainedRequestScope &&
-                  !(corrective && item.request.scope_digest === work.binding.work_source_revision)) ||
-                !item.observation ||
-                item.observation.status !== 'reported_complete' ||
-                item.observation.output_digest !== canonicalJsonDigest(item.observation.summary)
+                (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !acceptedCurrentSourceWave)
               )
                 fail(
                   'GAP-VIDA-RUN-CONTEXT-001',
-                  'Expired recovery predecessor evidence is not accepted readonly current-source evidence.',
+                  'Expired lease recovery current request or issued writer binding is unsafe.',
                 );
-
-              if (item.research_normalization) {
-                const plan = item.research_normalization;
-
-                const artifact = work.artifacts.find(
-                  (entry) =>
-                    entry.path === plan.record_path &&
-                    entry.sha256 === plan.record_sha256 &&
-                    entry.stage_id === item.request.stage_id,
-                );
-
-                if (
-                  !artifact ||
-                  digest(access.readBytes(artifact.path, 'expired recovery accepted research')) !== artifact.sha256 ||
-                  plan.observation_digest !== canonicalJsonDigest(item.observation)
-                )
-                  fail(
-                    'GAP-VIDA-RUN-CONTEXT-001',
-                    'Expired recovery requires an already admitted unchanged canonical research artifact.',
-                  );
-              } else if (
-                stage.produces.includes('ResearchResult/v1') ||
-                stage.produces.includes('ResearchSynthesis/v1')
-              ) {
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot import unnormalized research.');
-              }
             }
 
-          if (
-            work.lifecycle.references.some(
-              (reference) =>
-                reference.kind === 'execution_approval' &&
-                reference.disposition === 'current' &&
-                reference.artifact_schema !== 'LocalSourceWriteAuthorization/v1',
+            if (
+              runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
+              work.binding.repository_id !== values.repository ||
+              JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
+              (corrective
+                ? work.binding.work_source_revision !== values.scope_digest
+                : sourceScope.digest !== values.scope_digest &&
+                  !(
+                    initialLineage?.completedSourceReportRecovery &&
+                    work.binding.work_source_revision === values.scope_digest
+                  ))
             )
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot retain bundle-bound execution approval.');
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
+            const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
+            const sourcePaths = sourceScope.entries.map((entry) => entry.path);
 
-          for (const item of state.items) {
-            const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
-              (entry) => entry.id === item.request.stage_id,
-            );
+            if (corrective) {
+              if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
 
-            const assignment = stage?.assignments[item.request.assignment_index];
-            const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+              for (const contract of [work.contracts.scope, work.contracts.acceptance])
+                if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
+                  fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
+            }
+
+            const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
+
+            if (source.digest !== sourceScope.digest)
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
+            const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
+
+            if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake is unavailable.');
+            const intakeBytes = access.readBytes(intakeRef.path, 'expired lease recovery intake');
+
+            if (digest(intakeBytes) !== intakeRef.sha256)
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
+            const intakeValue = parseJsonUnknown(intakeBytes.toString('utf8'));
+            const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
+            const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
 
             if (
-              !assignment ||
-              !profile ||
-              item.request.role !== assignment.role ||
-              item.request.config_digest !== work.binding.config_digest ||
-              (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !acceptedCurrentSourceWave)
+              canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory) &&
+              !initialLineage?.frontierCodeRebind &&
+              !initialLineage?.completedSourceReportRecovery
             )
               fail(
                 'GAP-VIDA-RUN-CONTEXT-001',
-                'Expired lease recovery current request or issued writer binding is unsafe.',
+                'Expired recovery intake requires qualified canonical runtime inventory repair.',
               );
-          }
 
-          if (
-            runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
-            work.binding.repository_id !== values.repository ||
-            JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
-            (corrective
-              ? work.binding.work_source_revision !== values.scope_digest
-              : sourceScope.digest !== values.scope_digest &&
-                !(
-                  initialLineage?.completedSourceReportRecovery &&
-                  work.binding.work_source_revision === values.scope_digest
-                ))
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
-          const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
-          const sourcePaths = sourceScope.entries.map((entry) => entry.path);
-
-          if (corrective) {
-            if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
-
-            for (const contract of [work.contracts.scope, work.contracts.acceptance])
-              if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
-          }
-
-          const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
-
-          if (source.digest !== sourceScope.digest)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
-          const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
-
-          if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake is unavailable.');
-          const intakeBytes = access.readBytes(intakeRef.path, 'expired lease recovery intake');
-
-          if (digest(intakeBytes) !== intakeRef.sha256)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
-          const intakeValue = parseJsonUnknown(intakeBytes.toString('utf8'));
-          const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
-          const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
-
-          if (
-            canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory) &&
-            !initialLineage?.frontierCodeRebind &&
-            !initialLineage?.completedSourceReportRecovery
-          )
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Expired recovery intake requires qualified canonical runtime inventory repair.',
-            );
-
-          const runtime = snapshotRuntimePackageSources(
-            runtimePackageAccess(),
-            currentConfig.runtime.bundle,
-            inventory,
-          );
-
-          if (initialLineage?.frontierCodeRebind || initialLineage?.completedSourceReportRecovery) {
-            validateInitialSourceContinuationLineage(
-              work,
-              initialLineage.receipt,
-              state,
-              initialLineage.frontierCodeRebind,
-              initialLineage.completedSourceReportRecovery,
-              initialLineage.runtimeCodeContinuations,
-            );
-
-            if (
-              canonicalJsonDigest(
-                initialLineage.runtimeCodeContinuations?.at(-1)?.request.currentRuntimeCodePaths ??
-                  initialLineage.completedSourceReportRecovery?.record.request.currentRuntimeCodePaths ??
-                  initialLineage.frontierCodeRebind?.record.request.runtimeCodePaths,
-              ) !== canonicalJsonDigest(inventory) ||
-              runtime.digest !== work.binding.runtime_code_digest
-            )
-              fail(
-                'GAP-VIDA-RUN-CONTEXT-001',
-                'Expired recovery current code does not match its qualified frontier record.',
-              );
-          }
-
-          const schema = digest(
-            readRuntimePackageResourceBytes(
+            const runtime = snapshotRuntimePackageSources(
               runtimePackageAccess(),
-              'schemas/agent-runtime-config.v1.schema.json',
-              'expired lease recovery schema',
-            ),
-          );
+              currentConfig.runtime.bundle,
+              inventory,
+            );
 
-          if (
-            schema !== work.binding.schema_digest ||
-            intake.native_session_handle !== values.native_session_handle ||
-            canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery schema, intake or owner changed.');
+            if (initialLineage?.frontierCodeRebind || initialLineage?.completedSourceReportRecovery) {
+              validateInitialSourceContinuationLineage(
+                work,
+                initialLineage.receipt,
+                state,
+                initialLineage.frontierCodeRebind,
+                initialLineage.completedSourceReportRecovery,
+                initialLineage.runtimeCodeContinuations,
+              );
 
-          return { runtimeCodeDigest: runtime.digest, authorityPointer: approval.record_id };
-        },
-      });
+              if (
+                canonicalJsonDigest(
+                  initialLineage.runtimeCodeContinuations?.at(-1)?.request.currentRuntimeCodePaths ??
+                    initialLineage.completedSourceReportRecovery?.record.request.currentRuntimeCodePaths ??
+                    initialLineage.frontierCodeRebind?.record.request.runtimeCodePaths,
+                ) !== canonicalJsonDigest(inventory) ||
+                runtime.digest !== work.binding.runtime_code_digest
+              )
+                fail(
+                  'GAP-VIDA-RUN-CONTEXT-001',
+                  'Expired recovery current code does not match its qualified frontier record.',
+                );
+            }
+
+            const schema = digest(
+              readRuntimePackageResourceBytes(
+                runtimePackageAccess(),
+                'schemas/agent-runtime-config.v1.schema.json',
+                'expired lease recovery schema',
+              ),
+            );
+
+            if (
+              schema !== work.binding.schema_digest ||
+              intake.native_session_handle !== values.native_session_handle ||
+              canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
+            )
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery schema, intake or owner changed.');
+
+            return { runtimeCodeDigest: runtime.digest, authorityPointer: approval.record_id };
+          },
+        }),
+      );
 
       return inspectLocalSession({
         repositoryRoot: values.project_root,
@@ -9306,14 +9353,22 @@ export async function run(args: string[] = process.argv.slice(2)) {
             host.work,
           );
 
-          const response = {
+          const responseWithSynthesis = {
             schema: 'VidaAgentRunResult/v1',
             status: 'report_retrieved',
             workflow: values.workflow,
             mastra_run_id: recorded.state.run_id,
             mastra_step_id: recorded.state.step_id,
             resume_status: researchSynthesis ? 'complete' : recorded.resume_status,
-            ...(researchSynthesis ? { execution_status: 'success', research_synthesis: researchSynthesis } : {}),
+          };
+
+          if (researchSynthesis)
+            Object.assign(responseWithSynthesis, {
+              execution_status: 'success',
+              research_synthesis: researchSynthesis,
+            });
+
+          const response = Object.assign(responseWithSynthesis, {
             state_version: recorded.version,
             issued_actions: [],
             completed_observations: recorded.state.completed.flatMap((wave) =>
@@ -9321,7 +9376,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             ),
             recorded_observation: observation,
             initialization_status: initialization.workspace_binding_status,
-          };
+          });
 
           ledger.close();
 
@@ -9512,7 +9567,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter is not a current read-only configured action.');
 
-          return {
+          const described = {
             request: item.request,
             action,
             development_packet: packet,
@@ -9523,8 +9578,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
               item.request.stage_id,
               context,
             ),
-            ...(item.issue_id ? { issue_id: item.issue_id, logical_action_id: item.request.action_id } : {}),
           };
+
+          if (item.issue_id)
+            Object.assign(described, { issue_id: item.issue_id, logical_action_id: item.request.action_id });
+
+          return described;
         };
 
         if (!values.inspect && current.action_status === 'reported') {
@@ -9841,24 +9900,36 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review changed before response construction.');
           const currentItem = reviewLookup.item;
 
-          const issued = currentItem.issue_id
-            ? [
-                {
-                  request: currentRequest,
-                  issue_id: currentItem.issue_id,
-                  logical_action_id: currentRequest.action_id,
-                  action: reviewAction,
-                  configured_context: configuredContext,
-                  historical_review_input: historicalReviewInput,
-                  ...(reviewLookup.action_status === 'issued' ? { prior_issue_outcome: 'unknown' } : {}),
-                },
-              ]
-            : [];
+          let issued = [];
+
+          if (currentItem.issue_id) {
+            const issuedAction = {
+              request: currentRequest,
+              issue_id: currentItem.issue_id,
+              logical_action_id: currentRequest.action_id,
+              action: reviewAction,
+              configured_context: configuredContext,
+              historical_review_input: historicalReviewInput,
+            };
+
+            if (reviewLookup.action_status === 'issued')
+              Object.assign(issuedAction, { prior_issue_outcome: 'unknown' });
+
+            issued.push(issuedAction);
+          }
 
           const completedObservations = [
             ...currentJournal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
             ...(currentItem.observation ? [currentItem.observation] : []),
           ];
+
+          const continuationReview = {
+            action_id: currentRequest.action_id,
+            status: reviewLookup.action_status,
+          };
+
+          if (reviewLookup.action_status === 'issued')
+            Object.assign(continuationReview, { prior_issue_outcome: 'unknown' });
 
           const response = {
             schema: 'VidaAgentRunResult/v1',
@@ -9872,13 +9943,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
             source_snapshot_digest: reviewLookup.receipt.request.currentSourceScope.digest,
             state_version: reviewLookup.journal.version,
             continuation_id: reviewLookup.receipt.continuation_id,
-            continuation_review: {
-              action_id: currentRequest.action_id,
-              status: reviewLookup.action_status,
-              ...(reviewLookup.action_status === 'issued' ? { prior_issue_outcome: 'unknown' } : {}),
+            continuation_review: Object.assign(continuationReview, {
               accepted_result: false,
               runtime_accepted: false,
-            },
+            }),
             next_actions:
               reviewLookup.action_status === 'unissued'
                 ? [
@@ -10364,14 +10432,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
         assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
 
-        let corrective = ledger.hostState.retrieveCorrectiveAuthorization({
+        const correctiveAuthorizationArguments = {
           identity: admissionIdentity,
           attempt: context.attempt,
           journal: expected,
           stageIds: plan.stage_ids,
-          ...(plan.implementation_paths ? { implementationPaths: plan.implementation_paths } : {}),
-          userInstructionRef: plan.user_instruction_ref,
-        });
+        };
+
+        if (plan.implementation_paths)
+          Object.assign(correctiveAuthorizationArguments, {
+            implementationPaths: plan.implementation_paths,
+          });
+
+        let corrective = ledger.hostState.retrieveCorrectiveAuthorization(
+          Object.assign(correctiveAuthorizationArguments, {
+            userInstructionRef: plan.user_instruction_ref,
+          }),
+        );
 
         if (!corrective) {
           const current = ledger.resume(context.work_id, context.attempt);
@@ -10425,17 +10502,27 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
           requireRunValue(host.workVersion, 'Correction authorization has no current Host CAS versions.');
           requireRunValue(host.ledgerVersion, 'Correction authorization has no current Host CAS versions.');
-          corrective = ledger.hostState.authorizeCorrectiveExecution({
+
+          const correctiveExecutionArguments = {
             identity: admissionIdentity,
             attempt: context.attempt,
             expectedWork: host.workVersion,
             expectedLedger: host.ledgerVersion,
             expectedJournal: expected,
             stageIds: plan.stage_ids,
-            ...(plan.implementation_paths ? { implementationPaths: plan.implementation_paths } : {}),
-            userInstructionRef: plan.user_instruction_ref,
-            config,
-          });
+          };
+
+          if (plan.implementation_paths)
+            Object.assign(correctiveExecutionArguments, {
+              implementationPaths: plan.implementation_paths,
+            });
+
+          corrective = ledger.hostState.authorizeCorrectiveExecution(
+            Object.assign(correctiveExecutionArguments, {
+              userInstructionRef: plan.user_instruction_ref,
+              config,
+            }),
+          );
         }
 
         const current = ledger.resume(context.work_id, context.attempt);
@@ -10610,17 +10697,22 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       const { packet, retained } = captured;
 
-      const implementationResult = requireImplementation
-        ? buildAdmittedImplementationResult({
-            repositoryRoot: values.project_root,
-            config,
-            packet,
-            host,
-            sourceStore: ledger.hostState,
-            ledger: currentJournal,
-            ...(retained ? { retainedWriter: retained.writer } : {}),
-          })
-        : undefined;
+      let implementationResult: ReturnType<typeof buildAdmittedImplementationResult> | undefined;
+
+      if (requireImplementation) {
+        const implementationResultArguments = {
+          repositoryRoot: values.project_root,
+          config,
+          packet,
+          host,
+          sourceStore: ledger.hostState,
+          ledger: currentJournal,
+        };
+
+        if (retained) Object.assign(implementationResultArguments, { retainedWriter: retained.writer });
+
+        implementationResult = buildAdmittedImplementationResult(implementationResultArguments);
+      }
 
       const authority = requireImplementation
         ? 'composition' in execution
@@ -11398,7 +11490,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
         }
 
         const { admitLocalSessionWork } = await import('../src/orchestration/local-work-admission.ts');
-        admittedSource = admitLocalSessionWork({
+
+        const localSessionAdmissionArguments = {
           repositoryRoot: values.project_root,
           config,
           store: ledger.hostState,
@@ -11408,15 +11501,22 @@ export async function run(args: string[] = process.argv.slice(2)) {
           workItem: intake.work_item,
           scopePath: intake.scope_path,
           acceptancePath: intake.acceptance_path,
-          ...(intake.source_authorization_path !== undefined
-            ? { sourceAuthorizationPath: intake.source_authorization_path }
-            : {}),
-          intakePath: path.relative(values.project_root, values.intake).split(path.sep).join('/'),
-          runtimeCodePaths: intake.runtime_code_paths,
-          route: intake.route,
-          risk: intake.risk,
-          changeKind: intake.change_kind,
-        }).source;
+        };
+
+        if (intake.source_authorization_path !== undefined)
+          Object.assign(localSessionAdmissionArguments, {
+            sourceAuthorizationPath: intake.source_authorization_path,
+          });
+
+        admittedSource = admitLocalSessionWork(
+          Object.assign(localSessionAdmissionArguments, {
+            intakePath: path.relative(values.project_root, values.intake).split(path.sep).join('/'),
+            runtimeCodePaths: intake.runtime_code_paths,
+            route: intake.route,
+            risk: intake.risk,
+            changeKind: intake.change_kind,
+          }),
+        ).source;
       }
 
       const currentJournal = ledger.resume(context.work_id, context.attempt);
@@ -11565,7 +11665,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
       if (configuredContinuation && !configuredView)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured frontier recovery view is unavailable.');
 
-      const bridgeArgs = {
+      const bridgeArgs: Parameters<
+        (typeof import('../src/orchestration/mastra-session-bridge.ts'))['MastraSessionBridge']['open']
+      >[0] = {
         ledger,
         projectIds: admissionProject.project_ids,
         repositoryRoot: values.project_root,
@@ -11575,14 +11677,15 @@ export async function run(args: string[] = process.argv.slice(2)) {
         workflowId: values.workflow,
         workspaceId: initialization.workspace_id,
         lifecycleRisk,
-        ...(bridgeCorrection ? { correctiveExecution: bridgeCorrection } : {}),
-        ...(configuredContinuation
-          ? { configuredFrontier: { identity: admissionIdentity, attempt: context.attempt } }
-          : {}),
-        ...(initialSourceContinuation
-          ? { initialSourceContinuation: { identity: admissionIdentity, attempt: context.attempt } }
-          : {}),
       };
+
+      if (bridgeCorrection) bridgeArgs.correctiveExecution = bridgeCorrection;
+
+      if (configuredContinuation)
+        bridgeArgs.configuredFrontier = { identity: admissionIdentity, attempt: context.attempt };
+
+      if (initialSourceContinuation)
+        bridgeArgs.initialSourceContinuation = { identity: admissionIdentity, attempt: context.attempt };
       /** @returns {Promise<RunSessionBridge>} */
 
       const openBridge = async () =>
@@ -12505,48 +12608,64 @@ export async function run(args: string[] = process.argv.slice(2)) {
         state_version: journal.version,
         next_actions:
           journal.resume_status === 'ready' && !reconciliationRequired
-            ? journal.state.items.map((item) => ({
-                request: item.request,
-                action: actionById.get(item.request.action_id),
-                configured_context: contextByAction.get(item.request.action_id),
-                ...(actionById.get(item.request.action_id)?.stage_kind === 'research'
-                  ? { research_output_contract: researchObservationOutputContract }
-                  : {}),
-                ...(activeWorkflow.stages
-                  .find((stage) => stage.id === item.request.stage_id)
-                  ?.produces.includes('ResearchSynthesis/v1')
-                  ? {
-                      synthesis_output_contract: synthesisObservationOutputContract,
-                      synthesis_source_catalog: synthesisCatalog,
-                    }
-                  : {}),
-              }))
+            ? journal.state.items.map((item) => {
+                const nextAction = {
+                  request: item.request,
+                  action: actionById.get(item.request.action_id),
+                  configured_context: contextByAction.get(item.request.action_id),
+                };
+
+                if (actionById.get(item.request.action_id)?.stage_kind === 'research')
+                  Object.assign(nextAction, { research_output_contract: researchObservationOutputContract });
+
+                if (
+                  activeWorkflow.stages
+                    .find((stage) => stage.id === item.request.stage_id)
+                    ?.produces.includes('ResearchSynthesis/v1')
+                )
+                  Object.assign(nextAction, {
+                    synthesis_output_contract: synthesisObservationOutputContract,
+                    synthesis_source_catalog: synthesisCatalog,
+                  });
+
+                return nextAction;
+              })
             : [],
-        issued_actions: issuedActions.map((item) => ({
-          ...item,
-          action: actionById.get(item.request.action_id),
-          configured_context: contextByAction.get(item.request.action_id),
-          ...(actionById.get(item.request.action_id)?.stage_kind === 'research'
-            ? { research_output_contract: researchObservationOutputContract }
-            : {}),
-          ...(activeWorkflow.stages
-            .find((stage) => stage.id === item.request.stage_id)
-            ?.produces.includes('ResearchSynthesis/v1')
-            ? {
-                synthesis_output_contract: synthesisObservationOutputContract,
-                synthesis_source_catalog: synthesisCatalog,
-              }
-            : {}),
-          ...(issuedEvidence
-            ? {
-                development_packet: issuedEvidence.packet,
-                ...(issuedEvidence.implementationResult
-                  ? { implementation_result: issuedEvidence.implementationResult }
-                  : {}),
-              }
-            : {}),
-          ...(testerInstruction ? { tester_instruction: testerInstruction } : {}),
-        })),
+        issued_actions: issuedActions.map((item) => {
+          const issuedAction = {
+            ...item,
+            action: actionById.get(item.request.action_id),
+            configured_context: contextByAction.get(item.request.action_id),
+          };
+
+          if (actionById.get(item.request.action_id)?.stage_kind === 'research')
+            Object.assign(issuedAction, { research_output_contract: researchObservationOutputContract });
+
+          if (
+            activeWorkflow.stages
+              .find((stage) => stage.id === item.request.stage_id)
+              ?.produces.includes('ResearchSynthesis/v1')
+          )
+            Object.assign(issuedAction, {
+              synthesis_output_contract: synthesisObservationOutputContract,
+              synthesis_source_catalog: synthesisCatalog,
+            });
+
+          if (issuedEvidence) {
+            const issuedEvidenceProperties = { development_packet: issuedEvidence.packet };
+
+            if (issuedEvidence.implementationResult)
+              Object.assign(issuedEvidenceProperties, {
+                implementation_result: issuedEvidence.implementationResult,
+              });
+
+            Object.assign(issuedAction, issuedEvidenceProperties);
+          }
+
+          if (testerInstruction) Object.assign(issuedAction, { tester_instruction: testerInstruction });
+
+          return issuedAction;
+        }),
         validation_receipt_statuses: validationReceipts.map((receipt) => ({
           receipt_id: receipt.receipt_id,
           validator_role: receipt.validator_role,
@@ -12577,14 +12696,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
         })),
         completed_observations: journal.state.completed.flatMap((entry) => entry.items.map((item) => item.observation)),
         initialization_status: initialization.workspace_binding_status,
-        ...(selector
-          ? {
-              runtime_selector_observed: true,
-              selector_generation: selector.generation,
-              selector_sha256: selector.selectorSha,
-            }
-          : {}),
       };
+
+      if (selector)
+        Object.assign(result, {
+          runtime_selector_observed: true,
+          selector_generation: selector.generation,
+          selector_sha256: selector.selectorSha,
+        });
 
       if (issuedActions.length > 0 && journal.state.research_wave_exposure === 'preparing') {
         journal = ledger.markResearchWaveExposurePossible(context.work_id, context.attempt, journal.version);

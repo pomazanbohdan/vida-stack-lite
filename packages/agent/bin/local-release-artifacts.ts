@@ -1057,7 +1057,14 @@ export function releaseSourceBinding(
     releaseSourceInputs(root, relative, observations, repairPass),
   );
 
-  return { source_binding: releaseDigest(JSON.stringify(entries)), entries, ...(observations ? { observations } : {}) };
+  const result: ReleaseSourceBinding = {
+    source_binding: releaseDigest(JSON.stringify(entries)),
+    entries,
+  };
+
+  if (observations) Object.assign(result, { observations });
+
+  return result;
 }
 
 const committedSourceSha = /^[0-9a-f]{40}$/;

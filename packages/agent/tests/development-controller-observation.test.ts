@@ -81,10 +81,13 @@ function runChild(controllerRoot: string, file: string, options: RunChildOptions
     args: options.args ?? [file],
     cwd: options.cwd ?? packageRoot,
     env: { ...process.env, ...options.env },
-    ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
-    ...(options.maxBuffer === undefined ? {} : { maxBuffer: options.maxBuffer }),
-    ...(options.nestedChildren === undefined ? {} : { nestedChildren: options.nestedChildren }),
   };
+
+  if (options.timeout !== undefined) Object.assign(request, { timeout: options.timeout });
+
+  if (options.maxBuffer !== undefined) Object.assign(request, { maxBuffer: options.maxBuffer });
+
+  if (options.nestedChildren !== undefined) Object.assign(request, { nestedChildren: options.nestedChildren });
 
   return invokeObservedControllerChild(request);
 }

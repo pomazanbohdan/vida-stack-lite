@@ -862,7 +862,7 @@ function runnerReceipt(
   started: number,
   perTestCapture?: { mode: 'diagnostic-v2'; file: 'per-test-coverage.json'; bytes: number; sha256: string },
 ): Record<string, unknown> {
-  return {
+  const receipt: Record<string, unknown> = {
     schema: 'MutationRunnerReceipt/v3',
     run_id: config.runId,
     partition: config.partition,
@@ -874,7 +874,11 @@ function runnerReceipt(
     partition_source_fingerprint: config.partitionSourceFingerprint,
     test_fingerprint: descriptor?.test_fingerprint ?? '',
     tool_fingerprint: descriptor?.tool_fingerprint ?? '',
-    ...(perTestCapture === undefined ? {} : { per_test_capture: perTestCapture }),
+  };
+
+  if (perTestCapture !== undefined) Object.assign(receipt, { per_test_capture: perTestCapture });
+
+  Object.assign(receipt, {
     command: recordedMutationCommand(command),
     execution_identity: identity,
     execution_identity_digest: executionIdentityDigest(identity),
@@ -891,7 +895,9 @@ function runnerReceipt(
       mutationRunnerEvidencePaths(config.reportDirectory, config.partition, activeMutant).junit,
       descriptor?.tool_inputs ?? [],
     ),
-  };
+  });
+
+  return receipt;
 }
 
 async function run(): Promise<void> {

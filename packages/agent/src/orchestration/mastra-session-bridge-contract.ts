@@ -111,17 +111,22 @@ export function buildSessionBridgeRequest(args: {
     correctiveExecution,
   } = args;
 
-  return {
-    ...(configuredContext ? { configured_context_digest: configuredContext.digest } : {}),
-    ...(configuredContext
-      ? {
-          configured_context_files: configuredContext.entries
-            .filter((entry) => entry.sha256 !== null)
-            .map((entry) => ({ path: entry.location, sha256: entry.sha256 as string })),
-        }
-      : {}),
-    schema: 'VidaSessionRequest/v1',
-    ...(correctiveExecution ? { corrective_execution: correctiveExecution } : {}),
+  const request = {};
+
+  if (configuredContext) Object.assign(request, { configured_context_digest: configuredContext.digest });
+
+  if (configuredContext)
+    Object.assign(request, {
+      configured_context_files: configuredContext.entries
+        .filter((entry) => entry.sha256 !== null)
+        .map((entry) => ({ path: entry.location, sha256: entry.sha256 as string })),
+    });
+
+  const withSchema = Object.assign(request, { schema: 'VidaSessionRequest/v1' as const });
+
+  if (correctiveExecution) Object.assign(withSchema, { corrective_execution: correctiveExecution });
+
+  return Object.assign(withSchema, {
     run_id: runId,
     workflow_id: workflowId,
     wave_index: waveIndex,
@@ -142,7 +147,7 @@ export function buildSessionBridgeRequest(args: {
       wave_index: waveIndex,
       prior_results: priorResults.map((entry) => entry.output_digest),
     }),
-  };
+  });
 }
 
 export function requireBridge(condition: unknown, message: string): asserts condition {

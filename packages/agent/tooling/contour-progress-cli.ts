@@ -284,7 +284,7 @@ function coverageFileObservation(
       })
     : [];
 
-  return {
+  const observation = {
     contour: attempt.contour,
     run_id: attempt.run_id,
     commit: attempt.commit,
@@ -294,8 +294,11 @@ function coverageFileObservation(
     coverage_status: attempt.status,
     coverage: attempt.accepted ? counts.coverage : null,
     functions,
-    ...(testCases ? { test_cases: testCases } : {}),
   };
+
+  if (testCases) Object.assign(observation, { test_cases: testCases });
+
+  return observation;
 }
 
 /** Producer output only: independent per-run files avoid a shared writer during frozen/parallel execution. */
@@ -578,15 +581,17 @@ export function runContourProgress(
           continue;
         }
 
-        coverageRuns.push({
+        const coverageRun = {
           contour: attempt.contour,
           run_id: attempt.run_id,
           coverage: attempt.coverage,
           max_cc: attempt.max_cc,
           max_entry_crap: attempt.max_entry_crap,
           operation_status: operationStatus,
-          ...(testCases ? { test_cases: testCases } : {}),
-        });
+        };
+
+        if (testCases) Object.assign(coverageRun, { test_cases: testCases });
+        coverageRuns.push(coverageRun);
       }
     }
   }
@@ -613,15 +618,16 @@ export function runContourProgress(
 
   const report = publishSnapshot(output, snapshot);
 
-  return (
-    JSON.stringify({
-      schema: snapshot.schema,
-      attempts: snapshot.attempts.length,
-      report,
-      ...(coverageRuns.length ? { coverage_runs: coverageRuns } : {}),
-      ...(testRuns.length ? { test_runs: testRuns } : {}),
-    }) + '\n'
-  );
+  const summary = {
+    schema: snapshot.schema,
+    attempts: snapshot.attempts.length,
+    report,
+  };
+
+  if (coverageRuns.length) Object.assign(summary, { coverage_runs: coverageRuns });
+  if (testRuns.length) Object.assign(summary, { test_runs: testRuns });
+
+  return JSON.stringify(summary) + '\n';
 }
 
 export async function writeContourOutput(

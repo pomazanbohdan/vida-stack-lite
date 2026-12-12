@@ -1,4 +1,4 @@
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
@@ -113,15 +113,17 @@ function command(
   capture = true,
   input?: string | Buffer,
 ): SyncResult {
-  const result = spawnSync(executable, args, {
+  const options: SpawnSyncOptionsWithStringEncoding = {
     cwd,
     env,
     encoding: 'utf8',
     stdio: capture ? 'pipe' : 'inherit',
     windowsHide: true,
     maxBuffer: 64 * 1024 * 1024,
-    ...(input === undefined ? {} : { input }),
-  });
+  };
+
+  if (input !== undefined) Object.assign(options, { input });
+  const result = spawnSync(executable, args, options);
 
   if (result.error || result.signal || !Number.isInteger(result.status))
     throw new Error(`${executable} failed: ${result.error ?? result.signal}`);

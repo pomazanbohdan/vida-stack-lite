@@ -828,7 +828,7 @@ function nativeCandidate(candidateValue: unknown, operation: string): NativeCand
     /^[a-f0-9]{64}$/.test(candidateValue.source_binding) &&
     typeof candidateValue.archive === 'string', 'candidate identity differs');
 
-  return {
+  const candidate: NativeCandidate = {
     ...candidateValue,
     schema: candidateValue.schema,
     operation_id: candidateValue.operation_id,
@@ -836,8 +836,11 @@ function nativeCandidate(candidateValue: unknown, operation: string): NativeCand
     source_binding: candidateValue.source_binding,
     archive: candidateValue.archive,
     pack_metadata: packMetadata(candidateValue.pack_metadata),
-    ...(target === undefined ? {} : { target }),
   };
+
+  if (target !== undefined) Object.assign(candidate, { target });
+
+  return candidate;
 }
 
 /** Consume an already formed archive. This does not build, execute, install or qualify it. */
@@ -1011,21 +1014,21 @@ export async function stageNativeRetargetCandidate({
   sameObservations(root, [input, archive]);
   const validated = new Map([archive, ...payload].map((entry) => [entry.path, entry]));
   const entries = inventory(root, folder, { validated }).map(({ path: file, sha256 }) => ({ path: file, sha256 }));
-  await api.create(
-    folder + '/seal.json',
-    json(
-      sealed({
-        schema: candidate.target === undefined ? 'VidaNativeRetargetStage/v1' : 'VidaNativeRetargetStage/v2',
-        ...(candidate.target === undefined ? {} : { target: candidate.target }),
-        operation_id: operation,
-        version: candidate.version,
-        source_binding: candidate.source_binding,
-        pack_metadata: candidate.pack_metadata,
-        archive_sha256: archive.sha256,
-        entries,
-      }),
-    ),
-  );
+
+  const staged = {
+    schema: candidate.target === undefined ? 'VidaNativeRetargetStage/v1' : 'VidaNativeRetargetStage/v2',
+  };
+
+  if (candidate.target !== undefined) Object.assign(staged, { target: candidate.target });
+  Object.assign(staged, {
+    operation_id: operation,
+    version: candidate.version,
+    source_binding: candidate.source_binding,
+    pack_metadata: candidate.pack_metadata,
+    archive_sha256: archive.sha256,
+    entries,
+  });
+  await api.create(folder + '/seal.json', json(sealed(staged)));
 
   return { status: 'staged', operation_id: operation, version: candidate.version };
 }

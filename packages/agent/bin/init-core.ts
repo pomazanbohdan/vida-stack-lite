@@ -277,11 +277,15 @@ function seedArchivedProjectConfiguration(
 
     if (before === undefined) throw new Error('Archived initialization configuration project set differs');
 
-    return {
+    const seededProject = {
       ...project,
       delivery_group: before.delivery_group,
-      ...(before.path_overrides === undefined ? {} : { path_overrides: structuredClone(before.path_overrides) }),
     };
+
+    if (before.path_overrides !== undefined)
+      Object.assign(seededProject, { path_overrides: structuredClone(before.path_overrides) });
+
+    return seededProject;
   });
 
   return { ...expanded, integrations: structuredClone(archived.integrations), projects };
@@ -1574,16 +1578,25 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
       throw new Error('Initialization product model differs from explicit project mappings');
   }
 
-  return Object.freeze({
+  const snapshot = {
     projectRoot,
     repository,
     projectMappings: Object.freeze([...mappings]),
-    ...(reconcileExisting === undefined ? {} : { reconcileExisting }),
-    ...(model === undefined ? {} : { productModel: requireRuntimeModule(publicIngress).freezeJsonValue(model) }),
-    ...(input.legacyProjectIdMap === undefined
-      ? {}
-      : { legacyProjectIdMap: Object.freeze({ ...input.legacyProjectIdMap }) }),
-  });
+  };
+
+  if (reconcileExisting !== undefined) Object.assign(snapshot, { reconcileExisting });
+
+  if (model !== undefined)
+    Object.assign(snapshot, {
+      productModel: requireRuntimeModule(publicIngress).freezeJsonValue(model),
+    });
+
+  if (input.legacyProjectIdMap !== undefined)
+    Object.assign(snapshot, {
+      legacyProjectIdMap: Object.freeze({ ...input.legacyProjectIdMap }),
+    });
+
+  return Object.freeze(snapshot);
 }
 
 function snapshotCleanInitializationRequest(input: CleanInitializationRequest): CleanInitializationRequest {

@@ -2167,9 +2167,11 @@ describe('runtime envelope canonicalization boundary', () => {
           },
         ],
         status,
-        ...(status === 'ready_for_user_testing' ? {} : { decision_pointer: `decision:${status}` }),
-        created_at: '2026-09-18T00:00:04.000Z',
       };
+
+      if (status !== 'ready_for_user_testing') Object.assign(batch, { decision_pointer: `decision:${status}` });
+
+      Object.assign(batch, { created_at: '2026-09-18T00:00:04.000Z' });
 
       return {
         ...base,

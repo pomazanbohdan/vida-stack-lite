@@ -105,14 +105,17 @@ export async function resolveCliSetup(
 export function initializationRequestForSetup(
   input: CompleteInitInput,
 ): Parameters<typeof initializeProjectFromBundle>[0] {
-  return {
+  const request: Parameters<typeof initializeProjectFromBundle>[0] = {
     projectRoot: input.projectRoot,
     repository: input.model.repository.repository_id,
     projectMappings: input.model.projects.map((project) => `${project.project_id}=${project.project_root}`),
     productModel: input.model,
     reconcileExisting: input.reconcile,
-    ...(input.legacyProjectIdMap === undefined ? {} : { legacyProjectIdMap: input.legacyProjectIdMap }),
   };
+
+  if (input.legacyProjectIdMap !== undefined) Object.assign(request, { legacyProjectIdMap: input.legacyProjectIdMap });
+
+  return request;
 }
 
 type SetupConfigurationRequest = Omit<ConsumerConfigurationRequestV2, 'legacyProjectIdMap'> & {
@@ -120,14 +123,17 @@ type SetupConfigurationRequest = Omit<ConsumerConfigurationRequestV2, 'legacyPro
 };
 
 export function configurationRequestForSetup(input: CompleteInitInput): SetupConfigurationRequest {
-  return {
+  const request: SetupConfigurationRequest = {
     schema: 'ConsumerConfigurationRequest/v2',
     version: 2,
     projectRoot: input.projectRoot,
     repository: input.model.repository.repository_id,
     productModel: input.model,
-    ...(input.legacyProjectIdMap === undefined ? {} : { legacyProjectIdMap: input.legacyProjectIdMap }),
   };
+
+  if (input.legacyProjectIdMap !== undefined) Object.assign(request, { legacyProjectIdMap: input.legacyProjectIdMap });
+
+  return request;
 }
 
 export function setupExitCode(value: unknown): number | undefined {

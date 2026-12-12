@@ -158,7 +158,11 @@ function profilePatterns(
   const patterns = mergePatterns(profile.patterns, scenario.patterns, local.overrides);
   const justification = local.justification ?? scenario.justification ?? profile.justification;
 
-  return { patterns, ...(justification ? { justification } : {}) };
+  const result: { patterns: PatternMap; justification?: string } = { patterns };
+
+  if (justification) Object.assign(result, { justification });
+
+  return result;
 }
 
 export function normalizeProfile(value: unknown): Record<string, unknown> | null {
@@ -223,7 +227,14 @@ function normalizeFunction(
     });
   }
 
-  return { identity: entry.identity, cases, ...(entry.risk ? { risk: entry.risk } : {}) };
+  const result: { identity: string; cases: Array<Record<string, unknown>>; risk?: ProfileFunction['risk'] } = {
+    identity: entry.identity,
+    cases,
+  };
+
+  if (entry.risk) Object.assign(result, { risk: entry.risk });
+
+  return result;
 }
 
 export function draftProfile(report: {

@@ -156,7 +156,7 @@ function required<T>(value: T | undefined, label: string): T {
 const projectBinding = required(project.project_bindings[0], 'a configured project binding');
 
 function authorizationRequest(operationHash?: string): ProjectAuthorizationRequest {
-  return {
+  const request: ProjectAuthorizationRequest = {
     principal: 'principal-1',
     role: 'developer-orchestrator',
     action: 'write',
@@ -165,8 +165,11 @@ function authorizationRequest(operationHash?: string): ProjectAuthorizationReque
     resourceTenant: project.repository_id,
     resourceProject: projectBinding.project_id,
     registryHash: project.registry_hash,
-    ...(operationHash ? { operationHash } : {}),
   };
+
+  if (operationHash) Object.assign(request, { operationHash });
+
+  return request;
 }
 
 function identity(): TrustedProjectIdentity {

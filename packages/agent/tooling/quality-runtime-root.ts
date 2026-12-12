@@ -145,11 +145,14 @@ function validateInput(value: unknown): Input {
       'Data input is invalid.',
     );
 
-    return {
+    const result: DataInput = {
       target: logicalTarget(item.target),
       contents: item.contents,
-      ...(typeof item.mode === 'number' ? { mode: item.mode } : {}),
     };
+
+    if (typeof item.mode === 'number') result.mode = item.mode;
+
+    return result;
   });
 
   const targets = [...files.map((file) => file.target), ...data.map((file) => file.target)].sort();

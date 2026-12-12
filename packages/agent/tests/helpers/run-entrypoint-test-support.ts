@@ -274,36 +274,45 @@ function parseTestRunAction(value: unknown): TestRunAction {
   if (record.logical_action_id !== undefined && typeof record.logical_action_id !== 'string')
     throw Error('run action logical identity is invalid');
 
-  return {
-    request,
-    action: actionValue,
-    ...(issueId === undefined ? {} : { issue_id: issueId }),
-    ...(hostAttemptId === undefined ? {} : { host_attempt_id: hostAttemptId }),
-    ...(Object.hasOwn(record, 'instruction_activation')
-      ? { instruction_activation: record.instruction_activation }
-      : {}),
-    ...(Object.hasOwn(record, 'instruction_bindings') ? { instruction_bindings: record.instruction_bindings } : {}),
-    ...(Object.hasOwn(record, 'research_instruction_activation')
-      ? { research_instruction_activation: record.research_instruction_activation }
-      : {}),
-    ...(Object.hasOwn(record, 'research_instruction_bindings')
-      ? { research_instruction_bindings: record.research_instruction_bindings }
-      : {}),
-    ...(configuredContext === undefined ? {} : { configured_context: configuredContext }),
-    ...(Object.hasOwn(record, 'development_packet') ? { development_packet: record.development_packet } : {}),
-    ...(Object.hasOwn(record, 'research_output_contract')
-      ? { research_output_contract: record.research_output_contract }
-      : {}),
-    ...(Object.hasOwn(record, 'synthesis_output_contract')
-      ? { synthesis_output_contract: record.synthesis_output_contract }
-      : {}),
-    ...(Object.hasOwn(record, 'synthesis_source_catalog')
-      ? { synthesis_source_catalog: record.synthesis_source_catalog }
-      : {}),
-    ...(reviewInput === undefined ? {} : { historical_review_input: reviewInput }),
-    ...(record.prior_issue_outcome === undefined ? {} : { prior_issue_outcome: 'unknown' }),
-    ...(record.logical_action_id === undefined ? {} : { logical_action_id: record.logical_action_id }),
-  };
+  const runAction: TestRunAction = { request, action: actionValue };
+
+  if (issueId !== undefined) Object.assign(runAction, { issue_id: issueId });
+
+  if (hostAttemptId !== undefined) Object.assign(runAction, { host_attempt_id: hostAttemptId });
+
+  if (Object.hasOwn(record, 'instruction_activation'))
+    Object.assign(runAction, { instruction_activation: record.instruction_activation });
+
+  if (Object.hasOwn(record, 'instruction_bindings'))
+    Object.assign(runAction, { instruction_bindings: record.instruction_bindings });
+
+  if (Object.hasOwn(record, 'research_instruction_activation'))
+    Object.assign(runAction, { research_instruction_activation: record.research_instruction_activation });
+
+  if (Object.hasOwn(record, 'research_instruction_bindings'))
+    Object.assign(runAction, { research_instruction_bindings: record.research_instruction_bindings });
+
+  if (configuredContext !== undefined) Object.assign(runAction, { configured_context: configuredContext });
+
+  if (Object.hasOwn(record, 'development_packet'))
+    Object.assign(runAction, { development_packet: record.development_packet });
+
+  if (Object.hasOwn(record, 'research_output_contract'))
+    Object.assign(runAction, { research_output_contract: record.research_output_contract });
+
+  if (Object.hasOwn(record, 'synthesis_output_contract'))
+    Object.assign(runAction, { synthesis_output_contract: record.synthesis_output_contract });
+
+  if (Object.hasOwn(record, 'synthesis_source_catalog'))
+    Object.assign(runAction, { synthesis_source_catalog: record.synthesis_source_catalog });
+
+  if (reviewInput !== undefined) Object.assign(runAction, { historical_review_input: reviewInput });
+
+  if (record.prior_issue_outcome !== undefined) Object.assign(runAction, { prior_issue_outcome: 'unknown' });
+
+  if (record.logical_action_id !== undefined) Object.assign(runAction, { logical_action_id: record.logical_action_id });
+
+  return runAction;
 }
 
 export function parseTestRunPayload(value: unknown): TestRunPayload {
@@ -399,32 +408,57 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
   const runResult: TestRunPayload = {
     schema: 'VidaAgentRunResult/v1',
     status: record.status,
-    ...(code === undefined ? {} : { code }),
-    ...(message === undefined ? {} : { message }),
-    ...(runtimeSelectorObserved === undefined ? {} : { runtime_selector_observed: runtimeSelectorObserved }),
-    ...(rightsGranted === undefined ? {} : { rights_granted: rightsGranted }),
-    ...(runtimeAcceptance === undefined ? {} : { runtime_acceptance: runtimeAcceptance }),
-    ...(runtimeAccepted === undefined ? {} : { runtime_accepted: runtimeAccepted }),
-    ...(acceptedResult === undefined ? {} : { accepted_result: acceptedResult }),
-    ...(nextOperation === undefined ? {} : { next_operation: nextOperation }),
-    ...(resumeStatus === undefined ? {} : { resume_status: resumeStatus }),
-    ...(record.research_preparation_status === null || typeof record.research_preparation_status === 'string'
-      ? { research_preparation_status: record.research_preparation_status }
-      : {}),
-    ...(codeDigest === undefined ? {} : { code_digest: codeDigest }),
-    ...(digest === undefined ? {} : { digest }),
-    ...(revision === undefined ? {} : { revision }),
-    ...(stateVersion === undefined ? {} : { state_version: stateVersion }),
-    ...(workVersion === undefined ? {} : { work_version: workVersion }),
-    ...(ledgerVersion === undefined ? {} : { ledger_version: ledgerVersion }),
-    ...(nextActions === undefined ? {} : { next_actions: nextActions }),
-    ...(issuedActions === undefined ? {} : { issued_actions: issuedActions }),
-    ...(actionStatuses === undefined ? {} : { action_statuses: actionStatuses }),
-    ...(continuationReview === undefined ? {} : { continuation_review: continuationReview }),
-    ...(Object.hasOwn(record, 'recorded_observation') ? { recorded_observation: record.recorded_observation } : {}),
-    ...(Object.hasOwn(record, 'reported_observation') ? { reported_observation: record.reported_observation } : {}),
-    ...(Object.hasOwn(record, 'request') ? { request: record.request } : {}),
   };
+
+  if (code !== undefined) Object.assign(runResult, { code });
+
+  if (message !== undefined) Object.assign(runResult, { message });
+
+  if (runtimeSelectorObserved !== undefined)
+    Object.assign(runResult, { runtime_selector_observed: runtimeSelectorObserved });
+
+  if (rightsGranted !== undefined) Object.assign(runResult, { rights_granted: rightsGranted });
+
+  if (runtimeAcceptance !== undefined) Object.assign(runResult, { runtime_acceptance: runtimeAcceptance });
+
+  if (runtimeAccepted !== undefined) Object.assign(runResult, { runtime_accepted: runtimeAccepted });
+
+  if (acceptedResult !== undefined) Object.assign(runResult, { accepted_result: acceptedResult });
+
+  if (nextOperation !== undefined) Object.assign(runResult, { next_operation: nextOperation });
+
+  if (resumeStatus !== undefined) Object.assign(runResult, { resume_status: resumeStatus });
+
+  if (record.research_preparation_status === null || typeof record.research_preparation_status === 'string')
+    Object.assign(runResult, { research_preparation_status: record.research_preparation_status });
+
+  if (codeDigest !== undefined) Object.assign(runResult, { code_digest: codeDigest });
+
+  if (digest !== undefined) Object.assign(runResult, { digest });
+
+  if (revision !== undefined) Object.assign(runResult, { revision });
+
+  if (stateVersion !== undefined) Object.assign(runResult, { state_version: stateVersion });
+
+  if (workVersion !== undefined) Object.assign(runResult, { work_version: workVersion });
+
+  if (ledgerVersion !== undefined) Object.assign(runResult, { ledger_version: ledgerVersion });
+
+  if (nextActions !== undefined) Object.assign(runResult, { next_actions: nextActions });
+
+  if (issuedActions !== undefined) Object.assign(runResult, { issued_actions: issuedActions });
+
+  if (actionStatuses !== undefined) Object.assign(runResult, { action_statuses: actionStatuses });
+
+  if (continuationReview !== undefined) Object.assign(runResult, { continuation_review: continuationReview });
+
+  if (Object.hasOwn(record, 'recorded_observation'))
+    Object.assign(runResult, { recorded_observation: record.recorded_observation });
+
+  if (Object.hasOwn(record, 'reported_observation'))
+    Object.assign(runResult, { reported_observation: record.reported_observation });
+
+  if (Object.hasOwn(record, 'request')) Object.assign(runResult, { request: record.request });
 
   return runResult;
 }

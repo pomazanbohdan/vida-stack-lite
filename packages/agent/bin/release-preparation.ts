@@ -916,12 +916,15 @@ function supersedingWitness(
   sourceBinding: unknown,
   retirement?: NativePairRetirement,
 ) {
-  return {
+  const result = {
     ...retained.witness,
     current_source_binding: sourceBinding,
     superseded_preparation_digest: retained.preparationDigest,
-    ...(retirement ? { retired_native_pair: retirement } : {}),
   };
+
+  if (retirement) Object.assign(result, { retired_native_pair: retirement });
+
+  return result;
 }
 
 function verifySupersededPreparation(
@@ -1001,7 +1004,11 @@ export function prepareCommittedSourceSuccessor(
         !existsSync(releasePath(root, '.vida/project.yaml', true)),
         'independent successor does not support initialized service custody',
       );
-      const resumed = resumeReleasePreparation(root, { predecessor, commit, ...(retirement ? { retirement } : {}) });
+      const successorPreparation = { predecessor, commit };
+
+      if (retirement) Object.assign(successorPreparation, { retirement });
+
+      const resumed = resumeReleasePreparation(root, successorPreparation);
 
       if (resumed) return resumed;
       const pointer = readReleaseBytes(root, pendingPath);

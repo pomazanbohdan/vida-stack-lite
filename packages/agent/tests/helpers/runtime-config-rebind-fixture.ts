@@ -648,53 +648,72 @@ export function checkedCliObject(value: unknown, label: string): CliObject {
     return checkedCliObject(candidate, `${label}.${key}`);
   };
 
-  return {
-    ...value,
-    ...(Object.hasOwn(value, 'request') ? { request: nested('request') } : {}),
-    ...(Object.hasOwn(value, 'operation') ? { operation: nested('operation') } : {}),
-    ...(Object.hasOwn(value, 'source') ? { source: nested('source') } : {}),
-    ...(Object.hasOwn(value, 'context') ? { context: nested('context') } : {}),
-    ...(Object.hasOwn(value, 'plan') ? { plan: nested('plan') } : {}),
-    ...(Object.hasOwn(value, 'original_operation') ? { original_operation: nested('original_operation') } : {}),
-    ...(Object.hasOwn(value, 'new_source') ? { new_source: nested('new_source') } : {}),
-    ...(Object.hasOwn(value, 'new_source_manifest') ? { new_source_manifest: nested('new_source_manifest') } : {}),
-    ...(Object.hasOwn(value, 'prior_system_update') ? { prior_system_update: nested('prior_system_update') } : {}),
-    ...(Object.hasOwn(value, 'source_beforeimages') ? { source_beforeimages: nested('source_beforeimages') } : {}),
-    ...(Object.hasOwn(value, 'fence') ? { fence: nested('fence') } : {}),
-    ...(Object.hasOwn(value, 'inspection') ? { inspection: nested('inspection') } : {}),
-    ...(Object.hasOwn(value, 'config') ? { config: nested('config') } : {}),
-    ...(Object.hasOwn(value, 'status') ? { status: checkedString(value.status, `${label}.status`) } : {}),
-    ...(Object.hasOwn(value, 'operation_path')
-      ? { operation_path: checkedString(value.operation_path, `${label}.operation_path`) }
-      : {}),
-    ...(Object.hasOwn(value, 'sidecar_path')
-      ? { sidecar_path: checkedString(value.sidecar_path, `${label}.sidecar_path`) }
-      : {}),
-    ...(Object.hasOwn(value, 'operation_id')
-      ? { operation_id: checkedString(value.operation_id, `${label}.operation_id`) }
-      : {}),
-    ...(Object.hasOwn(value, 'request_id')
-      ? { request_id: checkedString(value.request_id, `${label}.request_id`) }
-      : {}),
-    ...(Object.hasOwn(value, 'version') ? { version: checkedString(value.version, `${label}.version`) } : {}),
-    ...(Object.hasOwn(value, 'plan_digest')
-      ? { plan_digest: checkedString(value.plan_digest, `${label}.plan_digest`) }
-      : {}),
-    ...(Object.hasOwn(value, 'rights_granted')
-      ? { rights_granted: checkedBoolean(value.rights_granted, `${label}.rights_granted`) }
-      : {}),
-    ...(Object.hasOwn(value, 'runtime_acceptance')
-      ? { runtime_acceptance: checkedBoolean(value.runtime_acceptance, `${label}.runtime_acceptance`) }
-      : {}),
-    ...(Object.hasOwn(value, 'native_dispatch_performed')
-      ? {
-          native_dispatch_performed: checkedBoolean(
-            value.native_dispatch_performed,
-            `${label}.native_dispatch_performed`,
-          ),
-        }
-      : {}),
-  };
+  const result: CliObject = { ...value };
+
+  if (Object.hasOwn(value, 'request')) Object.assign(result, { request: nested('request') });
+
+  if (Object.hasOwn(value, 'operation')) Object.assign(result, { operation: nested('operation') });
+
+  if (Object.hasOwn(value, 'source')) Object.assign(result, { source: nested('source') });
+
+  if (Object.hasOwn(value, 'context')) Object.assign(result, { context: nested('context') });
+
+  if (Object.hasOwn(value, 'plan')) Object.assign(result, { plan: nested('plan') });
+
+  if (Object.hasOwn(value, 'original_operation'))
+    Object.assign(result, { original_operation: nested('original_operation') });
+
+  if (Object.hasOwn(value, 'new_source')) Object.assign(result, { new_source: nested('new_source') });
+
+  if (Object.hasOwn(value, 'new_source_manifest'))
+    Object.assign(result, { new_source_manifest: nested('new_source_manifest') });
+
+  if (Object.hasOwn(value, 'prior_system_update'))
+    Object.assign(result, { prior_system_update: nested('prior_system_update') });
+
+  if (Object.hasOwn(value, 'source_beforeimages'))
+    Object.assign(result, { source_beforeimages: nested('source_beforeimages') });
+
+  if (Object.hasOwn(value, 'fence')) Object.assign(result, { fence: nested('fence') });
+
+  if (Object.hasOwn(value, 'inspection')) Object.assign(result, { inspection: nested('inspection') });
+
+  if (Object.hasOwn(value, 'config')) Object.assign(result, { config: nested('config') });
+
+  if (Object.hasOwn(value, 'status')) Object.assign(result, { status: checkedString(value.status, `${label}.status`) });
+
+  if (Object.hasOwn(value, 'operation_path'))
+    Object.assign(result, { operation_path: checkedString(value.operation_path, `${label}.operation_path`) });
+
+  if (Object.hasOwn(value, 'sidecar_path'))
+    Object.assign(result, { sidecar_path: checkedString(value.sidecar_path, `${label}.sidecar_path`) });
+
+  if (Object.hasOwn(value, 'operation_id'))
+    Object.assign(result, { operation_id: checkedString(value.operation_id, `${label}.operation_id`) });
+
+  if (Object.hasOwn(value, 'request_id'))
+    Object.assign(result, { request_id: checkedString(value.request_id, `${label}.request_id`) });
+
+  if (Object.hasOwn(value, 'version'))
+    Object.assign(result, { version: checkedString(value.version, `${label}.version`) });
+
+  if (Object.hasOwn(value, 'plan_digest'))
+    Object.assign(result, { plan_digest: checkedString(value.plan_digest, `${label}.plan_digest`) });
+
+  if (Object.hasOwn(value, 'rights_granted'))
+    Object.assign(result, { rights_granted: checkedBoolean(value.rights_granted, `${label}.rights_granted`) });
+
+  if (Object.hasOwn(value, 'runtime_acceptance'))
+    Object.assign(result, {
+      runtime_acceptance: checkedBoolean(value.runtime_acceptance, `${label}.runtime_acceptance`),
+    });
+
+  if (Object.hasOwn(value, 'native_dispatch_performed'))
+    Object.assign(result, {
+      native_dispatch_performed: checkedBoolean(value.native_dispatch_performed, `${label}.native_dispatch_performed`),
+    });
+
+  return result;
 }
 
 export function checkedRecord(value: unknown, label: string): CliObject {
@@ -3669,8 +3688,9 @@ export function historicalFixture(
     userRequestPointer: 'fixture:human-owner-release',
     requestIntent: 'linked_correction',
     predicate,
-    ...(predicate === 'settled_writer_failed_validators' ? { preimage_ref: 'original-scope.json' } : {}),
   };
+
+  if (predicate === 'settled_writer_failed_validators') Object.assign(request, { preimage_ref: 'original-scope.json' });
 
   f.put('release.json', json(request));
 

@@ -225,15 +225,16 @@ export async function createSyntheticCoverageFixture(
       execution_scope: executionScope,
       active_argv: options.versionedShards ? [] : activeArgv,
       source_maps: sourceMaps,
-      ...(options.legacyManifest ? {} : { instrumented_sources: instrumentedSources }),
-      ...(coveragePlan
-        ? {
-            coverage_plan: coveragePlan,
-            assignment_plan_sha256: coverageAssignmentPlanSha256(coveragePlan, shardInvocations ?? []),
-            shard_invocations: shardInvocations,
-          }
-        : {}),
     };
+
+    if (!options.legacyManifest) Object.assign(manifest, { instrumented_sources: instrumentedSources });
+
+    if (coveragePlan)
+      Object.assign(manifest, {
+        coverage_plan: coveragePlan,
+        assignment_plan_sha256: coverageAssignmentPlanSha256(coveragePlan, shardInvocations ?? []),
+        shard_invocations: shardInvocations,
+      });
 
     const manifestBytes = Buffer.from(JSON.stringify(manifest));
     write(root, manifestPath, manifestBytes);
@@ -360,15 +361,18 @@ export async function createSyntheticCoverageFixture(
         : options.versionedShards
           ? 'VidaBunCoverageReport/v2'
           : 'VidaBunCoverageReport/v1',
-      ...(options.focused
-        ? {
-            qualification_scope: 'focused-diagnostic',
-            full_qualification: false,
-            frozen_budget_qualification: 'pending',
-            function_coverage_kind: 'function-entry-binary',
-            metrics: [],
-          }
-        : {}),
+    };
+
+    if (options.focused)
+      Object.assign(report, {
+        qualification_scope: 'focused-diagnostic',
+        full_qualification: false,
+        frozen_budget_qualification: 'pending',
+        function_coverage_kind: 'function-entry-binary',
+        metrics: [],
+      });
+
+    Object.assign(report, {
       run_id: runId,
       manifest_path: manifestPath,
       manifest_sha256: sha256(manifestBytes),
@@ -397,8 +401,9 @@ export async function createSyntheticCoverageFixture(
           }))
         : [{ shard_id: 'bun-test', status: 0, signal: null, error: null, unknown: false }],
       processes: [],
-      ...(!options.versionedShards ? { coverage } : {}),
-    };
+    });
+
+    if (!options.versionedShards) Object.assign(report, { coverage });
 
     const writeChildAndReceipt = (): Uint8Array => {
       const receipts = processPaths.map(({ child, receiptName, processPath: target }) => {

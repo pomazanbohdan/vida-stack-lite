@@ -910,6 +910,20 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   const executable = embedded ? resolveEmbeddedBun(embedded, resolution) : resolvePinnedBun(resolution);
   const timeoutMs = budget.remaining(maximum);
 
+  const spawnOptions: BoundedSpawnOptions = {
+    cwd: options.cwd ?? process.cwd(),
+    env: { ...pinnedEnvironment(executable, env, root), VIDA_PIPELINE_DIAGNOSTICS: undefined },
+  };
+
+  if (embedded && options.inheritProcessGroup) spawnOptions.detached = false;
+
+  spawnOptions.stdio = 'inherit';
+  spawnOptions.windowsHide = true;
+  spawnOptions.timeout = timeoutMs;
+  spawnOptions.budget = budget;
+  spawnOptions.diagnostics = options.diagnostics ?? false;
+  spawnOptions.coverageReviewPolicy = coverageProfile.reviewPolicy;
+
   const result = boundedSpawnSync(
     spawn,
     executable,
@@ -918,17 +932,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
       ...args,
       ...(coverageProfile.reviewPolicy ? ['--wrapper-review-clocks'] : []),
     ],
-    {
-      cwd: options.cwd ?? process.cwd(),
-      env: { ...pinnedEnvironment(executable, env, root), VIDA_PIPELINE_DIAGNOSTICS: undefined },
-      ...(embedded && options.inheritProcessGroup ? { detached: false } : {}),
-      stdio: 'inherit',
-      windowsHide: true,
-      timeout: timeoutMs,
-      budget,
-      diagnostics: options.diagnostics ?? false,
-      coverageReviewPolicy: coverageProfile.reviewPolicy,
-    },
+    spawnOptions,
     'Pinned Bun command',
     cleanup,
   );

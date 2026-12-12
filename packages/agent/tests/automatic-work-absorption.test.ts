@@ -4660,18 +4660,22 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           });
 
           const planPath = path.join(f.root, `.agent/work/${id}/correction-plan.json`);
-          writeFileSync(
-            planPath,
-            JSON.stringify({
-              schema: 'CorrectiveExecutionPlan/v1',
-              work_id: id,
-              attempt: 1,
-              stage_ids: correctiveStageIds,
-              ...(scopedWriter ? { implementation_paths: [sourceRelative] } : {}),
-              user_instruction_ref: 'fixture:actual-correction-owner',
-              preparation_path: preparationPath,
-            }),
-          );
+
+          const correctionPlan = {
+            schema: 'CorrectiveExecutionPlan/v1',
+            work_id: id,
+            attempt: 1,
+            stage_ids: correctiveStageIds,
+          };
+
+          if (scopedWriter) Object.assign(correctionPlan, { implementation_paths: [sourceRelative] });
+
+          Object.assign(correctionPlan, {
+            user_instruction_ref: 'fixture:actual-correction-owner',
+            preparation_path: preparationPath,
+          });
+
+          writeFileSync(planPath, JSON.stringify(correctionPlan));
 
           if (scenario === 'readonly') {
             const sourceBytes = readFileSync(sourcePath);
@@ -4945,17 +4949,31 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
 
             const verifier: RuntimeCodeRebindVerifier = {
               principal,
-              verify: (request: RuntimeCodeRebindRequest) => ({
-                schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-                request_digest: canonicalJsonDigest(request),
-                principal,
-                forward_operation_id: request.forwardOperationId,
-                parent_manifest_digest: request.parentManifestDigest,
-                successor_manifest_digest: request.successorManifestDigest,
-                ...(request.focusedFailureCorrection
-                  ? { owner_correction_pointer: request.focusedFailureCorrection.ownerCorrectionPointer }
-                  : {}),
-              }),
+              verify: (request: RuntimeCodeRebindRequest) => {
+                const authorization: {
+                  schema: 'VidaRuntimeCodeRebindAuthorization/v1';
+                  request_digest: string;
+                  principal: string;
+                  forward_operation_id: string;
+                  parent_manifest_digest: string;
+                  successor_manifest_digest: string;
+                  owner_correction_pointer?: string;
+                } = {
+                  schema: 'VidaRuntimeCodeRebindAuthorization/v1',
+                  request_digest: canonicalJsonDigest(request),
+                  principal,
+                  forward_operation_id: request.forwardOperationId,
+                  parent_manifest_digest: request.parentManifestDigest,
+                  successor_manifest_digest: request.successorManifestDigest,
+                };
+
+                if (request.focusedFailureCorrection)
+                  Object.assign(authorization, {
+                    owner_correction_pointer: request.focusedFailureCorrection.ownerCorrectionPointer,
+                  });
+
+                return authorization;
+              },
             };
 
             const reboundStore = new HostStateStore(
