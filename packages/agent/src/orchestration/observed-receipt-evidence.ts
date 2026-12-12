@@ -6,7 +6,8 @@ import type {
   MastraSessionLedgerState,
 } from './persistent-session-handoff.js';
 import {
-  historicalCorrectiveSuccessorJoin,
+  hasFreshCorrectiveGeneration,
+  historicalCorrectiveFreshSuccessorJoin,
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
 
@@ -155,7 +156,12 @@ function appendPreparationJournalEvidence(
  * Pure index over trusted current and already authenticated original planning
  * state; no recovery reads. When a Host successor receipt is supplied, items
  * of the authenticated planning journal may carry the joined prior (A)
- * configuration; current-journal items must still carry the current binding.
+ * configuration only under the fresh successor join: the current journal's
+ * corrective generation must be the Work's advanced generation bound by its
+ * own correction-authorization record (`hasFreshCorrectiveGeneration` with
+ * the receipt), so a settled prior-configuration generation indexes nothing
+ * under the prior configuration. Current-journal items must still carry the
+ * current binding.
  */
 export function sourcePreparationJournalEvidence(
   journal: MastraSessionLedgerSnapshot,
@@ -168,7 +174,8 @@ export function sourcePreparationJournalEvidence(
   if (planning) {
     const join =
       successorReceipt &&
-      historicalCorrectiveSuccessorJoin({
+      hasFreshCorrectiveGeneration(work, journal.state, successorReceipt) &&
+      historicalCorrectiveFreshSuccessorJoin({
         receipt: successorReceipt,
         identity: {
           repository_id: work.binding.repository_id,

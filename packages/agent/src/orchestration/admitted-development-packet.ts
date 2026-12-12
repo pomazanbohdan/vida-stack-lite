@@ -70,7 +70,7 @@ import {
 import { parseObservedValidatorVerdict } from './observed-validation.js';
 import { parseObservedTesterVerdict } from './observed-testing.js';
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
-import { historicalCorrectiveSuccessorJoin } from './historical-corrective-rebind.js';
+import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-rebind.js';
 
 const Ajv2020Constructor = Ajv2020 as unknown as new (options: { strict: boolean; allErrors: boolean }) => {
   compile(schema: object): (value: unknown) => boolean;
@@ -1003,14 +1003,17 @@ export function buildAdmittedDevelopmentPacket(
   if (!correctiveJournals) validateWorkSessionBinding(work, planning, root);
   // Successor join for prior planning prerequisites: the Host-stored receipt
   // must join the exact work, attempt and base run and its successor binding
-  // must equal the current binding on every plane (full B endpoint). The
+  // must equal the current binding on every plane (full B endpoint), and the
+  // joined generation must be fresh under B — advanced beyond the retained
+  // prior correction count and bound by its own correction-authorization
+  // record — so a settled prior-configuration generation never joins. The
   // prior scope/configuration is accepted only for items of the verified
   // recovery-1 journal prefix that readCorrectivePacketJournals validated
   // above (archive digest, archived-work lineage A->B, run binding). This
   // single predicate backs both the general prerequisite check below and
   // the task-synthesis recheck; absent, foreign or ambiguous receipts join
   // nothing and the checks deny fail-closed.
-  const successorJoin = historicalCorrectiveSuccessorJoin({
+  const successorJoin = historicalCorrectiveFreshSuccessorJoin({
     receipt: successorReceipt,
     identity,
     attempt: ledger.state.attempt,

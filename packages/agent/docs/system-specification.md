@@ -2616,10 +2616,15 @@ preparation records in writer approval and task-source preflight: the
 artifact bytes and reference digests are unchanged, the artifact's prior
 configuration, scope revision, workflow and implementation paths must equal
 the retained prior Work in the Host successor receipt, a fresh corrective
-generation must have been authorized under the current configuration, and
-the planning-journal observations those preparations cite are indexed under
-the joined prior configuration. Absent, foreign or ambiguous receipts, or a
-missing fresh generation, receive no join and the checks deny.
+generation must have been authorized under the current configuration — the
+joined generation advances beyond the correction count retained in the
+receipt's prior Work and is bound by its own correction-authorization
+record in the Work (the journal execution names that exact reference), so a
+generation settled under the prior configuration, whose count the successor
+transaction preserves, never joins — and the planning-journal observations
+those preparations cite are indexed under the joined prior configuration
+only under the same fresh-generation guard. Absent, foreign or ambiguous
+receipts, or a missing fresh generation, receive no join and the checks deny.
 This Source branch requires the qualified whole repair checkpoint before its
 first active receipt; installed delivery and actual original-work restoration
 remain pending.

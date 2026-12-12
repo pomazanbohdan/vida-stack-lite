@@ -776,7 +776,7 @@ export function validateHistoricalCorrectiveSuccessorReceipt(value: unknown): Hi
  * retained prior binding by changing only the configuration/runtime-code/
  * schema planes. Absent or foreign receipts join nothing (fail-closed).
  */
-export function historicalCorrectiveSuccessorJoin(input: {
+function historicalCorrectiveSuccessorJoin(input: {
   readonly receipt: HistoricalCorrectiveSuccessorReceipt | null | undefined;
   readonly identity: WorkIdentity;
   readonly attempt: number;
@@ -806,13 +806,89 @@ export function historicalCorrectiveSuccessorJoin(input: {
   return joined ? receipt : null;
 }
 
-/** True only when authorize has issued the current corrective generation. */
+/**
+ * The Work's own correction-authorization record for one generation: the
+ * authority `authorizeCorrectiveExecution` appended in the same transaction
+ * that advanced `correction_count` to that generation. Record identity
+ * (`correction_authorization-<generation>`), schema and approval decision
+ * are the binding the Host-validated Work state carries; the artifact bytes
+ * themselves are read and strictly B-checked by the lease/claim owners.
+ */
+function currentCorrectiveAuthorityReference(
+  work: Pick<WorkState, 'lifecycle'>,
+  generation: number,
+): WorkState['lifecycle']['references'][number] | undefined {
+  return work.lifecycle.references.findLast(
+    (ref) =>
+      ref.kind === 'correction_authorization' &&
+      ref.record_id === 'correction_authorization-' + generation &&
+      ref.artifact_schema === 'CorrectiveAssignmentAuthorization/v1' &&
+      ref.decision === 'approved',
+  );
+}
+
+/**
+ * The successor join plus the fresh-generation advance: the joined
+ * generation must ADVANCE BEYOND the correction count retained in the
+ * receipt's prior Work and must be bound by that generation's own
+ * correction-authorization record in the current Work. A settled
+ * generation authorized under the prior configuration (count preserved by
+ * the successor transaction) therefore never joins: its count does not
+ * advance past the prior count. Absent/foreign receipts join nothing.
+ */
+export function historicalCorrectiveFreshSuccessorJoin(input: {
+  readonly receipt: HistoricalCorrectiveSuccessorReceipt | null | undefined;
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly work: WorkState;
+}): HistoricalCorrectiveSuccessorReceipt | null {
+  const join = historicalCorrectiveSuccessorJoin(input);
+  if (!join) return null;
+  const generation = input.work.lifecycle.assurance.correction_count;
+  return generation > join.prior_work.lifecycle.assurance.correction_count &&
+    currentCorrectiveAuthorityReference(input.work, generation)
+    ? join
+    : null;
+}
+
+/**
+ * True only when authorize has issued the current corrective generation
+ * under the current binding: the journal's corrective generation equals
+ * the Work correction count, that generation is bound by its own
+ * correction-authorization record in the Work (and, when the journal
+ * execution names its authorization artifact, by that exact reference),
+ * and — when a successor receipt is supplied — the generation advances
+ * beyond the count retained in the receipt's prior Work, so a settled
+ * prior-configuration generation is never fresh under the successor.
+ */
 export function hasFreshCorrectiveGeneration(
   work: Pick<WorkState, 'lifecycle'>,
-  journalState: { readonly corrective_execution?: { readonly correction_generation: number } | null },
+  journalState: {
+    readonly corrective_execution?: {
+      readonly correction_generation: number;
+      readonly authorization?: {
+        readonly schema: string;
+        readonly path: string;
+        readonly sha256: string;
+      } | null;
+    } | null;
+  },
+  receipt?: HistoricalCorrectiveSuccessorReceipt | null,
 ): boolean {
   const generation = work.lifecycle.assurance.correction_count;
-  return generation >= 1 && journalState.corrective_execution?.correction_generation === generation;
+  if (generation < 1) return false;
+  const execution = journalState.corrective_execution;
+  if (execution?.correction_generation !== generation) return false;
+  if (receipt && generation <= receipt.prior_work.lifecycle.assurance.correction_count) return false;
+  const reference = currentCorrectiveAuthorityReference(work, generation);
+  if (!reference) return false;
+  const authorization = execution.authorization;
+  return (
+    !authorization ||
+    (reference.artifact_schema === authorization.schema &&
+      reference.path === authorization.path &&
+      reference.sha256 === authorization.sha256)
+  );
 }
 
 export interface HistoricalCorrectiveAuthorizationBinding {
@@ -829,7 +905,11 @@ export interface HistoricalCorrectiveAuthorizationBinding {
  * joins the artifact's exact prior configuration, scope revision, workflow
  * and implementation paths (verified against the retained prior Work in
  * the receipt), and a fresh corrective generation must have been
- * authorized under B. Callers still verify every other binding against
+ * authorized under B: the joined generation advances beyond the retained
+ * prior correction count and is bound by its own correction-authorization
+ * record (see `historicalCorrectiveFreshSuccessorJoin`), so a settled
+ * prior-configuration generation never joins even when a caller reports
+ * `correctionAuthorized`. Callers still verify every other binding against
  * the current Work/request; intake artifact bytes are never rewritten.
  */
 export function historicalCorrectiveAuthorizationConfigMatches(input: {
@@ -843,7 +923,7 @@ export function historicalCorrectiveAuthorizationConfigMatches(input: {
 }): boolean {
   if (input.authorization.config_digest === input.currentConfigDigest) return true;
   if (!input.correctionAuthorized) return false;
-  const join = historicalCorrectiveSuccessorJoin(input);
+  const join = historicalCorrectiveFreshSuccessorJoin(input);
   if (!join) return false;
   const prior = join.prior_work.binding;
   return (
@@ -857,7 +937,12 @@ export function historicalCorrectiveAuthorizationConfigMatches(input: {
   );
 }
 
-/** Accept a retained A-bound preparation record through the same join. */
+/**
+ * Accept a retained A-bound preparation record through the same fresh
+ * successor join as the scoped authorization (advanced generation bound
+ * by its own correction-authorization record; settled prior generations
+ * never join).
+ */
 export function historicalCorrectivePreparationConfigMatches(input: {
   readonly receipt: HistoricalCorrectiveSuccessorReceipt | null | undefined;
   readonly identity: WorkIdentity;
@@ -868,7 +953,7 @@ export function historicalCorrectivePreparationConfigMatches(input: {
 }): boolean {
   if (input.configDigest === input.work.binding.config_digest) return true;
   if (!input.correctionAuthorized) return false;
-  const join = historicalCorrectiveSuccessorJoin(input);
+  const join = historicalCorrectiveFreshSuccessorJoin(input);
   return (
     join !== null &&
     input.configDigest === join.prior_config_digest &&

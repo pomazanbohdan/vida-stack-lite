@@ -129,7 +129,7 @@ export function createLocalSourceWriteApprovalVerifier(
         work,
         authorization,
         currentConfigDigest: request.config_digest,
-        correctionAuthorized: journal !== null && hasFreshCorrectiveGeneration(work, journal.state),
+        correctionAuthorized: journal !== null && hasFreshCorrectiveGeneration(work, journal.state, successorReceipt),
       });
       if (
         sha256 !== reference.sha256 ||

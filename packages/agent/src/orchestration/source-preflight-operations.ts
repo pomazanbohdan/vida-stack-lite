@@ -1307,7 +1307,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
       attempt: journal.state.attempt,
       work,
       configDigest,
-      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state),
+      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state, context.successorReceipt ?? null),
     });
   for (const item of context.preparations) {
     const reference = item.reference;
@@ -1539,7 +1539,7 @@ function validateTaskSourceMutationBinding(input: {
     work,
     authorization,
     currentConfigDigest: request.config_digest,
-    correctionAuthorized: hasFreshCorrectiveGeneration(work, context.journal.state),
+    correctionAuthorized: hasFreshCorrectiveGeneration(work, context.journal.state, context.successorReceipt ?? null),
   });
   requireCurrent(
     reference.kind === 'execution_approval' &&

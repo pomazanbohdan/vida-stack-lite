@@ -195,6 +195,7 @@ function currentSourceAuthority(
   identity: WorkIdentity,
   initialContinuation: InitialSourceContinuationLineageView | null,
   successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
+  configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
 ): { readonly source_authorization_sha256: string; readonly source_scope_digest: string } {
   const work = currentWork;
   requireOperation(
@@ -265,8 +266,11 @@ function currentSourceAuthority(
     'task source operation authorization reference is stale or foreign',
   );
   const implementationPaths = [...work.binding.implementation_paths].sort();
+  // A successor receipt coexisting with either an initial-lineage or a
+  // configured-frontier custody record is ambiguous and joins nothing —
+  // the same exclusivity the writer verifier and packet resolvers enforce.
   requireOperation(
-    !(successorReceipt && initialContinuation),
+    !(successorReceipt && (initialContinuation || configuredFrontier)),
     'task source operation authorization continuation is ambiguous',
   );
   const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
@@ -276,7 +280,7 @@ function currentSourceAuthority(
     work,
     authorization,
     currentConfigDigest: request.config_digest,
-    correctionAuthorized: hasFreshCorrectiveGeneration(work, journal),
+    correctionAuthorized: hasFreshCorrectiveGeneration(work, journal, successorReceipt),
   });
   requireOperation(
     validDigest(reference.sha256) &&
@@ -372,6 +376,7 @@ export async function executeTaskSourceBindingOperation(input: {
         ),
         initialContinuation = readInitialSourceContinuationLineageView(store, identity, request.attempt),
         successorReceipt = store.readHistoricalCorrectiveSuccessor(identity, request.attempt),
+        configuredFrontier = store.readConfiguredFrontierRecoveryView(identity, request.attempt),
         verifyCurrent = (context: {
           readonly work: NonNullable<HostStateSnapshot['work']>;
           readonly ledger: NonNullable<HostStateSnapshot['ledger']>;
@@ -393,6 +398,7 @@ export async function executeTaskSourceBindingOperation(input: {
             identity,
             initialContinuation,
             successorReceipt,
+            configuredFrontier,
           );
         };
       if (input.mode === 'prepare')

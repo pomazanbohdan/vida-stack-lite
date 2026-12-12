@@ -22,11 +22,13 @@ import {
   createHistoricalCorrectiveSuccessorVerifier,
   hasFreshCorrectiveGeneration,
   historicalCorrectiveAuthorizationConfigMatches,
+  historicalCorrectivePreparationConfigMatches,
   historicalCorrectiveSuccessorBinding,
   validateHistoricalCorrectiveSuccessorRequest,
   type HistoricalCorrectiveSuccessorReceipt,
 } from '../../src/orchestration/historical-corrective-rebind.ts';
 import { readLocalSourceWriteAuthorization } from '../../src/orchestration/local-source-authorization.ts';
+import { sourcePreparationJournalEvidence } from '../../src/orchestration/observed-receipt-evidence.ts';
 import { buildAdmittedDevelopmentPacket } from '../../src/orchestration/admitted-development-packet.ts';
 import {
   HostStateStore,
@@ -44,6 +46,7 @@ import {
   type MastraSessionLedgerState,
 } from '../../src/orchestration/persistent-session-handoff.ts';
 import {
+  prepareFinalAssurance,
   prepareLifecycleForCorrection,
   readCorrectivePacketJournals,
 } from '../../src/orchestration/final-assurance.ts';
@@ -2571,7 +2574,7 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     const authorization = readLocalSourceWriteAuthorization(f.root, authorizationRef.path).authorization;
     expect(authorization.config_digest).toBe(receipt.prior_config_digest);
     expect(authorization.config_digest).not.toBe(successorWork.binding.config_digest);
-    const correctionAuthorized = hasFreshCorrectiveGeneration(successorWork, planningJournal.state);
+    const correctionAuthorized = hasFreshCorrectiveGeneration(successorWork, planningJournal.state, receipt);
     expect(correctionAuthorized).toBe(true);
     const authorizationMatches = (
       successor: HistoricalCorrectiveSuccessorReceipt | null,
@@ -2604,6 +2607,77 @@ async function packetJoinScenario(staleInventory: boolean): Promise<void> {
     expect(
       authorizationMatches(null, false, { ...authorization, config_digest: successorWork.binding.config_digest }),
     ).toBe(true);
+
+    // Preparation matcher A-branch (direct): the joined prior configuration
+    // matches only through the genuine fresh receipt.
+    const preparationMatches = (
+      successor: HistoricalCorrectiveSuccessorReceipt | null,
+      authorized: boolean = correctionAuthorized,
+    ): boolean =>
+      historicalCorrectivePreparationConfigMatches({
+        receipt: successor,
+        identity: f.identity,
+        attempt: 1,
+        work: successorWork,
+        configDigest: receipt.prior_config_digest,
+        correctionAuthorized: authorized,
+      });
+    expect(preparationMatches(receipt)).toBe(true);
+    expect(preparationMatches(null)).toBe(false);
+    expect(preparationMatches(receipt, false)).toBe(false);
+
+    // Settled prior-configuration generation replica (the Codex sd237
+    // probe shape): the retained prior Work already carries correction
+    // count 1 and the archived gen-1 journal names generation 1 with its
+    // own gen-1 authorization record — the successor transaction
+    // preserves the count, so equality alone reads "fresh". Against the
+    // B-bound successor Work both the freshness predicate (with the
+    // receipt) and the approval/preparation matchers must deny, even
+    // when a caller passes a literal true, and the planning-evidence
+    // index must not index the A planning items.
+    const settledReceipt = cloneReceipt();
+    settledReceipt.prior_work.lifecycle.assurance.correction_count = 1;
+    // The unguarded equality shape really is the settled trap:
+    expect(hasFreshCorrectiveGeneration(successorWork, planningJournal.state)).toBe(true);
+    expect(hasFreshCorrectiveGeneration(successorWork, planningJournal.state, settledReceipt)).toBe(false);
+    expect(authorizationMatches(settledReceipt, true)).toBe(false);
+    expect(preparationMatches(settledReceipt, true)).toBe(false);
+    const ledgerSnapshot = packetLedger.currentSnapshot(f.identity.work_id)!;
+    const planningState = readCorrectivePacketJournals(
+      f.root,
+      successorWork,
+      ledgerSnapshot,
+      loadRuntimeConfig(f.root).workflows[successorWork.binding.workflow_id],
+    ).planning;
+    const genuineEvidence = sourcePreparationJournalEvidence(ledgerSnapshot, successorWork, planningState, receipt);
+    expect([...genuineEvidence.keys()].some((key) => key.includes(`/${planningState.run_id}/`))).toBe(true);
+    const settledEvidence = sourcePreparationJournalEvidence(
+      ledgerSnapshot,
+      successorWork,
+      planningState,
+      settledReceipt,
+    );
+    expect([...settledEvidence.keys()].some((key) => key.includes(`/${planningState.run_id}/`))).toBe(false);
+
+    // EXECUTE-phase recovery fence (the sd237 gen-2 shape): the
+    // post-authorize Work is in EXECUTE with an unissued corrective
+    // journal. Final-assurance prepare — the owner that attaches
+    // prerequisite references, and then only in TRACE/PLAN — denies
+    // before any write because the journal has unfinished actions, so
+    // a byte-mismatched retained preparation set at EXECUTE has no
+    // owner-supported replacement-ref path (see a2-release Fixup-2).
+    expect(successorWork.lifecycle.phase).toBe('EXECUTE');
+    expect(() =>
+      prepareFinalAssurance({
+        root: f.root,
+        config: loadRuntimeConfig(f.root),
+        store: f.store,
+        identity: f.identity,
+        journal: ledgerSnapshot,
+        preparationPath,
+      }),
+    ).toThrow('focused workflow has failed or unknown outcomes');
+    expect(f.store.readHostStateSnapshot(f.identity).work?.lifecycle.phase).toBe('EXECUTE');
 
     // CLI path: resume, then --issue-wave. The packet check passes inside
     // the CLI (the A-configured planning items join via the successor

@@ -605,7 +605,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
       attempt: journal.state.attempt,
       work,
       configDigest,
-      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state),
+      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state, input.successorReceipt ?? null),
     });
   const references: LifecycleArtifactReference[] = [];
   const records = new Map<PreparationKind, LifecyclePreparationObservation>();
